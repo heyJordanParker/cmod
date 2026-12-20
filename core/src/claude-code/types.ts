@@ -93,7 +93,6 @@ declare module 'claude-code' {
         list(): HarnessRunning[]
         launch(intent: LaunchIntent): { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
         fork(source: string, options?: { at?: string; native?: string }): string
-        agentType(name: string, cwd: string): Record<string, JsonValue> | null
         exportSession(native: string, to: { path: string; since?: string }): { cursor: string }
         importSession(from: { paths: string[]; cwd?: string; native?: string; title?: string }): { native: string }
         readExports(exports: string[], part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state', options?: { project?: string; task?: string; turn?: string; context?: number; after?: string; last?: number; around?: string; surrounding?: number; all?: true }): unknown

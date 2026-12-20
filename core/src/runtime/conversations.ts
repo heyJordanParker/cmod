@@ -1083,23 +1083,23 @@ export function serveConversations({
 
   const heldMetadata = async (): Promise<SessionMetadata> => conversation.state.metadata ?? { harness: claudeCodeHarness, isHeadless: !(await claude.session.isInteractive()), metadata: {} }
 
-  const agents = new Map<SessionId, Promise<string | undefined>>()
+  const records = new Map<SessionId, Promise<Pick<ToldMetadata, 'agent' | 'roles' | 'roleSettings'>>>()
 
-  const agentOfSession = (id: SessionId) => {
-    const known = agents.get(id)
+  const recordOfSession = (id: SessionId) => {
+    const known = records.get(id)
     if (known !== undefined) return known
     const asked = findSession(sessionsAsk(local.client), id).then(
-      (found) => found?.agent,
-      (error: unknown) => (report('agent', `Could not read the agent of session ${id} from cmod serve`, error), undefined),
+      (found) => ({ ...(found?.agent === undefined ? {} : { agent: found.agent }), ...(found?.roles === undefined ? {} : { roles: found.roles }), ...(found?.roleSettings === undefined ? {} : { roleSettings: found.roleSettings }) }),
+      (error: unknown) => (report('agent', `Could not read the agent of session ${id} from cmod serve`, error), {}),
     )
-    agents.set(id, asked)
+    records.set(id, asked)
     return asked
   }
 
   const tellMetadata = async (id: SessionId) => {
-    const [metadata, agent] = await Promise.all([heldMetadata(), agentOfSession(id)])
+    const [metadata, record] = await Promise.all([heldMetadata(), recordOfSession(id)])
     if (session !== id) return
-    described = { session: id, ...metadata, ...(agent === undefined ? {} : { agent }) }
+    described = { session: id, ...metadata, ...record }
     for (const waiter of describedWaiters) waiter(described)
     describedWaiters.clear()
     onMetadata(described)

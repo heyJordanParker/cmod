@@ -16,7 +16,7 @@ import type { ToolCall } from './context/turn/message/tool-call.js'
 import type { ToolResult } from './context/turn/message/tool-result.js'
 import type { Turn, TurnEnd, TurnStart } from './context/turn/turn.js'
 import type { Subagent, SubagentEnd, SubagentStart } from './subagent.js'
-import type { BoardThread } from '../mod.js'
+import type { BoardThread, Role, RolePermissions } from '../mod.js'
 import type { JsonValue, Metadata, SessionUpdate } from '../records.js'
 import type { HarnessId, HarnessRef, MailId, NativeId, ProcessId, Sequence, SessionId, SubagentId } from '../ids.js'
 
@@ -243,6 +243,8 @@ export type LaunchIntent = {
   readonly model?: string
   readonly effort?: string
   readonly agentType?: string
+  readonly instructions?: string
+  readonly permissions?: RolePermissions
   readonly parent?: SessionId
   readonly forkedFrom?: SessionId
   readonly metadata?: JsonValue
@@ -305,6 +307,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly resting?: boolean
   readonly activity?: string
   readonly agentType?: string
+  readonly roles: readonly Role[]
   readonly effort?: string
   readonly contextPercent?: number
   readonly model: string
@@ -338,6 +341,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   mail(options?: { readonly id?: MailId; readonly last?: number }): Promise<Mail[]>
   subagents(): Promise<Subagent[]>
   subagent(id: string): Promise<Subagent | undefined>
+  settings(system: string): Metadata
   update(changes: SessionUpdate): Promise<void>
   compact(options?: { readonly keep?: string }): Promise<CommandRunsAt>
   callTool(call: ToolCallArgs): Promise<ToolResult>

@@ -1,4 +1,5 @@
-import type { AgentInfo, FileMatch, Imports, SkillInfo, ToolInfo } from '../mod.js'
+import type { FileMatch, Imports, SkillInfo, ToolInfo } from '../mod.js'
+import { catalogOf, catalogPatterns, type Catalog } from './agents.js'
 import type { JsonValue } from '../session/session.js'
 import { developmentPath } from '../records.js'
 import { ifMissing } from '../utils/paths.js'
@@ -9,27 +10,23 @@ import { cmodStore } from './programs.js'
 import type { Failure } from './toaster.js'
 import type { Watches } from './watches.js'
 
-type Kind = 'tools' | 'agents' | 'skills'
+type Kind = 'tools' | 'agents' | 'roles' | 'skills'
 
 type Folder = { readonly source: string; readonly plugin?: string; readonly folder: string }
 
 type Listener = () => unknown
 
-export type Listing = Pick<Imports, 'tools' | 'agents' | 'skills'> & { changed(): void }
+export type Listing = Pick<Imports, 'tools' | 'agents' | 'roles' | 'skills'> & { changed(): void }
 
 type InstalledPlugins = { readonly plugins?: Readonly<Record<string, readonly { readonly installPath: string }[]>> }
 
-const fileKinds = ['agents', 'skills'] as const
+const fileKinds = ['skills'] as const
 
-const watchedKinds = ['agents'] as const
+const watchedKinds = ['agents', 'roles'] as const
 
-const globOf = { agents: '**/*.md', skills: '*/SKILL.md' } as const
+const globOf = { skills: '*/SKILL.md' } as const
 
-const nameOf = (kind: (typeof fileKinds)[number], { path, name }: FileMatch): string => {
-  if (name !== undefined) return name
-  const parts = path.split('/')
-  return kind === 'agents' ? (parts.at(-1) ?? '').replace(/\.md$/, '') : (parts.at(-2) ?? '')
-}
+const nameOf = ({ path, name }: FileMatch): string => name ?? path.split('/').at(-2) ?? ''
 
 export function createListing({
   claude,
@@ -46,7 +43,7 @@ export function createListing({
   readonly run: (listener: Listener) => unknown
   readonly report: (failure: Failure) => void
 }): Listing {
-  const listeners: Record<Kind, Set<Listener>> = { tools: new Set(), agents: new Set(), skills: new Set() }
+  const listeners: Record<Kind, Set<Listener>> = { tools: new Set(), agents: new Set(), roles: new Set(), skills: new Set() }
   const watching: Partial<Record<Kind, Subscription | undefined>> = {}
   const watchQueue: Partial<Record<Kind, Promise<void>>> = {}
   const pending = new Set<Kind>()
@@ -82,8 +79,15 @@ export function createListing({
     const found = await files.find(folders.map(({ folder }) => `${folder}/${globOf[kind]}`))
     return (source: string, plugin: string | undefined, name: string): FileMatch | undefined => {
       const scope = folders.find((each) => each.source === source && each.plugin === plugin)
-      return scope === undefined ? undefined : found.find((match) => match.path.startsWith(`${scope.folder}/`) && nameOf(kind, match) === name)
+      return scope === undefined ? undefined : found.find((match) => match.path.startsWith(`${scope.folder}/`) && nameOf(match) === name)
     }
+  }
+
+  const catalog = async (): Promise<Catalog> => {
+    const root = places.projectRoot()
+    const read = catalogOf(await files.find(catalogPatterns(places.home, root)), places.home, root)
+    for (const error of read.errors) report({ id: `agents:${error}`, message: 'An agent or role file was skipped', error: new Error(error) })
+    return read
   }
 
   const usage = async () => (await claude.session.usage({ breakdown: 'summary' })).context.breakdown
@@ -107,19 +111,22 @@ export function createListing({
         watching[kind]?.remove()
         watching[kind] = undefined
         if (listeners[kind].size === 0) return
-        const folders = await foldersOf(kind)
-        if (listeners[kind].size > 0) watching[kind] = watches.add(folders.map(({ folder }) => `${folder}/${globOf[kind]}`), () => notify(kind))
+        const root = places.projectRoot()
+        const patterns = catalogPatterns(places.home, root).map((pattern) => pattern.replace('/AGENT.md', '/*.md')).filter((pattern) => !pattern.endsWith('/INSTRUCTIONS.md'))
+        if (listeners[kind].size > 0) watching[kind] = watches.add(patterns, () => notify(kind))
       })
       .catch((error: unknown) => report({ id: `${kind}:onChange`, message: `Could not watch the ${kind} files`, error }))
   }
 
+  const isWatched = (kind: Kind): kind is (typeof watchedKinds)[number] => (watchedKinds as readonly Kind[]).includes(kind)
+
   const subscribe = (kind: Kind, listener: Listener): Subscription => {
     listeners[kind].add(listener)
-    if (kind === 'agents' && listeners[kind].size === 1) watchFolders(kind)
+    if (isWatched(kind) && listeners[kind].size === 1) watchFolders(kind)
     return {
       remove() {
         listeners[kind].delete(listener)
-        if (kind === 'agents' && listeners[kind].size === 0) watchFolders(kind)
+        if (isWatched(kind) && listeners[kind].size === 0) watchFolders(kind)
       },
     }
   }
@@ -130,21 +137,12 @@ export function createListing({
       onChange: (listener) => subscribe('tools', listener),
     },
     agents: {
-      async list() {
-        const [breakdown, find] = await Promise.all([usage(), defined('agents')])
-        return (breakdown?.agents ?? []).map(({ agentType, source }): AgentInfo => {
-          const colon = source === 'plugin' ? agentType.indexOf(':') : -1
-          const match = find(source, colon === -1 ? undefined : agentType.slice(0, colon), colon === -1 ? agentType : agentType.slice(colon + 1))
-          return {
-            name: agentType,
-            description: match?.description ?? '',
-            ...(match === undefined ? {} : { path: match.path }),
-            metadata: match?.metadata ?? {},
-            ...(match?.error === undefined ? {} : { error: match.error }),
-          }
-        })
-      },
+      list: async () => (await catalog()).agentTypes,
       onChange: (listener) => subscribe('agents', listener),
+    },
+    roles: {
+      list: async () => (await catalog()).roles,
+      onChange: (listener) => subscribe('roles', listener),
     },
     skills: {
       async list() {

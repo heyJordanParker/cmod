@@ -7,7 +7,7 @@ import { ToolCall } from './context/turn/message/tool-call.js'
 import { ToolResult } from './context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart, type Turn } from './context/turn/turn.js'
 import { Subagent, SubagentEnd, SubagentStart, type SubagentStatus } from './subagent.js'
-import type { BoardThread } from '../mod.js'
+import type { BoardThread, Role } from '../mod.js'
 import { claudeCodeHarness, isObject, sessionMetadataOf, type Metadata, type SessionMetadata } from '../records.js'
 import type { Mail, Offer, ReleasePolicy, Send, Session, SessionEnd, SessionProcess, UsageChange, Usage } from './session.js'
 import { SessionId, type HarnessId, type SubagentId } from '../ids.js'
@@ -32,6 +32,8 @@ export type SessionData = {
   readonly forkedFrom?: SessionId
   readonly isRunning: boolean
   readonly agentType?: string
+  readonly roles?: readonly Role[]
+  readonly roleSettings?: Readonly<Record<string, Metadata>>
   readonly repository?: string
   readonly repositoryUrl?: string
   readonly root?: string

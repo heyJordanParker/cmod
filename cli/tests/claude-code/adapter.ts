@@ -1,11 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync, writeSync, type FSWatcher } from 'node:fs'
-import { open, readdir, readFile, rm, writeFile, type FileHandle } from 'node:fs/promises'
+import { open, readFile, rm, writeFile, type FileHandle } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
-import { claudeCodeHarness, dataFolder, isObject, storeFolder, type JsonValue } from '@cmodjs/core/src/records.js'
-import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
-import { readMetadata } from '@cmodjs/core/src/utils/metadata.js'
+import { claudeCodeHarness, dataFolder, isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { NativeId, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { claudeCodeProcess, type ClaudeCodeStatus } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -14,7 +12,7 @@ import { backgroundAgents, claudeCode, pluginDirArguments } from '../../src/clau
 import { count, folderOf, indexPaths, leadingJson, openHistory, projectsFolder, readContexts, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, taskOf, text, transcriptPaths, transcriptText } from '../../src/history.js'
 import { exportFormat, exportVersion } from '../../src/launch.js'
 import { observe, quietAfterMs, quietScanMs } from '../../src/observer.js'
-import { ifMissing, readText, writeAtomically } from '../../src/files.js'
+import { writeAtomically } from '../../src/files.js'
 import { capture, isAlive, sessionEnvironment } from '../../src/process.js'
 import { configRoot } from '../../src/settings.js'
 import { relocate, type Roots as Relocated } from './relocate.js'
@@ -167,7 +165,8 @@ export function launch(intent: LaunchIntent, now: Date = new Date()): LaunchSpec
   if (permissionMode !== undefined && !permissionModes.includes(permissionMode)) throw new Error(`Claude Code takes permissionMode as one of ${permissionModes.join(', ')}, not ${permissionMode}.`)
   const owned = [
     ...(permissionMode === undefined ? [] : ['--permission-mode', permissionMode]),
-    ...(intent.agentType === undefined ? [] : ['--agent', intent.agentType]),
+    ...(intent.agentType === undefined || intent.instructions !== undefined ? [] : ['--agent', intent.agentType]),
+    ...(intent.instructions === undefined ? [] : ['--append-system-prompt', intent.instructions]),
     ...(intent.model === undefined ? [] : ['--model', intent.model]),
     ...(intent.effort === undefined ? [] : ['--effort', intent.effort]),
     ...(intent.title === undefined ? [] : ['--name', intent.title]),
@@ -188,7 +187,7 @@ function settingsOf(intent: LaunchIntent, compactAt: string | undefined, permiss
     ...(intent.agentType === undefined ? {} : { agentType: intent.agentType }),
     ...(intent.isBackground === undefined ? {} : { isBackground: intent.isBackground }),
   }
-  const plugins = intent.disablesInstalledPlugins === true ? { enabledPlugins: installedPluginsOff(intent.pluginDirs ?? []) } : {}
+  const plugins = { ...(intent.disablesInstalledPlugins === true ? { enabledPlugins: installedPluginsOff(intent.pluginDirs ?? []) } : {}), ...(intent.permissions === undefined ? {} : { permissions: { deny: [...intent.permissions.deny], ask: [...intent.permissions.ask] } }) }
   if (intent.parent === undefined && intent.metadata === undefined && intent.color === undefined && Object.keys(settings).length === 0) return Object.keys(plugins).length === 0 ? [] : ['--settings', JSON.stringify(plugins)]
   const task: Omit<TaskData, 'id'> & { readonly session: string } = {
     session: intent.parent ?? '',
@@ -915,22 +914,3 @@ function watchedFolder(folder: string, onChange: (name: string | null) => void, 
   }
 }
 
-const agentFiles = async (folder: string): Promise<string[]> => (await readdir(folder, { withFileTypes: true }).catch(ifMissing([]))).flatMap((entry) => (entry.name.endsWith('.md') ? [join(folder, entry.name)] : entry.isDirectory() ? [join(folder, entry.name, 'AGENT.md')] : []))
-
-export async function agentType(name: string, cwd: string): Promise<Readonly<Record<string, JsonValue>> | null> {
-  const folders: string[] = []
-  for (let folder = cwd; ; folder = dirname(folder)) {
-    folders.push(join(folder, '.claude', 'agents'))
-    if (dirname(folder) === folder) break
-  }
-  folders.push(join(configRoot(), 'agents'))
-  for (const folder of folders) {
-    for (const path of await agentFiles(folder)) {
-      const text = await readText(path)
-      if (text === undefined) continue
-      const { data } = readMetadata(text, { type: 'frontmatter' }, bunYaml)
-      if (data['name'] === name) return data
-    }
-  }
-  return null
-}

@@ -898,7 +898,8 @@ function sessionLine(session: SessionData): string {
   const forked = session.forkedFrom === undefined ? '' : `  (forked from ${session.forkedFrom})`
   const state = !session.isRunning ? '' : session.waitingFor !== undefined ? `  waiting for ${session.waitingFor.dialog}` : `  ${session.process?.status === 'running' ? 'working' : 'running'}`
   const device = session.device === undefined ? '' : `  on ${session.device.name}`
-  return `${localTime(session.lastAt, true)}  ${session.id}  ${session.title}${forked}${state}${device}\n`
+  const roles = (session.roles ?? []).length === 0 ? '' : `  [${(session.roles ?? []).map((role) => role.name).join(', ')}]`
+  return `${localTime(session.lastAt, true)}  ${session.id}  ${session.title}${roles}${forked}${state}${device}\n`
 }
 
 function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note, isConnected: boolean | undefined): { readonly startsTurn?: boolean; readonly words: string } {

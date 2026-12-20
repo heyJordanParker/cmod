@@ -106,7 +106,11 @@ export type CommandRunResult = { readonly text?: string; readonly note?: string 
 
 export type ToolInfo = { readonly name: string; readonly description: string; readonly inputSchema?: JsonValue }
 
-export type AgentInfo = { readonly name: string; readonly description: string; readonly path?: string; readonly metadata: Metadata; readonly error?: string }
+export type RolePermissions = { readonly deny: readonly string[]; readonly ask: readonly string[] }
+
+export type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly metadata: Metadata }
+
+export type AgentType = { readonly name: string; readonly description: string; readonly roles: readonly Role[]; readonly instructions: string; readonly model?: string; readonly effort?: string; readonly color?: string; readonly metadata: Metadata }
 
 export type SkillInfo = { readonly name: string; readonly description: string; readonly path: string; readonly metadata: Metadata; readonly error?: string }
 
@@ -280,7 +284,8 @@ export type Imports = {
     readonly onRun: OnMethod<CommandRun>
   }
   readonly tools: { list(): Promise<ToolInfo[]>; onChange(listener: () => unknown): Subscription }
-  readonly agents: { list(): Promise<AgentInfo[]>; onChange(listener: () => unknown): Subscription }
+  readonly agents: { list(): Promise<readonly AgentType[]>; onChange(listener: () => unknown): Subscription }
+  readonly roles: { list(): Promise<readonly Role[]>; onChange(listener: () => unknown): Subscription }
   readonly skills: { list(): Promise<SkillInfo[]>; onChange(listener: () => unknown): Subscription }
   readonly config: { list(): Promise<ConfigRow[]> }
   readonly settings: {
@@ -414,6 +419,11 @@ export const tools: Imports['tools'] = {
 export const agents: Imports['agents'] = {
   list: () => bound().agents.list(),
   onChange: (listener) => bound().agents.onChange(listener),
+}
+
+export const roles: Imports['roles'] = {
+  list: () => bound().roles.list(),
+  onChange: (listener) => bound().roles.onChange(listener),
 }
 
 export const skills: Imports['skills'] = {

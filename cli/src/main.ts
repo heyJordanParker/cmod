@@ -25,6 +25,7 @@ const commands: Record<string, () => Promise<Command>> = {
   settings: () => import('./commands/settings.js'),
   rules: () => import('./commands/rules.js'),
   device: () => import('./commands/device.js'),
+  roles: () => import('./commands/roles.js'),
   sessions: () => import('./commands/sessions.js'),
   terminal: () => import('./commands/terminal.js'),
   ui: () => import('./commands/ui.js'),

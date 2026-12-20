@@ -1024,6 +1024,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     },
     tools: listing.tools,
     agents: listing.agents,
+    roles: listing.roles,
     skills: listing.skills,
     config: {
       list: async () =>

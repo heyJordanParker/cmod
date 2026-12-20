@@ -54,20 +54,19 @@ metadata:
 ## Primitives
 
 ```ts
-export type Metadata = Readonly<Record<string, JsonValue>>
+export type RolePermissions = { readonly deny: readonly string[]; readonly ask: readonly string[] }
 export type Role = {
   readonly name: string; readonly description: string; readonly color: string
-  readonly instructions: string
-  readonly permissions: { readonly deny: readonly string[]; readonly ask: readonly string[] }
+  readonly instructions: string; readonly permissions: RolePermissions
   readonly metadata: Metadata
 }
 ```
 
 ```ts
-export type Agent = {
+export type AgentType = {
   readonly name: string; readonly description: string; readonly roles: readonly Role[]
   readonly instructions: string; readonly model?: string; readonly effort?: string
-  readonly metadata: Metadata
+  readonly color?: string; readonly metadata: Metadata
 }
 ```
 
@@ -84,14 +83,27 @@ export type Agent = {
 ## API
 
 ```diff
-+ agents.list(): Promise<readonly Agent[]>
+- agents.list(): Promise<AgentInfo[]>
++ agents.list(): Promise<readonly AgentType[]>
 + roles.list(): Promise<readonly Role[]>
-+ Session.agent: Agent | null
 + Session.roles: readonly Role[]
-+ Session.metadata(system: string): Metadata
-- sessions.start({ agentType?: string, ... })
-+ sessions.start({ agent?: Agent, ... })
++ Session.settings(system: string): Metadata
++ LaunchIntent.instructions?: string
++ LaunchIntent.permissions?: RolePermissions
+- cmod/Harness agentType(name, cwd)
++ cmod roles [--cwd <folder>] [--json]
 ```
+
+Deviations from the approved draft, each forced by the code:
+
+- The definition type is `AgentType`, not `Agent`, and `Session.agentType` stays its name.
+  `Session.agent` already names the agent id (`ag_`), which outlives the session, and a
+  subagent's type, such as Claude Code's `Explore`, has no file, so every matcher matches
+  the name.
+- `Session.settings(system)`, not `Session.metadata(system)`, because `Session.metadata`
+  already holds the session's own metadata.
+- `single-instance: true` moves to `metadata: { cmod: { singleInstance: true } }`, read
+  through the same settings, so the harness no longer reads agent files.
 
 Rulebook's change, on `session.roles`: a rule names `roles` beside `files`, and runs only for
 sessions holding one of them; a rule with no `roles` runs for every session.

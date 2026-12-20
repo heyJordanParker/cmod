@@ -257,7 +257,7 @@ const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   forgetParent: () => Promise.resolve(),
   start: () => Promise.reject(new Error('This fake computer starts no session.')),
   ended: async () => ({ isRunning: false }),
-  agentType: async () => null,
+  isSingleInstance: () => false,
   claimsOf: async () => [],
   dropClaims: async () => undefined,
 }
@@ -406,7 +406,7 @@ export function fakeServe(
       adoptAgent: (...args) => answer('adoptAgent')(...args),
       joinBranch: (...args) => answer('joinBranch')(...args),
       isBranch: (...args) => answer('isBranch')(...args),
-      agentType: (...args) => answer('agentType')(...args),
+      isSingleInstance: (...args) => answer('isSingleInstance')(...args),
     },
   })
   const linkDevices = (here: Here, given: readonly { readonly device?: Here | undefined }[]) => {

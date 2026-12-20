@@ -62,7 +62,7 @@ const noSessions: Computer = {
   forgetParent: () => Promise.reject(new Error('no session')),
   start: () => Promise.reject(new Error('no session')),
   ended: async () => ({ isRunning: false }),
-  agentType: async () => null,
+  isSingleInstance: () => false,
 }
 
 function fetchOf(routesAt: (socketPath: string | undefined) => RpcRoutes | undefined): HttpFetch {
@@ -1437,7 +1437,7 @@ test("a session list gives each session of this computer its agent id, and leave
 
 test('starting a single-instance agent type again ends its session that runs here with where the agent moved, and both sessions keep the one agent its name gives', async () => {
   const types: Readonly<Record<string, Readonly<Record<string, JsonValue>>>> = { jarvis: { name: 'jarvis', 'single-instance': true }, cto: { name: 'cto' } }
-  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => sessionNamed(session, true), agentType: async (name) => types[name] ?? null } })
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => sessionNamed(session, true), isSingleInstance: (name) => types[name]?.['single-instance'] === true } })
   const ended: { readonly session: string; readonly input: unknown }[] = []
   let heardEnd = () => undefined as void
   const endHeard = new Promise<void>((done) => (heardEnd = done))
@@ -1587,7 +1587,7 @@ test('a session start refuses asAgent with no parent, as no agent is there to jo
   serve.close()
 })
 
-function singleInstanceServed(computer: Computer = noSessions, served = servedComputer({}, {}, { computer: { ...computer, session: computer.session === noSessions.session ? (session) => sessionNamed(session, true) : computer.session, agentType: async (name) => (name === 'jarvis' ? { name: 'jarvis', 'single-instance': true } : null) } })) {
+function singleInstanceServed(computer: Computer = noSessions, served = servedComputer({}, {}, { computer: { ...computer, session: computer.session === noSessions.session ? (session) => sessionNamed(session, true) : computer.session, isSingleInstance: (name) => name === 'jarvis' } })) {
   const ended: string[] = []
   const waits: { readonly caller: string; readonly resolve: () => void }[] = []
   const plugin = async (session: string, pid: number, lineage: Readonly<Record<string, string>> = {}) => {
@@ -1669,8 +1669,8 @@ test("a session that replaces a task, as after /clear, stays that task under the
 
 test("an agent whose instance runs on another device answers there: its id reads that device's session, and an action on it reaches that session, never the copy that ended here", async () => {
   const instance = { ...sessionNamed('there', true), device: devboxDevice }
-  const types = async (name: string) => (name === 'jarvis' ? { name: 'jarvis', 'single-instance': true } : null)
-  const devices = linkedDevices({ ...noSessions, sessions: () => [instance], session: (id) => (id === 'there' ? instance : undefined), agentType: types }, { ...noSessions, session: (id) => (id === 'here' ? sessionNamed('here', false) : undefined), agentType: types })
+  const types = (name: string) => name === 'jarvis'
+  const devices = linkedDevices({ ...noSessions, sessions: () => [instance], session: (id) => (id === 'there' ? instance : undefined), isSingleInstance: types }, { ...noSessions, session: (id) => (id === 'here' ? sessionNamed('here', false) : undefined), isSingleInstance: types })
   devices.devbox.computer.nameAgent(SessionId.parse('there'), 'jarvis')
   devices.mac.computer.nameAgent(SessionId.parse('here'), 'jarvis')
   const held = heldBy(devices.devbox.fetch, 'there')

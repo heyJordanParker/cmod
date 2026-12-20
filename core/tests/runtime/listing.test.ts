@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { agents, defineMod, skills, tools } from '../../src/mod.js'
+import { agents, defineMod, roles, skills, tools } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 
@@ -33,47 +33,37 @@ async function started(options: Parameters<typeof testMod>[1], breakdown: Breakd
   return tested
 }
 
-test('in a development session, agents.list() answers the agents of the folder the session loads, not of the installed copy', async () => {
-  await started(
-    {
-      files: {
-        '/test/home/.claude/plugins/installed_plugins.json': JSON.stringify({ plugins: { 'lab@market': [{ installPath: '/plugins/lab' }] } }),
-        '/plugins/lab/agents/runner.md': file('runner', 'Runs the released lab'),
-        '/test/home/.local/share/cmod/development/test-session.json': JSON.stringify({ pluginDirs: ['/work/lab'] }),
-        '/work/lab/.claude-plugin/plugin.json': JSON.stringify({ name: 'lab', version: '0.2.0' }),
-        '/work/lab/agents/runner.md': file('runner', 'Runs the lab checkout', 'build'),
-      },
-    },
-    { agents: [{ agentType: 'lab:runner', source: 'plugin' }] },
-  )
+const role = (description: string, lines: readonly string[], body: string) => ['---', `description: ${description}`, ...lines, '---', body, ''].join('\n')
 
-  expect(await agents.list()).toEqual([{ name: 'lab:runner', description: 'Runs the lab checkout', path: '/work/lab/agents/runner.md', metadata: { mode: 'build' } }])
+test("agents.list() answers each agent folder with its roles in order, its own instructions, and every system's metadata", async () => {
+  await started({
+    projectRoot: '/work/app',
+    files: {
+      '/test/home/.agents/roles/orchestrator.md': role('Owns triage', ['color: blue', 'permissions:', '  deny: ["Bash(git push --force:*)"]', 'metadata:', '  anyhost:', '    backup: { keep: 30d }'], 'You orchestrate.'),
+      '/test/home/.agents/roles/reviewer.md': role('Reviews designs', [], 'You review.'),
+      '/work/app/.agents/agents/app-orchestrator/AGENT.md': ['---', 'description: The app orchestrator', 'roles: [orchestrator, reviewer]', 'model: opus', 'metadata:', '  totalrecall: { memory: project }', '---', ''].join('\n'),
+      '/work/app/.agents/agents/app-orchestrator/INSTRUCTIONS.md': 'Ship the app.\n',
+    },
+  })
+
+  const orchestrator = { name: 'orchestrator', description: 'Owns triage', color: 'blue', instructions: 'You orchestrate.', permissions: { deny: ['Bash(git push --force:*)'], ask: [] }, metadata: { anyhost: { backup: { keep: '30d' } } } }
+  const reviewer = { name: 'reviewer', description: 'Reviews designs', color: '', instructions: 'You review.', permissions: { deny: [], ask: [] }, metadata: {} }
+  expect(await agents.list()).toEqual([{ name: 'app-orchestrator', description: 'The app orchestrator', roles: [orchestrator, reviewer], instructions: 'Ship the app.', model: 'opus', metadata: { totalrecall: { memory: 'project' } } }])
+  expect(await roles.list()).toEqual([orchestrator, reviewer])
 })
 
-test("agents.list() answers a user agent with its path and this mod's metadata, a plugin's agent with its path, and general-purpose with no path", async () => {
-  await started(
-    {
-      projectRoot: '/work/app',
-      files: {
-        '/test/home/.claude/agents/reviewer.md': file('code-reviewer', 'Reviews code', 'review'),
-        '/test/home/.claude/plugins/installed_plugins.json': JSON.stringify({ plugins: { 'lab@market': [{ installPath: '/plugins/lab' }] } }),
-        '/plugins/lab/agents/runner.md': file('runner', 'Runs the lab'),
-      },
+test("a project's role replaces the user role of the same name, and an agent listing a missing role keeps the rest", async () => {
+  await started({
+    projectRoot: '/work/app',
+    files: {
+      '/test/home/.agents/roles/engineer.md': role('Writes code', [], 'User engineer.'),
+      '/work/app/.agents/roles/engineer.md': role('Writes app code', [], 'Project engineer.'),
+      '/test/home/.agents/agents/builder/AGENT.md': '---\ndescription: Builds\nroles: [engineer, ghost]\n---\n',
     },
-    {
-      agents: [
-        { agentType: 'general-purpose', source: 'built-in' },
-        { agentType: 'code-reviewer', source: 'userSettings' },
-        { agentType: 'lab:runner', source: 'plugin' },
-      ],
-    },
-  )
+  })
 
-  expect(await agents.list()).toEqual([
-    { name: 'general-purpose', description: '', metadata: {} },
-    { name: 'code-reviewer', description: 'Reviews code', path: '/test/home/.claude/agents/reviewer.md', metadata: { mode: 'review' } },
-    { name: 'lab:runner', description: 'Runs the lab', path: '/plugins/lab/agents/runner.md', metadata: {} },
-  ])
+  const [builder] = await agents.list()
+  expect(builder?.roles.map((each) => each.instructions)).toEqual(['Project engineer.'])
 })
 
 test('skills.list() answers a project Skill with its path, description, and metadata, and a file whose metadata does not parse with error', async () => {
@@ -115,9 +105,9 @@ test('tools.list() answers each tool with its input schema', async () => {
   ])
 })
 
-test('agents.onChange runs after an agent file is added', async () => {
+test('agents.onChange and roles.onChange run after an agent folder or a role file is added', async () => {
   const ticks: (() => void)[] = []
-  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { projectRoot: '/work/app', files: { '/work/app/.claude/agents/a.md': file('a', 'A') } })
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { projectRoot: '/work/app', files: { '/work/app/.agents/agents/a/AGENT.md': file('a', 'A') } })
   tested.fakes.clock.after = immediately
   tested.fakes.clock.every = (_ms, run) => (ticks.push(run), { cancel: () => undefined })
   await tested.start()
@@ -127,15 +117,20 @@ test('agents.onChange runs after an agent file is added', async () => {
     await tested.settle()
   }
 
-  agents.onChange(() => void heard.push('changed'))
+  agents.onChange(() => void heard.push('agents'))
+  roles.onChange(() => void heard.push('roles'))
   await tested.settle()
   await tick()
   expect(heard).toEqual([])
 
-  await tested.fakes.fs.write?.('/work/app/.claude/agents/b.md', file('b', 'B'))
+  await tested.fakes.fs.write?.('/work/app/.agents/agents/b/AGENT.md', file('b', 'B'))
   await tick()
+  expect(heard.sort()).toEqual(['agents', 'roles'])
 
-  expect(heard).toEqual(['changed'])
+  heard.length = 0
+  await tested.fakes.fs.write?.('/test/home/.agents/roles/engineer.md', file('engineer', 'Engineer'))
+  await tick()
+  expect(heard.sort()).toEqual(['agents', 'roles'])
 })
 
 test('skills.onChange runs when Claude Code reports a Skill file changed and when it rebuilds its tools, and the mod reads no Skill folder to learn it', async () => {

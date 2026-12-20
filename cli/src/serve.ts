@@ -41,6 +41,8 @@ import { cachedRepository, checkoutRootOf, isGuarded, lookupRepository, reposito
 import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
+import { catalogFor, withRoles } from './agents.js'
+import { resolve as resolveAgentType } from '@cmodjs/core/src/runtime/agents.js'
 
 export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
 
@@ -242,7 +244,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
 
   const sessionsData = (sessions: readonly (IndexedSession | SessionData)[], here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, Running>, told: ToldAt): SessionData[] => {
     const { parents, startedBy, marks } = mail.keptFor(sessions.map((session) => session.id))
-    return sessions.map((session) => {
+    return withRoles(sessions).map((session) => {
       const parent = session.parent === undefined ? parents.get(session.id) : undefined
       return withProcess(
         {
@@ -821,13 +823,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
           delete visits[session]
         })
       },
-      agentType: async (name, cwd) => {
-        for (const harness of await localHarnesses()) {
-          const found = await harness.agentType(name, cwd)
-          if (found !== null) return found
-        }
-        return null
-      },
+      isSingleInstance: (agentType, cwd) => resolveAgentType(catalogFor(cwd), agentType).settings['cmod']?.['singleInstance'] === true,
       ...mail.computer,
     },
   })

@@ -14,7 +14,7 @@ import { SubagentEnd, SubagentStart, type Subagent } from '../session/subagent.j
 import { beforeEvents, Offer, processEvents, Session, sessionEvents, type BeforeEvent, type Placement, type BeforeMethods, type Surface, type OnMethods, type ProcessBeforeMethods, type ProcessName, type ProcessOnMethods, type RecordPart, type SearchOptions, type SendReceipt, type Mail, type RecordEvent, type SessionEvent, type ListOptions, type SessionSend, type CommandRunsAt, type EveryAgent, type Sessions, type SubagentOwner, type TaskStartArgs, type ToolCallArgs, type Usage } from '../session/session.js'
 import { matches, sentMatcher, type Matcher, type SentMatcher } from '../utils/matcher.js'
 import { beforeAnswerKeys, foldAnswers, foldBefore, methodOf, takenAnswer, type Answers, type Place } from './before.js'
-import { claudeCodeHarness, updateOf, withMetadataEntry, type SessionMetadata, type SessionUpdate } from '../records.js'
+import { claudeCodeHarness, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, type SessionUpdate } from '../records.js'
 import type { ModSession } from '../harness.js'
 import { processOf } from './claude-code-process.js'
 import { defaultReleasePolicy } from './release-policy.js'
@@ -60,13 +60,13 @@ export const conversationMethods = {
   start: 'cmod:start',
 } as const
 
-export type ToldMetadata = SessionMetadata & { readonly session: SessionId; readonly agent?: string }
+export type ToldMetadata = SessionMetadata & Pick<SessionData, 'roles' | 'roleSettings'> & { readonly session: SessionId; readonly agent?: string }
 
 export type SessionColor = { readonly session: SessionId; readonly color?: string }
 
 const resetColors: readonly string[] = ['default', 'reset', 'none', 'gray', 'grey']
 
-const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness' | 'process' | 'release' | 'end'>, true>> = { id: true, agent: true, branches: true, instance: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, startedBy: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, pinned: true, resting: true, activity: true, agentType: true, repository: true, repositoryUrl: true, root: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true }
+const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness' | 'process' | 'release' | 'end' | 'roles' | 'roleSettings'>, true>> = { id: true, agent: true, branches: true, instance: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, startedBy: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, pinned: true, resting: true, activity: true, agentType: true, repository: true, repositoryUrl: true, root: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true }
 
 export function pickedColor(args: string): string | undefined {
   const picked = args.trim().toLowerCase()
@@ -487,10 +487,12 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
         native: field(() => nativeOf(read().harness, read().id)),
         process: field(() => processOf(read())),
         releasePolicy: field(() => read().release ?? defaultReleasePolicy),
+        roles: field(() => read().roles ?? []),
       },
     ) as Record<string, unknown>
     const session = Object.assign(data, {
       search: (text: string, matcher?: Matcher<Message>) => recordPart(scope()).search(text, matcher),
+      settings: (system: string): Metadata => read().roleSettings?.[system] ?? {},
       ...(hears ? eventMethods(scope, true) : {}),
       context: async () => {
         const all = await contextsOf()
@@ -784,7 +786,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       known.set(data.id, data)
       return sessionOf(() => known.get(data.id) ?? data, undefined, false, false)
     }
-    current = { ...current, title: current.title || data.title, device: data.device, ...(data.agent === undefined ? {} : { agent: data.agent }), ...(data.parent === undefined ? {} : { parent: data.parent }), ...(data.forkedFrom === undefined ? {} : { forkedFrom: data.forkedFrom }), ...(data.effort === undefined ? {} : { effort: data.effort }), ...(data.release === undefined ? {} : { release: data.release }), ...(data.process === undefined ? {} : { process: data.process }) }
+    current = { ...current, title: current.title || data.title, device: data.device, ...(data.agent === undefined ? {} : { agent: data.agent }), ...(data.parent === undefined ? {} : { parent: data.parent }), ...(data.forkedFrom === undefined ? {} : { forkedFrom: data.forkedFrom }), ...(data.effort === undefined ? {} : { effort: data.effort }), ...(data.release === undefined ? {} : { release: data.release }), ...(data.process === undefined ? {} : { process: data.process }), ...(data.roles === undefined ? {} : { roles: data.roles }), ...(data.roleSettings === undefined ? {} : { roleSettings: data.roleSettings }) }
     return currentSession
   }
 

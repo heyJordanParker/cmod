@@ -386,19 +386,27 @@ type ToolInfo = { readonly name: string; readonly description: string; readonly 
 - `list` answers every tool the session has: Claude Code's own, each plugin's, and each MCP server's. `inputSchema` is the tool's input as a JSON schema, and it is absent for a tool the session lists without one.
 - `onChange` runs when Claude Code rebuilds its tools, which it does when plugins, settings, or MCP servers change.
 
-## agents: the session's agent types
+## agents and roles: who an agent is and what it may do
 
 ```ts
-agents.list(): Promise<AgentInfo[]>
+agents.list(): Promise<readonly AgentType[]>
 agents.onChange(listener: () => unknown): Subscription
+roles.list(): Promise<readonly Role[]>
+roles.onChange(listener: () => unknown): Subscription
 
-type AgentInfo = { readonly name: string; readonly description: string; readonly path?: string; readonly metadata: Metadata; readonly error?: string }
+type AgentType = { readonly name: string; readonly description: string; readonly roles: readonly Role[]; readonly instructions: string; readonly model?: string; readonly effort?: string; readonly color?: string; readonly metadata: Metadata }
+type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly metadata: Metadata }
+type RolePermissions = { readonly deny: readonly string[]; readonly ask: readonly string[] }
 ```
 
-- `list` answers every custom agent type Claude Code lists for the session, from the person's `agents` folder, the project's `.claude/agents` folder, and each plugin's `agents` folder. `name` is the type as the Agent tool names it, `<plugin>:<agent>` for a plugin's.
-- `path` is the file that defines the agent. It is absent for a type no file defines. In a session `cmod sessions start --plugin-dir` started, a plugin's files come from the folder the session loads.
-- `description` is the file's `description`, and `metadata` is this mod's own value from the file, as `fs.find` answers it ([`metadata`](#metadata-a-file-s-own-value)). `error` is the file's `FileMatch.error`, which the file's metadata sets when it cannot be read.
-- `onChange` runs when Claude Code rebuilds its tools, and when a file in those folders changes, is added, or goes.
+Roles copy Ansible's roles: an agent type lists its roles in order, as a playbook does, each role holds instructions and settings every agent type with it shares, and a later value replaces an earlier one.
+
+- A role is one Markdown file, `~/.agents/roles/<role>.md` for every project or `<project>/.agents/roles/<role>.md`, which replaces the role of the same name for that project. Its frontmatter holds `description`, `color`, `permissions` (`deny` and `ask`, in Claude Code's permission rule form) and `metadata`, each system's settings under its own key. Its body is its `instructions`.
+- An agent type is a folder, `~/.agents/agents/<agent>/` or `<project>/.agents/agents/<agent>/`, which replaces the one of the same name. Its `AGENT.md` frontmatter holds `description`, `roles` as a list, `model`, `effort`, `color`, and `metadata`, and its `INSTRUCTIONS.md` holds its own `instructions`.
+- `metadata` is every system's value, such as `{ anyhost: { backup: { keep: '30d' } }, totalrecall: { memory: 'project' } }`. A session reads its merged value with `session.settings(system)`.
+- A role an agent type lists that no file holds is skipped, and the Log names it.
+- `onChange` runs when a role file or an agent folder changes, is added, or goes.
+- `cmod roles` prints the roles and agent types a session in a folder reads.
 
 ## skills: the session's Skills
 
@@ -410,7 +418,7 @@ type SkillInfo = { readonly name: string; readonly description: string; readonly
 ```
 
 - `list` answers every Skill Claude Code lists for the session that a `SKILL.md` file defines, from the person's `skills` folder, the project's `.claude/skills` folder, and each plugin's `skills` folder. A built-in Skill has no file, so it is not listed.
-- `path`, `description`, `metadata`, and `error` are the file's, as for `agents.list`.
+- `path` is the Skill's file. `description` is its `description`, `metadata` is this mod's own value from the file, as `fs.find` answers it ([`metadata`](#metadata-a-file-s-own-value)), and `error` is the file's `FileMatch.error`.
 - `onChange` runs when Claude Code rebuilds its tools, and when Claude Code reports a Skill file changed, was added, or went.
 
 ## settings: Claude Code's settings files

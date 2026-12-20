@@ -1,6 +1,5 @@
 import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, serveSocketPath, updateOf, type ChosenSettings } from '../records.js'
 import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
-import type { JsonValue } from '../harness.js'
 import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData, TaskData } from '../session/conversation.js'
@@ -709,7 +708,7 @@ export type SessionComputer = {
   adoptAgent(session: SessionId, agent: string): void
   joinBranch(session: SessionId, parent: SessionId): string
   isBranch(session: SessionId): boolean
-  agentType(name: string, cwd: string): Promise<Readonly<Record<string, JsonValue>> | null>
+  isSingleInstance(agentType: string, cwd: string): boolean
   agentSessions(agent: string): readonly SessionId[]
   queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>): Promise<MailId>
   amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string; readonly type?: Mail['type'] }): Promise<void>
@@ -1162,8 +1161,7 @@ export function routeSessions({
   const moved = new Set<string>()
   const moveSingleInstance = async (session: SessionId, agentType: string, cwd: string, pid: number | undefined) => {
     if (computer.isBranch(session)) return
-    const definition = await computer.agentType(agentType, cwd)
-    if (definition?.['single-instance'] !== true) return
+    if (!computer.isSingleInstance(agentType, cwd)) return
     const agent = computer.nameAgent(session, agentType)
     if (agent !== agentIdOfName(agentType)) return
     const started = `${session} ${pid ?? ''}`

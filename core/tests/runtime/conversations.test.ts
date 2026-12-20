@@ -3322,6 +3322,23 @@ test("a session's told metadata carries the agent cmod serve holds for it, so a 
   expect((await served.describedMetadata())?.agent).toMatch(/^ag_/)
 })
 
+test("a session's told metadata carries the roles and settings cmod serve resolved for it, so every mod's sessions.current reads them", async () => {
+  const engineer = { name: 'engineer', description: 'Writes code', color: 'green', instructions: 'You write code.', permissions: { deny: [], ask: [] }, metadata: {} }
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  const record = { id: 'branch-session', title: 'Branch', project: '/work/app', cwd: '/work/app', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-12-11T10:00:00.000Z', lastAt: '2026-12-11T10:00:00.000Z', isRunning: true, agentType: 'builder', roles: [engineer], roleSettings: { rulebook: { strict: true } } }
+  fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? { ...emptyConversation(SessionId.parse('branch-session')), metadata: { harness: claudeCodeHarness, isHeadless: false, metadata: {} } } : []), session: (id: string) => (id === 'branch-session' ? (record as never) : undefined) }), { device: async () => testDevice }).fetch
+  fake.fakes.process.spawn = () => printed('[]')
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'branch-session', source: 'resume' } as never, async () => ({}))
+  await fake.settle()
+
+  const told = await served.describedMetadata()
+
+  expect([told?.roles, told?.roleSettings]).toEqual([[engineer], { rulebook: { strict: true } }])
+})
+
 test("a fork's turn copied open from its source ends with the copy, so the fork's mods hear only the fork's own turns end", async () => {
   const source = createConversation(emptyConversation(SessionId.parse('source-session')))
   const copiedPrompt = rowOfLine({ uuid: 'copied-1', timestamp: '2026-12-11T09:00:00.000Z', type: 'user', message: { role: 'user', content: 'Say ready.' } })

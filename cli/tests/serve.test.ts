@@ -991,7 +991,7 @@ provide('cmod/Harness', {
   exportSession: (native, to) => fake.exportSession(native, to),
   importSession: (from) => fake.importSession(from),
   readExports: (exports, part) => fake.readExports(exports, part),
-  agentType: async () => null,
+  isSingleInstance: () => false,
 })
 await new Promise(() => undefined)
 `,
@@ -1038,7 +1038,7 @@ provide('cmod/Harness', {
   exportSession: (native, to) => fake.exportSession(native, to),
   importSession: (from) => fake.importSession(from),
   readExports: (exports, part) => fake.readExports(exports, part),
-  agentType: async () => null,
+  isSingleInstance: () => false,
 })
 await new Promise(() => undefined)
 `,

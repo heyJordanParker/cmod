@@ -1,5 +1,4 @@
 import { provide } from '@cmodjs/core/src/mod.js'
-import { type JsonValue } from '@cmodjs/core/src/records.js'
 import { connect } from '@cmodjs/core/src/rpc.js'
 import { cancellable, harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
@@ -36,7 +35,6 @@ export type Adapter = {
   readonly importSession: (from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }) => Promise<{ readonly native: string }> | { readonly native: string }
   readonly readExports: (exports: readonly string[], part: string, options?: Readonly<Record<string, unknown>>) => unknown
   readonly follow: (tell: (change: HarnessChange) => void, report: (error: unknown) => void) => { close(): void }
-  readonly agentType: (name: string, cwd: string) => Promise<Readonly<Record<string, JsonValue>> | null>
 }
 
 const adapters: Readonly<Record<string, Adapter>> = {
@@ -50,7 +48,6 @@ const adapters: Readonly<Record<string, Adapter>> = {
     importSession: (from) => fake.importSession(from),
     readExports: (exports, part) => fake.readExports(exports, part),
     follow: fake.followFake,
-    agentType: async () => null,
   },
 }
 
@@ -85,10 +82,6 @@ export async function provideHarness(name: string, adapter: Adapter): Promise<ne
     exportSession: cancellable(adapter.exportSession),
     importSession: adapter.importSession,
     readExports: (exports, part, options) => adapter.readExports(exports, part, options ?? {}),
-    agentType: async (name, cwd) => {
-      const found = await adapter.agentType(name, cwd)
-      return found === null ? null : { ...found }
-    },
   })
   return new Promise<never>(() => undefined)
 }

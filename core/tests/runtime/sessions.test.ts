@@ -51,7 +51,7 @@ test("a mod's Session has effort, contextPercent, reloadPlugins, and reloadSkill
 
   const worker = await sessions.get(SessionId.parse('worker'))
 
-  expect({ effort: worker.effort, contextPercent: worker.contextPercent, reloadPlugins: typeof worker.reloadPlugins, reloadSkills: typeof worker.reloadSkills, keys: Object.keys(worker).filter((key) => key === 'transcriptPath' || key === 'settings') }).toEqual({ effort: 'high', contextPercent: 40, reloadPlugins: 'function', reloadSkills: 'function', keys: [] })
+  expect({ effort: worker.effort, contextPercent: worker.contextPercent, reloadPlugins: typeof worker.reloadPlugins, reloadSkills: typeof worker.reloadSkills, keys: Object.keys(worker).filter((key) => key === 'transcriptPath'), settings: typeof worker.settings }).toEqual({ effort: 'high', contextPercent: 40, reloadPlugins: 'function', reloadSkills: 'function', keys: [], settings: 'function' })
 })
 
 function colors(isListing: boolean) {
