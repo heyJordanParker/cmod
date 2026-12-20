@@ -195,6 +195,7 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
       const { payload } = entry
       const root = rootOf(log, payload.id) as Message
       const writer = canon(payload.by.actor)
+      if (root.id === payload.id && isActor(writer)) add(writer, { type: 'thread.followed', thread: root.id, by: 'posted', at })
       if (readerOf(writer).items.has(root.id)) add(writer, { type: 'item.read', thread: root.id, through: payload.id, at })
       const known = new Set([...readers.keys(), root.by.actor, ...threadOf(log, root).replies.map((reply) => reply.by.actor)])
       const handled = (named: string) =>

@@ -550,6 +550,17 @@ test("a running session hears each post in a thread it follows, and an ended one
   ])
 })
 
+test('a thread a session started wakes it at each reply while it runs, and resumes it no more once it ended', async () => {
+  let isWorkerRunning = true
+  const { board, wakes } = await boardOn({ sessions: { runs: async (session) => session === worker && isWorkerRunning } })
+  const root = await board.post(worker, 'work', { text: 'my release' })
+  await board.reply(lead, root.id, 'looks good')
+  isWorkerRunning = false
+  await board.reply(lead, root.id, 'one more note')
+
+  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([[worker, 'looks good']])
+})
+
 test("a new thread in a channel an ended session follows resumes it, and a new thread in another channel does not", async () => {
   const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
   await board.inboxFollow(worker, { channel: 'work' })
@@ -971,27 +982,45 @@ test("a mention typed as @[person+person]+<id> or @<id> is stored as @[person+<i
   const second = await board.reply(lead, root.id, `then @${worker} again`)
 
   expect([first.text, second.text]).toEqual([`@[person+${worker}] please look`, `then @[person+${worker}] again`])
-  expect((await board.inboxItems(worker, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: ['mention'], unread: 2 }])
+  expect((await board.inboxItems(worker, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: ['mention', 'thread'], unread: 2 }])
 })
 
-test('a mention shows that reply and follows nothing, a post follows nothing, and only the reader own follow brings every later post, for any session as for a person', async () => {
+test('starting a thread follows it and a reply or a mention follows nothing, one rule for a person and a session, so only a thread the reader started or followed brings every later post', async () => {
   const { board } = await boardOn()
   await board.post(lead, 'dev', 'warm-up')
+  const unread = async (as: string | null) => (await board.inboxItems(as, { unread: true })).items.map((each) => [each['thread'], each['reasons'], each['unread']])
+  const idea = await board.post(null, 'ideas', 'an idea of the person')
   const root = await board.post(lead, 'dev', 'a thread of the lead')
-  const unread = async (as: string) => (await board.inboxItems(as, { unread: true })).items.map((each) => [each['reasons'], each['unread']])
 
+  await board.reply(lead, idea.id, 'a reply to the idea')
   await board.reply(lead, root.id, `@[person+${worker}] look at this`)
   const mentioned = await unread(worker)
   await board.inboxMark(worker, root.id)
   await board.reply(worker, root.id, 'on it')
-  await board.reply(lead, root.id, 'later one')
-  const afterPosting = [await unread(worker), await unread(lead)]
+  const started = [await unread(null), await unread(lead)]
+  await board.inboxMark(lead, root.id)
+  await board.reply(null, root.id, 'a reply of the person')
+  const repliedOnly = [await unread(worker), (await unread(null)).filter(([thread]) => thread === root.id)]
   await board.inboxFollow(worker, root.id)
   await board.reply(lead, root.id, 'another one')
 
-  expect(mentioned).toEqual([[['mention'], 1]])
-  expect(afterPosting).toEqual([[], []])
-  expect(await unread(worker)).toEqual([[['mention', 'thread'], 1]])
+  expect(mentioned).toEqual([[root.id, ['mention'], 1]])
+  expect(started).toEqual([[[idea.id, ['thread'], 1]], [[root.id, ['thread'], 1]]])
+  expect(repliedOnly).toEqual([[], []])
+  expect(await unread(worker)).toEqual([[root.id, ['mention', 'thread'], 1]])
+})
+
+test('inbox unfollow of a thread the reader started sticks, and a later reply of the reader follows it no more', async () => {
+  const { board } = await boardOn()
+  await board.post(lead, 'dev', 'warm-up')
+  const idea = await board.post(null, 'ideas', 'an idea of the person')
+  await board.inboxUnfollow(null, idea.id)
+
+  await board.reply(lead, idea.id, 'a reply')
+  await board.reply(null, idea.id, 'my own reply')
+  await board.reply(lead, idea.id, 'another reply')
+
+  expect((await board.inboxItems(null, { unread: true })).items).toEqual([])
 })
 
 
@@ -1160,7 +1189,7 @@ test('a mention puts the thread in the mentioned session inbox until it reads it
   const unread = await board.inboxItems(worker, { unread: true })
   await board.inboxMark(worker, root.id)
 
-  expect(unread.items).toMatchObject([{ thread: root.id, reasons: ['mention'], unread: 1 }])
+  expect(unread.items).toMatchObject([{ thread: root.id, reasons: ['mention', 'thread'], unread: 1 }])
   expect((await board.inboxItems(worker, { unread: true })).items).toEqual([])
 })
 
