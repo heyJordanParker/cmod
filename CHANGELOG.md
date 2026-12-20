@@ -4,10 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.9] - 2026-12-20
+
+### Fixed
+
+- `cmod sessions update`, `end`, `open` and `release` act on a session in its first seconds on this computer, where a program on the same computer that already listed it running made cmod refuse it as running elsewhere, and cmod serve logs each act it refuses with its caller and reason.
+
 ## [27.12.8] - 2026-12-20
 
 ### Fixed
 
+- An update, end, open or release of a session that runs on this computer is no longer refused as "runs on <this computer>" in the seconds after it starts, when a program on this computer already lists it running and its cmod plugin has not registered. cmod serve notes each act it still refuses, with the session, the act, the caller, and the program.
 - A Board listing no longer asks the index about an author session that has no transcript on this computer, such as one of another device, so those authors cost no read.
 - A Board listing reads the titles of the sessions it names in one index query, where each session cost its own `getSession` read, so a restart's burst of up to 81 reads at once is one.
 
