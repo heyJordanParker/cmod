@@ -281,6 +281,9 @@ export function openBoard(options: BoardOptions): ServedBoard {
       return item
     },
     inboxDone: (as, id) => inbox.done(actor(as as string | null), id as string),
+    inboxSave: (as, id) => inbox.save(actor(as as string | null), id as string),
+    inboxUnsave: (as, id) => inbox.unsave(actor(as as string | null), id as string),
+    inboxSettings: (as) => inbox.settings(actor(as as string | null)),
     inboxMarkAll: (as) => inbox.markAll(actor(as as string | null)),
     inboxPause: pause,
     inboxCatchUp: (as, options) => inbox.catchUp(actor(as as string | null), options as { readonly keep?: boolean } | undefined),
@@ -583,10 +586,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const limit = typeof given['limit'] === 'number' ? given['limit'] : 50
     const before = typeof given['before'] === 'string' ? parseCursor(given['before']) : undefined
     const asked = (key: string) => (before === undefined ? given : { ...given, before: String(before[key]) })
+    const listed = given['cleared'] === true ? 'cleared' : given['saved'] === true ? 'saved' : 'at'
     const { held, unreached } = await copiesRead()
     const holders = [{ key: engine.deviceKey, reads: own }, ...held].filter((each) => before === undefined || before[each.key] !== undefined)
     const pages = await Promise.all(holders.map(async ({ key, reads }) => ({ key, page: await reads.inboxItems(as as string | null, asked(key)) })))
-    const items = pages.flatMap(({ key, page }) => page.items.map((item, index) => ({ key, item, order: page.orders[index] ?? 0 }))).sort((left, right) => (String(left.item['at']) < String(right.item['at']) ? 1 : -1))
+    const items = pages.flatMap(({ key, page }) => page.items.map((item, index) => ({ key, item, order: page.orders[index] ?? 0 }))).sort((left, right) => (String(left.item[listed]) < String(right.item[listed]) ? 1 : -1))
     const shown = items.slice(0, limit)
     const older: Record<string, number> = {}
     for (const { key, page } of pages) {
@@ -736,6 +740,9 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxMark: (as, id, given) => onHolder(id as string, 'inboxMark', [as, id, given]),
     inboxSnooze: (as, id, until) => onHolder(id as string, 'inboxSnooze', [as, id, until]),
     inboxDone: (as, id) => onHolder(id as string, 'inboxDone', [as, id]),
+    inboxSave: (as, id) => onHolder(id as string, 'inboxSave', [as, id]),
+    inboxUnsave: (as, id) => onHolder(id as string, 'inboxUnsave', [as, id]),
+    inboxSettings: (as) => inbox.settings(actor(as as string | null)),
     inboxUnfollow: (as, id) => onHolder(id as string, 'inboxUnfollow', [as, id]),
     inboxRestoreFollows: () => inbox.restoreFollows(),
     inboxLevel: async (as, channel, level) => {

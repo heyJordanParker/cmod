@@ -5,11 +5,11 @@ import { isActor, person } from './identity.js'
 import { isChannelEntry, rootOf, threadOf, type BoardEntry, type Log, type Message, type ThreadEntry } from './record.js'
 import { inChannel, labelFiltersOf, matches, mentionsOf, messageView, refuse, titlesIn, type Author } from './views.js'
 
-type Reason = 'mention' | 'task' | 'thread' | 'channel'
+type Reason = 'mention' | 'task' | 'thread' | 'channel' | 'reaction'
 
 export type Arrival = { readonly actor: string; readonly entry: ThreadEntry; readonly reasons: readonly Reason[]; readonly isAsked: boolean }
 
-const reasonOrder: readonly Reason[] = ['mention', 'task', 'thread', 'channel']
+const reasonOrder: readonly Reason[] = ['mention', 'task', 'thread', 'channel', 'reaction']
 
 export type ReaderEntry =
   | { readonly type: 'channel.followed'; readonly channel: string; readonly at: string }
@@ -25,6 +25,8 @@ export type ReaderEntry =
   | { readonly type: 'item.snoozed'; readonly thread: string; readonly until: string | null; readonly at: string }
   | { readonly type: 'item.woke'; readonly thread: string; readonly at: string }
   | { readonly type: 'item.done'; readonly thread: string; readonly at: string }
+  | { readonly type: 'thread.saved'; readonly thread: string; readonly at: string }
+  | { readonly type: 'thread.unsaved'; readonly thread: string; readonly at: string }
 
 type Item = { thread: string; reasons: Reason[]; unread: string[]; task: 'assigned' | 'ready' | null; snoozed: string | null; at: string; order: number; version: number }
 
@@ -37,6 +39,9 @@ type Reader = {
   catchUp: { current: string | null; seen: string[] }
   readonly threads: Map<string, { readonly by: string; readonly at: string }>
   readonly items: Map<string, Item>
+  readonly cleared: Map<string, { readonly item: Item; readonly at: string; readonly order: number }>
+  readonly saved: Map<string, { readonly at: string; readonly order: number }>
+  readonly levels: Map<string, 'all' | 'mentions' | 'mute'>
   order: number
 }
 
@@ -49,7 +54,7 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
 
   const fileOf = (actor: string) => join(folder, `${actor}.jsonl`)
 
-  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, catchUp: { current: null, seen: [] }, threads: new Map(), items: new Map(), order: 0 })
+  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, catchUp: { current: null, seen: [] }, threads: new Map(), items: new Map(), cleared: new Map(), saved: new Map(), levels: new Map(), order: 0 })
 
   const fold = (reader: Reader, entry: ReaderEntry) => {
     reader.lines.push(entry)
@@ -58,9 +63,11 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
     switch (entry.type) {
       case 'channel.followed':
         reader.channels.set(entry.channel, entry.at)
+        reader.levels.set(entry.channel, 'all')
         reader.muted.delete(entry.channel)
         return
       case 'channel.level':
+        reader.levels.set(entry.channel, entry.level)
         if (entry.level === 'all') reader.channels.set(entry.channel, entry.at)
         else reader.channels.delete(entry.channel)
         if (entry.level === 'mute') reader.muted.set(entry.channel, entry.at)
@@ -91,6 +98,7 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
         found.order = reader.order
         found.version = reader.order
         reader.items.set(entry.thread, found)
+        reader.cleared.delete(entry.thread)
         return
       }
       case 'item.read':
@@ -110,7 +118,14 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
         item.version = reader.order
         return
       case 'item.done':
+        if (item !== undefined) reader.cleared.set(entry.thread, { item, at: entry.at, order: reader.order })
         reader.items.delete(entry.thread)
+        return
+      case 'thread.saved':
+        reader.saved.set(entry.thread, { at: entry.at, order: reader.order })
+        return
+      case 'thread.unsaved':
+        reader.saved.delete(entry.thread)
         return
       case 'item.woke':
         if (item === undefined) return
@@ -195,6 +210,14 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       }
       return out
     }
+    if (entry.type === 'reaction.added') {
+      const reacted = log.messages.get(entry.payload.id)
+      if (reacted === undefined) return out
+      const owner = canon(reacted.by.actor)
+      const root = rootOf(log, reacted.id) as Message
+      if (isActor(owner) && owner !== canon(entry.payload.by.actor) && !mutes(readerOf(owner), root.channel)) add(owner, { type: 'item.arrived', thread: root.id, message: reacted.id, reasons: ['reaction'], at })
+      return out
+    }
     if (entry.type === 'task.created' || entry.type === 'task.assigned') {
       const target = entry.payload.for
       if (target !== null && canon(target) !== canon(entry.payload.by.actor)) add(target, { type: 'item.arrived', thread: entry.payload.id, message: null, reasons: ['task'], task: 'assigned', at })
@@ -229,6 +252,8 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       unreadTask: item.task,
       reasons: [...item.reasons],
       snoozed: item.snoozed,
+      saved: reader.saved.get(item.thread)?.at ?? null,
+      cleared: reader.cleared.get(item.thread)?.at ?? null,
       at: item.at,
       version: item.version,
     }
@@ -243,7 +268,10 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
   const isUnread = (item: Item) => item.unread.length > 0 || item.task !== null
 
   return {
-    orderOf: (actor: string, thread: string): number => readerOf(actor).items.get(thread)?.order ?? 0,
+    orderOf: (actor: string, thread: string, list: 'items' | 'cleared' | 'saved' = 'items'): number => {
+      const reader = readerOf(actor)
+      return (list === 'cleared' ? reader.cleared.get(thread)?.order : list === 'saved' ? reader.saved.get(thread)?.order : reader.items.get(thread)?.order) ?? 0
+    },
 
     async open(): Promise<void> {
       for (const file of await listLineFiles(folder)) {
@@ -290,7 +318,7 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
         for (const [actor, each] of arrivalsFor(log, entry)) {
           const reader = readerOf(actor)
           await append(reader, each)
-          for (const one of each) if (one.type === 'item.arrived') arrived.push({ actor, entry, reasons: one.reasons, isAsked: one.reasons.includes('channel') || (one.reasons.includes('thread') && reader.threads.get(one.thread)?.by === 'asked') })
+          for (const one of each) if (one.type === 'item.arrived' && one.reasons.some((reason) => reason !== 'reaction')) arrived.push({ actor, entry, reasons: one.reasons, isAsked: one.reasons.includes('channel') || (one.reasons.includes('thread') && reader.threads.get(one.thread)?.by === 'asked') })
         }
       return arrived
     },
@@ -298,13 +326,16 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
     async items(actor: string, query: Readonly<Record<string, unknown>> = {}): Promise<BoardInboxPage> {
       const reader = readerOf(actor)
       if (query['unread'] === true && query['read'] === true) return refuse('invalid_request', 400, 'read: `unread` and `read` contradict each other: pass one')
+      if (query['cleared'] === true && query['saved'] === true) return refuse('invalid_request', 400, 'saved: `cleared` and `saved` list different items: pass one')
+      const list = query['cleared'] === true ? 'cleared' : query['saved'] === true ? 'saved' : 'items'
       const woke = [...reader.items.values()].filter((item) => item.snoozed !== null && Date.parse(item.snoozed) <= now())
       if (woke.length > 0) await append(reader, woke.map((item) => ({ type: 'item.woke', thread: item.thread, at: iso() })))
       const limit = query['limit'] === undefined ? 50 : typeof query['limit'] === 'number' && Number.isInteger(query['limit']) && query['limit'] >= 1 && query['limit'] <= 500 ? query['limit'] : refuse('invalid_request', 400, 'limit: a page is 1 to 500 items')
       const before = query['before'] === undefined ? undefined : Number(query['before'])
       if (before !== undefined && !Number.isSafeInteger(before)) return refuse('invalid_cursor', 400, `${String(query['before'])} isn't a page of this inbox`)
       const labels = labelFiltersOf(query['label'])
-      const ordered = [...reader.items.values()].sort((left, right) => right.order - left.order).filter((item) => before === undefined || item.order < before)
+      const source: Item[] = list === 'cleared' ? [...reader.cleared.values()].map(({ item, order }) => ({ ...item, order })) : list === 'saved' ? [...reader.saved].map(([thread, { at, order }]) => ({ ...(reader.items.get(thread) ?? { thread, reasons: [], unread: [], task: null, snoozed: null, at, version: order }), order })) : [...reader.items.values()]
+      const ordered = source.sort((left, right) => right.order - left.order).filter((item) => before === undefined || item.order < before)
       const shown: BoardInboxItem[] = []
       let looked = 0
       let lastLooked: Item | undefined
@@ -312,7 +343,7 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
         if (shown.length >= limit || looked >= 500) break
         looked += 1
         lastLooked = item
-        if ((query['snoozed'] === true) !== (item.snoozed !== null)) continue
+        if (list === 'items' && (query['snoozed'] === true) !== (item.snoozed !== null)) continue
         if (query['unread'] === true && !isUnread(item)) continue
         if (query['read'] === true && isUnread(item)) continue
         const found = located(item.thread)
@@ -415,6 +446,26 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       const { item } = itemOf(reader, id)
       await append(reader, [{ type: 'item.snoozed', thread: item.thread, until, at: iso() }])
       return itemView(reader, item) as BoardInboxItem
+    },
+
+    async save(actor: string, id: string): Promise<BoardInboxItem> {
+      const reader = readerOf(actor)
+      const { root } = located(id) ?? refuse('message_not_found', 404, `message not found: #${id}`)
+      if (!reader.saved.has(root.id)) await append(reader, [{ type: 'thread.saved', thread: root.id, at: iso() }])
+      const saved = reader.saved.get(root.id) as { readonly at: string }
+      return itemView(reader, reader.items.get(root.id) ?? { thread: root.id, reasons: [], unread: [], task: null, snoozed: null, at: saved.at, order: 0, version: reader.order }) as BoardInboxItem
+    },
+
+    async unsave(actor: string, id: string): Promise<{ ok: true }> {
+      const reader = readerOf(actor)
+      const { root } = located(id) ?? refuse('message_not_found', 404, `message not found: #${id}`)
+      if (reader.saved.has(root.id)) await append(reader, [{ type: 'thread.unsaved', thread: root.id, at: iso() }])
+      return { ok: true }
+    },
+
+    settings(actor: string): { readonly paused: string | null; readonly levels: Readonly<Record<string, 'all' | 'mentions' | 'mute'>> } {
+      const reader = readerOf(actor)
+      return { paused: reader.pause !== null && Date.parse(reader.pause.until) > now() ? reader.pause.until : null, levels: Object.fromEntries(reader.levels) }
     },
 
     async done(actor: string, id: string): Promise<{ ok: true }> {

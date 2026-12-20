@@ -73,6 +73,10 @@ type Board = {
   inboxItems(as: string | null, query?: unknown): Promise<BoardInboxPage>
   inboxMark(as: string | null, id: string, options?: unknown): Promise<unknown>
   inboxDone(as: string | null, id: string): Promise<unknown>
+  inboxSave(as: string | null, id: string): Promise<BoardInboxPage['items'][number]>
+  inboxUnsave(as: string | null, id: string): Promise<unknown>
+  inboxSettings(as: string | null): Promise<{ readonly paused: string | null; readonly levels: Readonly<Record<string, string>> }>
+  react(as: string | null, id: string, emoji: string, options?: unknown): Promise<unknown>
   inboxUnfollow(as: string | null, id: string): Promise<unknown>
   inboxFollow(as: string | null, target: string | { readonly channel?: string; readonly id?: string }): Promise<unknown>
   inboxRestoreFollows(as: string | null): Promise<{ readonly restored: number }>
@@ -1742,6 +1746,73 @@ test("the inbox item of a task blocked on the person carries the post the block 
   expect(items.map((each) => [each['thread'], each['message']]).sort()).toEqual([[task.id, question?.id], [named.task.id, proposal.id]].sort())
   const third = await board.tasksCreate(lead, 'work', 'rotate the keys')
   await expect(board.tasksBlock(lead, third.task.id, 'again', { kind: 'jordan', message: 'missing-post' })).rejects.toMatchObject({ data: { code: 'message_not_found' } })
+})
+
+test("a reaction to a session's post reaches its inbox as an item with the reason reaction, wakes no session, and a reaction to one's own post reaches nothing", async () => {
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => true } })
+  const post = await board.post(worker, 'dev', 'checkout times out')
+  await board.react(worker, post.id, 'thumbs_up')
+  await board.react(lead, post.id, 'tada')
+
+  const page = await board.inboxItems(worker, {})
+
+  expect(page.items).toMatchObject([{ thread: post.id, reasons: ['reaction'], unread: 1, unreadFrom: post.id }])
+  expect(page).toMatchObject({ mentions: 0, unread: 1 })
+  expect(wakes).toEqual([])
+  expect((await board.inboxItems(lead, {})).items).toEqual([])
+})
+
+test('inbox done moves an item to the cleared list, newest first, and the next post in its thread takes it back', async () => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock })
+  const first = await board.post(lead, 'dev', `@[person+${worker}] first`)
+  const second = await board.post(lead, 'dev', `@[person+${worker}] second`)
+  await board.inboxDone(worker, first.id)
+  await clock.advance(1000)
+  await board.inboxDone(worker, second.id)
+
+  const cleared = await board.inboxItems(worker, { cleared: true })
+  await board.reply(lead, first.id, 'one more')
+
+  expect(cleared.items).toMatchObject([{ thread: second.id, cleared: expect.any(String) }, { thread: first.id }])
+  expect((await board.inboxItems(worker, { cleared: true })).items).toMatchObject([{ thread: second.id }])
+  expect((await board.inboxItems(worker, {})).items).toMatchObject([{ thread: first.id, cleared: null }])
+  await expect(board.inboxItems(worker, { cleared: true, saved: true })).rejects.toMatchObject({ data: { code: 'invalid_request' } })
+})
+
+test('inbox save keeps any thread to come back to, newest first, and unsave drops it', async () => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock })
+  const plain = await board.post(lead, 'dev', 'nobody mentioned the reader here')
+  const mentioned = await board.post(lead, 'dev', `@[person+${worker}] look`)
+  const saved = await board.inboxSave(worker, plain.id)
+  await clock.advance(1000)
+  await board.inboxSave(worker, mentioned.id)
+  await board.inboxSave(worker, mentioned.id)
+
+  const listed = await board.inboxItems(worker, { saved: true })
+  await board.inboxUnsave(worker, plain.id)
+
+  expect(saved).toMatchObject({ thread: plain.id, saved: expect.any(String) })
+  expect(listed.items).toMatchObject([{ thread: mentioned.id, saved: expect.any(String), reasons: ['mention'] }, { thread: plain.id, reasons: [] }])
+  expect((await board.inboxItems(worker, { saved: true })).items).toMatchObject([{ thread: mentioned.id }])
+  expect((await board.inboxItems(worker, {})).items).toMatchObject([{ thread: mentioned.id, saved: expect.any(String) }])
+  await expect(board.inboxSave(worker, 'missing-thread')).rejects.toMatchObject({ data: { code: 'message_not_found' } })
+})
+
+test("inbox settings reads back the pause and the level of each channel the reader set", async () => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock })
+  expect(await board.inboxSettings(worker)).toEqual({ paused: null, levels: {} })
+  const until = new Date(clock.now() + 3_600_000).toISOString()
+  await board.inboxPause(worker, until)
+  await board.inboxLevel(worker, 'dev', 'mute')
+  await board.inboxLevel(worker, 'ops/', 'all')
+  await board.inboxLevel(worker, 'www', 'mentions')
+
+  expect(await board.inboxSettings(worker)).toEqual({ paused: until, levels: { dev: 'mute', 'ops/': 'all', www: 'mentions' } })
+  await clock.advance(2 * 3_600_000)
+  expect((await board.inboxSettings(worker)).paused).toBeNull()
 })
 
 test('inbox done removes an item until the next post in its thread, and read, unread, and snooze keep their meanings', async () => {

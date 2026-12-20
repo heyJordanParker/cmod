@@ -60,12 +60,15 @@ Tasks:
   tasks assign <id> [<profile>|--pool]
 
 Inbox:
-  inbox                             what reached you, newest first [--unread|--read|--snoozed] [--label k[=v|w]|!k|k!=v]... [--before <page>] [--limit n]
+  inbox                             what reached you, newest first [--unread|--read|--snoozed|--cleared|--saved] [--label k[=v|w]|!k|k!=v]... [--before <page>] [--limit n]
   inbox mark <id> [--unread]        read an item, or put it back as unread from that post
   inbox mark --all                  read every unread item at once
   inbox snooze <id> --until <time|duration>
   inbox done <id>                   take it out until the next post in its thread
   inbox unsnooze <id>
+  inbox save <id>                   keep a thread to come back to, listed by inbox --saved
+  inbox unsave <id>
+  inbox settings                    your pause and your level for each channel
   inbox follow <channel|id>
   inbox unfollow <id>               stop hearing a thread's posts, unless one @mentions you
   inbox catch-up [--keep]           show the oldest unread thread, and read the one shown before it unless --keep
@@ -135,6 +138,8 @@ const options = {
   keep: { type: 'boolean', default: false },
   read: { type: 'boolean', default: false },
   snoozed: { type: 'boolean', default: false },
+  cleared: { type: 'boolean', default: false },
+  saved: { type: 'boolean', default: false },
   last: { type: 'string' },
   timeout: { type: 'string' },
   store: { type: 'string' },
@@ -648,7 +653,7 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
   const [verb, first] = rest
   switch (verb) {
     case undefined: {
-      const page = await board.inboxItems(as, { ...given, ...(values.unread ? { unread: true } : {}), ...(values.read ? { read: true } : {}), ...(values.snoozed ? { snoozed: true } : {}), ...(values.label === undefined ? {} : { label: values.label }), ...(values.before === undefined ? {} : { before: values.before }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
+      const page = await board.inboxItems(as, { ...given, ...(values.unread ? { unread: true } : {}), ...(values.read ? { read: true } : {}), ...(values.snoozed ? { snoozed: true } : {}), ...(values.cleared ? { cleared: true } : {}), ...(values.saved ? { saved: true } : {}), ...(values.label === undefined ? {} : { label: values.label }), ...(values.before === undefined ? {} : { before: values.before }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
       out(page, [...page.items.map(inboxText), ...(page.older === null ? [] : [`older: cmod board inbox --before ${page.older}`])].join('\n') || 'nothing reached you')
       return 0
     }
@@ -672,6 +677,16 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
       if (first === undefined) throw new Error('cmod board inbox done takes a message id.')
       out(await board.inboxDone(as, first), `done #${first}`)
       return 0
+    case 'save':
+    case 'unsave':
+      if (first === undefined) throw new Error(`cmod board inbox ${verb} takes a message id.`)
+      out(verb === 'save' ? await board.inboxSave(as, first) : await board.inboxUnsave(as, first), `${verb}d #${first}`)
+      return 0
+    case 'settings': {
+      const settings = await board.inboxSettings(as)
+      out(settings, [`paused: ${settings.paused ?? 'no'}`, ...Object.entries(settings.levels).map(([channel, level]) => `${channel}: ${level}`)].join('\n'))
+      return 0
+    }
     case 'follow':
       if (first === undefined) throw new Error('cmod board inbox follow takes a channel, a path prefix such as www/, or a message id.')
       out(await board.inboxFollow(as, first), `following ${first}`)

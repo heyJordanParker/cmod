@@ -1,5 +1,5 @@
 import type { CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
-import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardEventsQuery, BoardInboxItem, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, SessionWire } from '../mod.js'
+import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, SessionWire } from '../mod.js'
 import type { Job as SessionJob, SessionStart, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus } from '../session/session.js'
 
 declare module 'claude-code' {
@@ -46,6 +46,9 @@ declare module 'claude-code' {
         inboxMark(as: string | null, id: string, options?: { unread?: boolean }): BoardInboxItem
         inboxSnooze(as: string | null, id: string, until: string | null): BoardInboxItem
         inboxDone(as: string | null, id: string): { ok: true }
+        inboxSave(as: string | null, id: string): BoardInboxItem
+        inboxUnsave(as: string | null, id: string): { ok: true }
+        inboxSettings(as: string | null): BoardInboxSettings
         inboxUnfollow(as: string | null, id: string): { ok: true }
         inboxFollow(as: string | null, target: string | { channel?: string; id?: string }): Record<string, JsonValue>
         inboxRestoreFollows(as: string | null): { restored: number }

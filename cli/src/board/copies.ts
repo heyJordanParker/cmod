@@ -31,7 +31,7 @@ export function readsOf({ engine, inbox, scheduler }: HeldBoard) {
     inboxItems: async (as: string | null, query: Query): Promise<BoardInboxPage & { readonly orders: readonly number[] }> => {
       const reader = byOf(as).actor
       const page = await inbox.items(reader, query)
-      return { ...page, orders: page.items.map((item) => inbox.orderOf(reader, item.id)) }
+      return { ...page, orders: page.items.map((item) => inbox.orderOf(reader, item.id, query?.['cleared'] === true ? 'cleared' : query?.['saved'] === true ? 'saved' : 'items')) }
     },
     poll: (as: string | null, query: Query) => engine.poll(as, query),
   }

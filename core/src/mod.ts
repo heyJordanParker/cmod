@@ -175,6 +175,8 @@ export type BoardTasks = { tasks: BoardMessage[]; cursor: string | null; [field:
 
 export type BoardInboxItem = { id: string; [field: string]: JsonValue }
 
+export type BoardInboxSettings = { paused: string | null; levels: Record<string, 'all' | 'mentions' | 'mute'> }
+
 export type BoardInboxPage = { items: BoardInboxItem[]; older: string | null; [field: string]: JsonValue }
 
 export type BoardScheduleEdit = { text?: string; in?: string; at?: string; every?: string; cron?: string }
@@ -231,7 +233,7 @@ export type BoardChannelsQuery = { prefix?: string; limit?: number; after?: stri
 
 export type BoardChannelOptions = { rules?: BoardChannelRule[] }
 
-export type BoardInboxQuery = { unread?: boolean; read?: boolean; snoozed?: boolean; label?: Record<string, string> | string[]; before?: string; limit?: number }
+export type BoardInboxQuery = { unread?: boolean; read?: boolean; snoozed?: boolean; cleared?: boolean; saved?: boolean; label?: Record<string, string> | string[]; before?: string; limit?: number }
 
 
 
@@ -356,6 +358,9 @@ export type Imports = {
       level(channel: string, level: 'all' | 'mentions' | 'mute'): Promise<{ channel: string; level: string }>
       snooze(id: string, until: string | null): Promise<BoardInboxItem>
       done(id: string): Promise<{ ok: true }>
+      save(id: string): Promise<BoardInboxItem>
+      unsave(id: string): Promise<{ ok: true }>
+      settings(): Promise<BoardInboxSettings>
       follow(target: string | { channel?: string; id?: string }): Promise<Record<string, JsonValue>>
       unfollow(id: string): Promise<{ ok: true }>
     }
@@ -476,6 +481,9 @@ export const board: Imports['board'] = {
     level: (channel, level) => bound().board.inbox.level(channel, level),
     snooze: (id, until) => bound().board.inbox.snooze(id, until),
     done: (id) => bound().board.inbox.done(id),
+    save: (id) => bound().board.inbox.save(id),
+    unsave: (id) => bound().board.inbox.unsave(id),
+    settings: () => bound().board.inbox.settings(),
     follow: (target) => bound().board.inbox.follow(target),
     unfollow: (id) => bound().board.inbox.unfollow(id),
   },
