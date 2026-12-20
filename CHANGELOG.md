@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [31.0.0] - 2026-12-20
+
+### Removed
+
+- `board.person.inbox` is gone. The Board keeps one inbox for each reader, and a mod reads and changes its own session's through `board.inbox`. A view that lists the person's waiting work lists the Board's tasks with `board.tasks.list`.
+
 ## [30.2.0] - 2026-12-20
 
 ### Added
