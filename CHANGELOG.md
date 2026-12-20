@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.7] - 2026-12-20
+
 ### Fixed
 
 - Opening a released session returns when the harness tells that its process exists, where cmod serve asked the harness for its running sessions every 100 ms until the process showed up, which cost 0.3 s after Claude Code's record file existed.
