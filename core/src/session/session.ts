@@ -279,7 +279,7 @@ type StartSettings = {
   readonly options?: Readonly<Record<string, string>>
 }
 
-export type SessionStart = StartSettings & { readonly id?: SessionId; readonly prompt?: string; readonly title?: string; readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId; readonly task?: string; readonly fork?: { readonly source: SessionId; readonly at?: string }; readonly claims?: readonly string[]; readonly agent?: string; readonly asAgent?: boolean; readonly forkedFrom?: SessionId; readonly pluginDirs?: readonly string[]; readonly args?: readonly string[]; readonly disablesInstalledPlugins?: boolean }
+export type SessionStart = StartSettings & { readonly id?: SessionId; readonly prompt?: string; readonly title?: string; readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId; readonly isForeground?: true; readonly task?: string; readonly fork?: { readonly source: SessionId; readonly at?: string }; readonly claims?: readonly string[]; readonly agent?: string; readonly asAgent?: boolean; readonly forkedFrom?: SessionId; readonly pluginDirs?: readonly string[]; readonly args?: readonly string[]; readonly disablesInstalledPlugins?: boolean }
 
 export type TaskStartArgs = StartSettings & { readonly prompt: string; readonly title: string; readonly isBackground?: boolean } & (
     | { readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly fork?: never }

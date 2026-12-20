@@ -746,7 +746,7 @@ export type SessionChange = { readonly isTurnOpen?: boolean; readonly pausedWith
 
 export type TaskState = 'running' | 'waiting' | 'answered' | 'failed' | 'stopped' | 'ended' | 'lost'
 
-export type StartedTask = { readonly child: SessionId; readonly parent: SessionId; readonly title: string; readonly openedAt: string; readonly device?: DeviceId }
+export type StartedTask = { readonly child: SessionId; readonly parent: SessionId; readonly title: string; readonly openedAt: string; readonly device?: DeviceId; readonly isForeground?: true }
 
 export type KeptTask = StartedTask & { readonly status: TaskState; readonly at: string; readonly round: number; readonly acknowledged: boolean; readonly pausedWith?: SessionId; readonly key?: string; readonly wake?: MailId; readonly wakeText?: string; readonly wakeDeliveredAt?: string; readonly held?: SettledTurn }
 
@@ -1361,6 +1361,14 @@ export function routeSessions({
     return false
   }
 
+  const stopForegroundTasksOf = async (parent: SessionId) => {
+    for (const task of await unstoppedTasksOf(parent)) {
+      if (task.isForeground !== true || (task.status !== 'running' && task.status !== 'waiting')) continue
+      if (task.device === undefined) await call(task.child, 'abort', null).catch((error: unknown) => (isNotHeld(error) ? undefined : Promise.reject(error)))
+      else await askRunnerOf(task, 'abort', [task.child, null, {}])
+    }
+  }
+
   const endTask = async (task: KeptTask, pausedWith?: SessionId): Promise<readonly SessionId[]> => {
     const input = pausedWith === undefined ? null : { pausedWith }
     if (task.device === undefined) {
@@ -1657,6 +1665,7 @@ export function routeSessions({
     if (!isObject(task) || !['id', 'title', 'prompt', 'parent'].every((field) => task[field] === undefined || typeof task[field] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a task whose id, title, prompt, and parent are text when it gives them.`)
     const fork = task['fork']
     if (fork !== undefined && !(isObject(fork) && typeof fork['source'] === 'string' && (fork['at'] === undefined || typeof fork['at'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a fork of { source, at } when it gives one, source the session its conversation copies and at the message it ends with.`)
+    if (task['isForeground'] !== undefined && (task['isForeground'] !== true || typeof task['parent'] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes isForeground: true only with the parent whose turn waits on the session.`)
     if (task['asAgent'] !== undefined && (task['asAgent'] !== true || typeof task['parent'] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes asAgent: true only with the parent whose agent the session joins.`)
     const { device: named, parentDevice, asAgent: joinsAgent, agent: movedAgent, ...asked } = task
     if (movedAgent !== undefined && !(typeof movedAgent === 'string' && agentIdPattern.test(movedAgent))) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes agent as an agent id, ag_ and twelve base32 characters.`)
@@ -1677,7 +1686,7 @@ export function routeSessions({
       if (typeof movedAgent === 'string') computer.adoptAgent(session, movedAgent)
       if (typeof given.prompt === 'string' && given.prompt.trim() !== '') handedPrompt(session)
       if (branch !== undefined && branch !== session) throw new Error(`${given.harness ?? claudeCodeHarness} started the asAgent session as ${session}, not the id ${branch} cmod gave it.`)
-      if (parent !== undefined && !asAgent) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt })
+      if (parent !== undefined && !asAgent) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt, ...(task['isForeground'] === true ? { isForeground: true } : {}) })
       changed({ session, part: 'running' })
       const cwd = given.cwd ?? ''
       const forkedFrom = given.forkedFrom ?? given.fork?.source
@@ -1687,7 +1696,7 @@ export function routeSessions({
     const runners = listed.filter((other) => other.device !== undefined && (other.device.name === named || other.device.id === named)).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
     const keep = async (started: SessionData, runner: ProviderIdentity) => {
       if (parent === undefined || runner.device === undefined) return started
-      const kept: KeptTask = { child: started.id, parent, title: started.title, openedAt: started.startedAt, device: runner.device.id, status: 'running', at: started.startedAt, round: 1, acknowledged: false }
+      const kept: KeptTask = { child: started.id, parent, title: started.title, openedAt: started.startedAt, device: runner.device.id, status: 'running', at: started.startedAt, round: 1, acknowledged: false, ...(task['isForeground'] === true ? { isForeground: true } : {}) }
       await computer.keepTask(kept)
       await followTask(kept, runner).catch(report)
       return started
@@ -2598,6 +2607,7 @@ export function routeSessions({
         }
         const carried = registration.told.lastTurn ?? lastTurns.get(registration.session)
         const told = heard.lastTurn === undefined && heard.status === 'ready' && carried !== undefined ? { ...heard, lastTurn: carried } : heard
+        if (told.lastTurn?.reason === 'stopped' && told.lastTurn.at !== carried?.at) void stopForegroundTasksOf(registration.session).catch(report)
         if (told.lastTurn !== undefined) lastTurns.set(registration.session, told.lastTurn)
         if (JSON.stringify(told) === JSON.stringify(registration.told)) return { result: null }
         const isMoved = told.status !== registration.told.status || JSON.stringify(told.waitingFor) !== JSON.stringify(registration.told.waitingFor)

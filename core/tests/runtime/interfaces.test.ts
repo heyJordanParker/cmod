@@ -2472,6 +2472,32 @@ const startWork = (title: string, parent: string) => [{ title, prompt: `${title}
 
 const answer = (at: string, reply: string) => ({ reason: 'answered', at, reply })
 
+const foregroundWork = (title: string, parent: string) => [{ ...startWork(title, parent)[0], isForeground: true }]
+
+test("a parent's stopped turn stops the foreground children it started and theirs in turn, never a child it started in the background, an idle child, or a child of a parent whose turn answered", async () => {
+  const { fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, session: (id: string) => (['planner', 'build', 'lint', 'answerer', 'kept', 'leaf', 'idle'].includes(id) ? sessionNamed(id, true) : undefined), start: startsEach('build', 'lint', 'kept', 'leaf', 'idle') } as never })
+  const { app } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), foregroundWork('Build', 'planner'))
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Lint', 'planner'))
+  await app.request(methodName(sessionsInterface, 'start'), foregroundWork('Kept', 'answerer'))
+  await app.request(methodName(sessionsInterface, 'start'), foregroundWork('Leaf', 'build'))
+  await app.request(methodName(sessionsInterface, 'start'), foregroundWork('Idle', 'planner'))
+  const held = Object.fromEntries(['planner', 'build', 'lint', 'answerer', 'kept', 'leaf', 'idle'].map((id) => [id, heldBy(fetch, id)]))
+  for (const each of Object.values(held)) await each.hold(true)
+  await computer.moveTask(SessionId.parse('idle'), () => ({ status: 'answered' }), '2026-12-09T10:00:01.000Z')
+
+  await held['answerer']?.plugin.request('$/status', { session: 'answerer', status: 'idle', lastTurn: answer(answeredAt, 'Done.') })
+  await held['planner']?.plugin.request('$/status', { session: 'planner', status: 'idle', lastTurn: { reason: 'stopped', at: answeredAt } })
+  await held['build']?.actedTimes(1)
+  await held['build']?.plugin.request('$/status', { session: 'build', status: 'idle', lastTurn: { reason: 'stopped', at: answeredAt } })
+  await held['leaf']?.actedTimes(1)
+
+  expect(Object.fromEntries(Object.entries(held).map(([id, each]) => [id, each.acted]))).toEqual({ planner: [], build: [['abort', null]], lint: [], answerer: [], kept: [], leaf: [['abort', null]], idle: [] })
+  expect(reported).toEqual([])
+  await app.close()
+  for (const each of Object.values(held)) await each.plugin.close()
+})
+
 test('siblings that answer before their parent takes the first wake reach the parent as one mail holding both tasks\' texts', async () => {
   const watched = watchedMail()
   const wakes = countedWakes(watched.mailbox)

@@ -48,7 +48,7 @@ export type Adapter = { readonly program: string; readonly argv: readonly string
 
 const olderPluginNames = ['cmod/SessionStore', 'cmod/Session']
 
-const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'startedBy', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', 'args', 'disablesInstalledPlugins', 'asAgent', 'agent', 'claims'])
+const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'startedBy', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', 'args', 'disablesInstalledPlugins', 'asAgent', 'agent', 'claims', 'isForeground'])
 
 const olderPluginPath = /^\/api\/sessions\/[\w-]{1,128}(\/events)?$/
 
@@ -1368,7 +1368,7 @@ export function keepRunning({ program, argv }: Adapter, report: (error: unknown)
 
 type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; fromAgent: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; handedAt: string | null; deliveredAt: string | null; failure: string | null; discarded: string | null; task: string | null; via: string | null }
 
-type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null; held: string | null }
+type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null; held: string | null; isForeground: number | null }
 
 type SessionRow = { session: string; isTurnOpen: number; pausedWith: string | null; continuations: number; continuedAt: string | null; at: string; endedAt: string | null; endReason: EndReason | null; endedBy: string | null; endMessage: string | null; exitCode: number | null; exitSignal: string | null }
 
@@ -1422,9 +1422,9 @@ pragma user_version = 8;`
 const mailHeld = `alter table tasks add column held text;
 pragma user_version = 9;`
 
-const taskColumns = ['parent', 'title', 'openedAt', 'device', 'taskStatus', 'taskAt', 'key', 'wake', 'round', 'acknowledged', 'wakeText', 'taskPausedWith', 'held']
+const taskColumns = ['parent', 'title', 'openedAt', 'device', 'taskStatus', 'taskAt', 'key', 'wake', 'round', 'acknowledged', 'wakeText', 'taskPausedWith', 'held', 'isForeground']
 
-const taskSelect = 'session as child, parent, title, openedAt, device, taskStatus as status, taskAt as at, key, wake, round, acknowledged, wakeText, taskPausedWith as pausedWith, held'
+const taskSelect = 'session as child, parent, title, openedAt, device, taskStatus as status, taskAt as at, key, wake, round, acknowledged, wakeText, taskPausedWith as pausedWith, held, isForeground'
 
 const mailQueue = `alter table mail rename to queue;
 drop index mail_by_session;
@@ -1519,6 +1519,9 @@ pragma user_version = 28;`
 const mailStartedBy = `create table started (session text primary key, by text not null);
 pragma user_version = 29;`
 
+const mailForeground = `alter table sessions add column isForeground integer;
+pragma user_version = 30;`
+
 const mailMarks = `alter table agents add column pinned integer not null default 0;
 alter table agents add column resting integer not null default 0;
 pragma user_version = 25;`
@@ -1558,6 +1561,7 @@ function keptTaskOf(row: TaskRow): KeptTask {
     ...(row.wakeText === null ? {} : { wakeText: row.wakeText }),
     ...(row.wakeDeliveredAt === undefined || row.wakeDeliveredAt === null ? {} : { wakeDeliveredAt: row.wakeDeliveredAt }),
     ...(row.held === null ? {} : { held: JSON.parse(row.held) as SettledTurn }),
+    ...(row.isForeground === 1 ? { isForeground: true as const } : {}),
   }
 }
 
@@ -1632,6 +1636,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 26) db.transaction(() => db.exec(mailHandedWakes))()
   if (version() === 27) db.transaction(() => db.exec(mailNoLaunchAgents))()
   if (version() === 28) db.transaction(() => db.exec(mailStartedBy))()
+  if (version() === 29) db.transaction(() => db.exec(mailForeground))()
   const launchOf = (session: SessionId): Launch | undefined => {
     const row = db.query<LaunchRow, [string]>('select * from launches where session = ? and openedAt is not null').get(session)
     return row === null ? undefined : launchOfRow(row)
@@ -1752,9 +1757,9 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       keepTask: async (task) =>
         void db
           .query(
-            "insert into sessions (session, isTurnOpen, at, isKept, parent, title, openedAt, device, taskStatus, taskAt) values (?1, 0, ?2, 0, ?3, ?4, ?2, ?5, 'running', ?2) on conflict (session) do update set parent = excluded.parent, title = excluded.title, openedAt = excluded.openedAt, device = excluded.device, taskStatus = excluded.taskStatus, taskAt = excluded.taskAt where sessions.parent is null",
+            "insert into sessions (session, isTurnOpen, at, isKept, parent, title, openedAt, device, taskStatus, taskAt, isForeground) values (?1, 0, ?2, 0, ?3, ?4, ?2, ?5, 'running', ?2, ?6) on conflict (session) do update set isForeground = excluded.isForeground, parent = excluded.parent, title = excluded.title, openedAt = excluded.openedAt, device = excluded.device, taskStatus = excluded.taskStatus, taskAt = excluded.taskAt where sessions.parent is null",
           )
-          .run(task.child, task.openedAt, task.parent, task.title, task.device ?? null),
+          .run(task.child, task.openedAt, task.parent, task.title, task.device ?? null, task.isForeground === true ? 1 : null),
       moveTask: async (child, decide, sentAt) =>
         db.transaction((): MovedTask | undefined => {
           const row = taskRow(child)
