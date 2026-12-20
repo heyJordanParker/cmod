@@ -345,6 +345,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
       noting('getSession', by)
       return readIndexedSession(request)
     },
+    titlesOf: read('titlesOf', reads),
     searchMessages: (text, scope) => readSearch(text, scoped(scope)),
     readMessages: read('readMessages', reads, fresh),
     readTurns: read('readTurns', reads, fresh),
@@ -517,6 +518,15 @@ export function indexPaths(history: History, paths: readonly string[]): SessionI
   const read = [...wholeFolders].flatMap((folder) => readTranscripts(history, [folder], true))
   const readSessions = [...sessions].filter(([folder]) => !wholeFolders.has(folder)).flatMap(([folder, only]) => readTranscripts(history, [folder], true, new Set(), only))
   return [...new Set([...forgetDeleted(history, paths), ...read, ...readSessions])]
+}
+
+export function titlesOf(history: History, sessions: readonly string[]): readonly { readonly id: string; readonly title: string }[] {
+  const found: { id: string; title: string }[] = []
+  for (let at = 0; at < sessions.length; at += 500) {
+    const chunk = sessions.slice(at, at + 500)
+    for (const row of history.catalog.query<{ id: string; title: string }, string[]>(`select id, coalesce(custom_title, title) as title from sessions where id in (${chunk.map(() => '?').join(', ')})`).all(...chunk)) found.push(row)
+  }
+  return found
 }
 
 export function isIndexed(history: History, session: SessionId): boolean {
