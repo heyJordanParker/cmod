@@ -1995,6 +1995,19 @@ test("opening an ended session starts it here, with the other device's link carr
   await devices.close()
 })
 
+test('cmod serve notes a reload or restart of a session with the session whose process asked, so a person can read who reloaded a sleeping session', async () => {
+  const { serve, fetch, noted } = servedComputer({}, {}, { computer: { ...noSessions, session: (id: string) => (id === 'sleeper' ? sessionNamed('sleeper', false) : undefined), unheld: async () => ({ runs: 'atWake' }), starter: async (pid: number) => (pid === 4242 ? SessionId.parse('planner') : undefined) } })
+  const { app } = appOn(fetch)
+  await app.request('$/initialize', { processId: 4242, clientInfo: { name: 'cmod sessions', version: '1' } })
+
+  await app.request(methodName(sessionsInterface, 'reloadPlugins'), ['sleeper', null, { caller: 'sessions' }])
+  await app.request(methodName(sessionsInterface, 'restart'), ['sleeper', null, { caller: 'sessions' }])
+
+  expect(noted).toEqual(['reloadPlugins of session sleeper, which sleeps, asked by session planner (process 4242)', 'restart of session sleeper, which sleeps, asked by session planner (process 4242)'])
+  await app.close()
+  serve.close()
+})
+
 test('cmod serve notes each open of a session with the session that asked, so a person can read who woke a sleeping session', async () => {
   const opens = opening()
   const { serve, fetch, noted } = servedComputer({}, {}, { computer: { ...noSessions, session: (id: string) => (id === 'sleeper' ? sessionNamed('sleeper', false) : undefined), open: opens.open('mac') } })
@@ -5260,6 +5273,23 @@ test("cmod serve shows a parent with an open task no background work, since only
 
   expect(heard.at(-1)).toEqual({ session: 's1', part: 'status', sequence: expect.any(String), status: { process } })
   expect(reads.filter((scope) => scope.startsWith('isOpen') || scope.startsWith('isOwed')).length).toBe(0)
+  expect(computer.reported).toEqual([])
+})
+
+test("cmod serve reads a task's child once for the Changes that arrive while it reads, and once more after, so 50 status Changes make two reads", async () => {
+  const mail = memoryMail()
+  await mail.keepTask({ child: SessionId.parse('child'), parent: SessionId.parse('s1'), title: 'Fix the parser', openedAt: '2026-12-14T07:00:00.000Z' })
+  const reads: string[] = []
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, ...mail, session: async (id: SessionId) => (reads.push(id), await gate, undefined) } })
+
+  for (let each = 0; each < 50; each += 1) computer.serve.changed({ session: SessionId.parse('child'), part: 'status' })
+  release()
+  await new Promise<void>((done) => setTimeout(done, 20))
+  computer.serve.close()
+
+  expect(reads.filter((id) => id === 'child')).toEqual(['child', 'child'])
   expect(computer.reported).toEqual([])
 })
 

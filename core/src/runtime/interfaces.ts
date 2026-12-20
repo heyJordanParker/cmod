@@ -1859,11 +1859,20 @@ export function routeSessions({
     void deliver(moved.task.parent).catch(report)
   }
 
-  const moveTaskOf = async (child: SessionId) => {
+  const moveTaskNow = async (child: SessionId) => {
     const [task] = await computer.tasks({ child })
     if (task === undefined || task.device !== undefined) return
     const found = await computer.session(child, registeredSession, toldAt())
     if (found !== undefined) await moveTask(child, await viewOf(found, true), async () => computer.read(child, 'messages', { last: answerMessages }, registeredSession))
+  }
+
+  const movingTasks = new Map<SessionId, { readonly done: Promise<void>; next?: Promise<void> }>()
+  const moveTaskOf = (child: SessionId): Promise<void> => {
+    const held = movingTasks.get(child)
+    if (held !== undefined) return (held.next ??= held.done.then(() => moveTaskOf(child), (error: unknown) => (report(error), moveTaskOf(child))))
+    const done = moveTaskNow(child).finally(() => movingTasks.delete(child))
+    movingTasks.set(child, { done })
+    return done
   }
 
   const follows = new Map<SessionId, Subscription>()

@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- cmod serve reads a task's child session once for the Changes that arrive while it reads and once more after, so a session that sends dozens of status Changes a minute no longer makes a read of the whole session for each.
+
 ## [27.12.4] - 2026-12-20
 
 ### Added
