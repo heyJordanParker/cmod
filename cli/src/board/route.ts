@@ -149,6 +149,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
       labelsSent.set(key, change.label)
     }
     options.told?.({ cursor: cursorText({}), type: 'label.changed', createdAt: new Date(now()).toISOString(), payload: { ...change }, actor: boardActor })
+    const stored = change.kind === 'thread' ? aliases.in(change.id) : change.id
+    if (stored !== change.id) labelChanged({ ...change, id: stored })
   }
   const told = (event: BoardEvent) => {
     options.told?.(event)

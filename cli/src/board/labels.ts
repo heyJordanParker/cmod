@@ -27,8 +27,10 @@ export function labelsOf(sources: readonly LabelSource[], alias: (id: string) =>
       if (message.deleted) continue
       labels.channels[message.channel] = message.channel
       const id = alias(message.id)
-      if (message.re === null) labels.threads[id] = threadLabel(message.text)
-      else if (!id.startsWith(alias(message.re))) labels.messages[id] = alias(message.re)
+      if (message.re === null) {
+        labels.threads[id] = threadLabel(message.text)
+        labels.threads[message.id] = labels.threads[id]
+      } else if (!message.id.startsWith(message.re)) labels.messages[message.id] = alias(message.re)
     }
   }
   for (const [actor, name] of agents) labels.agents[agentKeyOf(actor)] = name

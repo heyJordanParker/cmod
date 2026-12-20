@@ -298,6 +298,27 @@ test("a post that names a thread stored under an old id by its th_ id labels the
   expect(post.references.map((each) => each.label)).toEqual(['Checkout times out'])
 })
 
+test("an edit of a thread stored under an old id tells label.changed under its th_ id and under its old id", async () => {
+  const first = await boardOn()
+  const made = await first.board.post(worker, 'dev', 'Checkout times out')
+  const text = (await readFile(join(first.store, 'board', 'dev', `${made.id}.jsonl`), 'utf8')).replaceAll(`${made.id}-`, '6649fe37-').replaceAll(made.id, '6649fe37-1')
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-old-'))
+  folders.push(store)
+  await mkdir(join(store, 'board', 'dev'), { recursive: true })
+  await writeFile(join(store, 'board', 'dev', '6649fe37-1.jsonl'), text)
+  const told: BoardEvent[] = []
+  const { board } = await boardOn({ store, told: (event) => told.push(event) })
+  const alias = aliasOfRoot('6649fe37-1')
+
+  await board.edit(worker, alias, 'Checkout is slow')
+
+  expect(told.filter((event) => event.type === 'label.changed' && event.payload['kind'] === 'thread').map((event) => event.payload)).toEqual([
+    { kind: 'thread', id: alias, label: 'Checkout is slow' },
+    { kind: 'thread', id: '6649fe37-1', label: 'Checkout is slow' },
+  ])
+  expect((await board.labels(null)).threads).toEqual({ [alias]: 'Checkout is slow', '6649fe37-1': 'Checkout is slow' })
+})
+
 test("a task's saved claim is found by its old id and by its th_ id, whichever id claimed it", () => {
   const old = '6649fe37-9db'
   const alias = aliasOfRoot(old)
