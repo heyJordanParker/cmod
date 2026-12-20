@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [30.0.0] - 2026-12-20
+
 ### Fixed
 
 - A file in `~/.agents/agents`, such as a one-file agent, no longer makes `cmod sessions list`, `cmod roles`, and every launch fail with `ENOTDIR`. cmod reads only the folders there as agents.
