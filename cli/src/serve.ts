@@ -664,7 +664,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         if (action === 'end') return null
         if (action === 'reloadPlugins' || action === 'reloadSkills' || action === 'restart') return { runs: 'atWake' }
         if (action === 'send') {
-          process.stderr.write(workLine(new Date(), `resume of session ${session} for mail from ${typeof context['caller'] === 'string' ? `session ${context['caller']}` : 'no caller named'}`))
+          process.stderr.write(workLine(new Date(), `resume of session ${session} for mail from ${await resumedBy(this, context)}`))
           return resume(session, project, input)
         }
         if (action === 'update') return update(session, project, input, context['caller'])
@@ -1472,6 +1472,15 @@ const mailDurableAgents = `create table agents (id text primary key, createdAt t
 create table agent_sessions (session text primary key, agent text not null, at text not null);
 create index agent_sessions_by_agent on agent_sessions (agent, at);
 pragma user_version = 20;`
+
+async function resumedBy(computer: Pick<SessionComputer, 'starter'>, context: SessionContext): Promise<string> {
+  const pid = typeof context['callerPid'] === 'number' ? context['callerPid'] : undefined
+  const running = pid === undefined ? undefined : await computer.starter(pid)
+  if (running !== undefined) return `session ${running} (process ${pid})`
+  if (typeof context['sentBy'] === 'string') return `session ${context['sentBy']}`
+  if (typeof context['caller'] === 'string') return `session ${context['caller']}${pid === undefined ? '' : ` (process ${pid})`}`
+  return pid === undefined ? 'no caller named' : `process ${pid}`
+}
 
 const mailBranches = `alter table agent_sessions add column isBranch integer not null default 0;
 pragma user_version = 21;`

@@ -86,7 +86,7 @@ async function servedHome(status: object = {}, served?: string) {
   const stop = () => serving.child.kill()
   const mailChanges = (session: string) => serveChanges(home).listen('cmod/Sessions', { session, part: 'mail' })
   const indexChanges = () => serveChanges(home).listen('cmod/Sessions', { part: 'indexed' })
-  return { home, folder, client, act, nextHeard, heardAll, mailChanges, indexChanges, waitForOutput: serving.waitForOutput, stop, stopped: () => (stop(), serving.done), exited: serving.done }
+  return { home, folder, client, act, nextHeard, heardAll, mailChanges, indexChanges, waitForOutput: serving.waitForOutput, printed: serving.printed, stop, stopped: () => (stop(), serving.done), exited: serving.done }
 }
 
 
@@ -414,6 +414,19 @@ test("cmod serve runs a woken session as the child of cmod sessions run, so the 
 
   expect(args.slice(supervisor, supervisor + 4)).toEqual(['sessions', 'run', 'ended', '--'])
   expect(args.indexOf('--resume')).toBeGreaterThan(supervisor)
+})
+
+test('cmod serve notes a reload of a released session with the running session whose command asked, and leaves it released', async () => {
+  const { home, waitForOutput, printed, stop } = await servedHome()
+
+  const reloaded = await cmod(home, 'sessions', 'reload-plugins', 'ended')
+  await waitForOutput('reloadPlugins of session ended')
+  const noted = printed()
+  stop()
+
+  expect([reloaded.exitCode, reloaded.stdout]).toEqual([0, 'Session ended is asleep and loads the current plugins and skills when it wakes, so /reload-plugins runs nothing now.\n'])
+  expect(noted).toMatch(/reloadPlugins of session ended, which sleeps, asked by session older \(process \d+\)/)
+  expect(existsSync(join(home, 'hc-args'))).toBe(false)
 })
 
 test("cmod serve wakes a branch in the cmod sessions run pane that waits for it, and starts no terminal of its own", async () => {

@@ -741,6 +741,8 @@ export const settledTasks: readonly TaskState[] = ['answered', 'failed', 'stoppe
 
 const loggedActions: readonly string[] = ['reloadPlugins', 'reloadSkills', 'restart']
 
+const pidActions: readonly string[] = ['open', 'send', ...loggedActions]
+
 const closedTasks: readonly TaskState[] = ['stopped', 'ended']
 
 export const openTasks: readonly TaskState[] = ['running', 'waiting']
@@ -1269,15 +1271,18 @@ export function routeSessions({
     return registrationOf(session)
   }
 
-  const askedBy = (context: SessionContext) => {
+  const askedBy = async (context: SessionContext) => {
+    const pid = typeof context['callerPid'] === 'number' ? context['callerPid'] : undefined
+    const running = pid === undefined ? undefined : await computer.starter(pid)
+    if (running !== undefined) return `session ${running} (process ${pid})`
     const caller = callerOf(context)
-    if (caller !== undefined) return `session ${caller}`
-    return typeof context['callerPid'] === 'number' ? `process ${context['callerPid']}` : 'no caller named'
+    if (caller !== undefined) return `session ${caller}${pid === undefined ? '' : ` (process ${pid})`}`
+    return pid === undefined ? 'no caller named' : `process ${pid}`
   }
 
   const acted = async (session: SessionId, action: string, input: unknown, context: SessionContext): Promise<unknown> => {
     const registration = registrationOf(session) ?? (action === 'startTask' ? undefined : await startingRegistration(session))
-    if (loggedActions.includes(action)) note(`${action} of session ${session}, which ${registration === undefined ? 'sleeps' : 'runs'}, asked by ${askedBy(context)}`)
+    if (loggedActions.includes(action)) note(`${action} of session ${session}, which ${registration === undefined ? 'sleeps' : 'runs'}, asked by ${await askedBy(context)}`)
     if (registration !== undefined) return registration.connection.request(sessionActs.act, { action, input, ...context })
     const runner = action === 'startTask' ? undefined : await runnerElsewhere(session)
     if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
@@ -1381,7 +1386,7 @@ export function routeSessions({
   }
 
   const restoreSession = async (session: SessionId, context: SessionContext, isAsked: boolean): Promise<SessionProcess> => {
-    note(`open of session ${session}, which ${(await computer.session(session, registeredSession, toldAt()))?.isRunning === true ? 'runs' : 'sleeps'}, asked by ${isAsked ? askedBy(context) : 'cmod serve restoring it'}`)
+    note(`open of session ${session}, which ${(await computer.session(session, registeredSession, toldAt()))?.isRunning === true ? 'runs' : 'sleeps'}, asked by ${isAsked ? await askedBy(context) : 'cmod serve restoring it'}`)
     const row = (await computer.keptSessions(session))[0]
     const prompt = await continuationOf(row, isAsked)
     if (row?.pausedWith !== undefined) await computer.moveSession(session, { pausedWith: null })
@@ -2056,7 +2061,7 @@ export function routeSessions({
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
         let isHanded = false
         try {
-          if (route.to === 'wake') await computer.unheld(session, 'send', sent, context, registeredSession)
+          if (route.to === 'wake') await computer.unheld(session, 'send', sent, { ...context, ...(mail.from === undefined ? {} : { sentBy: mail.from }) }, registeredSession)
           else if (route.to === 'provider') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
           else {
             const sender = senderOf(mail)
@@ -2487,10 +2492,11 @@ export function routeSessions({
         if (typeof clientInfo?.name === 'string') clients.set(connection, [clientInfo.name, typeof processId === 'number' ? String(processId) : undefined, typeof clientInfo.version === 'string' ? clientInfo.version : undefined].filter((part) => part !== undefined).join(' '))
         return { result: null }
       }
-      if (method === `${sessionsInterface}.open`) {
+      const pidAction = pidActions.find((action) => method === `${sessionsInterface}.${action}`)
+      if (pidAction !== undefined) {
         const [session, input, context] = Array.isArray(params) ? (params as readonly unknown[]) : []
         const callerPid = clientPids.get(connection)
-        return { result: await call(SessionId.parse(session), 'open', input ?? null, { ...(isObject(context) ? context : {}), ...(callerPid === undefined ? {} : { callerPid }) }) }
+        return { result: await call(SessionId.parse(session), pidAction, input ?? null, { ...(isObject(context) ? context : {}), ...(callerPid === undefined ? {} : { callerPid }) }) }
       }
       if (method === sessionActs.uiEvent) {
         const registration = registrations.get(connection)

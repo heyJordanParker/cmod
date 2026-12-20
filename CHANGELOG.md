@@ -8,6 +8,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- The cmod serve log names who reloaded, restarted, opened, or woke a session: the running session whose command asked, with its process id, where it printed `session sessions`, the name of the command, and a resume for mail names the session that sent it.
 - cmod serve reads a task's child session once for the Changes that arrive while it reads and once more after, so a session that sends dozens of status Changes a minute no longer makes a read of the whole session for each.
 
 ## [27.12.4] - 2026-12-20
