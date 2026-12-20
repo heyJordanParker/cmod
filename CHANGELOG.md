@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.10] - 2026-12-20
+
+### Fixed
+
+- An agent type `cmod sessions update` gives a session stays its agent through every later resume, restart and wake, as its model and effort do, where Claude Code wrote back the agent it was launched with and the next resume ran that one.
+
 ## [27.12.9] - 2026-12-20
 
 ### Fixed
