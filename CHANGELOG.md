@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `cmod serve` logs each step of an open in its own log, one line per step with its milliseconds: `open of session <id>: index getSession 40 ms, waited 3 ms for the worker, 30 ms running`, `launch spec`, `hc run`, each `hc terminal.list` with its byte count, `process list`, `process wait`, `answer`, and the whole `open`, so a slow open names the step where its seconds sat.
+
 ## [28.1.2] - 2026-12-20
 
 ### Fixed

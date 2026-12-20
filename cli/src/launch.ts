@@ -10,6 +10,7 @@ import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { readJson, writeAtomically } from './files.js'
+import { timedStep } from './worklog.js'
 import { hasHerdrCore, labelTerminal, runInTerminal, sessionLabel, terminalOfPid } from './herdr.js'
 import { readPlugin } from './plugin.js'
 import { findCheckout } from './repository.js'
@@ -137,7 +138,7 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   const developed = (await readJson(developmentPath(storeFolder(process.env), session))) as { readonly pluginDirs?: readonly string[] } | undefined
   const pluginDirs = resumed.pluginDirs ?? developed?.pluginDirs
   const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }) }
-  const ran = await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)), resumed.isBranch !== true)
+  const ran = await run(resumed.harness, await timedStep('launch spec', () => harness.launch(intent)), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)), resumed.isBranch !== true)
   return ran.terminal
 }
 

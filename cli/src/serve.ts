@@ -31,7 +31,7 @@ import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSess
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { keptWhenListFailed, runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
-import { workLine } from './worklog.js'
+import { stepNotes, timedStep, workLine } from './worklog.js'
 import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTerminal } from './process.js'
 import { tearDownEndedDevelopmentMods } from './development-mods.js'
 import { hasExited, programsFolder, stopCopy } from './program.js'
@@ -230,7 +230,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       mail.endLaunch(session)
       throw error
     }
-    await refreshRunning()
+    await timedStep('process list', refreshRunning)
     return true
   }
 
@@ -475,7 +475,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     return sessionsData([...unindexed, ...listed], here, visits, records, told)
   }
   const carriedLabels = new Map<SessionId, Readonly<Record<string, string>>>()
-  const open: SessionComputer['open'] = async (session, context, registeredSession, prompt) => {
+  const openSteps = async (...[session, context, registeredSession, prompt]: Parameters<SessionComputer['open']>) => {
     if (rolls.has(session)) await releasePending()
     await Promise.allSettled([stopping.get(session)])
     touch(session)
@@ -506,13 +506,18 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       if (!runs(session)) {
         const launched = liveLaunch(session)
         if (typeof context['callerPid'] === 'number' && launched?.terminal !== undefined && (await terminalsOfPids([context['callerPid']])).get(context['callerPid']) === launched.terminal) return startingProcess(launched.terminal)
-        await recorded(session)
+        await timedStep('process wait', () => recorded(session))
       }
     }
-    const opened = await openedProcess(session)
+    const opened = await timedStep('answer', () => openedProcess(session))
     if (opened === undefined) throw new Error(`Session ${session} did not start.`)
     return opened
   }
+  const open: SessionComputer['open'] = (session, context, registeredSession, prompt) =>
+    stepNotes.run(
+      (step, ms, detail) => process.stderr.write(workLine(new Date(), `open of session ${session}: ${step} ${Math.round(ms)} ms${detail === undefined ? '' : `, ${detail}`}`)),
+      () => timedStep('open', () => openSteps(session, context, registeredSession, prompt)),
+    )
 
   const restart: SessionComputer['restart'] = async (session, context, registeredSession) => {
     const entry = newestRunning(session)

@@ -26,6 +26,7 @@ import { isIn, type Running } from './running.js'
 import { boundWal, busyTimeoutMs, forgetNames, nameId, openShards, switchToWal, walLimitBytes, weekEndMs, weekOf, type Shards } from './shards.js'
 import { cachedRepository, type Repository } from './repository.js'
 import { storePath } from './store.js'
+import { stepNotes, type StepNote } from './worklog.js'
 
 type Raw = Readonly<Record<string, unknown>>
 
@@ -181,14 +182,18 @@ type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unkn
 
 function startIndexWorker(ran: (method: string, ms: number, toWorkerMs: number, backMs: number) => void): IndexWorker {
   const worker = new Worker(new URL('./history-worker.ts', import.meta.url).href, { env: SHARE_ENV })
-  type Waiting = { readonly method: string; readonly postedAt: number; resolve(value: unknown): void; reject(error: Error): void }
+  type Waiting = { readonly method: string; readonly postedAt: number; readonly note: StepNote | undefined; resolve(value: unknown): void; reject(error: Error): void }
   const waiting = new Map<number, Waiting>()
   let last = 0
   let failure: Error | undefined
   worker.onmessage = ({ data: { id, value, error, stale, ms, startedAt, endedAt } }: MessageEvent<IndexAnswer>) => {
     const asked = waiting.get(id)
     waiting.delete(id)
-    if (asked !== undefined) ran(asked.method, ms, Math.max(0, startedAt - asked.postedAt), Math.max(0, performance.timeOrigin + performance.now() - endedAt))
+    if (asked !== undefined) {
+      const toWorkerMs = Math.max(0, startedAt - asked.postedAt)
+      ran(asked.method, ms, toWorkerMs, Math.max(0, performance.timeOrigin + performance.now() - endedAt))
+      asked.note?.(`index ${asked.method}`, performance.timeOrigin + performance.now() - asked.postedAt, `waited ${Math.round(toWorkerMs)} ms for the worker, ${Math.round(ms)} ms running`)
+    }
     if (stale !== undefined) asked?.reject(new StaleIndex(stale))
     else if (error === undefined) asked?.resolve(value)
     else asked?.reject(new Error(error))
@@ -203,7 +208,7 @@ function startIndexWorker(ran: (method: string, ms: number, toWorkerMs: number, 
       if (failure !== undefined) return reject(failure)
       last += 1
       const postedAt = performance.timeOrigin + performance.now()
-      waiting.set(last, { method, postedAt, resolve, reject })
+      waiting.set(last, { method, postedAt, note: stepNotes.getStore(), resolve, reject })
       worker.postMessage({ id: last, method, args, postedAt } satisfies IndexCall)
     })
   const close = async () => {

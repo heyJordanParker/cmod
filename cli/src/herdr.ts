@@ -5,6 +5,7 @@ import { isObject } from '@cmodjs/core/src/records.js'
 import type { SessionTerminals } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { capture, parentPids, sessionEnvironment } from './process.js'
+import { stepNotes, timedStep } from './worklog.js'
 import { home, ifMissing, readJson, readText, writeAtomically } from './files.js'
 import { storePath, takeLock } from './store.js'
 
@@ -68,8 +69,11 @@ async function herdrCore<Result>(method: string, params: Readonly<Record<string,
   const child = Bun.spawn([hc, 'connect'], { stdin: Buffer.from(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })}\n`), stdout: 'pipe', stderr: 'pipe' })
   herdrCalls.add(child)
   const timer = setTimeout(() => child.kill(), herdrCallMs)
+  const note = stepNotes.getStore()
+  const startedAt = performance.now()
   try {
     const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+    note?.(`hc ${method}`, performance.now() - startedAt, `${Buffer.byteLength(stdout)} bytes`)
     const line = stdout.split('\n').find((each) => each.includes('"id":1'))
     if (line === undefined) throw new Error(`herdr-core did not answer ${method}${child.signalCode === null ? `: ${(stderr || stdout).trim()}` : ` within ${herdrCallMs / 1000} s`}.`)
     const answer = JSON.parse(line) as { readonly result?: Result; readonly error?: { readonly message: string; readonly data?: { readonly kind?: string } } }
@@ -156,7 +160,7 @@ export async function runInTerminal(argv: readonly string[], cwd: string, parent
   const hc = installed('hc')
   if (hc === undefined) throw new Error('herdr-core is not installed on this computer, so cmod has no terminal to run Claude Code in.')
   const placed = parent === undefined ? ['--no-parent'] : ['--parent', parent, '--no-notify', '--outlive-parent']
-  const { exitCode, stdout, stderr } = await capture([hc, 'run', '--bg', '--json', '--rm', ...placed, '--label', `${sessionLabel}=${session}`, '--cwd', cwd, '--', ...argv], { env: sessionEnvironment() })
+  const { exitCode, stdout, stderr } = await timedStep('hc run', () => capture([hc, 'run', '--bg', '--json', '--rm', ...placed, '--label', `${sessionLabel}=${session}`, '--cwd', cwd, '--', ...argv], { env: sessionEnvironment() }))
   const started: unknown = exitCode === 0 ? JSON.parse(stdout) : undefined
   if (!isObject(started) || typeof started['address'] !== 'string') throw new Error(`hc run exited ${exitCode}: ${(stderr || stdout).trim()}`)
   return started['address']

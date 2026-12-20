@@ -452,6 +452,32 @@ esac
   expect(listed).toBeLessThan(10)
 })
 
+test('cmod serve logs each step of an open of a released session once, with its milliseconds', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '{"pid":${process.pid},"sessionId":"ended","cwd":"/work","kind":"interactive","status":"idle","startedAt":%s}' "$(date +%s)000" > "$HOME/.claude/sessions/4.json"
+       echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const { act, printed, stop } = await servedHome({}, await servedFiles(home))
+  await act('open', 'ended')
+  const noted = printed()
+  stop()
+
+  const steps = [...noted.matchAll(/open of session ended: (.+?) (\d+) ms/g)].map((each) => each[1])
+  expect(steps.filter((step) => step === 'launch spec')).toEqual(['launch spec'])
+  expect(steps.filter((step) => step === 'hc run')).toEqual(['hc run'])
+  expect(steps.filter((step) => step === 'process list')).toEqual(['process list'])
+  expect(steps.filter((step) => step === 'open')).toEqual(['open'])
+  expect(noted).toMatch(/open of session ended: hc terminal\.list \d+ ms, \d+ bytes/)
+  expect(noted).toMatch(/open of session ended: index getSession \d+ ms, waited \d+ ms for the worker/)
+})
+
 test("cmod serve wakes a branch in the cmod sessions run pane that waits for it, and starts no terminal of its own", async () => {
   const { home, act, mailChanges, stop } = await servedHome()
   const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))
