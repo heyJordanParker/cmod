@@ -1,7 +1,7 @@
 import { sessionOfActor } from './identity.js'
 import type { Arrival } from './inbox.js'
 import { rootOf, type BoardEntry, type Log, type ThreadEntry } from './record.js'
-import { eventView, messageView, type Author } from './views.js'
+import { eventView, messageView, titlesIn, type Author } from './views.js'
 
 export type Wake = { readonly session: string; readonly text: string }
 
@@ -14,7 +14,7 @@ const resumes = new Set(['mention', 'task'])
 function wakeOf(log: Log, entry: ThreadEntry, session: string, { authorOf, cursorOf }: Telling): Wake | undefined {
   const message = log.messages.get(entry.payload.id)
   if (message === undefined) return undefined
-  const event = eventView(entry, cursorOf(entry), messageView(message, authorOf), authorOf)
+  const event = eventView(entry, cursorOf(entry), messageView(message, authorOf, titlesIn(() => [log])), authorOf)
   return { session, text: `<board-event>${JSON.stringify(event)}</board-event>` }
 }
 

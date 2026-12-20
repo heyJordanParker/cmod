@@ -13,6 +13,8 @@ const written = /@\[person\+([^\]\s]+)\]|(?<!\w)#(?:channel:(\w[\w-]*(?:\/\w[\w-
 
 const labelLength = 80
 
+export const threadLabel = (text: string): string => firstLine(text).slice(0, labelLength)
+
 export function references(text: string): FoundReference[] {
   return [...text.matchAll(written)].map((match) => {
     const [whole, agent, channel, project, thread, board] = match
@@ -25,11 +27,11 @@ export function references(text: string): FoundReference[] {
   })
 }
 
-const fallbackOf = (reference: Reference) => (reference.kind === 'agent' ? reference.id.slice(0, 8) : reference.id)
+export const fallbackOf = (reference: Reference) => (reference.kind === 'agent' ? reference.id.slice(0, 8) : reference.id)
 
 async function labelOf(reference: Reference): Promise<string> {
   if (reference.kind === 'agent') return (await bound().sessions.get(reference.id as never)).title
-  if (reference.kind === 'thread') return firstLine((await bound().board.thread(reference.id)).message.text).slice(0, labelLength)
+  if (reference.kind === 'thread') return threadLabel((await bound().board.thread(reference.id)).message.text)
   return reference.id
 }
 

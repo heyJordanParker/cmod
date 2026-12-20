@@ -1,6 +1,7 @@
-import type { BoardEvent, BoardMessage } from '@cmodjs/core/src/mod.js'
+import type { BoardEvent, BoardMessage, BoardReference } from '@cmodjs/core/src/mod.js'
+import { fallbackOf, references, threadLabel } from '@cmodjs/core/src/references.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import type { BoardEntry, Labels, Message } from './record.js'
+import type { BoardEntry, Labels, Log, Message } from './record.js'
 
 export type Author = { readonly kind: string; readonly handle: string; readonly name: string; readonly avatar: string | null }
 
@@ -34,7 +35,29 @@ export function parseCursor(text: string | undefined): Cursor {
   return refuse('invalid_cursor', 400, `${text} isn't a cursor on this board`)
 }
 
-export function messageView(message: Message, authorOf: (actor: string) => Author): BoardMessage {
+export type Titles = (id: string) => string | undefined
+
+export function titlesIn(logs: () => Iterable<Log>): Titles {
+  return (id) => {
+    for (const log of logs()) {
+      const found = log.messages.get(id)
+      if (found !== undefined) {
+        const root = log.messages.get(found.re ?? found.id)
+        return root === undefined ? undefined : threadLabel(root.text)
+      }
+    }
+    return undefined
+  }
+}
+
+function referencesOf(text: string, authorOf: (actor: string) => Author, titleOf: Titles): BoardReference[] {
+  return references(text).map((found) => {
+    const known = found.kind === 'agent' ? authorOf(`person+${found.id}`).name : found.kind === 'thread' ? titleOf(found.id) : found.id
+    return { ...found, label: known === undefined || known === '' ? fallbackOf(found) : known }
+  })
+}
+
+export function messageView(message: Message, authorOf: (actor: string) => Author, titleOf: Titles): BoardMessage {
   return {
     id: message.id,
     channel: message.channel,
@@ -54,6 +77,7 @@ export function messageView(message: Message, authorOf: (actor: string) => Autho
     version: message.version,
     revision: message.revision,
     author: authorOf(message.by.actor),
+    references: referencesOf(message.text, authorOf, titleOf),
     ...(message.schedule === undefined ? {} : { schedule: { ...message.schedule } }),
     ...(message.task === undefined || message.deleted ? {} : { task: { ...message.task, needs: [...message.task.needs], claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
   }

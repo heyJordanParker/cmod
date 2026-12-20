@@ -75,7 +75,7 @@ export function heldBoard({ store, device, now, authorOf: ownAuthorOf, canon }: 
         .sort((left, right) => (left.entry.at < right.entry.at ? -1 : left.entry.at > right.entry.at ? 1 : left.entry.seq - right.entry.seq))
         .map(({ key, entry }) => {
           const message = isChannelEntry(entry) ? undefined : engine.logOf(holderOf(`${key}-0`))?.messages.get(entry.payload.id)
-          return eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf), authorOf)
+          return eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf, engine.titleOf), authorOf)
         })
     },
   }

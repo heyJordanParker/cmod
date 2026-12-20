@@ -5,6 +5,7 @@ import { checkHotkeys, type Hotkey, type HotkeyInit, type Hotkeys } from './hotk
 import { checkSteps, type Step } from './installer.js'
 import { checkOptions, type Option, type Options, type OptionValues } from './options.js'
 import { bound } from './runtime/bound.js'
+import type { FoundReference } from './references.js'
 import type { Device } from './session/context/turn/device.js'
 import { Mod as modSender } from './session/context/turn/message/sender.js'
 import type { BeforeMethod, CommandRun, CommandRunAnswer, Job as SessionJob, JsonValue, OnMethod, ProcessRunner, ProcessStatus, ReleasePolicy, SessionEnd, Sessions } from './session/session.js'
@@ -134,8 +135,11 @@ export type BoardMessage = {
   version: number
   revision: number
   author: { kind: string; handle: string; name: string; avatar: string | null }
+  references: BoardReference[]
   task?: Record<string, JsonValue>
 }
+
+export type BoardReference = FoundReference & { label: string }
 
 export type BoardPost = string | { text: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[] }
 

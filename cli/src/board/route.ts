@@ -143,7 +143,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
       const message = isChannelEntry(entry) ? undefined : log.messages.get(entry.payload.id)
-      options.told?.(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf), authorOf)))
+      options.told?.(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf, engine.titleOf), authorOf)))
     }
     options.changed?.({ holder: key, seq: log.seq })
     wakeWaiters()

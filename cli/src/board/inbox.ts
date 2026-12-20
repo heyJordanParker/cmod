@@ -3,7 +3,7 @@ import type { BoardInboxItem, BoardInboxPage } from '@cmodjs/core/src/mod.js'
 import { appendLines, listLineFiles, readLines } from './files.js'
 import { isActor, person } from './identity.js'
 import { isChannelEntry, rootOf, threadOf, type BoardEntry, type Log, type Message, type ThreadEntry } from './record.js'
-import { inChannel, labelFiltersOf, matches, mentionsOf, messageView, refuse, type Author } from './views.js'
+import { inChannel, labelFiltersOf, matches, mentionsOf, messageView, refuse, titlesIn, type Author } from './views.js'
 
 type Reason = 'mention' | 'task' | 'thread' | 'channel'
 
@@ -222,8 +222,8 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       thread: item.thread,
       message: found.root.task?.state === 'blocked' && found.root.task.blocked?.kind === 'jordan' ? found.root.task.blocked.message : null,
       reader: reader.actor,
-      first: messageView(found.root, authorOf),
-      last: messageView(last, authorOf),
+      first: messageView(found.root, authorOf, titlesIn(logs)),
+      last: messageView(last, authorOf, titlesIn(logs)),
       unread: item.unread.length,
       unreadFrom: item.unread[0] ?? null,
       unreadTask: item.task,

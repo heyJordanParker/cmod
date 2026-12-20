@@ -9,7 +9,7 @@ import { deviceKeyOf, formatId, holderKey, holderOf, isThreadId, newThreadId, re
 import { emptyLog, foldChannel, foldEntry, isChannelEntry, rootOf, threadOf, type BoardEntry, type By, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { actorIdOf as namedActor, byOf, person } from './identity.js'
-import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, refuse, type Author, type Cursor, type Filters } from './views.js'
+import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, refuse, type Author, type Cursor, type Filters } from './views.js'
 
 export type Acting = { readonly by: By; readonly author: Author }
 
@@ -225,7 +225,8 @@ export function createLocalBoard(options: BoardOptions) {
     return entries
   }
 
-  const view = (message: Message) => messageView(message, authorOf)
+  const titleOf = titlesIn(() => [...held.values()].map((place) => place.log))
+  const view = (message: Message) => messageView(message, authorOf, titleOf)
 
   const sessionMention = /@\[person\+person\]\+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|(?<![\w@.-])@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w-])/gi
 
@@ -478,6 +479,7 @@ export function createLocalBoard(options: BoardOptions) {
 
   return {
     deviceKey: device.device,
+    titleOf,
     async upload(as: string | null, file: unknown): Promise<BoardAttachment> {
       actorOf(as)
       const given = typeof file === 'object' && file !== null ? (file as Record<string, unknown>) : refuse('invalid_request', 400, 'an upload is { data, name, type? }, with data in base64')
