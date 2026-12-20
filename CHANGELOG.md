@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.15.1] - 2026-12-20
+
 ### Fixed
 
 - A Board reference to a thread another device holds carries that thread's first line as its label, where it showed the bare id, because titles are now read from this computer's copy of each device as well as from the threads this device holds, in every post, event, inbox item, and wake.
