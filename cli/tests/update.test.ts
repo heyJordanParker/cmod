@@ -136,6 +136,21 @@ test.concurrent("an open of a session whose chosen agent the transcript does not
   expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
 })
 
+test.concurrent("the list and the next message's resume both take a kept agent choice the transcript does not hold yet", async () => {
+  const { home, resumed } = await worker('ended', { isOwned: false })
+  await appendFile(transcriptOf(home), row(home, { type: 'agent-setting', agentSetting: 'cto' }))
+  const kept = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  kept.query("insert into choices (session, agentType) values ('worker', 'jarvis')").run()
+  kept.close()
+
+  const listed = JSON.parse((await cmodWith(home, outside, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly { readonly id: string; readonly agentType?: string }[]
+  await cmodWith(home, outside, 'sessions', 'send', 'worker', 'Go on')
+  const args = await resumed()
+
+  expect(listed.find(({ id }) => id === 'worker')?.agentType).toBe('jarvis')
+  expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
+})
+
 test.concurrent("a session resumes as the agent an update chose, though Claude Code wrote its launch agent after the update", async () => {
   const { home, resumed } = await worker('ended', { isOwned: false })
 

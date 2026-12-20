@@ -137,7 +137,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const harness = found?.harness ?? claudeCodeHarness
     const cwd = found?.cwd || project || process.cwd()
     const checkouts = await checkoutsOf(found)
-    if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...(found === undefined ? {} : resumedOn(found)), ...resumedChoice(mail.choiceOf(session)), ...(owner === undefined ? {} : { owner }), ...(mail.computer.isBranch(session) ? { isBranch: true } : {}) }, pidSettled)))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
+    if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...chosenFor(session, found), ...(owner === undefined ? {} : { owner }), ...(mail.computer.isBranch(session) ? { isBranch: true } : {}) }, pidSettled)))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
     return { session }
   }
 
@@ -471,8 +471,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const metadata = metadataScopeOf(scope['metadata'])
     const listed = await index.listSessions({ project: project ?? '', everyProject, since, held: [...told.keys()], harnessRunning: runningSessions(), ...(typeof scope['running'] === 'boolean' ? { running: scope['running'] } : {}), ...(metadata === undefined ? {} : { metadata }) })
     const isInScope = (session: IndexedSession | SessionData) => (everyProject || session.cwd === project || session.cwd.startsWith(`${project}${sep}`)) && session.startedAt >= since && holdsMetadata(session.metadata, metadata ?? {})
-    const unindexed = scope['running'] === false ? [] : [...records.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).map(withChoice).filter(isInScope)
-    return sessionsData([...unindexed, ...listed], here, visits, records, told)
+    const unindexed = scope['running'] === false ? [] : [...records.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
+    return sessionsData([...unindexed, ...listed].map(withChoice), here, visits, records, told)
   }
   const writeChoice = async (session: SessionId, transcriptPath: string, { title, model, effort, agentType }: ChosenSettings, context: SessionContext): Promise<{ readonly note: string } | null> => {
     const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(model === undefined && effort === undefined && agentType === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), ...(agentType === undefined ? {} : { agentType }), sessionId: session }])]
@@ -498,10 +498,11 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       await writeChoice(session, found.transcriptPath, settings, {})
     }
   }
+  const chosenFor = (session: SessionId, found?: IndexedSession) => ({ ...(found === undefined ? {} : resumedOn(found)), ...resumedChoice(mail.choiceOf(session)) })
   const withChoice = <Row extends SessionData>(found: Row): Row => {
-    const kept = mail.choiceOf(found.id)
-    if (kept === undefined || 'transcriptPath' in found) return found
-    return { ...found, ...(kept.title === undefined ? {} : { title: kept.title }), ...(kept.model === undefined ? {} : { model: kept.model }), ...(kept.agentType === undefined ? {} : { agentType: kept.agentType }) }
+    const { model, agentType } = chosenFor(found.id)
+    const title = mail.choiceOf(found.id)?.title
+    return { ...found, ...(title === undefined ? {} : { title }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }) }
   }
   const carriedLabels = new Map<SessionId, Readonly<Record<string, string>>>()
   const openSteps = async (...[session, context, registeredSession, prompt]: Parameters<SessionComputer['open']>) => {
@@ -522,8 +523,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
           session,
           cwd,
           checkouts,
-          ...resumedOn(found),
-          ...resumedChoice(mail.choiceOf(session)),
+          ...chosenFor(session, found),
           ...(owner === undefined ? {} : { owner }),
           ...(mail.computer.isBranch(session) ? { isBranch: true } : {}),
           ...(prompt === undefined ? {} : { prompt }),
