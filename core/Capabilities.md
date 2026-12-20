@@ -13,7 +13,7 @@
 - A mod author can keep a tool, a Skill, or an agent type from any agent of the session (`beforeOffer`).
 - A mod author can start a session in any folder on any device, empty or on a prompt, owned by no session or by the session it names (`sessions.start`).
 - A mod author can follow a session's changes as one ordered stream that resumes after a reconnect (`Session.subscribe`).
-- A mod author can address an agent by one id that outlives `/clear`, resumes, and restarts, and reach its newest session through it (`Session.agent`, `sessions.session`).
+- A mod author can address an agent by one id that outlives `/clear`, resumes, and restarts, and reach its newest session through it (`Session.agent`, `sessions.get`).
 - A mod author can keep a list of sessions current from each Change's own payload, with no read per change (`data` and `status` on a `cmod/Sessions` `Change`).
 - A mod author can wait until a session's process reaches a status or ends, with no polling, and end a session with a message the person sees in its terminal (`Session.wait`, `Session.end`).
 - A mod author can reach files, programs, the network, and a model from inside Claude Code (`fs`, `process`, `http`, `model`).

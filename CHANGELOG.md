@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- The `Session` type declares `pinned`, `resting`, `repository`, `repositoryUrl`, and `root`, which a live session already carried, and `core/Capabilities.md` and `core/docs/session.md` name `sessions.get` for reaching an agent's newest session, as `sessions.session` does not exist.
+
 ## [27.12.6] - 2026-12-20
 
 ### Added

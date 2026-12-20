@@ -259,6 +259,13 @@ test('open() resumes an ended session and answers its owned process, and release
   expect((await sessions.get(session.id)).isRunning).toBe(false)
 })
 
+test("a session reads the marks and the repository cmod serve sent for it, as typed fields", async () => {
+  const session = await listedSession({ pinned: true, resting: false, repository: 'github.com/acme/app', repositoryUrl: 'git@github.com:acme/app.git', root: '/work/app' })
+
+  const { pinned, resting, repository, repositoryUrl, root } = session
+  expect({ pinned, resting, repository, repositoryUrl, root }).toEqual({ pinned: true, resting: false, repository: 'github.com/acme/app', repositoryUrl: 'git@github.com:acme/app.git', root: '/work/app' })
+})
+
 test('update refuses a mark that is no boolean', async () => {
   const session = await listedSession({})
 
