@@ -174,6 +174,7 @@ export type Mail = {
   readonly replyTo?: MailId
   readonly via: readonly SessionId[]
   readonly asUser: boolean
+  readonly post?: string
   readonly sentAt: string
   readonly handedAt?: string
   readonly deliveredAt?: string

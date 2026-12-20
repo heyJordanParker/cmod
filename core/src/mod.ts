@@ -149,11 +149,13 @@ export type BoardFilters = { channel?: string; label?: Record<string, string> | 
 
 export type BoardLabelChange = { label: string; value: string | null; by: BoardActor; at: string }
 
-export type BoardThread = { message: BoardMessage; replies: BoardMessage[]; labelChanges: BoardLabelChange[]; cursor: string }
+export type BoardThreadStatus = { actor: string; status: 'thinking'; since: string }
+
+export type BoardThread = { message: BoardMessage; replies: BoardMessage[]; labelChanges: BoardLabelChange[]; statuses: BoardThreadStatus[]; cursor: string }
 
 export type BoardUnreached = { device: string; asOf: string | null }
 
-export type BoardThreads = { threads: { message: BoardMessage; replies: number; last: BoardMessage | null }[]; cursor: string; older: string | null; unreached?: BoardUnreached[] }
+export type BoardThreads = { threads: { message: BoardMessage; replies: number; last: BoardMessage | null; statuses: BoardThreadStatus[] }[]; cursor: string; older: string | null; unreached?: BoardUnreached[] }
 
 export type BoardEvent = { cursor: string; type: string; createdAt: string; payload: Record<string, JsonValue>; message?: BoardMessage; actor: { id: string; kind: string; handle: string; name: string; avatar: string | null } }
 
@@ -329,6 +331,7 @@ export type Imports = {
     editSchedule(id: string, changes: BoardScheduleEdit): Promise<BoardScheduleView>
     thread(id: string, range?: { after?: string; limit?: number }): Promise<BoardThread>
     threads(query?: BoardThreadsQuery): Promise<BoardThreads>
+    typing(thread: string): Promise<{ ok: true }>
     channels(query?: BoardChannelsQuery): Promise<BoardChannels>
     createChannel(path: string, options?: BoardChannelOptions): Promise<{ channel: BoardChannel; created: boolean }>
     renameChannel(path: string, to: string): Promise<BoardChannel>
@@ -452,6 +455,7 @@ export const board: Imports['board'] = {
   editSchedule: (id, changes) => bound().board.editSchedule(id, changes),
   thread: (id, range) => bound().board.thread(id, range),
   threads: (query) => bound().board.threads(query),
+  typing: (thread) => bound().board.typing(thread),
   channels: (query) => bound().board.channels(query),
   createChannel: (path, options) => bound().board.createChannel(path, options),
   renameChannel: (path, to) => bound().board.renameChannel(path, to),

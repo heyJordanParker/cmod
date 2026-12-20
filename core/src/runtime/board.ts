@@ -26,6 +26,7 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
     editSchedule: async (id, changes) => served().editSchedule(await session(), id, changes),
     thread: async (id, range) => served().thread(await session(), id, range),
     threads: async (query) => served().threads(await session(), query),
+    typing: async (thread) => served().typing(await writer(), thread),
     channels: async (query) => served().channels(await session(), query),
     createChannel: async (path, options) => served().createChannel(await writer(), path, options),
     renameChannel: async (path, to) => served().renameChannel(await writer(), path, to),

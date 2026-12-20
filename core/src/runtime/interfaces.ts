@@ -831,6 +831,8 @@ export function routeSessions({
   files,
   board,
   onProvidersChange = () => undefined,
+  onIntake = () => undefined,
+  onTurn = () => undefined,
   onFilesWatched = () => undefined,
   cursors,
 }: {
@@ -847,6 +849,8 @@ export function routeSessions({
   readonly files?: Implementation
   readonly board?: Implementation
   readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
+  readonly onIntake?: (mail: Mail) => void
+  readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void
   readonly onFilesWatched?: () => void | Promise<void>
   readonly cursors?: CursorStore
 }): SessionRouting {
@@ -967,6 +971,7 @@ export function routeSessions({
 
   const changed = ({ session, part }: SessionsChange) => {
     if (part === 'tasks') openTasks = undefined
+    if (part === 'status') onTurn(session, 'status')
     const life = counts.get(session) ?? { epoch: lifeEpoch(), count: 0 }
     const count = life.count + 1
     counts.set(session, { epoch: life.epoch, count })
@@ -2132,6 +2137,7 @@ export function routeSessions({
         const deliveredAt = new Date(now()).toISOString()
         await computer.delivered(mail.id, deliveredAt)
         heardMail({ ...mail, deliveredAt })
+        onIntake({ ...mail, deliveredAt })
         if (mail.type === Prompt && (route.to === 'wake' || (route.to === 'registration' && route.registration.asksMail === true))) handedPrompt(session)
         changed({ session, part: 'mail' })
         done.push(mail.id)
@@ -2146,6 +2152,7 @@ export function routeSessions({
       const deliveredAt = new Date(now()).toISOString()
       await computer.delivered(mail.id, deliveredAt)
       heardMail({ ...mail, deliveredAt })
+      onIntake({ ...mail, deliveredAt })
       if (registrationOf(session)?.asksMail === true) handedPrompt(session)
       changed({ session, part: 'mail' })
       changed({ session, part: 'status' })
@@ -2607,6 +2614,7 @@ export function routeSessions({
         }
         const carried = registration.told.lastTurn ?? lastTurns.get(registration.session)
         const told = heard.lastTurn === undefined && heard.status === 'ready' && carried !== undefined ? { ...heard, lastTurn: carried } : heard
+        if (told.lastTurn !== undefined && told.lastTurn.at !== carried?.at) onTurn(registration.session, 'ended')
         if (told.lastTurn?.reason === 'stopped' && told.lastTurn.at !== carried?.at) void stopForegroundTasksOf(registration.session).catch(report)
         if (told.lastTurn !== undefined) lastTurns.set(registration.session, told.lastTurn)
         if (JSON.stringify(told) === JSON.stringify(registration.told)) return { result: null }
@@ -2781,7 +2789,7 @@ export function routeSessions({
   }
 }
 
-type SentMail = Pick<Mail, 'type' | 'text' | 'from' | 'fromTitle' | 'fromAgent' | 'sender' | 'replyTo' | 'asUser'>
+type SentMail = Pick<Mail, 'type' | 'text' | 'from' | 'fromTitle' | 'fromAgent' | 'sender' | 'replyTo' | 'asUser' | 'post'>
 
 export function mailSeenBy(mail: Mail, session: SessionId): Mail {
   const hidden = [...(mail.sender === undefined || session === mail.sender || session === mail.from ? [] : ['sender']), ...(mail.discarded === undefined || session === mail.session ? [] : ['discarded'])]
@@ -2789,12 +2797,13 @@ export function mailSeenBy(mail: Mail, session: SessionId): Mail {
 }
 
 function sentMail(input: unknown): SentMail {
-  const { type, text, from, replyTo, as } = (isObject(input) ? input : {}) as Readonly<Record<string, unknown>>
+  const { type, text, from, replyTo, as, post } = (isObject(input) ? input : {}) as Readonly<Record<string, unknown>>
   if (type !== Prompt && type !== Note) throw new RpcError(rpcCodes.invalidParams, `send takes a type, ${Prompt} or ${Note}.`)
   if (typeof text !== 'string' || text.trim() === '') throw new RpcError(rpcCodes.invalidParams, 'send needs text.')
   if (from !== undefined && !(isObject(from) && SessionId.is(from['session']) && typeof from['title'] === 'string' && (from['agentType'] === undefined || typeof from['agentType'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, 'send takes from as { session, title, agentType? }, the session that sends it.')
   if (replyTo !== undefined && !MailId.is(replyTo)) throw new RpcError(rpcCodes.invalidParams, 'send takes replyTo as the id of the mail it answers.')
-  return { type, text, ...(isObject(from) && SessionId.is(from['session']) ? { from: from['session'], fromTitle: String(from['title']), ...(typeof from['agentType'] === 'string' && from['agentType'] !== '' ? { fromAgent: from['agentType'] } : {}) } : {}), ...(MailId.is(replyTo) ? { replyTo } : {}), asUser: as === Person }
+  if (post !== undefined && typeof post !== 'string') throw new RpcError(rpcCodes.invalidParams, 'send takes post as the id of the Board message the mail carries.')
+  return { type, text, ...(isObject(from) && SessionId.is(from['session']) ? { from: from['session'], fromTitle: String(from['title']), ...(typeof from['agentType'] === 'string' && from['agentType'] !== '' ? { fromAgent: from['agentType'] } : {}) } : {}), ...(MailId.is(replyTo) ? { replyTo } : {}), ...(typeof post === 'string' ? { post } : {}), asUser: as === Person }
 }
 
 export const wakeBytes = 16_384
