@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A Board listing reads the titles of the sessions it names in one index query, where each session cost its own `getSession` read, so a restart's burst of up to 81 reads at once is one.
+
+## [27.12.7] - 2026-12-20
+
+### Fixed
+
+- Opening a released session returns when the harness tells that its process exists, where cmod serve asked the harness for its running sessions every 100 ms until the process showed up, which cost 0.3 s after Claude Code's record file existed.
+- The `Session` type declares `pinned`, `resting`, `repository`, `repositoryUrl`, and `root`, which a live session already carried, and `core/Capabilities.md` and `core/docs/session.md` name `sessions.get` for reaching an agent's newest session, as `sessions.session` does not exist.
+
 ## [27.12.6] - 2026-12-20
 
 ### Added
