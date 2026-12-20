@@ -845,21 +845,27 @@ test('the index tells the most calls of a method it had in flight at once since 
   }
 })
 
-test('the index answers the titles of many sessions in one call, and leaves out one it does not hold', async () => {
+test('the index answers titles in one query, reads an unindexed session that has a transcript here, and asks nothing for one it holds no file of', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
   const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
   process.env['XDG_DATA_HOME'] = join(home, '.local/share')
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
   const index = openIndex({ waitMs: 0 })
+  const elsewhere = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
   try {
+    const unindexed = await index.titles([s1, elsewhere])
+    const first = index.work()
+    const afterUnindexed = { titlesOf: first.find((each) => each.method === 'titlesOf')?.calls, getSession: first.find((each) => each.method === 'getSession')?.by }
     await index.indexSessions([s1])
     index.work()
-
-    const found = await index.titlesOf([s1, 'not-a-session'])
+    const indexed = await index.titles([s1, elsewhere])
+    const second = index.work()
+    const afterIndexed = { titlesOf: second.find((each) => each.method === 'titlesOf')?.calls, getSession: second.find((each) => each.method === 'getSession') }
     const title = (await index.getSession({ session: s1, project, held: [], harnessRunning: [] }))?.title ?? ''
 
-    expect({ found, calls: index.work().find((each) => each.method === 'titlesOf')?.calls }).toEqual({ found: [{ id: s1, title }], calls: 1 })
+    expect({ unindexed, afterUnindexed, indexed, afterIndexed }).toEqual({ unindexed: [{ id: s1, title }], afterUnindexed: { titlesOf: 1, getSession: { titleOf: 1 } }, indexed: [{ id: s1, title }], afterIndexed: { titlesOf: 1, getSession: undefined } })
+    expect(title).not.toBe('')
   } finally {
     await index.close()
     for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {

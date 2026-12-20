@@ -172,7 +172,7 @@ type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] exte
 
 type SessionAsk = (request: Parameters<IndexReads['getSession']>[1] & { readonly by?: string }) => Promise<ReturnType<IndexReads['getSession']>>
 
-export type HistoryIndex = Omit<Asked<Omit<IndexReads, 'isIndexed'>>, 'getSession'> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories'> & { getSession: SessionAsk; findSession: SessionAsk; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+export type HistoryIndex = Omit<Asked<Omit<IndexReads, 'isIndexed'>>, 'getSession' | 'titlesOf'> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories'> & { getSession: SessionAsk; findSession: SessionAsk; titles(sessions: readonly string[]): Promise<readonly { readonly id: string; readonly title: string }[]>; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
 export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number; readonly toWorkerMs?: number; readonly backMs?: number; readonly peak?: number; readonly by?: Readonly<Record<string, number>> }
 
@@ -316,6 +316,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
   }
   const readListSessions = sharing(readList)
   const listSessions: Asked<IndexReads>['listSessions'] = (given) => readListSessions(scoped(given))
+  const readTitles = read('titlesOf', reads)
   const readGetSession = sharing(read('getSession', reads))
   const readIndexedSession = sharing(async (request: Parameters<typeof readGetSession>[0]) => {
     const found = await readGetSession(request)
@@ -345,7 +346,18 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
       noting('getSession', by)
       return readIndexedSession(request)
     },
-    titlesOf: read('titlesOf', reads),
+    async titles(sessions) {
+      const found = await readTitles(sessions)
+      const held = new Set(found.map((row) => row.id))
+      const unread = sessions.filter((session) => !held.has(session) && SessionId.is(session) && hasTranscript(session, ''))
+      const indexed = await Promise.all(
+        unread.map(async (session) => {
+          noting('getSession', 'titleOf')
+          return { id: session, title: (await readIndexedSession({ session: SessionId.parse(session), project: '', held: [], harnessRunning: [] }))?.title ?? '' }
+        }),
+      )
+      return [...found, ...indexed]
+    },
     searchMessages: (text, scope) => readSearch(text, scoped(scope)),
     readMessages: read('readMessages', reads, fresh),
     readTurns: read('readTurns', reads, fresh),
