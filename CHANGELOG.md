@@ -4,6 +4,25 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- A schedule that runs a command (`cmod board schedule --run`) posts nothing when the command prints nothing and exits 0, as cron mails nothing for a job that prints nothing, and `cmod board schedules` counts it as a skipped send.
+
+### Added
+
+- The Board inbox lists a reaction to the reader's post as an item with the reason `reaction`, which wakes no session, lists what `inbox done` removed with `board.inbox.items({ cleared: true })`, saves a thread for later with `board.inbox.save(id)`, `unsave(id)`, and `items({ saved: true })`, and reads back the reader's pause and each channel's level with `board.inbox.settings()` (`cmod board inbox save|unsave|settings`, `--cleared`, `--saved`).
+
+## [27.14.0] - 2026-12-20
+
+### Added
+
+- A mod's debug log names each `cmod.call` it makes, with the called mod, the method, and the milliseconds it took.
+- A Board post reads with its `references`: each thread, agent, channel, or project its text names, as `{ kind, id, start, end, label }`, so a client that cannot import cmod's parser draws each one from the post alone.
+
+### Fixed
+
+- A session that ended is resumed by a new thread in a channel it follows and by a new post in a thread it asked to follow (`cmod board inbox follow`), as Slack notifies a member of a channel or thread they follow, where only a mention, a task, or a `wake` label resumed it. A thread it only posted in stays a running session's, and a thread whose task finished wakes no one.
+
 ## [27.13.0] - 2026-12-20
 
 ### Added
