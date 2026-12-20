@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [28.0.1] - 2026-12-20
+
+### Fixed
+
+- `references()` finds a Board thread id of today's form, `th_<12 letters>` with an optional `-<reply>`, only after a `#`. Since 27.13.0 it also found one bare and inside backticks, which drew a tag where the id was plain text.
+- A Board reference to a thread stored under an old id carries that thread's first line as its label when it names the thread by its `th_` id, where it showed the bare id.
+
 ## [28.0.0] - 2026-12-20
 
 ### Added
