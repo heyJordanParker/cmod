@@ -9,7 +9,7 @@ import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, Subage
 import { claudeCodeHarness, isObject, type JsonValue } from '../../src/records.js'
 import { Reply } from '../../src/session/context/turn/message/reply.js'
 import type { SessionData } from '../../src/session/conversation.js'
-import type { SessionStart } from '../../src/session/session.js'
+import type { Mail, SessionStart } from '../../src/session/session.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 import { program, type Program } from '../../src/jobs/program.js'
@@ -97,7 +97,7 @@ function manualClock() {
   }
 }
 
-function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, terminalRecords, board, hasExited = async () => false, onProvidersChange }: { readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly terminalRecords?: (session: SessionId) => TerminalRecord | undefined; readonly board?: Implementation; readonly hasExited?: ProgramReach['hasExited']; readonly onProvidersChange?: (name: string) => Promise<void> } = {}) {
+function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, terminalRecords, board, hasExited = async () => false, onProvidersChange, onIntake, onTurn }: { readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly terminalRecords?: (session: SessionId) => TerminalRecord | undefined; readonly board?: Implementation; readonly hasExited?: ProgramReach['hasExited']; readonly onProvidersChange?: (name: string) => Promise<void>; readonly onIntake?: (mail: Mail) => void; readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void } = {}) {
   const computer: SessionComputer = { ...memoryMail(), ...given }
   const files = {
     list: async (path: string) => {
@@ -117,7 +117,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
   const reportedTimes = (count: number) => new Promise<void>((resolve) => (reported.length >= count ? resolve() : waiting.push({ count, resolve })))
   const fetch: HttpFetch = (url, init) => fetchOf((socketPath) => (socketPath === '/store/serve.sock' ? serve.routes : programs[socketPath ?? '']))(url, init)
   const clock = manualClock()
-  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, note: (text) => void noted.push(text), programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(terminalRecords === undefined ? {} : { terminalRecords }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }) })
+  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, note: (text) => void noted.push(text), programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(terminalRecords === undefined ? {} : { terminalRecords }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }), ...(onIntake === undefined ? {} : { onIntake }), ...(onTurn === undefined ? {} : { onTurn }) })
   const connect = (name: string, provider?: ProviderIdentity) => {
     const listeners = interfaceListeners({ report })
     let served: ServedProviders | undefined
@@ -2496,6 +2496,37 @@ test("a parent's stopped turn stops the foreground children it started and their
   expect(reported).toEqual([])
   await app.close()
   for (const each of Object.values(held)) await each.plugin.close()
+})
+
+test('a Board post that wakes an idle session reaches intake in the clock tick it was sent in, carrying the Board message id, and a mid-turn post does the same when the session takes it in', async () => {
+  const intakes: { readonly post: string | undefined; readonly sentAt: string; readonly deliveredAt: string | undefined }[] = []
+  const watched = watchedMail()
+  let bothTaken = () => undefined as void
+  const both = new Promise<void>((resolve) => (bothTaken = resolve))
+  const { fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' ? sessionNamed(id, true) : undefined) }, onIntake: (mail) => (intakes.push({ post: mail.post, sentAt: mail.sentAt, deliveredAt: mail.deliveredAt }), intakes.length === 2 && bothTaken()) })
+  const { send } = appOn(fetch)
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  await send('planner', { type: 'prompt', text: '<board-event>{}</board-event>', post: 'th_aaaaaaaaaaaa' })
+  await send('planner', { type: 'prompt', text: '<board-event>{"again":1}</board-event>', post: 'th_aaaaaaaaaaaa-b' })
+  await both
+
+  expect(intakes.map((each) => [each.post, each.deliveredAt === each.sentAt])).toEqual([['th_aaaaaaaaaaaa', true], ['th_aaaaaaaaaaaa-b', true]])
+  expect(reported).toEqual([])
+})
+
+test("a session's turn ends once per new last turn, and each status it tells is a status change", async () => {
+  const turns: string[] = []
+  const { fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, session: (id: string) => (id === 'planner' ? sessionNamed(id, true) : undefined) }, onTurn: (session, change) => void turns.push(`${session} ${change}`) })
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  await planner.plugin.request('$/status', { session: 'planner', status: 'running' })
+  await planner.plugin.request('$/status', { session: 'planner', status: 'idle', lastTurn: answer(answeredAt, 'Done.') })
+  await planner.plugin.request('$/status', { session: 'planner', status: 'ready', lastTurn: answer(answeredAt, 'Done.') })
+
+  expect(turns.filter((each) => each.endsWith('ended'))).toEqual(['planner ended'])
+  expect(turns.filter((each) => each.endsWith('status')).length).toBeGreaterThanOrEqual(2)
+  expect(reported).toEqual([])
 })
 
 test('siblings that answer before their parent takes the first wake reach the parent as one mail holding both tasks\' texts', async () => {

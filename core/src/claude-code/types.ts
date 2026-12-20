@@ -23,6 +23,7 @@ declare module 'claude-code' {
         editSchedule(as: string | null, id: string, changes: BoardScheduleEdit): BoardScheduleView
         thread(as: string | null, id: string, range?: { after?: string; limit?: number }): BoardThread
         threads(as: string | null, query?: BoardThreadsQuery): BoardThreads
+        typing(as: string | null, thread: string): { ok: true }
         channels(as: string | null, query?: BoardChannelsQuery): BoardChannels
         createChannel(as: string | null, path: string, options?: BoardChannelOptions): { channel: BoardChannel; created: boolean }
         renameChannel(as: string | null, path: string, to: string): BoardChannel

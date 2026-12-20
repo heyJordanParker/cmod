@@ -3,7 +3,7 @@ import type { Arrival } from './inbox.js'
 import { rootOf, type BoardEntry, type Log, type ThreadEntry } from './record.js'
 import { eventView, messageView, titlesIn, type Author, type Titles } from './views.js'
 
-export type Wake = { readonly session: string; readonly text: string }
+export type Wake = { readonly session: string; readonly text: string; readonly post?: string }
 
 type Telling = { readonly authorOf: (actor: string) => Author; readonly cursorOf: (entry: BoardEntry) => string; readonly agentOf: (session: string) => string; readonly titleOf?: Titles }
 
@@ -15,7 +15,7 @@ function wakeOf(log: Log, entry: ThreadEntry, session: string, { authorOf, curso
   const message = log.messages.get(entry.payload.id)
   if (message === undefined) return undefined
   const event = eventView(entry, cursorOf(entry), messageView(message, authorOf, titleOf ?? titlesIn(() => [log])), authorOf)
-  return { session, text: `<board-event>${JSON.stringify(event)}</board-event>` }
+  return { session, text: `<board-event>${JSON.stringify(event)}</board-event>`, post: entry.payload.id }
 }
 
 export function wakesOf(log: Log, entries: readonly ThreadEntry[], arrivals: readonly Arrival[], isRunning: (session: string) => boolean, telling: Telling): Wake[] {

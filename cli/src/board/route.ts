@@ -11,11 +11,12 @@ import { byOf, sessionOfActor } from './identity.js'
 import { createInbox, type Inbox } from './inbox.js'
 import { holderKey, holderOf, isId, isModChannel, isThreadId, type Holder } from './ids.js'
 import { changesOf, labelsOf, type LabelChange } from './labels.js'
-import { isChannelEntry, type BoardEntry, type ThreadEntry } from './record.js'
+import { isChannelEntry, rootOf, type BoardEntry, type ThreadEntry } from './record.js'
 import { createScheduler, runInShell, type Ran, type Scheduler } from './schedules.js'
 import { createAliases } from './aliases.js'
 import { canonicalActorOf } from './canon.js'
 import { boardActor, cursorText, eventView, isCursor, messageView, parseCursor, refuse, type Author } from './views.js'
+import { createStatuses } from './status.js'
 import { wakesOf, type Wake } from './wake.js'
 import { deviceRestMs, deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
 
@@ -54,7 +55,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly openSession: (session: string) => Promise<void>; readonly titled: (session: string) => void; readonly heard: (device?: string) => void; readonly relinked: (device: string) => void; readonly close: () => Promise<void> }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly openSession: (session: string) => Promise<void>; readonly titled: (session: string) => void; readonly heard: (device?: string) => void; readonly relinked: (device: string) => void; readonly intake: (session: string, post: string) => void; readonly turnEnded: (session: string) => void; readonly refreshed: (session: string) => void; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -111,6 +112,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
   const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now)
   const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session) ?? [...copies.values()].flatMap((copy) => copy.board?.agentOf(session) ?? [])[0])
+  const statuses = createStatuses({
+    now,
+    after,
+    told: (thread, actor, status) => options.told?.(aliases.out({ cursor: cursorText({}), type: 'thread.status', createdAt: new Date(now()).toISOString(), payload: { thread, actor, status }, actor: { id: actor, ...authorOf(actor) } })),
+  })
   const waiters = new Set<() => void>()
   const sessionsOpened = new Map<string, Promise<void>>()
   const openSession = (session: string): Promise<void> => {
@@ -162,8 +168,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const arrivals = (await inbox.heard(log, entries).catch((error: unknown) => (report(error), []))).filter(({ actor }) => !inbox.isPaused(actor))
     const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
-    for (const wake of wakesOf(log, entries.filter((entry): entry is ThreadEntry => !isChannelEntry(entry)), arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [key]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session), titleOf: engine.titleOf })) void sessions.wake(wake).catch(report)
+    for (const wake of wakesOf(log, entries.filter((entry): entry is ThreadEntry => !isChannelEntry(entry)), arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [key]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session), titleOf: engine.titleOf }))void sessions.wake({ ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }).catch(report)
     for (const entry of entries) {
+      if (entry.type === 'message.posted') {
+        const root = rootOf(log, entry.payload.id)
+        if (root !== undefined) statuses.clearReply(root.id, entry.payload.by.actor)
+      }
       if (entry.type === 'task.renewed') continue
       const message = isChannelEntry(entry) ? undefined : log.messages.get(entry.payload.id)
       told(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf, engine.titleOf), authorOf)))
@@ -210,7 +220,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let hasScheduler = false
   const closing = new AbortController()
   const opened = (async () => {
-    engine = createLocalBoard({ store, device: await options.device, now, after, authorOf, canon, foreignLogs: () => copyLogs(), onWrite: heard, ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
+    engine = createLocalBoard({ store, device: await options.device, now, after, authorOf, canon, statusesOf: statuses.of, foreignLogs: () => copyLogs(), onWrite: heard, ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
     inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, canon, report })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: holdsHere, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
     hasScheduler = true
@@ -273,6 +283,15 @@ export function openBoard(options: BoardOptions): ServedBoard {
     editSchedule: (as, id, input) => scheduler.editSchedule(as as string | null, id as string, input as Readonly<Record<string, unknown>>),
     thread: (as, id, range) => own.thread(as as string | null, id as string, range as { readonly after?: string; readonly limit?: number }),
     threads: (as, query) => own.threads(as as string | null, query as Readonly<Record<string, unknown>>),
+    typing: (as, thread) => {
+      const id = thread as string
+      const log = engine.logFor(id)
+      const root = log === undefined ? undefined : rootOf(log, id)
+      if (root === undefined) return refuse('not_found', 404, `no thread ${id} on this device`)
+      const actor = byOf(as as string | null).actor
+      options.told?.(aliases.out({ cursor: cursorText({}), type: 'user.typing', createdAt: new Date(now()).toISOString(), payload: { thread: root.id, actor }, actor: { id: actor, ...authorOf(actor) } }))
+      return { ok: true }
+    },
     channels: (as, query) => own.channels(as as string | null, query as Readonly<Record<string, unknown>>),
     createChannel: (as, path, options) => engine.createChannel(as as string | null, path as string, options),
     renameChannel: (as, path, to) => engine.renameChannel(as as string | null, path as string, to as string),
@@ -744,6 +763,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     editSchedule: (as, id, input) => onHolder(id as string, 'editSchedule', [as, id, input]),
     thread: (as, id, range) => copiedThread(id as string)?.thread(as as string | null, id as string, range as { readonly after?: string; readonly limit?: number }) ?? onHolder(id as string, 'thread', [as, id, range]),
     threads: threadsMerged,
+    typing: (as, thread) => onHolder(thread as string, 'typing', [as, thread]),
     channels: channelsMerged,
     createChannel: (as, path, options) => channelChange('createChannel', as, [path, options]),
     renameChannel: (as, path, to) => channelChange('renameChannel', as, [path, to]),
@@ -875,6 +895,14 @@ export function openBoard(options: BoardOptions): ServedBoard {
     },
     openSession,
     titled,
+    intake: (session, post) => {
+      const id = aliases.in(post)
+      const log = engine.logFor(id)
+      const root = log === undefined ? undefined : rootOf(log, id)
+      if (root !== undefined) statuses.set(root.id, `person+${sessions.actingAs?.(session) ?? session}`, session)
+    },
+    turnEnded: (session) => statuses.clearSession(session),
+    refreshed: (session) => statuses.refresh(session),
     close: async () => {
       closing.abort()
       if (hasScheduler) await scheduler.close()

@@ -1,3 +1,4 @@
+import type { ThreadStatus } from './status.js'
 import { ifMissing } from '../files.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -21,6 +22,7 @@ export type BoardOptions = {
   readonly after: (ms: number, run: () => unknown) => void
   readonly authorOf: (actor: string) => Author
   readonly canon?: (actor: string) => string
+  readonly statusesOf?: (thread: string) => ThreadStatus[]
   readonly foreignLogs?: () => Iterable<Log>
   readonly onWrite: (holder: Holder, entries: readonly BoardEntry[]) => Promise<void>
 }
@@ -701,7 +703,7 @@ export function createLocalBoard(options: BoardOptions) {
       const start = range?.after === undefined ? undefined : range.after === root.id ? 0 : replies.findIndex((reply) => reply.id === range.after) + 1
       if (start === 0 && range?.after !== undefined && range.after !== root.id) return refuse('invalid_request', 400, `after: ${range.after} isn't a message of this thread`)
       const shown = start === undefined ? (limit === undefined ? replies : replies.slice(-limit)) : replies.slice(start, limit === undefined ? undefined : start + limit)
-      return { message: view(root), replies: shown.map(view), labelChanges: labelChangesOf(place.log, root.id), cursor: cursorText(headCursor()) }
+      return { message: view(root), replies: shown.map(view), labelChanges: labelChangesOf(place.log, root.id), statuses: options.statusesOf?.(root.id) ?? [], cursor: cursorText(headCursor()) }
     },
 
     threads(as: string | null, query?: Readonly<Record<string, unknown>>): BoardThreads {
@@ -715,7 +717,7 @@ export function createLocalBoard(options: BoardOptions) {
       const page = found.slice(-limit)
       const oldest = page[0]
       return {
-        threads: page.map((each) => ({ message: view(each.thread.root), replies: each.thread.replies.length, last: each.last === undefined ? null : view(each.last) })),
+        threads: page.map((each) => ({ message: view(each.thread.root), replies: each.thread.replies.length, last: each.last === undefined ? null : view(each.last), statuses: options.statusesOf?.(each.thread.root.id) ?? [] })),
         cursor: cursorText(headCursor()),
         older: found.length > page.length && oldest !== undefined ? pageKey(oldest.at, oldest.thread.root.id) : null,
       }

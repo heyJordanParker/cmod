@@ -60,6 +60,7 @@ type Board = {
   reply(as: string | null, id: string, input: unknown): Promise<BoardMessage>
   label(as: string | null, id: string, change: unknown): Promise<{ ok: true }>
   thread(as: string | null, id: string): Promise<BoardThread>
+  typing(as: string | null, thread: string): Promise<{ ok: true }>
   threads(as: string | null, query?: unknown): Promise<BoardThreads>
   poll(as: string | null, query?: unknown): Promise<BoardEvents>
   tasksCreate(as: string | null, target: unknown, input?: unknown): Promise<{ task: BoardMessage; claim?: BoardClaim }>
@@ -479,6 +480,70 @@ test('a label filter that starts with ! or holds != reads the threads that lack 
   expect(open.labels).toEqual({ status: 'open', kind: 'bug' })
 })
 
+const statusEventsOf = (told: readonly BoardEvent[]) => told.filter((event) => event.type === 'thread.status').map((event) => [event.payload['actor'], event.payload['status']])
+
+test('a session that takes in a post shows as thinking in that thread from its delivery, and its reply there clears it', async () => {
+  const told: BoardEvent[] = []
+  const { board, served, wakes, clock } = await boardOn({ told: (event) => void told.push(event) })
+  const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
+  const before = await board.thread(lead, root.id)
+  served.intake(worker, (wakes[0] as Wake & { readonly post: string }).post)
+  const during = await board.thread(lead, root.id)
+  await board.reply(worker, root.id, 'looking')
+  const after = await board.thread(lead, root.id)
+
+  expect([(wakes[0] as Wake & { readonly post: string }).post, before.statuses, during.statuses, after.statuses]).toEqual([root.id, [], [{ actor: `person+${worker}`, status: 'thinking', since: new Date(clock.now()).toISOString() }], []])
+  expect(statusEventsOf(told)).toEqual([[`person+${worker}`, 'thinking'], [`person+${worker}`, null]])
+})
+
+test("a session's turn ending clears its status with no reply, and a post it takes in mid-turn shows as thinking the moment it is delivered", async () => {
+  const { board, served, wakes } = await boardOn()
+  const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
+  served.intake(worker, (wakes[0] as Wake & { readonly post: string }).post)
+  served.turnEnded(worker)
+  const ended = (await board.thread(lead, root.id)).statuses
+  const reply = await board.reply(lead, root.id, 'and this too')
+  served.intake(worker, (wakes[1] as Wake & { readonly post: string }).post)
+
+  expect([ended, (await board.thread(lead, root.id)).statuses.map((status) => status.actor), reply.re]).toEqual([[], [`person+${worker}`], root.id])
+})
+
+test("a status stays while the session's turn keeps reporting and clears two minutes after it went silent", async () => {
+  const told: BoardEvent[] = []
+  const { board, served, wakes, clock } = await boardOn({ told: (event) => void told.push(event) })
+  const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
+  served.intake(worker, (wakes[0] as Wake & { readonly post: string }).post)
+  await clock.advance(100_000)
+  served.refreshed(worker)
+  await clock.advance(100_000)
+  const kept = (await board.thread(lead, root.id)).statuses.length
+  await clock.advance(21_000)
+  const gone = (await board.thread(lead, root.id)).statuses.length
+
+  expect([kept, gone, statusEventsOf(told)]).toEqual([1, 0, [[`person+${worker}`, 'thinking'], [`person+${worker}`, null]]])
+})
+
+test("the thread list answers each thread's statuses, and three agents thinking in one thread all show", async () => {
+  const { board, served, wakes } = await boardOn()
+  const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
+  const other = await board.post(lead, 'work', { text: 'a quiet thread' })
+  const first = (wakes[0] as Wake & { readonly post: string }).post
+  for (const session of [worker, lead, 'third']) served.intake(session, first)
+  const listed = (await board.threads(lead, { channel: 'work' })).threads
+
+  expect(Object.fromEntries(listed.map(({ message, statuses }) => [message.id, statuses.map((status) => status.actor).sort()]))).toEqual({ [root.id]: [`person+${worker}`, `person+${lead}`, 'person+third'], [other.id]: [] })
+})
+
+test('typing tells every subscriber a person types in the thread and writes nothing', async () => {
+  const told: BoardEvent[] = []
+  const { board } = await boardOn({ told: (event) => void told.push(event) })
+  const root = await board.post(lead, 'work', { text: 'review the fix' })
+  const written = (await board.poll(null, { all: true })).events.length
+  await board.typing(null, root.id)
+
+  expect([told.filter((event) => event.type === 'user.typing').map((event) => event.payload), (await board.poll(null, { all: true })).events.length]).toEqual([[{ thread: root.id, actor: 'person' }], written])
+})
+
 test("a post in a thread labeled wake=<session> wakes that session, except its own posts", async () => {
   const { board, wakes } = await boardOn()
   const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
@@ -539,7 +604,7 @@ test("a Board wake names no sender, so its delivery waits on no session of the p
   const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
   await board.reply(lead, root.id, 'thanks')
 
-  expect(wakes.map((wake) => Object.keys(wake).sort())).toEqual([['session', 'text'], ['session', 'text']])
+  expect(wakes.map((wake) => Object.keys(wake).sort())).toEqual([['post', 'session', 'text'], ['post', 'session', 'text']])
 })
 
 test("a post by an agent's branch wakes no session of that agent, as a post by the agent itself wakes none", async () => {

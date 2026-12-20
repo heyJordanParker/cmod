@@ -419,7 +419,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         const session = instanceOf(given)
         return SessionId.is(session) && (runs(session) || routing.registeredSession(session) !== undefined)
       },
-      wake: ({ session, text }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text }),
+      wake: ({ session, text, post }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }) }),
       holds: async (given) => {
         const session = routing.resolvedSession(SessionId.parse(given))
         return runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || ((await routing.ownerHolds(SessionId.parse(session))) ?? hasTranscript(SessionId.parse(session), ''))
@@ -545,6 +545,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         writeAtomically(eventsPath(storeFolder(process.env)), `${JSON.stringify({ ceiling })}\n`).catch((error: unknown) => report('kept no event cursor, so the next start may give an event number again', error, 'warning')),
     },
     board: board.implementation,
+    onIntake: (mail) => mail.post === undefined || board.intake(mail.session, mail.post),
+    onTurn: (session, change) => (change === 'ended' ? board.turnEnded(session) : board.refreshed(session)),
     onFilesWatched: () => filesWatch.look(),
     onProvidersChange: async (name, from) => {
       if (name === harnessInterface) void hearHarnesses()
@@ -1377,7 +1379,7 @@ export function keepRunning({ program, argv }: Adapter, report: (error: unknown)
   }
 }
 
-type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; fromAgent: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; handedAt: string | null; deliveredAt: string | null; failure: string | null; discarded: string | null; task: string | null; via: string | null }
+type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; fromAgent: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; post: string | null; sentAt: string; handedAt: string | null; deliveredAt: string | null; failure: string | null; discarded: string | null; task: string | null; via: string | null }
 
 type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null; held: string | null; isForeground: number | null }
 
@@ -1533,6 +1535,9 @@ pragma user_version = 29;`
 const mailForeground = `alter table sessions add column isForeground integer;
 pragma user_version = 30;`
 
+const mailPost = `alter table queue add column post text;
+pragma user_version = 31;`
+
 const mailMarks = `alter table agents add column pinned integer not null default 0;
 alter table agents add column resting integer not null default 0;
 pragma user_version = 25;`
@@ -1648,6 +1653,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 27) db.transaction(() => db.exec(mailNoLaunchAgents))()
   if (version() === 28) db.transaction(() => db.exec(mailStartedBy))()
   if (version() === 29) db.transaction(() => db.exec(mailForeground))()
+  if (version() === 30) db.transaction(() => db.exec(mailPost))()
   const launchOf = (session: SessionId): Launch | undefined => {
     const row = db.query<LaunchRow, [string]>('select * from launches where session = ? and openedAt is not null').get(session)
     return row === null ? undefined : launchOfRow(row)
@@ -1705,8 +1711,8 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   const queue = (sent: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
       db
-        .query('insert into queue (session, "from", fromTitle, fromAgent, sender, caller, type, text, replyTo, asUser, sentAt, task) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.fromAgent ?? null, sent.sender ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.sentAt, sent.task ?? null).lastInsertRowid,
+        .query('insert into queue (session, "from", fromTitle, fromAgent, sender, caller, type, text, replyTo, asUser, post, sentAt, task) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.fromAgent ?? null, sent.sender ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.post ?? null, sent.sentAt, sent.task ?? null).lastInsertRowid,
     )
   const isQueued = (mail: MailId) => db.query('select 1 from queue where id = ? and deliveredAt is null and failure is null').get(mail) !== null
   const isJoinable = (mail: MailId) => db.query('select 1 from queue where id = ? and deliveredAt is null and failure is null and handedAt is null').get(mail) !== null
@@ -1741,6 +1747,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       text: row.text,
       ...(row.replyTo === null ? {} : { replyTo: MailId.parse(row.replyTo) }),
       asUser: row.asUser === 1,
+      ...(row.post === null ? {} : { post: row.post }),
       sentAt: row.sentAt,
       ...(row.handedAt === null ? {} : { handedAt: row.handedAt }),
       ...(row.deliveredAt === null ? {} : { deliveredAt: row.deliveredAt }),
