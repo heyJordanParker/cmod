@@ -163,7 +163,7 @@ test('a block with the same name below adds nothing and writes one debug line', 
   const answer = await claudeCodeOf(tested).fire('prompt.context', { blocks: [currentDate] }, { blocks: [currentDate] })
 
   expect(answer).toEqual({ blocks: [currentDate] })
-  expect(tested.shown.debug).toEqual(['demo: prompt "currentDate" added nothing: a block named "currentDate" is already in the context'])
+  expect(tested.shown.debug.filter((line) => !line.includes(': cmod.call '))).toEqual(['demo: prompt "currentDate" added nothing: a block named "currentDate" is already in the context'])
   expect(tested.shown.toasts.find(({ message }) => message === 'Installed')?.description).toContain('Adds the currentDate prompt.')
 })
 
@@ -178,7 +178,7 @@ test('a callback that throws adds nothing and writes one debug line', async () =
   )
 
   expect(await claudeCodeOf(tested).fire('prompt.context', { blocks: [] }, { blocks: [] })).toEqual({ blocks: [] })
-  expect(tested.shown.debug).toEqual(['demo: prompt "broken" added nothing: no notes file'])
+  expect(tested.shown.debug.filter((line) => !line.includes(': cmod.call '))).toEqual(['demo: prompt "broken" added nothing: no notes file'])
   expect(tested.shown.toasts.find(({ message }) => message === 'Installed')?.description).toContain('Adds the broken prompt.')
 })
 

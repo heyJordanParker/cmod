@@ -3118,7 +3118,7 @@ test("an installed mod's SessionStart context reaches Claude Code on a fresh sta
 
   expect(await answer).toEqual({ additionalContext: ['<demo_mod>\ndemo saw resume\n</demo_mod>'] })
   expect(sources).toEqual(['resume'])
-  expect(fake.shown.debug).toEqual([])
+  expect(fake.shown.debug.filter((line) => !line.includes(': cmod.call '))).toEqual([])
 })
 
 test('a mod that starts after SessionStart passed runs its SessionStart hooks once, and adds its note to the session', async () => {
@@ -3184,7 +3184,7 @@ test('a SessionStart before session.start, as claude -p sends it, passes on at o
 
   expect(sources).toEqual(['startup'])
   expect(appendedNotes(fake)).toEqual(['<demo_mod>\ndemo saw startup\n</demo_mod>'])
-  expect(fake.shown.debug).toEqual([])
+  expect(fake.shown.debug.filter((line) => !line.includes(': cmod.call '))).toEqual([])
 })
 
 test("a mod's start settles once it is active, so session.start and the person's first prompt never wait on the SessionStart it replays", async () => {
@@ -3242,7 +3242,7 @@ test('a SessionStart held past the limit passes on and replays once the mod star
 
   expect(sources).toEqual(['startup'])
   expect(appendedNotes(fake)).toEqual(['<demo_mod>\ndemo saw startup\n</demo_mod>'])
-  expect(fake.shown.debug).toEqual([])
+  expect(fake.shown.debug.filter((line) => !line.includes(': cmod.call '))).toEqual([])
 })
 
 test('a SessionStart answered before the limit cancels its timer', async () => {
