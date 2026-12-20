@@ -138,6 +138,7 @@ type SessionCore = {
   readonly effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   readonly contextPercent?: number
   readonly parent?: SessionId
+  readonly startedBy?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Readonly<Record<string, JsonValue>>
   readonly cwd: string
@@ -198,6 +199,7 @@ type SessionCore = {
 - `task` is the Board task the session was started for with `sessions.start({ task })`, read through the Board as a `BoardThread`, so its status and claim are the Board's. A session started with no task has none.
 - `native` names the session to its harness: `native.harness` is the program the session runs in, `claude-code` for every Claude Code session, and `native.id` the harness's own id for it ([Ids](#ids)). A sessions provider names the harness of each session it lists.
 - `parent` names the session that started this one, through `sessions.start({ parent })` or `cmod sessions start`, or by running `claude` from its own shell, such as a `claude -p` an agent runs to test something, or through a program that holds no session, such as a `tmux new-session` or `tuistory launch` an agent runs, which cmod reads from the agent's `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID` the new Claude Code's environment still carries, as OpenTelemetry carries a trace in `TRACEPARENT`, while that agent still runs. A session the person started from a terminal has none, even one whose terminal inherited an agent's environment: a `claude` typed into an interactive shell, one started with `-i`, or with no command and a terminal on its input and error, names no parent.
+- `startedBy` names the session whose process ran the start, through `cmod sessions start`, `sessions.start`, or any command or program a session's process ran, and `cmod serve` keeps it even when `--parent` names another session as the parent. A session no session started, one a person started in a shell or an app started for them, has none.
 - `isHeadless` is true for a session Claude Code started with no person at its prompt, a `claude -p` run or the Claude Agent SDK, as Claude Code's `isInteractive` says at the session's start. Such a session takes no mail that wakes it, and the cmod plugin leaves its background Agent calls to Claude Code.
 - `metadata` holds one JSON value per mod, under the mod's name, as VS Code's `NotebookDocument.metadata` holds one entry per tool. A mod sets only its own entry, with `update({ metadata })`, and reads every mod's. A session has none until a mod sets one. `harness`, `parent`, `isHeadless`, and `metadata` come from the newest metadata row of the session's transcript, which the cmod plugin writes at every session's first start, a fork's included, so a resumed session, or one moved to another computer, reads them as it left them.
 - `forkedFrom` names the session a `/branch` or a fork copied it from, and for a subagent's owner the session that forked it. A fork `sessions.start({ fork, parent })` starts names this session as both its `forkedFrom` and its `parent`.

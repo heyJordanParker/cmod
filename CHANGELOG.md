@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A session record names the session that started it in `startedBy`, the session whose process ran the start, kept when `--parent` names another session as the parent, and absent when no session started it.
+
 ## [27.14.1] - 2026-12-20
 
 ### Added
