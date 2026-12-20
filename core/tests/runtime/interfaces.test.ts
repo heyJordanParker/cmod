@@ -2498,6 +2498,29 @@ test("a parent's stopped turn stops the foreground children it started and their
   for (const each of Object.values(held)) await each.plugin.close()
 })
 
+test("a parent's stopped turn stops its working foreground child though an earlier sibling has no turn to stop, and one child's failed abort stops no fewer of the others", async () => {
+  const { fetch, reported, reportedTimes } = servedComputer({}, {}, { computer: { ...noSessions, session: (id: string) => (['planner', 'idle', 'broken', 'working'].includes(id) ? sessionNamed(id, true) : undefined), start: startsEach('idle', 'broken', 'working') } as never })
+  const { app } = appOn(fetch)
+  for (const title of ['Idle', 'Broken', 'Working']) await app.request(methodName(sessionsInterface, 'start'), foregroundWork(title, 'planner'))
+  const held = {
+    planner: heldBy(fetch, 'planner'),
+    idle: heldBy(fetch, 'idle', () => Promise.reject(new Error('no turn is running in session idle.'))),
+    broken: heldBy(fetch, 'broken', () => Promise.reject(new Error('the engine is gone'))),
+    working: heldBy(fetch, 'working'),
+  }
+  for (const each of Object.values(held)) await each.hold(true)
+
+  await held.planner.plugin.request('$/status', { session: 'planner', status: 'idle', lastTurn: { reason: 'stopped', at: answeredAt } })
+  await held.working.actedTimes(1)
+  await reportedTimes(1)
+
+  expect(held.working.acted).toEqual([['abort', null]])
+  expect(held.broken.acted).toEqual([['abort', null]])
+  expect(reported).toEqual([expect.stringContaining('could not stop task broken')])
+  await app.close()
+  for (const each of Object.values(held)) await each.plugin.close()
+})
+
 test('a Board post that wakes an idle session reaches intake in the clock tick it was sent in, carrying the Board message id, and a mid-turn post does the same when the session takes it in', async () => {
   const intakes: { readonly post: string | undefined; readonly sentAt: string; readonly deliveredAt: string | undefined }[] = []
   const watched = watchedMail()

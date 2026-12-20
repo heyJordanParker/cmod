@@ -1368,11 +1368,17 @@ export function routeSessions({
   }
 
   const stopForegroundTasksOf = async (parent: SessionId) => {
-    for (const task of await unstoppedTasksOf(parent)) {
-      if (task.isForeground !== true || (task.status !== 'running' && task.status !== 'waiting')) continue
-      if (task.device === undefined) await call(task.child, 'abort', null).catch((error: unknown) => (isNotHeld(error) ? undefined : Promise.reject(error)))
-      else await askRunnerOf(task, 'abort', [task.child, null, {}])
-    }
+    const children = (await unstoppedTasksOf(parent)).filter((task) => task.isForeground === true && (task.status === 'running' || task.status === 'waiting'))
+    await Promise.all(
+      children.map(async (task) => {
+        try {
+          if (task.device === undefined) await call(task.child, 'abort', null)
+          else await askRunnerOf(task, 'abort', [task.child, null, {}])
+        } catch (error) {
+          if (!isNotHeld(error) && !messageOf(error).startsWith('no turn is running in ')) report(new Error(`cmod could not stop task ${task.child}, which session ${parent} started in its turn: ${messageOf(error)}`, { cause: error }))
+        }
+      }),
+    )
   }
 
   const endTask = async (task: KeptTask, pausedWith?: SessionId): Promise<readonly SessionId[]> => {
