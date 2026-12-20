@@ -25,6 +25,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Added
 
 - A session record names the session that started it in `startedBy`, the session whose process ran the start, kept when `--parent` names another session as the parent, and absent when no session started it.
+- A web app's tailnet address never moves: `program()` takes `port`, the tailnet port a web app declares, and `targetPort`, the `127.0.0.1` port it listens on, which cmod passes in `CMOD_PORT`. A web app at `port: 443` is at `https://<computer>.<tailnet>/`. A start whose target port another process holds starts no copy, logs the holder, and counts no failed start, so the service stays. cmod serve's API takes tailnet port 8443.
+
+### Removed
+
+- A web app's tailnet port is no longer the first port its copy listened on, and a `program` job with `isWebApp` without `port` throws at `mod.use`.
 
 ### Removed
 

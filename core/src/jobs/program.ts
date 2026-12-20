@@ -33,10 +33,12 @@ export function program(options: {
   readonly singleInstance?: boolean
   readonly isService?: boolean
   readonly isWebApp?: boolean
+  readonly port?: number
+  readonly targetPort?: number
   readonly processType?: ProcessType
   readonly socket?: string
 }): Job<Program> {
-  const { command, environment, singleInstance = false, isService = false, isWebApp = false, processType, socket } = options
+  const { command, environment, singleInstance = false, isService = false, isWebApp = false, port, targetPort, processType, socket } = options
   return ({ mod, announce, reserveName }) => {
     const { claude, report, spawnCmod, isInstalledCopy, interfaces } = engineOf(mod)
     const [executable] = command
@@ -45,10 +47,17 @@ export function program(options: {
     else if (singleInstance) reserveName('program', basename(executable), `${mod.name}: the single instance of ${executable} is already added. Give each singleInstance program its own executable.`)
     const isElected = singleInstance || isService
     if (isWebApp && !isElected) throw new Error(`${mod.name}: the web app ${executable} runs a copy per session, and your tailnet reaches one copy per computer. Add singleInstance: true or isService: true.`)
+    if (port !== undefined && !isWebApp) throw new Error(`${mod.name}: ${executable}'s port is the tailnet port of a web app. Add isWebApp: true.`)
+    if (targetPort !== undefined && !isWebApp) throw new Error(`${mod.name}: ${executable}'s targetPort is the listening port of a web app. Add isWebApp: true.`)
+    if (isWebApp && port === undefined) throw new Error(`${mod.name}: the web app ${executable} needs a port, the tailnet port it is served on. Add port: 443.`)
+    for (const [key, value] of [['port', port], ['targetPort', targetPort]] as const) {
+      if (value !== undefined && !(Number.isInteger(value) && value >= 1 && value <= 65535)) throw new Error(`${mod.name}: ${executable}'s ${key} is ${value}. Give a whole number from 1 to 65535.`)
+    }
+    if (port !== undefined && port < 1024 && targetPort === undefined) throw new Error(`${mod.name}: ${executable}'s port ${port} is below 1024, which only root may listen on. Add targetPort, the port it listens on, such as targetPort: 47380.`)
     if (processType !== undefined && !(processTypes as readonly string[]).includes(processType)) throw new Error(`${mod.name}: ${executable}'s processType is ${String(processType)}. Give ${processTypes.join(' or ')}.`)
     if (processType !== undefined && !isService) throw new Error(`${mod.name}: ${executable}'s processType names the launchd class of a service. Add isService: true.`)
     if (socket !== undefined && !isService) throw new Error(`${mod.name}: ${executable}'s socket is held by a service manager. Add isService: true.`)
-    const holderFlags = isWebApp ? ['--web-app'] : []
+    const holderFlags = port === undefined ? [] : ['--web-app', '--port', String(port), '--target-port', String(targetPort ?? port)]
     const serviceClass = [...(processType === undefined ? [] : ['--process-type', processType]), ...(socket === undefined ? [] : ['--socket', socket])]
     const request = { argv: command, env: { CMOD_DATA: mod.dataFolder, CMOD_CACHE: mod.cacheFolder, ...environment } }
     let state: Program['state'] = 'stopped'
