@@ -448,13 +448,13 @@ function preferencesPath(store) {
 function devicePath(store) {
   return `${store}/device.json`;
 }
-var preferenceKeys = ["showsInstalledModErrors", "servesTailnet", "servesApi", "runsAgentsAsSessions", "roundsBarEnds"];
+var preferenceKeys = ["showsInstalledModErrors", "servesTailnet", "servesApi", "roundsBarEnds"];
 function parsePreferences(value, path) {
   if (value !== undefined && (!isObject(value) || preferenceKeys.some((key) => value[key] !== undefined && typeof value[key] !== "boolean")))
     throw new Error(`${path} is not a map of cmod's preferences to true or false. Delete it, and cmod uses its defaults.`);
   const saved = isObject(value) ? value : {};
   const until = saved["profileServeUntil"];
-  return { showsInstalledModErrors: saved["showsInstalledModErrors"] === true, servesTailnet: saved["servesTailnet"] !== false, servesApi: saved["servesApi"] === true, runsAgentsAsSessions: saved["runsAgentsAsSessions"] === true, roundsBarEnds: saved["roundsBarEnds"] === true, ...typeof until === "string" && !Number.isNaN(Date.parse(until)) ? { profileServeUntil: until } : {} };
+  return { showsInstalledModErrors: saved["showsInstalledModErrors"] === true, servesTailnet: saved["servesTailnet"] !== false, servesApi: saved["servesApi"] === true, roundsBarEnds: saved["roundsBarEnds"] === true, ...typeof until === "string" && !Number.isNaN(Date.parse(until)) ? { profileServeUntil: until } : {} };
 }
 function tailnetFolder(store, mod) {
   return `${store}/tailnet/${checkedName(mod)}`;
@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "27.14.1";
+var coreVersion = "27.15.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4286,7 +4286,7 @@ var conversationMethods = {
   start: "cmod:start"
 };
 var resetColors = ["default", "reset", "none", "gray", "grey"];
-var sessionFields = { id: true, agent: true, branches: true, instance: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, pinned: true, resting: true, activity: true, agentType: true, repository: true, repositoryUrl: true, root: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true };
+var sessionFields = { id: true, agent: true, branches: true, instance: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, startedBy: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, pinned: true, resting: true, activity: true, agentType: true, repository: true, repositoryUrl: true, root: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true };
 function pickedColor(args) {
   const picked = args.trim().toLowerCase();
   return resetColors.includes(picked) ? undefined : picked;
@@ -13209,7 +13209,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vktReb/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-IiI0xE/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13230,7 +13230,6 @@ var preferenceTitles = {
   showsInstalledModErrors: "Show errors from installed mods",
   servesTailnet: "Open web apps from your other devices, through Tailscale",
   servesApi: "Let agents on your tailnet reach your sessions, with the token cmod serve status prints",
-  runsAgentsAsSessions: "Run Claude's background agents as background sessions, which any session or device can message",
   roundsBarEnds: "Round the ends of bars in every terminal, for a font with Nerd Font symbols."
 };
 var viewSection = "view:";
@@ -13645,41 +13644,7 @@ function settings2(mod) {
   };
 }
 
-// node_modules/@cmodjs/core/path.js
-import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
-
-// ../../../../../tmp/cmod-publish-cmod-vktReb/release/src/agents.ts
-var forkType = "fork";
-var builtInType = "general-purpose";
-function routeAgents(mod) {
-  sessions.current.beforeToolCall({ name: "Agent" }, async (call) => {
-    const { input } = call;
-    const { isHeadless } = sessions.current;
-    const { transcriptPath } = await engineOf(mod).claude.session.info();
-    if (isHeadless || input["run_in_background"] === false || input["name"] !== undefined || input["isolation"] !== undefined)
-      return;
-    if (!(await readPreferences(mod)).runsAgentsAsSessions)
-      return;
-    const title = typeof input["description"] === "string" && input["description"].trim() !== "" ? input["description"].trim() : "Agent";
-    const prompt = typeof input["prompt"] === "string" ? input["prompt"] : "";
-    const type = typeof input["subagent_type"] === "string" ? input["subagent_type"] : undefined;
-    const model = typeof input["model"] === "string" ? { model: input["model"] } : {};
-    const parent = sessions.current.id;
-    const started = await sessions.start(type === forkType ? { title, prompt, parent, fork: { source: parent } } : { title, prompt, parent, ...type === undefined || type === builtInType ? {} : { agentType: type }, ...model });
-    const short = started.id.slice(0, 8);
-    return {
-      result: { status: "async_launched", agentId: started.id, description: title, prompt, outputFile: join(dirname3(transcriptPath), `${started.id}.jsonl`), canReadOutputFile: false, canContinueAgent: false },
-      note: [
-        `"${title}" runs as the background Claude Code session ${started.id}, which keeps running after this session ends. Its answer arrives as a message from that session, so go on with other work until it does.`,
-        `Message it with \`cmod sessions send ${short} <text>\`, read it with \`cmod sessions read messages ${short}\`, and stop it with \`cmod sessions end ${short}\`.`
-      ].join(`
-
-`)
-    };
-  });
-}
-
-// ../../../../../tmp/cmod-publish-cmod-vktReb/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-IiI0xE/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13869,7 +13834,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vktReb/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-IiI0xE/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14218,7 +14183,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vktReb/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-IiI0xE/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14369,7 +14334,6 @@ var cmodPlugin = defineMod({
     mod.hotkeys.sidebar.onPress(() => shown.toggle());
     mod.hotkeys.settings.onPress(() => shown.toggleSettings());
     mod.hotkeys.history.onPress(() => shown.toggleHistory());
-    routeAgents(mod);
     mod.use(slashCommand({
       name: "mods",
       description: "Open Settings, where you turn your mods off or remove them, and change their options, hotkeys, pages, and widgets",
@@ -14878,7 +14842,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-vktReb/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-IiI0xE/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
