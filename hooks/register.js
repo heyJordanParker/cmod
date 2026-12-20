@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "27.15.1";
+var coreVersion = "28.0.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2837,6 +2837,7 @@ function createModBoard({ served, session, isPersonActing }) {
     editSchedule: async (id, changes) => served().editSchedule(await session(), id, changes),
     thread: async (id, range) => served().thread(await session(), id, range),
     threads: async (query) => served().threads(await session(), query),
+    typing: async (thread) => served().typing(await writer(), thread),
     channels: async (query) => served().channels(await session(), query),
     createChannel: async (path, options) => served().createChannel(await writer(), path, options),
     renameChannel: async (path, to) => served().renameChannel(await writer(), path, to),
@@ -2872,6 +2873,7 @@ function createModBoard({ served, session, isPersonActing }) {
       follow: async (target) => served().inboxFollow(await session(), target),
       unfollow: async (id) => served().inboxUnfollow(await session(), id)
     },
+    labels: async () => served().labels(await session()),
     poll: async (query) => served().poll(await session(), query),
     onEvent: (...args) => served().onEvent(...args),
     beforePost: (...args) => {
@@ -12756,7 +12758,7 @@ var staleMs = 15000;
 var retryWithinMs = 1000;
 var provideWithinMs = 60000;
 function program(options) {
-  const { command, environment, singleInstance = false, isService = false, isWebApp = false, processType, socket } = options;
+  const { command, environment, singleInstance = false, isService = false, isWebApp = false, port, targetPort, processType, socket } = options;
   return ({ mod, announce, reserveName }) => {
     const { claude, report, spawnCmod, isInstalledCopy, interfaces } = engineOf(mod);
     const [executable] = command;
@@ -12770,13 +12772,25 @@ function program(options) {
     const isElected = singleInstance || isService;
     if (isWebApp && !isElected)
       throw new Error(`${mod.name}: the web app ${executable} runs a copy per session, and your tailnet reaches one copy per computer. Add singleInstance: true or isService: true.`);
+    if (port !== undefined && !isWebApp)
+      throw new Error(`${mod.name}: ${executable}'s port is the tailnet port of a web app. Add isWebApp: true.`);
+    if (targetPort !== undefined && !isWebApp)
+      throw new Error(`${mod.name}: ${executable}'s targetPort is the listening port of a web app. Add isWebApp: true.`);
+    if (isWebApp && port === undefined)
+      throw new Error(`${mod.name}: the web app ${executable} needs a port, the tailnet port it is served on. Add port: 443.`);
+    for (const [key, value] of [["port", port], ["targetPort", targetPort]]) {
+      if (value !== undefined && !(Number.isInteger(value) && value >= 1 && value <= 65535))
+        throw new Error(`${mod.name}: ${executable}'s ${key} is ${value}. Give a whole number from 1 to 65535.`);
+    }
+    if (port !== undefined && port < 1024 && targetPort === undefined)
+      throw new Error(`${mod.name}: ${executable}'s port ${port} is below 1024, which only root may listen on. Add targetPort, the port it listens on, such as targetPort: 47380.`);
     if (processType !== undefined && !processTypes.includes(processType))
       throw new Error(`${mod.name}: ${executable}'s processType is ${String(processType)}. Give ${processTypes.join(" or ")}.`);
     if (processType !== undefined && !isService)
       throw new Error(`${mod.name}: ${executable}'s processType names the launchd class of a service. Add isService: true.`);
     if (socket !== undefined && !isService)
       throw new Error(`${mod.name}: ${executable}'s socket is held by a service manager. Add isService: true.`);
-    const holderFlags = isWebApp ? ["--web-app"] : [];
+    const holderFlags = port === undefined ? [] : ["--web-app", "--port", String(port), "--target-port", String(targetPort ?? port)];
     const serviceClass = [...processType === undefined ? [] : ["--process-type", processType], ...socket === undefined ? [] : ["--socket", socket]];
     const request = { argv: command, env: { CMOD_DATA: mod.dataFolder, CMOD_CACHE: mod.cacheFolder, ...environment } };
     let state = "stopped";
@@ -13209,7 +13223,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-A2Q0pN/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-RsHsEP/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13644,7 +13658,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-A2Q0pN/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-RsHsEP/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13834,7 +13848,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-A2Q0pN/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-RsHsEP/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14183,7 +14197,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-A2Q0pN/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-RsHsEP/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14842,7 +14856,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-A2Q0pN/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-RsHsEP/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

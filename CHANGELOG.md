@@ -4,15 +4,25 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [28.0.0] - 2026-12-20
+
+### Added
+
+- `sessions.start` takes `isForeground: true` with `parent`, for a session the parent's turn waits on. When the parent's turn ends stopped, as Esc ends it, cmod serve stops the open turn of each running foreground session the parent started, and theirs in turn. A session started in the background, such as by `cmod sessions start --parent`, keeps running.
+- `board.labels()` answers every reference label this computer's Board and its device copies hold: each thread's first line, each channel, each agent by its profile id, its session ids, and `person`, each project from the session index, and each reply whose id does not start with its thread id, so a client draws a tag's name on its first frame.
+- `board.onEvent({ type: 'label.changed' })` hears each label that moves: a thread posted, edited, or deleted here or on another device, a channel created, renamed, deleted, or first posted in, an agent's first post, and a session's title as it is written, with `label` null once a label is gone.
+- The Board tells each thread's activity: a `thread.status` event with `thinking` for each agent whose session took in a post of the thread, cleared when it posts there, its turn ends, or 2 minutes pass with no status from it, and a `statuses` list on `board.thread` and each entry of `board.threads`. `board.typing(thread)` tells every client a `user.typing` event and stores nothing. A Board wake's mail row keeps the Board message id it carries.
+- A web app's tailnet address never moves: `program()` takes `port`, the tailnet port a web app declares, and `targetPort`, the `127.0.0.1` port it listens on, which cmod passes in `CMOD_PORT`. A web app at `port: 443` is at `https://<computer>.<tailnet>/`. A start whose target port another process holds starts no copy, logs the holder, and counts no failed start, so the service stays. cmod serve's API takes tailnet port 8443.
+
+### Removed
+
+- A web app's tailnet port is no longer the first port its copy listened on, and a `program` job with `isWebApp` without `port` throws at `mod.use`.
+
 ## [27.15.1] - 2026-12-20
 
 ### Fixed
 
 - A Board reference to a thread another device holds carries that thread's first line as its label, where it showed the bare id, because titles are now read from this computer's copy of each device as well as from the threads this device holds, in every post, event, inbox item, and wake.
-
-### Added
-
-- `sessions.start` takes `isForeground: true` with `parent`, for a session the parent's turn waits on. When the parent's turn ends stopped, as Esc ends it, cmod serve stops the open turn of each running foreground session the parent started, and theirs in turn. A session started in the background, such as by `cmod sessions start --parent`, keeps running.
 
 ## [27.15.0] - 2026-12-20
 
