@@ -1091,6 +1091,22 @@ test("a run schedule posts what its command printed at each send, and keeps the 
   expect(await readFile(join(store, 'schedules', made.id, '0.log'), 'utf8')).toBe('loop.md says: fix the flaky test\n')
 })
 
+test("a run schedule whose command prints nothing posts nothing and counts a skipped send, as cron mails nothing for a job that prints nothing, and a failing run still posts its exit", async () => {
+  const clock = fakeClock()
+  const outputs = [{ exit: 0, output: '' }, { exit: 0, output: '@lead has work\n' }, { exit: 2, output: '' }]
+  const { board } = await boardOn({ clock, run: async () => outputs.shift() ?? { exit: 0, output: '' } })
+  const root = await board.post(lead, 'work', { text: 'tick', labels: { wake: lead } })
+  const made = await board.schedule(lead, { re: root.id }, { run: 'check', folder: '/work', every: '30m' })
+
+  await clock.advance(30 * 60_000)
+  const afterSilent = await repliesOf(board, root.id)
+  await clock.advance(60 * 60_000)
+
+  expect(afterSilent).toEqual([])
+  expect(await repliesOf(board, root.id)).toEqual(['@lead has work\n', '`check` printed nothing and exited 2.'])
+  expect((await board.schedules(lead, { re: root.id })).find((each) => each.id === made.id)).toMatchObject({ sent: 3, skipped: 1 })
+})
+
 test("a run schedule a session holds runs its command as that session, as cron runs a job as the user who owns it, so a cmod sessions start in it makes that session the parent", async () => {
   const clock = fakeClock()
   const { board } = await boardOn({ clock })

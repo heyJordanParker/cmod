@@ -197,6 +197,7 @@ export type BoardScheduleView = {
   until: string | null
   times: number | null
   sent: number
+  skipped: number
   next: string | null
   last: string | null
   paused: boolean

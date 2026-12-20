@@ -264,7 +264,7 @@ const scheduleText = (schedule: Record<string, unknown>) => {
   const repeat = schedule['cron'] !== null ? `cron ${String(schedule['cron'])}` : schedule['every'] === null ? 'once' : `every ${Number(schedule['every']) / 1000}s`
   const what = schedule['run'] === null ? JSON.stringify(schedule['text']) : `runs ${String(schedule['run'])}`
   const when = schedule['state'] === 'pending' ? `next ${String(schedule['next'])}` : String(schedule['state'])
-  return `${String(schedule['id'])}  ${where} · ${repeat} · ${when} · ${String(schedule['sent'])} sent · ${what}`
+  return `${String(schedule['id'])}  ${where} · ${repeat} · ${when} · ${Number(schedule['sent']) - Number(schedule['skipped'])} sent${Number(schedule['skipped']) > 0 ? `, ${String(schedule['skipped'])} skipped` : ''} · ${what}`
 }
 
 function inputOf(text: string | undefined): Readonly<Record<string, unknown>> {

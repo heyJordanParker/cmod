@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- A schedule that runs a command (`cmod board schedule --run`) posts nothing when the command prints nothing and exits 0, as cron mails nothing for a job that prints nothing, and `cmod board schedules` counts it as a skipped send.
+
 ## [27.14.0] - 2026-12-20
 
 ### Added

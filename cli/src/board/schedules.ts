@@ -56,7 +56,7 @@ type Line =
 
 export type Stored = Line & { readonly schedule: number; readonly at: string }
 
-export type ScheduleView = Omit<Schedule, 'holder' | 'skipped' | 'attachments'> & { readonly attachments: Attachment[]; readonly state: 'pending' | 'paused' | 'done' | 'canceled'; readonly author: Author }
+export type ScheduleView = Omit<Schedule, 'holder' | 'attachments'> & { readonly attachments: Attachment[]; readonly state: 'pending' | 'paused' | 'done' | 'canceled'; readonly author: Author }
 
 export type Ran = { readonly exit: number; readonly output: string }
 
@@ -126,6 +126,7 @@ export function createScheduler(options: SchedulerOptions) {
     by: schedule.by,
     createdAt: schedule.createdAt,
     sent: schedule.sent,
+    skipped: schedule.skipped,
     next: schedule.next,
     last: schedule.last,
     paused: schedule.paused,
@@ -214,15 +215,16 @@ export function createScheduler(options: SchedulerOptions) {
     arm(schedule)
   }
 
-  const ran = async (schedule: Schedule, n: number): Promise<{ readonly text: string; readonly exit: number; readonly log: string }> => {
+  const ran = async (schedule: Schedule, n: number): Promise<{ readonly text: string; readonly exit: number; readonly log: string; readonly isSilent: boolean }> => {
     const limit = schedule.every ?? (crons.has(schedule.id) ? Math.max(slotAfter(schedule, now(), now()) ?? now() + runLimitMs, now() + minEveryMs) - now() : runLimitMs)
     const result = await options.run(schedule.run as string, schedule.folder as string, limit, sessionOf(schedule) ?? undefined)
     const log = join(store, 'schedules', schedule.id, `${n}.log`)
     await mkdir(join(store, 'schedules', schedule.id), { recursive: true })
     await writeFile(log, result.output)
     const trimmed = result.output.length > runOutputMax ? `${result.output.slice(0, runOutputMax)}\n… the whole output is in ${log}` : result.output
-    const text = trimmed.trim() === '' ? `\`${schedule.run as string}\` printed nothing and exited ${result.exit}.` : result.exit === 0 ? trimmed : `${trimmed}\n\n\`${schedule.run as string}\` exited ${result.exit}.`
-    return { text, exit: result.exit, log }
+    const isSilent = trimmed.trim() === ''
+    const text = isSilent ? `\`${schedule.run as string}\` printed nothing and exited ${result.exit}.` : result.exit === 0 ? trimmed : `${trimmed}\n\n\`${schedule.run as string}\` exited ${result.exit}.`
+    return { text, exit: result.exit, log, isSilent: isSilent && result.exit === 0 }
   }
 
   const fire = async (schedule: Schedule): Promise<void> => {
@@ -254,7 +256,8 @@ export function createScheduler(options: SchedulerOptions) {
       }
       if (schedule.re !== null && board.logFor(schedule.re)?.messages.has(schedule.re) !== true) return await record(schedule, { type: 'schedule.canceled', payload: { by: null, reason: 'thread_deleted' } })
       const n = schedule.sent
-      const output = schedule.run === null ? { text: schedule.text as string, exit: null, log: null } : await ran(schedule, n)
+      const output = schedule.run === null ? { text: schedule.text as string, exit: null, log: null, isSilent: false } : await ran(schedule, n)
+      if (output.isSilent) return await skip(schedule, 'its command printed nothing')
       const acting = { by: schedule.by, author: authorOf(schedule.by.actor) }
       const target = schedule.re === null ? { channel: schedule.channel } : { re: schedule.re }
       const posted: BoardMessage = await board.send(acting, target, { text: output.text, labels: schedule.labels, noSync: schedule.noSync, key: `${schedule.id}:${n}`, attachments: schedule.attachments ?? [] }, { id: schedule.id, n })

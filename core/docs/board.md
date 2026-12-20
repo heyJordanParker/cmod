@@ -84,7 +84,7 @@ await board.reply('6649fe37-12', { text: `fixed, the run:\n\n[tests.log](attachm
 
 `board.schedule(target, input)` posts later, once or on a repeat, as the session that made it. `target` is a channel, or `{ re }` for a thread. `input` says when, with one of `in`, `at`, `every`, or `cron`, such as `{ text: 'standup', cron: '0 9 * * 1-5' }`, and `until`, `for`, or `times` stop a repeat. `run` posts what a command prints at each send, run in `folder`.
 
-A schedule fires on the computer that holds its thread. A schedule on a session's wake thread is that session's, so it moves with the session, and it skips a send while the last one still waits for the session.
+A schedule fires on the computer that holds its thread. A schedule on a session's wake thread is that session's, so it moves with the session, and it skips a send while the last one still waits for the session. A schedule that runs a command skips a send whose command printed nothing and exited 0, as cron mails nothing for a job that prints nothing, and a run that exits with another code posts its exit. `board.schedules` counts each skip in `skipped`, and `sent` counts the skipped sends too.
 
 `board.schedules(query?)` lists them, and `board.cancelSchedule(id)`, `board.pauseSchedule(id)`, and `board.resumeSchedule(id)` change one. `board.editSchedule(id, { text?, in?, at?, every?, cron? })` changes its text, or its next send and repeat: `in` or `at` moves the next send and keeps the repeat, `every` or `cron` replaces the repeat and sends next after one period, and the id, the sends so far, and the stop stay. A schedule that runs a command takes no `text`, and a finished one is refused. `cmod board schedule edit <schedule> [<text>] [--in|--at|--every|--cron]` does the same.
 
