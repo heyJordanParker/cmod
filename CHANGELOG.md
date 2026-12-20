@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.9] - 2026-12-20
+
+### Fixed
+
+- `cmod sessions update`, `end`, `open` and `release` act on a session in its first seconds on this computer, where a program on the same computer that already listed it running made cmod refuse it as running elsewhere, and cmod serve logs each act it refuses with its caller and reason.
+
 ## [27.12.8] - 2026-12-20
 
 ### Fixed
