@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "28.2.2";
+var coreVersion = "29.0.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2685,17 +2685,78 @@ function locatingPrograms(claude) {
   };
 }
 
+// node_modules/@cmodjs/core/runtime/agents.js
+function catalogPatterns(home, root) {
+  return basesOf(home, root).flatMap((base) => [`${base}/.agents/roles/*.md`, `${base}/.agents/agents/*/AGENT.md`, `${base}/.agents/agents/*/INSTRUCTIONS.md`]);
+}
+var basesOf = (home, root) => [...new Set([home, root].filter((base) => base !== undefined && base !== ""))];
+var isObject2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var textOf = (value) => typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+var listOf = (value) => Array.isArray(value) ? value.filter((each) => typeof each === "string") : [];
+function permissionsOf(value) {
+  const given = isObject2(value) ? value : {};
+  return { deny: listOf(given["deny"]), ask: listOf(given["ask"]) };
+}
+var metadataOf = (file) => isObject2(file.data["metadata"]) ? file.data["metadata"] : {};
+function catalogOf(found, home, root) {
+  const errors = [];
+  const roleFiles = new Map;
+  const agentFiles = new Map;
+  for (const base of basesOf(home, root)) {
+    const here = new Map;
+    for (const match of found) {
+      const roleName = new RegExp(`^${escaped(base)}/\\.agents/roles/([^/]+)\\.md$`).exec(match.path)?.[1];
+      if (roleName !== undefined)
+        roleFiles.set(roleName, match);
+      const agentFile = new RegExp(`^${escaped(base)}/\\.agents/agents/([^/]+)/(AGENT|INSTRUCTIONS)\\.md$`).exec(match.path);
+      if (agentFile === null)
+        continue;
+      const [, name = "", kind] = agentFile;
+      here.set(name, { ...here.get(name), [kind === "AGENT" ? "agent" : "instructions"]: match });
+    }
+    for (const [name, files] of here)
+      agentFiles.set(name, files);
+  }
+  const roles = [...roleFiles].flatMap(([name, match]) => {
+    if (match.error !== undefined) {
+      errors.push(match.error);
+      return [];
+    }
+    return [{ name, description: match.description ?? "", color: textOf(match.data["color"]) ?? "", instructions: (match.body ?? "").trim(), permissions: permissionsOf(match.data["permissions"]), metadata: metadataOf(match) }];
+  });
+  const roleNamed = new Map(roles.map((role) => [role.name, role]));
+  const agentTypes = [...agentFiles].flatMap(([name, { agent, instructions }]) => {
+    if (agent === undefined)
+      return [];
+    if (agent.error !== undefined) {
+      errors.push(agent.error);
+      return [];
+    }
+    const listed = agent.data["roles"];
+    if (listed !== undefined && !Array.isArray(listed))
+      errors.push(`${agent.path} lists roles as ${JSON.stringify(listed)}, and roles takes a list, such as [orchestrator].`);
+    const agentRoles = listOf(listed).flatMap((roleName) => {
+      const role = roleNamed.get(roleName);
+      if (role === undefined)
+        errors.push(`${agent.path} lists the role ${roleName}, and no .agents/roles/${roleName}.md holds it.`);
+      return role === undefined ? [] : [role];
+    });
+    const model = textOf(agent.data["model"]);
+    const effort = textOf(agent.data["effort"]);
+    const color = textOf(agent.data["color"]);
+    return [{ name, description: agent.description ?? "", roles: agentRoles, instructions: (instructions?.body ?? "").trim(), ...model === undefined ? {} : { model }, ...effort === undefined ? {} : { effort }, ...color === undefined ? {} : { color }, metadata: metadataOf(agent) }];
+  });
+  return { agentTypes: agentTypes.sort(byName), roles: roles.sort(byName), errors };
+}
+var byName = (one, other) => one.name.localeCompare(other.name);
+var escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 // node_modules/@cmodjs/core/runtime/listing.js
-var watchedKinds = ["agents"];
-var globOf = { agents: "**/*.md", skills: "*/SKILL.md" };
-var nameOf2 = (kind, { path, name }) => {
-  if (name !== undefined)
-    return name;
-  const parts = path.split("/");
-  return kind === "agents" ? (parts.at(-1) ?? "").replace(/\.md$/, "") : parts.at(-2) ?? "";
-};
+var watchedKinds = ["agents", "roles"];
+var globOf = { skills: "*/SKILL.md" };
+var nameOf2 = ({ path, name }) => name ?? path.split("/").at(-2) ?? "";
 function createListing({ claude, files, places, watches, run, report }) {
-  const listeners = { tools: new Set, agents: new Set, skills: new Set };
+  const listeners = { tools: new Set, agents: new Set, roles: new Set, skills: new Set };
   const watching = {};
   const watchQueue = {};
   const pending = new Set;
@@ -2729,8 +2790,15 @@ function createListing({ claude, files, places, watches, run, report }) {
     const found = await files.find(folders.map(({ folder }) => `${folder}/${globOf[kind]}`));
     return (source, plugin, name) => {
       const scope = folders.find((each) => each.source === source && each.plugin === plugin);
-      return scope === undefined ? undefined : found.find((match) => match.path.startsWith(`${scope.folder}/`) && nameOf2(kind, match) === name);
+      return scope === undefined ? undefined : found.find((match) => match.path.startsWith(`${scope.folder}/`) && nameOf2(match) === name);
     };
+  };
+  const catalog = async () => {
+    const root = places.projectRoot();
+    const read = catalogOf(await files.find(catalogPatterns(places.home, root)), places.home, root);
+    for (const error of read.errors)
+      report({ id: `agents:${error}`, message: "An agent or role file was skipped", error: new Error(error) });
+    return read;
   };
   const usage = async () => (await claude.session.usage({ breakdown: "summary" })).context.breakdown;
   const notify = (kind) => {
@@ -2750,19 +2818,21 @@ function createListing({ claude, files, places, watches, run, report }) {
       watching[kind] = undefined;
       if (listeners[kind].size === 0)
         return;
-      const folders = await foldersOf(kind);
+      const root = places.projectRoot();
+      const patterns = catalogPatterns(places.home, root).map((pattern) => pattern.replace("/AGENT.md", "/*.md")).filter((pattern) => !pattern.endsWith("/INSTRUCTIONS.md"));
       if (listeners[kind].size > 0)
-        watching[kind] = watches.add(folders.map(({ folder }) => `${folder}/${globOf[kind]}`), () => notify(kind));
+        watching[kind] = watches.add(patterns, () => notify(kind));
     }).catch((error) => report({ id: `${kind}:onChange`, message: `Could not watch the ${kind} files`, error }));
   };
+  const isWatched = (kind) => watchedKinds.includes(kind);
   const subscribe = (kind, listener) => {
     listeners[kind].add(listener);
-    if (kind === "agents" && listeners[kind].size === 1)
+    if (isWatched(kind) && listeners[kind].size === 1)
       watchFolders(kind);
     return {
       remove() {
         listeners[kind].delete(listener);
-        if (kind === "agents" && listeners[kind].size === 0)
+        if (isWatched(kind) && listeners[kind].size === 0)
           watchFolders(kind);
       }
     };
@@ -2773,21 +2843,12 @@ function createListing({ claude, files, places, watches, run, report }) {
       onChange: (listener) => subscribe("tools", listener)
     },
     agents: {
-      async list() {
-        const [breakdown, find] = await Promise.all([usage(), defined("agents")]);
-        return (breakdown?.agents ?? []).map(({ agentType, source }) => {
-          const colon = source === "plugin" ? agentType.indexOf(":") : -1;
-          const match = find(source, colon === -1 ? undefined : agentType.slice(0, colon), colon === -1 ? agentType : agentType.slice(colon + 1));
-          return {
-            name: agentType,
-            description: match?.description ?? "",
-            ...match === undefined ? {} : { path: match.path },
-            metadata: match?.metadata ?? {},
-            ...match?.error === undefined ? {} : { error: match.error }
-          };
-        });
-      },
+      list: async () => (await catalog()).agentTypes,
       onChange: (listener) => subscribe("agents", listener)
+    },
+    roles: {
+      list: async () => (await catalog()).roles,
+      onChange: (listener) => subscribe("roles", listener)
     },
     skills: {
       async list() {
@@ -3267,7 +3328,7 @@ function instructionPathOf(text) {
 }
 function rowOfAppend(append, at, cwd) {
   const { message, origin } = append;
-  const text = textOf(message.content);
+  const text = textOf2(message.content);
   const path = message.type === "attachment" ? (attachmentTypeOf(message.name) !== undefined ? attachedPathOf(text) : instructionPathOf(text)) || undefined : undefined;
   const model = isObject(origin) && origin["kind"] === "model" && typeof origin["model"] === "string" ? origin["model"] : undefined;
   return {
@@ -3291,7 +3352,7 @@ function messagesOf(row, isInTask) {
 }
 function unplacedOf(row, isInTask) {
   const base = { id: row.id, at: row.at };
-  const text = textOf(row.content).trim();
+  const text = textOf2(row.content).trim();
   const notesFrom = (each) => each.map((note) => ({ ...base, type: Note, text: note.text, from: { type: Mod, name: note.mod } }));
   if (row.type === "system" && row.name === "local_command")
     return commandsOf(base, text);
@@ -3299,7 +3360,7 @@ function unplacedOf(row, isInTask) {
     return row.name === "turn_duration" || row.name === "compact_boundary" || text === "" || sessionMetadataOf(text) !== undefined ? [] : [{ ...base, type: Notice, text }];
   if (row.type === "attachment" && row.name === "hook_additional_context") {
     return row.content.flatMap((entry) => {
-      const added = typeof entry === "string" ? entry : textOf([entry]);
+      const added = typeof entry === "string" ? entry : textOf2([entry]);
       return added.startsWith(`<${mailTag} `) ? [{ ...base, type: Prompt, text: added, from: { type: Mod, name: cmodPluginName }, images: [] }] : notesFrom(modNotesIn(added));
     });
   }
@@ -3326,7 +3387,7 @@ function unplacedOf(row, isInTask) {
     return [];
   const results = row.content.filter(isToolResultBlock);
   if (results.length > 0)
-    return results.map((block) => ({ ...base, type: ToolResult, callId: block["tool_use_id"], name: "", input: {}, cwd: row.cwd ?? "", files: noFiles, output: textOf(block["content"]), images: Array.isArray(block["content"]) ? imagesOf(block["content"]) : [], loadedTools: loadedToolsOf(block["content"]), isError: block["is_error"] === true }));
+    return results.map((block) => ({ ...base, type: ToolResult, callId: block["tool_use_id"], name: "", input: {}, cwd: row.cwd ?? "", files: noFiles, output: textOf2(block["content"]), images: Array.isArray(block["content"]) ? imagesOf(block["content"]) : [], loadedTools: loadedToolsOf(block["content"]), isError: block["is_error"] === true }));
   if (text === "")
     return [];
   if (text.startsWith(skillPrefix))
@@ -3392,7 +3453,7 @@ function appendedOf(row, text, from) {
   return notes.length > 0 && text.replace(modNoteBlock, "").trim() === "" ? notes.map((note) => ({ ...base, type: Note, text: note.text, from: { type: Mod, name: note.mod } })) : [{ ...base, type: Note, text, from }];
 }
 function isModNotesRow(row) {
-  const text = textOf(row.content);
+  const text = textOf2(row.content);
   return (row.type === "user" || row.name === queuedCommand) && !row.content.some(isToolResultBlock) && modNotesIn(text).length > 0 && text.replace(modNoteBlock, "").trim() === "";
 }
 function withNoteTexts(entries, texts) {
@@ -3414,7 +3475,7 @@ function withTexts(row, texts) {
   if (row.type === "attachment" && row.name === "hook_additional_context")
     return withNoteTexts(row.content, texts);
   if (isModNotesRow(row))
-    return keepingMedia(row.content, withNoteTexts([textOf(row.content)], texts)[0]);
+    return keepingMedia(row.content, withNoteTexts([textOf2(row.content)], texts)[0]);
   if (row.type === "assistant") {
     let index = -1;
     return row.content.map((block) => {
@@ -3444,7 +3505,7 @@ function withTexts(row, texts) {
   const text = texts.get(0);
   if (text === undefined)
     return row.content;
-  const whole = textOf(row.content);
+  const whole = textOf2(row.content);
   if (whole.trim().startsWith("<task-notification") && tagOf(whole, "summary") !== undefined)
     return keepingMedia(row.content, whole.replace(/<summary>[\s\S]*?<\/summary>/, () => `<summary>${text}</summary>`));
   return keepingMedia(row.content, text);
@@ -3455,7 +3516,7 @@ function keepingMedia(content, text) {
 function isToolResultBlock(block) {
   return isObject(block) && block["type"] === "tool_result" && typeof block["tool_use_id"] === "string";
 }
-function textOf(content) {
+function textOf2(content) {
   if (typeof content === "string")
     return content;
   if (!Array.isArray(content))
@@ -3540,13 +3601,13 @@ function emptyConversation(session) {
 }
 function isTypedCommand(row) {
   const [first] = messagesOf(row, false);
-  return row.type === "user" && first?.type === Prompt && tagOf(textOf(row.content), "command-name") !== undefined;
+  return row.type === "user" && first?.type === Prompt && tagOf(textOf2(row.content), "command-name") !== undefined;
 }
 function isSilent(row) {
   return row.type === "user" && messagesOf(row, false).length === 0;
 }
 function isRunOf(typedRow, row) {
-  return row.type === "system" && row.name === "local_command" && tagOf(textOf(row.content), "command-name") === tagOf(textOf(typedRow.content), "command-name");
+  return row.type === "system" && row.name === "local_command" && tagOf(textOf2(row.content), "command-name") === tagOf(textOf2(typedRow.content), "command-name");
 }
 function historyOf({ turn, ...copied }) {
   return { ...copied, taskTurns: {} };
@@ -3633,7 +3694,7 @@ function createConversation(start) {
     if (task === undefined && row.entrypoint !== undefined)
       isHeadless = headlessEntrypoint.test(row.entrypoint);
     if (task === undefined && row.type === "system")
-      metadata = sessionMetadataOf(textOf(row.content)) ?? metadata;
+      metadata = sessionMetadataOf(textOf2(row.content)) ?? metadata;
     if (task === undefined && row.type === "system" && row.name === "turn_duration")
       return [...changes, ...endTurn(row.at)];
     if (row.type === "system" && row.name === "compact_boundary") {
@@ -3689,7 +3750,7 @@ function createConversation(start) {
           changes.push(...close(stopped, row.at, "killed"));
       }
       if (placed.type === Note && placed.from.type === Subagent)
-        changes.push(...notified(textOf(row.content), row.at));
+        changes.push(...notified(textOf2(row.content), row.at));
     }
     return changes;
   };
@@ -4680,10 +4741,12 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       ...Object.fromEntries(Object.keys(sessionFields).map((key) => [key, field(() => read()[key])])),
       native: field(() => nativeOf(read().harness, read().id)),
       process: field(() => processOf(read())),
-      releasePolicy: field(() => read().release ?? defaultReleasePolicy)
+      releasePolicy: field(() => read().release ?? defaultReleasePolicy),
+      roles: field(() => read().roles ?? [])
     });
     const session = Object.assign(data, {
       search: (text, matcher) => recordPart(scope()).search(text, matcher),
+      settings: (system) => read().roleSettings?.[system] ?? {},
       ...hears ? eventMethods(scope, true) : {},
       context: async () => {
         const all = await contextsOf();
@@ -4979,7 +5042,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       known.set(data.id, data);
       return sessionOf(() => known.get(data.id) ?? data, undefined, false, false);
     }
-    current = { ...current, title: current.title || data.title, device: data.device, ...data.agent === undefined ? {} : { agent: data.agent }, ...data.parent === undefined ? {} : { parent: data.parent }, ...data.forkedFrom === undefined ? {} : { forkedFrom: data.forkedFrom }, ...data.effort === undefined ? {} : { effort: data.effort }, ...data.release === undefined ? {} : { release: data.release }, ...data.process === undefined ? {} : { process: data.process } };
+    current = { ...current, title: current.title || data.title, device: data.device, ...data.agent === undefined ? {} : { agent: data.agent }, ...data.parent === undefined ? {} : { parent: data.parent }, ...data.forkedFrom === undefined ? {} : { forkedFrom: data.forkedFrom }, ...data.effort === undefined ? {} : { effort: data.effort }, ...data.release === undefined ? {} : { release: data.release }, ...data.process === undefined ? {} : { process: data.process }, ...data.roles === undefined ? {} : { roles: data.roles }, ...data.roleSettings === undefined ? {} : { roleSettings: data.roleSettings } };
     return currentSession;
   };
   return {
@@ -5223,6 +5286,7 @@ var rpcCodes = {
   notHeld: -32098,
   notProvided: -32097,
   unreached: -32096,
+  conflict: -32095,
   cancelled: -32800
 };
 
@@ -9128,7 +9192,7 @@ function paletteOf(theme) {
 // node_modules/@cmodjs/core/ui/components.js
 var palette = () => paletteOf(drawnIn().theme);
 var toneTokens = { info: "info", success: "success", warning: "warning", critical: "destructive" };
-var textOf2 = (tone) => tone === "neutral" ? { dimColor: true } : { color: palette()[toneTokens[tone]] };
+var textOf3 = (tone) => tone === "neutral" ? { dimColor: true } : { color: palette()[toneTokens[tone]] };
 var Tabs = hostComponent("Tabs", ({ tabs, selected, onSelect, children }) => ({
   key: "",
   tabs: tabs.map(({ key, label, hotkey }) => ({ key, label, ...hotkey === undefined ? {} : { hotkey }, isSelected: key === selected, onSelect: () => onSelect(key) })),
@@ -9235,7 +9299,7 @@ function runsOf(cells) {
   return runs;
 }
 var List = hostComponent("List", ({ label, children }) => ({ label, ...children === undefined ? {} : { children } }), ({ children }) => Box({ flexDirection: "column", children }));
-var statusOf = (tone) => tone === undefined ? [] : [tone === "off" ? Text({ dimColor: true, children: "○ " }) : Text({ ...textOf2(tone), children: "● " })];
+var statusOf = (tone) => tone === undefined ? [] : [tone === "off" ? Text({ dimColor: true, children: "○ " }) : Text({ ...textOf3(tone), children: "● " })];
 function treeRow({ key, label, description, leading, trailing, tone, isSelected, depth = 0, isOpen, onToggle, onPress }) {
   const opener = isOpen !== undefined && onToggle !== undefined ? Button({ plain: true, key: `${key}:toggle`, onPress: onToggle, children: Text({ dimColor: true, children: isOpen ? "▾" : "▸" }) }) : Text({ children: " " });
   const shown = Text({ wrap: "truncate-end", ...isSelected === true ? { bold: true } : {}, children: [...statusOf(tone), ...leading === undefined ? [] : [Text({ dimColor: true, children: `${leading} ` })], label] });
@@ -9270,8 +9334,8 @@ var wordsOf = (children) => {
 var Banner = hostComponent("Banner", ({ tone = "info", title, children, actions }) => ({ tone, ...title === undefined ? {} : { title }, ...children === undefined ? {} : { children }, ...actions === undefined ? {} : { actions } }), ({ tone, title, children, actions }) => Box({
   flexDirection: "column",
   children: [
-    ...title === undefined ? [] : [Text({ ...textOf2(tone), bold: true, wrap: "wrap", children: title })],
-    ...children === undefined ? [] : [wordsOf(children) === undefined ? children : Text({ ...title === undefined ? textOf2(tone) : {}, wrap: "wrap", children: wordsOf(children) })],
+    ...title === undefined ? [] : [Text({ ...textOf3(tone), bold: true, wrap: "wrap", children: title })],
+    ...children === undefined ? [] : [wordsOf(children) === undefined ? children : Text({ ...title === undefined ? textOf3(tone) : {}, wrap: "wrap", children: wordsOf(children) })],
     ...actions === undefined ? [] : [Box({ gap: 2, flexShrink: 0, children: actions })]
   ]
 }));
@@ -10157,6 +10221,7 @@ async function createMod(definition, runtime) {
     },
     tools: listing.tools,
     agents: listing.agents,
+    roles: listing.roles,
     skills: listing.skills,
     config: {
       list: async () => (await claude.config.list()).map(({ key, label, description, kind, value, options, provider, isLocked }) => ({
@@ -10938,7 +11003,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     tellStatus();
   };
   const endJobOf = (row) => {
-    const text = textOf(row.content).trim();
+    const text = textOf2(row.content).trim();
     if (!text.startsWith("<task-notification"))
       return;
     const id = tagOf(text, "task-id");
@@ -11756,20 +11821,20 @@ ${target}`;
   };
   const describedWaiters = new Set;
   const heldMetadata = async () => conversation.state.metadata ?? { harness: claudeCodeHarness, isHeadless: !await claude.session.isInteractive(), metadata: {} };
-  const agents = new Map;
-  const agentOfSession = (id) => {
-    const known = agents.get(id);
+  const records = new Map;
+  const recordOfSession = (id) => {
+    const known = records.get(id);
     if (known !== undefined)
       return known;
-    const asked = findSession(sessionsAsk(local.client), id).then((found) => found?.agent, (error) => (report("agent", `Could not read the agent of session ${id} from cmod serve`, error), undefined));
-    agents.set(id, asked);
+    const asked = findSession(sessionsAsk(local.client), id).then((found) => ({ ...found?.agent === undefined ? {} : { agent: found.agent }, ...found?.roles === undefined ? {} : { roles: found.roles }, ...found?.roleSettings === undefined ? {} : { roleSettings: found.roleSettings } }), (error) => (report("agent", `Could not read the agent of session ${id} from cmod serve`, error), {}));
+    records.set(id, asked);
     return asked;
   };
   const tellMetadata = async (id) => {
-    const [metadata, agent] = await Promise.all([heldMetadata(), agentOfSession(id)]);
+    const [metadata, record] = await Promise.all([heldMetadata(), recordOfSession(id)]);
     if (session !== id)
       return;
-    described = { session: id, ...metadata, ...agent === undefined ? {} : { agent } };
+    described = { session: id, ...metadata, ...record };
     for (const waiter of describedWaiters)
       waiter(described);
     describedWaiters.clear();
@@ -13223,7 +13288,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-8o2ZC2/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-NNqkgw/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13658,7 +13723,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-8o2ZC2/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-NNqkgw/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13848,7 +13913,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-8o2ZC2/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-NNqkgw/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14197,7 +14262,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-8o2ZC2/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-NNqkgw/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14856,7 +14921,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-8o2ZC2/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-NNqkgw/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
