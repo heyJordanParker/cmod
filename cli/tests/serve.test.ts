@@ -431,6 +431,27 @@ test('cmod serve notes a reload of a released session with the running session w
   expect(existsSync(join(home, 'hc-args'))).toBe(false)
 })
 
+test("cmod serve ends an open of a released session on the harness's change that names its process, with no poll of the harness every 100 ms", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) (sleep 1.5; printf '{"pid":${process.pid},"sessionId":"ended","cwd":"/work","kind":"interactive","status":"idle","startedAt":%s}' "$(date +%s)000" > "$HOME/.claude/sessions/4.json") >/dev/null 2>&1 &
+       echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const { act, stop } = await servedHome({}, await servedFiles(home))
+  const opened = await act('open', 'ended')
+  const listed = existsSync(join(home, 'list-calls')) ? readFileSync(join(home, 'list-calls'), 'utf8').length : 0
+  stop()
+
+  expect(opened).toMatchObject({ status: 'ready', pid: process.pid })
+  expect(listed).toBeLessThan(10)
+})
+
 test("cmod serve wakes a branch in the cmod sessions run pane that waits for it, and starts no terminal of its own", async () => {
   const { home, act, mailChanges, stop } = await servedHome()
   const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))

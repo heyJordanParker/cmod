@@ -373,6 +373,21 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   const indexedSession = (session: string, by: string) => index.getSession({ session: SessionId.parse(session), project: '', held: [], harnessRunning: runningSessions(), by })
   const titleRead = new Set<string>()
   const titleAnswered = new Set<string>()
+  const titleWanted = new Set<string>()
+  const readTitles = () => {
+    const wanted = [...titleWanted]
+    titleWanted.clear()
+    const answered = (session: string) => (titleRead.delete(session), titleAnswered.add(session))
+    void index
+      .titlesOf(wanted)
+      .then(async (found) => {
+        const held = new Set(found.map((row) => row.id))
+        for (const row of found) if (row.title !== '') titles.set(row.id, row.title)
+        await Promise.all(wanted.filter((session) => !held.has(session)).map((session) => indexedSession(session, 'titleOf').then((indexed) => (indexed === undefined || indexed.title === '' ? undefined : void titles.set(session, indexed.title)))))
+      })
+      .catch(reportBoard)
+      .finally(() => wanted.forEach(answered))
+  }
   const instanceOf = (given: string): string => {
     if (!agentIdPattern.test(given)) return given
     const sessions = mail.computer.agentSessions(given)
@@ -383,9 +398,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     if (!SessionId.is(session)) return undefined
     if (!titleRead.has(session)) {
       titleRead.add(session)
-      void indexedSession(session, 'titleOf')
-        .then((found) => (found === undefined || found.title === '' ? undefined : void titles.set(session, found.title)), reportBoard)
-        .finally(() => (titleRead.delete(session), titleAnswered.add(session)))
+      if (titleWanted.size === 0) queueMicrotask(readTitles)
+      titleWanted.add(session)
     }
     if (!titleAnswered.has(session)) return undefined
     const named = newestRunning(session)?.title
@@ -873,6 +887,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   const settled = () => Promise.all([harnessesStarted, hearing])
   let isRefreshDue = false
   const isDue = () => isRefreshDue
+  const readWaiters: (() => void)[] = []
   const readRunning = (next: readonly Running[]) => {
     listedByHarness = new Set(next.map((each) => each.session))
     launches = mail.launches().map((each) => {
@@ -908,6 +923,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     for (const look of endings) look()
     for (const listener of runningListeners) listener()
     void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
+    for (const wake of readWaiters.splice(0)) wake()
   }
   const endGoneLaunches = async () => {
     for (const each of mail.launches()) {
@@ -1095,12 +1111,13 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   }
   const releasePending = () => (releasings = releasings.then(releasePass, releasePass))
   const recorded = async (session: SessionId) => {
-    for (let waited = 0; waited < openWaitMs; waited += openPollMs) {
-      await refreshRunning()
-      if (runs(session)) return
-      await Bun.sleep(openPollMs)
+    const deadline = Date.now() + openWaitMs
+    await refreshRunning()
+    while (!runs(session)) {
+      if (Date.now() >= deadline) throw new Error(`Session ${session} started no Claude Code process within ${openWaitMs / 1000} seconds.`)
+      const isRead = await Promise.race([new Promise<true>((resolve) => void readWaiters.push(() => resolve(true))), Bun.sleep(openFallbackMs).then(() => false)])
+      if (!isRead) await refreshRunning()
     }
-    throw new Error(`Session ${session} started no Claude Code process within ${openWaitMs / 1000} seconds.`)
   }
   const startingProcess = (terminal: string): SessionProcess => {
     const startedAt = new Date().toISOString()
@@ -1195,7 +1212,7 @@ const runningBatchMs = 25
 
 const openWaitMs = 30_000
 
-const openPollMs = 100
+const openFallbackMs = 2_000
 
 export type Launch = { readonly session: SessionId; readonly openedAt: string; readonly harness: string; readonly cwd: string; readonly pid?: number; readonly terminal?: string; readonly listedAt?: string; readonly started?: SessionData }
 

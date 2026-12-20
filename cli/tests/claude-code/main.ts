@@ -1,3 +1,5 @@
+import { appendFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { NativeId } from '@cmodjs/core/src/ids.js'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { provideHarness } from '../../src/harness/command.js'
@@ -20,7 +22,7 @@ await provideHarness(claudeCodeHarness, {
   },
   fork: (source, options) => fork(NativeId.parse(source), options ?? {}),
   stop: (native) => stop(NativeId.parse(native)),
-  list,
+  list: (...asked: Parameters<typeof list>) => (appendFileSync(join(process.env['HOME'] ?? '', 'list-calls'), 'x'), list(...asked)),
   exportSession: (native, to, signal) => exportSession(NativeId.parse(native), to, undefined, signal),
   importSession: importIndexed,
   readExports: (exports, part, options) => readExports(exports, part, options ?? {}),
