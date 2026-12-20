@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - Telemetry: `cmod serve` receives the OpenTelemetry traces and events of every session cmod starts or resumes on `127.0.0.1:4318`, keeps them on the device, never backed up, and prunes each session's after the `telemetry.keep` its roles set under `cmod` in their `metadata`. `telemetry.query(filter, { on: 'every' })` and `cmod telemetry query` read them by session, role, name, and attribute, on this device or every device. Every launch intent carries the endpoint as `telemetry`, so a harness turns its export on.
 
+- `cmod/Database` `changes` takes `style: 'all_docs'` and answers each document's `leaves`, every leaf revision, so a replicator copies a conflict on to a third device.
 - `device.list()`, `device.add(target)`, and `device.remove(device)` list, link, and unlink your devices through the mod that provides `cmod/Devices`, anyhost.
 - A `Session` passed to another mod's provider method, or answered by one, arrives as a `Session`, and `cmod check` refuses a types file that types a provider's `session` or `device` as an id.
 

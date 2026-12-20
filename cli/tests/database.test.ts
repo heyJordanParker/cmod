@@ -120,3 +120,18 @@ test('changes with a prefix lists only the documents whose ids start with it, in
 
   expect(board.changes({ prefix: 'e/' }).map(({ sequence, document }) => [sequence, document.id])).toEqual([[1, 'e/1'], [3, 'e/2']])
 })
+
+test("changes with style all_docs lists every leaf revision of each document, so a third device copies the losing one too, as CouchDB's replicator reads it", () => {
+  const [mac, devbox, studio] = [newStore().create({ name: 'board', isReplicated: true }), newStore().create({ name: 'board', isReplicated: true }), newStore().create({ name: 'board', isReplicated: true })]
+  mac.put({ id: 'thread-1', body: { text: 'Ship it' }, base: null })
+  devbox.put({ id: 'thread-1', body: { text: 'Hold it' }, base: null })
+  replicate(devbox, mac)
+
+  const [change] = mac.changes({ style: 'all_docs' })
+  const leaves = change?.leaves ?? []
+  const wanted = studio.revsDiff([{ id: 'thread-1', revisions: [...leaves] }]).flatMap(({ id, missing }) => missing.map((revision) => ({ id, revision })))
+  studio.bulkDocs(mac.bulkGet(wanted))
+
+  expect([leaves.length, mac.changes()[0]?.leaves]).toEqual([2, undefined])
+  expect([studio.get('thread-1')?.revision, studio.conflicts('thread-1').length]).toEqual([mac.get('thread-1')?.revision, 1])
+})

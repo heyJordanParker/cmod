@@ -11,7 +11,7 @@ export type Document<Body extends JsonValue = JsonValue> = {
   readonly body: Body
 }
 
-export type Change = { readonly sequence: number; readonly document: Document }
+export type Change = { readonly sequence: number; readonly document: Document; readonly leaves?: readonly Revision[] }
 
 export type DocumentWrite<Body extends JsonValue = JsonValue> = { readonly id: string; readonly body: Body; readonly base: Revision | null; readonly isDeleted?: boolean }
 
@@ -23,7 +23,7 @@ export type DatabaseInfo = { readonly name: string; readonly isReplicated: boole
 
 export type Filter = (document: Document, to: Device) => boolean
 
-export type ChangesOptions = { readonly since?: number; readonly limit?: number; readonly to?: Device; readonly prefix?: string }
+export type ChangesOptions = { readonly since?: number; readonly limit?: number; readonly to?: Device; readonly prefix?: string; readonly style?: 'main_only' | 'all_docs' }
 
 export class ConflictError extends Error {
   readonly document: string

@@ -123,7 +123,7 @@ declare module 'claude-code' {
         get(database: string, id: string): Document | null
         all(database: string, options?: { prefix?: string }): Document[]
         put(database: string, write: DocumentWrite): Document
-        changes(database: string, options?: { since?: number; limit?: number; to?: Device; prefix?: string }): Change[]
+        changes(database: string, options?: { since?: number; limit?: number; to?: Device; prefix?: string; style?: 'main_only' | 'all_docs' }): Change[]
         revsDiff(database: string, offered: RevisionsOffered[]): RevisionsMissing[]
         bulkGet(database: string, wanted: { id: string; revision: Revision }[]): Document[]
         bulkDocs(database: string, documents: Document[]): null

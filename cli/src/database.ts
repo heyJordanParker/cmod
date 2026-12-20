@@ -160,7 +160,7 @@ export function openStore(path: string): Store {
         for (const change of changes) told(change)
         return changes.map((change) => change.document as Document<Body>)
       },
-      changes: ({ since = 0, limit, to, prefix = '' }: ChangesOptions = {}) => {
+      changes: ({ since = 0, limit, to, prefix = '', style = 'main_only' }: ChangesOptions = {}) => {
         const filter = to === undefined ? undefined : filters.get(name)
         return sqlite
           .query<JoinedRow, [string, number, string, string, number]>(`${joined} where d.database = ? and d.sequence > ? and d.id >= ? and d.id < ? order by d.sequence limit ?`)
@@ -168,7 +168,7 @@ export function openStore(path: string): Store {
           .flatMap((row): Change[] => {
             const document = joinedOf(row)
             if (document === null || (filter !== undefined && to !== undefined && !filter(document, to))) return []
-            return [{ sequence: row.sequence, document }]
+            return [{ sequence: row.sequence, document, ...(style === 'all_docs' ? { leaves: leavesOf(document.id).map((leaf) => leaf.revision) } : {}) }]
           })
       },
       onChange: (listener) => {
@@ -277,7 +277,7 @@ export function serveDatabase(store: Store): Implementation {
     changes: (database: unknown, options: unknown) => {
       const given = isObject(options) ? options : {}
       const to = isObject(given['to']) && typeof given['to']['id'] === 'string' ? (given['to'] as unknown as Device) : undefined
-      return named(database).changes({ ...(typeof given['since'] === 'number' ? { since: given['since'] } : {}), ...(typeof given['limit'] === 'number' ? { limit: given['limit'] } : {}), ...(to === undefined ? {} : { to }), ...(typeof given['prefix'] === 'string' ? { prefix: given['prefix'] } : {}) })
+      return named(database).changes({ ...(typeof given['since'] === 'number' ? { since: given['since'] } : {}), ...(typeof given['limit'] === 'number' ? { limit: given['limit'] } : {}), ...(to === undefined ? {} : { to }), ...(typeof given['prefix'] === 'string' ? { prefix: given['prefix'] } : {}), ...(given['style'] === 'all_docs' ? { style: 'all_docs' as const } : {}) })
     },
     revsDiff: (database: unknown, offered: unknown) => {
       if (!Array.isArray(offered)) throw new RpcError(rpcCodes.invalidParams, `${databaseInterface}.revsDiff takes [{ id, revisions }].`)
