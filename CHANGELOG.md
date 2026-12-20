@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [28.2.1] - 2026-12-20
+
+### Fixed
+
+- `cmod sessions update --title`, `--model`, `--effort`, and `--agent-type` of a session that registered before its first turn answers at once and shows the new title and agent, where it printed "This provider holds no session" until Claude Code wrote the transcript. cmod serve keeps the choice and appends its rows when the transcript appears.
+
 ## [28.2.0] - 2026-12-20
 
 ### Added
@@ -15,7 +21,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - `cmod sessions update` of a session cmod serve launched seconds ago waits for it to register before it decides another computer runs it, where it printed "runs on this computer" because the update went to the other devices in its place.
-- `cmod sessions update --title`, `--model`, `--effort`, and `--agent-type` of a session that registered before its first turn answers at once and shows the new title and agent, where it printed "This provider holds no session" until Claude Code wrote the transcript. cmod serve keeps the choice and appends its rows when the transcript appears.
 
 ## [28.1.1] - 2026-12-20
 
