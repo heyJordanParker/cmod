@@ -8,6 +8,11 @@ Never: a tag in a heading, a code span, a path, a command, or text the person co
 ### Mark a key with `<kbd>`, a change with `<ins>` or `<del>`, an aside with `<small>`, and progress with `<progress>`
 Example: `Press <kbd>ctrl+o</kbd>. The flag is <del>--all</del> <ins>--every-project</ins>. <small>Older builds still read both.</small> Tests <progress value="12" max="40" class="warning"></progress> 12/40`
 
+### Name a Board thread, message, agent, channel, project, or time in the Board's form
+Each draws as a chip with its name, and a time in the reader's own zone, in Claude Code, the browser app, and Herdr, as it does on the Board.
+Example: `#th_u433li6gtpsc`, `#th_u433li6gtpsc-gur`, `@[person+<session id>]`, `#channel:cmod`, `#project:heyJordanParker/cmod`, `#time:2026-12-20T03:30Z`.
+Never: a bare or backticked id, which stays plain text, or a raw date or clock time.
+
 ### Draw an icon with `<icon name="check"/>`
 Its name is one of check, x, clock, eye, star, wrench, rocket, ban, shield, user, branch, question, warning, spinner, lightbulb, plus, pencil, trash, lock, search, terminal, folder, file, bolt, arrow-right, undo, list, info, gear, tag, link, bug, flag, heart, play, stop, history, dollar. A name outside that set draws as typed.
 Example: `<icon name="check"/> Parser fixed, <icon name="warning"/> docs stale.`
