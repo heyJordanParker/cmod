@@ -4,11 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [28.2.0] - 2026-12-20
+
+### Added
+
+- `cmod serve` logs each step of an open in its own log, one line per step with its milliseconds: `open of session <id>: index getSession 40 ms, waited 3 ms for the worker, 30 ms running`, `launch spec`, `hc run`, each `hc terminal.list` with its byte count, `process list`, `process wait`, `answer`, and the whole `open`, so a slow open names the step where its seconds sat.
+
 ## [28.1.2] - 2026-12-20
 
 ### Fixed
 
 - `cmod sessions update` of a session cmod serve launched seconds ago waits for it to register before it decides another computer runs it, where it printed "runs on this computer" because the update went to the other devices in its place.
+- `cmod sessions update --title`, `--model`, `--effort`, and `--agent-type` of a session that registered seconds ago waits for its transcript, where it printed "This provider holds no session" until the first turn wrote it.
 
 ## [28.1.1] - 2026-12-20
 
