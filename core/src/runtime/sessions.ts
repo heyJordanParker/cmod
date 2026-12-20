@@ -1,3 +1,4 @@
+import type { Device } from '../session/context/turn/device.js'
 import { AgentId, nativeOf, noSession, Sequence, SessionId, unsavedMessage, unsavedTask, type MailId, type MessageId, type SubagentId } from '../ids.js'
 import { heldFor } from './holds.js'
 import type { CommandRunResult, EventInput, EventAnswer, SessionCompactResult } from '../harness.js'
@@ -583,9 +584,8 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       async release() {
         await act(id(), 'release', null, owned)
       },
-      async move(options: { readonly device: string; readonly cwd?: string }) {
-        const moved = await act<{ readonly session: string }>(id(), 'move', options, owned)
-        return { session: SessionId.parse(moved.session) }
+      async move(options: { readonly to: Pick<Device, 'id' | 'name'> }) {
+        await act(id(), 'move', { to: { id: options.to.id, name: options.to.name } }, owned)
       },
       async visit(at?: string) {
         await act(id(), 'visit', at ?? new Date().toISOString(), owned)

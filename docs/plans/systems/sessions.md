@@ -77,3 +77,22 @@ Each session's agent and fork source are read once from its transcript into its 
   device returns, and no mail is bounced.
 - A session's agent survives `update`, restart and wake with one value.
 - `export` without `isAll` copies only the active transcript.
+
+## As built
+
+- The `sessions` database holds each session's record: the device it last ran on, written
+  when the session registers with `cmod serve`, and its agent type, written at its start and by
+  `update`. A resume, a restart and a wake read the agent type from the record first.
+- Mail never expires and never bounces. A refusal by a `beforeMail` listener and a loop still
+  return a mail to its sender, now worded as refused, because a listener refusing is a
+  decision, not a failure to deliver.
+- Deviation: mail stays in `mail.sqlite` and travels store-and-forward, as SMTP relays do,
+  instead of moving into the Store. Mail to a session whose record names another device waits
+  here and goes to that device's `cmod serve` once it is reachable, so a device that is off for
+  days gets its mail when it returns. No device asks another whether it runs a session.
+- Model, effort and title stay in the transcript and the choices table, because a person's
+  `/model` in the session must win over an earlier update, and the transcript holds that order.
+- Deviation: `send` still answers its receipt. It returns `Mail` in Extensions, with the other
+  primitives, because a send into the calling session itself writes no mail.
+- `move({ to })` calls `cmod/Move`; cmod's fork-based move is deleted.
+

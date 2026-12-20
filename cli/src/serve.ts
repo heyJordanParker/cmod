@@ -43,6 +43,7 @@ import { configRoot } from './settings.js'
 import { catalogFor, withRoles } from './agents.js'
 import { openStore, serveDatabase } from './database.js'
 import { boardDatabase } from './board/stream.js'
+import { sessionRecords, sessionsDatabase } from './session-records.js'
 import { resolve as resolveAgentType } from '@cmodjs/core/src/runtime/agents.js'
 
 export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
@@ -101,6 +102,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
 
   const mail = openMail(join(storeFolder(process.env), 'mail.sqlite'), join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks'))
   const store = openStore(join(storeFolder(process.env), 'cmod.sqlite'))
+  const records = sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }))
 
   const checkoutsOf = async (found: IndexedSession | undefined) => (found?.repository === undefined ? [] : await index.checkoutsOf(found.repository))
 
@@ -291,6 +293,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       return ran.terminal
     }, data)
     if (started.id !== session) mail.moveLaunch(session, SessionId.parse(started.id))
+    if (fields['agentType'] !== undefined) records.chooseAgentType(SessionId.parse(started.id), fields['agentType'])
     if (task.startedBy !== undefined) await mail.computer.keepStartedBy(SessionId.parse(started.id), task.startedBy)
     return started
   }
@@ -484,6 +487,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     void releasePending().catch((error: unknown) => report('did not reopen a session on its new model or effort', error))
     return null
   }
+  for (const [session, { agentType }] of mail.choices()) if (agentType !== undefined && records.agentTypeOf(session) === undefined) records.chooseAgentType(session, agentType)
   const settleChoices = async () => {
     for (const [session, settings] of mail.choices()) {
       const found = await index.getSession({ session, project: '', held: [], harnessRunning: runningSessions(), by: 'choose' })
@@ -492,7 +496,10 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       await writeChoice(session, found.transcriptPath, settings, {})
     }
   }
-  const chosenFor = (session: SessionId, found?: IndexedSession) => ({ ...(found === undefined ? {} : resumedOn(found)), ...resumedChoice(mail.choiceOf(session)) })
+  const chosenFor = (session: SessionId, found?: IndexedSession) => {
+    const agentType = records.agentTypeOf(session)
+    return { ...(found === undefined ? {} : resumedOn(found)), ...resumedChoice(mail.choiceOf(session)), ...(agentType === undefined ? {} : { agentType }) }
+  }
   const withChoice = <Row extends SessionData>(found: Row): Row => {
     const { model, agentType } = chosenFor(found.id)
     const title = mail.choiceOf(found.id)?.title
@@ -654,12 +661,14 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
           record: recordScopeOf(options['record']),
         })
       },
-      async export(session, to, context, signal) {
+      async export(session, { to, after, isAll }, context, signal) {
         const running = newestRunning(session)
         const found = running === undefined ? await index.getSession({ session, project: typeof context['project'] === 'string' ? context['project'] : '', held: [], harnessRunning: runningSessions(), by: 'export' }) : undefined
         const harness = running?.native.harness ?? found?.harness
         if (harness === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-        return (await harnessNamed(localHarnesses, harness)).exportSession(NativeId.parse(session), to, signal)
+        const at = new Date().toISOString()
+        const { cursor } = await (await harnessNamed(localHarnesses, harness)).exportSession(NativeId.parse(session), { path: to, ...(after === undefined ? {} : { since: after.cursor }), ...(isAll === true ? { isAll } : {}) }, signal)
+        return { session, path: to, at, cursor }
       },
       async import(from) {
         const harness = await harnessOfExports(from.paths)
@@ -775,8 +784,9 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       },
       async choose(session, settings, context, registeredSession) {
         const found = await index.getSession({ session, project: projectOf(session, context, registeredSession), held: [], harnessRunning: runningSessions(), by: 'choose' })
+        if (found?.transcriptPath === undefined && registeredSession(session) === undefined && newestRunning(session) === undefined && liveLaunch(session) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        if (settings.agentType !== undefined) records.chooseAgentType(session, settings.agentType)
         if (found?.transcriptPath !== undefined) return writeChoice(session, found.transcriptPath, settings, context)
-        if (registeredSession(session) === undefined && newestRunning(session) === undefined && liveLaunch(session) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         mail.keepChoice(session, settings)
         if (settings.title !== undefined) {
           routing.changed({ session, part: 'title' })
@@ -810,12 +820,18 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         forgetSession(session)
         mail.forgetTasks(session)
         mail.forgetSession(session)
+        records.forget(session)
         await index.removeSession(session)
         await writeVisits((visits) => {
           delete visits[session]
         })
       },
       isSingleInstance: (agentType, cwd) => resolveAgentType(catalogFor(cwd), agentType).settings['cmod']?.['singleInstance'] === true,
+      ranOn: (session) => records.ranOn(session),
+      ran: async (session) => {
+        const here = (await device).device
+        if (here !== undefined) records.ran(session, here)
+      },
       ...mail.computer,
     },
   })

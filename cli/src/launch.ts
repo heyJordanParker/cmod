@@ -25,7 +25,7 @@ export type Harness = {
   fork(source: NativeId, options: { readonly at?: string; readonly native?: string }): Promise<string>
   stop(native: NativeId): Promise<{ readonly isStopped: boolean }>
   list(): Promise<readonly HarnessRunning[]>
-  exportSession(native: NativeId, to: { readonly path: string; readonly since?: string }, signal?: AbortSignal): Promise<{ readonly cursor: string }>
+  exportSession(native: NativeId, to: { readonly path: string; readonly since?: string; readonly isAll?: boolean }, signal?: AbortSignal): Promise<{ readonly cursor: string }>
   importSession(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }): Promise<{ readonly native: string }>
   readExports(exports: readonly string[], part: string, options: Readonly<Record<string, unknown>>): Promise<unknown>
 }

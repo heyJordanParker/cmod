@@ -69,7 +69,7 @@ declare module 'claude-code' {
         session(session: string): SessionWire
         search(text: string, options?: { project?: string; everyProject?: boolean; running?: boolean; since?: string; metadata?: Record<string, JsonValue>; limit?: number; before?: { session: string; id: string }; record?: { session?: string; task?: string; turn?: string; context?: number; isAgent?: true } }): unknown[]
         read(session: string, part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state' | 'mail', options?: { project?: string; task?: string; turn?: string; context?: number; after?: string; last?: number; all?: true; exports?: string[] }): unknown
-        export(session: string, to: { path: string; since?: string }, context?: { project?: string; caller?: string }): { cursor: string }
+        export(session: string, options: { to: string; after?: { session: string; path: string; at: string; cursor: string }; isAll?: boolean }, context?: { project?: string; caller?: string }): { session: string; path: string; at: string; cursor: string }
         import: (from: { paths: string[]; cwd?: string; id?: string; title?: string }, context?: { project?: string; caller?: string }) => { session: string }
         send(session: string, message: { type: 'prompt' | 'note'; text: string; as?: 'person'; from?: { session: string; title: string }; replyTo?: number }, context?: { project?: string; caller?: string; task?: string }): { id?: number; state: 'queued' | 'delivered' }
         abort(session: string, input: { turn?: string } | null, context?: { project?: string; caller?: string; task?: string }): void
@@ -95,7 +95,7 @@ declare module 'claude-code' {
         list(): HarnessRunning[]
         launch(intent: LaunchIntent): { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
         fork(source: string, options?: { at?: string; native?: string }): string
-        exportSession(native: string, to: { path: string; since?: string }): { cursor: string }
+        exportSession(native: string, to: { path: string; since?: string; isAll?: boolean }): { cursor: string }
         importSession(from: { paths: string[]; cwd?: string; native?: string; title?: string }): { native: string }
         readExports(exports: string[], part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state', options?: { project?: string; task?: string; turn?: string; context?: number; after?: string; last?: number; around?: string; surrounding?: number; all?: true }): unknown
       }
@@ -104,6 +104,11 @@ declare module 'claude-code' {
     'cmod/Store': {
       methods: { changed(part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff'): void }
       events: { Change: { readonly part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff' } }
+    }
+    'cmod/Move': {
+      methods: {
+        move(session: string, to: { id: string; name: string }): null
+      }
     }
     'cmod/Database': {
       methods: {

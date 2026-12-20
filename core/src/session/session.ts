@@ -183,6 +183,10 @@ export type Mail = {
   readonly task?: SessionId
 }
 
+export type SessionExport = { readonly session: SessionId; readonly path: string; readonly at: string; readonly cursor: string }
+
+export type ExportOptions = { readonly to: string; readonly after?: SessionExport; readonly isAll?: boolean }
+
 export type SendReceipt = { readonly id?: MailId; readonly state: 'queued' | 'delivered'; readonly isConnected?: boolean }
 
 export type ProcessStatus = 'starting' | 'ready' | 'running' | 'waiting' | 'stopped' | 'error'
@@ -330,7 +334,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly releasePolicy: ReleasePolicy
   open(): Promise<SessionProcess>
   release(): Promise<void>
-  move(options: { readonly device: string; readonly cwd?: string }): Promise<{ readonly session: SessionId }>
+  move(options: { readonly to: Pick<Device, 'id' | 'name'> }): Promise<void>
   subscribe(options?: { readonly after?: Sequence }): AsyncIterable<SessionEvent>
   context(): Promise<Context>
   contexts(): Promise<Context[]>

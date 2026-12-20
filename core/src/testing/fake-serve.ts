@@ -234,6 +234,8 @@ export function memoryMail(): Mailbox {
 
 const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   starter: async () => undefined,
+  ranOn: () => undefined,
+  ran: async () => undefined,
   sessions: () => [],
   session: () => undefined,
   status: () => ({}),
@@ -342,6 +344,8 @@ export function fakeServe(
     report,
     computer: {
       starter: (...args) => answer('starter')(...args),
+      ranOn: (...args) => answer('ranOn')(...args),
+      ran: (...args) => answer('ran')(...args),
       sessions: (...args) => answer('sessions')(...args),
       session: async (session, registeredSession, told) => {
         const own = fakes().session

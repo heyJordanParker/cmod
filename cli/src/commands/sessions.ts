@@ -18,7 +18,7 @@ import type { ProcessStatus, SendReceipt, SessionProcess, Usage, WaitCondition }
 import { isObject, updateOf, withMetadataEntry } from '@cmodjs/core/src/records.js'
 import { deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
-import { harnessInterface, listeningOf, mailTtlMs, methodName, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, listeningOf, methodName, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { agentIdPattern, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
@@ -53,7 +53,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read hooks [<session>] [--json]
        cmod sessions read <part> <session> --transcripts <folder> [--json]
        cmod sessions read <part> <session> --exports <file>... [the read flags] [--json]
-       cmod sessions export <session> --output <file> [--since <cursor>] [--json]
+       cmod sessions export <session> --output <file> [--since <cursor>] [--all] [--json]
        cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
        cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--task <board task>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--disable-plugins] [--<field> <value>]... [--json] [-- <program arguments>...]
@@ -69,7 +69,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions visit <session> [--at <time>]
        cmod sessions stop <session>
        cmod sessions end <session> [--message <text>]
-       cmod sessions move <session> --device <name> [--cwd <folder on that device>] [--json]
+       cmod sessions move <session> --device <name> [--json]
        cmod sessions wait [<session>] [--condition <status>[,<status>]...] [--held <duration>] [--timeout <duration>] [--notify] [--json]
        cmod sessions compact [<session>] [--keep <text>]
        cmod sessions reload-plugins [<session>]
@@ -152,9 +152,10 @@ read --transcripts reads the conversation from the transcripts in
 computer, through an index of its own that lives only while the command runs,
 so cmod's own index of this computer's conversations never lists it.
 
-export writes the session's files to --output, as docker export does, through
-the harness that runs the session, and prints the cursor of what it wrote. It
-never pauses a running session. With --since <cursor> it writes only the bytes
+export writes what a resume of the session reads to --output, as docker export
+does, through the harness that runs the session, and prints the cursor of what
+it wrote. --all writes every file of the session instead. It never pauses a
+running session. With --since <cursor> it writes only the bytes
 appended since the export that printed that cursor, the whole of each other file
 that changed, and each file that went away as a removal, which import deletes.
 import reads the export files in order, as docker import does, through the
@@ -188,7 +189,7 @@ every message, so never sign it; rename your session to go by another name. read
 plugin does not reach cmod serve, as when Claude Code turns its mods off after
 its hooks worker crashes, gets it once the session is resumed, even after a
 restart. A session that ended resumes on the prompt, unless it ran headless, as
-claude -p runs one, whose mail bounces to the Log as a warning.
+claude -p runs one: its mail waits, because cmod wakes no copy of it.
 
 start starts a background session, and prints it, as one line of JSON with
 --json. With --task <board task> cmod serve claims that Board task as the new
@@ -208,7 +209,9 @@ ends, and the session a fork copies is only its source. Outside Claude Code, a
 start with --fork is a session of its own that no session owns, on the
 computer that holds the conversation it copies.
 
-move starts a copy of a session on --device and ends the original. The copy is the same agent, so its Board threads, claims, inbox, and wakes follow it, and its first prompt carries the conversation as text, as start --fork --device does. The original ends only after the copy starts. The copy runs in the session's folder unless --cwd names a folder on that device. A session with no agent, or one that already runs on that device, is refused.
+move moves a session to --device, as the same session, through the mod that
+provides cmod/Move, anyhost: it takes the session's files from its device, or
+from a backup when that device is off, and opens the session there.
 
 start runs Claude Code, or with --harness the harness a sessions provider
 runs, which cmod sessions harnesses lists. Each flag start does not know goes
@@ -479,7 +482,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (typeof output !== 'string') throw new Error('cmod sessions export takes --output <file>, where the export is written.')
     const session = await named('export')
     const path = resolve(output)
-    const { cursor } = await withServe('sessions', (client) => client.request<{ readonly cursor: string }>(methodName(sessionsInterface, 'export'), [session, { path, ...(typeof values['since'] === 'string' ? { since: values['since'] } : {}) }]), (called) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `cmod sessions answers no ${called}.`)))
+    const after = typeof values['since'] === 'string' ? { after: { session, path, at: '', cursor: values['since'] } } : {}
+    const { cursor } = await withServe('sessions', (client) => client.request<{ readonly cursor: string }>(methodName(sessionsInterface, 'export'), [session, { to: path, ...after, ...(values['all'] === true ? { isAll: true } : {}) }]), (called) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `cmod sessions answers no ${called}.`)))
     print({ session, cursor }, () => `Exported session ${session} to ${path}. Its cursor is ${cursor}.\n`)
     return 0
   }
@@ -697,8 +701,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const device = values['device']
     if (typeof device !== 'string') throw new Error('cmod sessions move takes --device <name>, the device the session moves to. cmod device lists them.')
     const session = await named('move')
-    const moved = (await act(session, 'move', { device, ...(typeof values['cwd'] === 'string' ? { cwd: values['cwd'] } : {}) })) as { readonly session: string }
-    print({ session: moved.session, from: session, device }, () => `Moved session ${session} to ${device} as ${moved.session}, and ended the original.\n`)
+    await act(session, 'move', { to: device })
+    print({ session, device }, () => `Moved session ${session} to ${device}.\n`)
     return 0
   }
   if (command === 'end') {
@@ -904,7 +908,7 @@ function sessionLine(session: SessionData): string {
 
 function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note, isConnected: boolean | undefined): { readonly startsTurn?: boolean; readonly words: string } {
   if (!session.isRunning) return { startsTurn: true, words: 'It ended, so it resumes on the message.' }
-  if (isConnected === false) return { startsTurn: false, words: `No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does, and fails if none takes it within ${mailTtlMs / 60_000} minutes.` }
+  if (isConnected === false) return { startsTurn: false, words: 'No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does.' }
   if (session.waitingFor !== undefined) return { startsTurn: false, words: `It waits for the person to answer ${session.waitingFor.dialog}, so the message waits in its mail until then.` }
   const status = session.process?.status
   if (status === 'running') return { startsTurn: false, words: type === Note ? 'It is working, so it reads the note with its next prompt.' : 'It is working, so it reads the message at its next tool call, or once its turn ends.' }

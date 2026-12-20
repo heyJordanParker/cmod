@@ -842,7 +842,18 @@ test.concurrent('cmod serve sets aside a Log file a cut write left unreadable at
   expect([readFileSync(join(log, 'cut-session.json~'), 'utf8'), readFileSync(join(log, 'writing-session.json'), 'utf8')]).toEqual([cut, '[\n  {'])
 })
 
-test.concurrent('two messages that bounce at a cmod serve start each reach the Log as their own warning, naming its mail', async () => {
+test.concurrent("a session's record in the sessions database keeps the agent an update chose, which its list answers", async () => {
+  const { client, act, stopped } = await servedHome()
+
+  await act('update', 'older', { agentType: 'reviewer' })
+  const record = await client.request<{ readonly body: unknown } | null>('cmod/Database.get', ['sessions', 'older'])
+  const listed = await client.request<{ readonly agentType?: string }>('cmod/Sessions.session', ['older'])
+  await stopped()
+
+  expect([record?.body, listed.agentType]).toEqual([{ agentType: 'reviewer' }, 'reviewer'])
+})
+
+test.concurrent('two messages sent long ago still wait in the mail after a cmod serve start, and nothing reaches the Log', async () => {
   const first = await servedHome()
   await first.act('send', 'older', { type: 'prompt', text: 'Go on' })
   await first.act('send', 'older', { type: 'prompt', text: 'Stop there' })
@@ -856,8 +867,8 @@ test.concurrent('two messages that bounce at a cmod serve start each reach the L
   await stopped()
   const logged = JSON.parse((await cmod(first.home, 'log', '--json')).stdout) as readonly { readonly level: string; readonly details: string; readonly count: number }[]
 
-  expect(states.map((each) => [each.id, each.failure === undefined ? 'queued' : 'failed'])).toEqual([[1, 'failed'], [2, 'failed']])
-  expect(logged.map((each) => [each.level, each.details.slice(0, each.details.indexOf(' failed:')), each.count]).toSorted()).toEqual([['warning', 'Mail 1 to session older', 1], ['warning', 'Mail 2 to session older', 1]])
+  expect(states.map((each) => [each.id, each.failure === undefined ? 'queued' : 'failed'])).toEqual([[1, 'queued'], [2, 'queued']])
+  expect(logged.filter((each) => each.details.includes('Mail '))).toEqual([])
 })
 
 test.concurrent('cmod serve keeps the replies cmod web serve before 7.0.0 marked read as the visits of their sessions', async () => {
@@ -1348,7 +1359,7 @@ test.concurrent('a mention reaches the session it names when the inbox holds a r
   expect(lines).toContainEqual(expect.objectContaining({ actor: 'person+ended', message: id, reasons: ['mention'] }))
 })
 
-test.concurrent('mail to an ended headless session bounces to the Log as a warning naming the mail and wakes nothing, while mail to an ended session with a terminal still wakes it', async () => {
+test.concurrent('mail to an ended headless session waits and wakes nothing, while mail to an ended session with a terminal still wakes it', async () => {
   const home = await servedFiles(await temporaryHome())
   const headless = transcript('headless', project(home))
     .trimEnd()
@@ -1362,14 +1373,13 @@ test.concurrent('mail to an ended headless session bounces to the Log as a warni
 
   await act('send', 'headless', { type: 'prompt', text: 'Run it again' })
   await nextHeadlessChange()
-  await nextHeadlessChange()
   await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
   await nextEndedChange()
   await nextEndedChange()
   await stopped()
   const logged = JSON.parse((await cmod(home, 'log', '--json')).stdout) as readonly { readonly level: string; readonly details: string }[]
 
-  expect(logged.map((each) => [each.level, each.details.slice(0, each.details.indexOf(' failed:'))])).toEqual([['warning', 'Mail 1 to session headless']])
+  expect(logged.filter((each) => each.details.includes('Mail '))).toEqual([])
   expect(woken(home).claude).toEqual(['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="2">', 'Run it again', '</cmod-message>'])
   expect(readFileSync(join(home, 'hc-args'), 'utf8')).not.toContain('headless')
 })

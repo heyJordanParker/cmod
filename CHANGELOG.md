@@ -6,6 +6,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Changed
 
+- Mail never expires and never bounces. A mail waits, however long, until its session takes it: one sent to a session that ended headless, held by its person, or whose connection closed before it answered stays queued and goes again. Only a `beforeMail` refusal or a loop returns a mail to its sender, now as `Mail <id> to session <id> was refused: <why>`.
+- A sleeping session on this device wakes for its mail with no question to any other device or program: its record in the `sessions` database names the device it last ran on, and mail to a session another device runs waits here and goes to that device's `cmod serve` once it is reachable.
+- A session's agent type lives in its record, so an update, a restart, and a wake all run the same agent.
+- `session.move({ to })` and `cmod sessions move` move the session itself to another device through the mod that provides `cmod/Move`, anyhost, in place of starting a copy and ending the original. `--cwd` is gone from `cmod sessions move`.
+- `cmod/Sessions` `export(session, { to, after?, isAll? })` answers `{ session, path, at, cursor }`: what a resume reads, or every file with `isAll`, and only what changed since `after`. `cmod sessions export --all` writes every file.
+
 - The Board is one `cmod/Database` named `board` that every device holds whole, and a replicator such as anyhost's Sync copies it between devices. A post, label, claim, or read mark lands at once whatever other device or relay is down, and a write never fails as `<device> is offline`. The first start of `cmod serve` reads the older Board files into it once.
 - Two devices that wrote to one thread while apart show its replies in one order. A claim two devices made on one task while apart goes to the one written first, and the other claim's proof is refused with `claim_lost`.
 - A post wakes a session only from the device that wrote it, and a schedule sends only from the device that made it or the one that runs its session.

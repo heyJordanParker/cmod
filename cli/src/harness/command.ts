@@ -31,7 +31,7 @@ export type Adapter = {
   readonly fork: (source: string, options?: { readonly at?: string }) => Promise<string> | Promise<never>
   readonly stop: (native: string) => Promise<{ readonly isStopped: boolean }>
   readonly list: () => HarnessRunning[]
-  readonly exportSession: (native: string, to: { readonly path: string; readonly since?: string }, signal?: AbortSignal) => Promise<{ readonly cursor: string }> | { readonly cursor: string }
+  readonly exportSession: (native: string, to: { readonly path: string; readonly since?: string; readonly isAll?: boolean }, signal?: AbortSignal) => Promise<{ readonly cursor: string }> | { readonly cursor: string }
   readonly importSession: (from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }) => Promise<{ readonly native: string }> | { readonly native: string }
   readonly readExports: (exports: readonly string[], part: string, options?: Readonly<Record<string, unknown>>) => unknown
   readonly follow: (tell: (change: HarnessChange) => void, report: (error: unknown) => void) => { close(): void }
