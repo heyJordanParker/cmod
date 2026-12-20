@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A Board reference to a thread stored under an old id carries that thread's first line as its label when it names the thread by its `th_` id, where it showed the bare id.
+
 ## [28.0.0] - 2026-12-20
 
 ### Added

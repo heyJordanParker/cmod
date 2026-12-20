@@ -283,6 +283,21 @@ test("a thread in a session's log on a device that is off past its lease is take
   expect(await repliesOf(mac.board, `${lead}-1`)).toEqual(['on it', 'taking it'])
 })
 
+test("a post that names a thread stored under an old id by its th_ id labels the reference with that thread's first line", async () => {
+  const first = await boardOn()
+  const made = await first.board.post(worker, 'dev', 'Checkout times out\nit takes 40 s')
+  const text = (await readFile(join(first.store, 'board', 'dev', `${made.id}.jsonl`), 'utf8')).replaceAll(`${made.id}-`, '6649fe37-').replaceAll(made.id, '6649fe37-1')
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-old-'))
+  folders.push(store)
+  await mkdir(join(store, 'board', 'dev'), { recursive: true })
+  await writeFile(join(store, 'board', 'dev', '6649fe37-1.jsonl'), text)
+  const { board } = await boardOn({ store })
+
+  const post = await board.post(lead, 'dev', `see ${aliasOfRoot('6649fe37-1')}`)
+
+  expect(post.references.map((each) => each.label)).toEqual(['Checkout times out'])
+})
+
 test("a task's saved claim is found by its old id and by its th_ id, whichever id claimed it", () => {
   const old = '6649fe37-9db'
   const alias = aliasOfRoot(old)

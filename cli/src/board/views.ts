@@ -1,4 +1,5 @@
 import type { BoardEvent, BoardMessage, BoardReference } from '@cmodjs/core/src/mod.js'
+import { aliasOfRoot } from './aliases.js'
 import { fallbackOf, references, threadLabel } from '@cmodjs/core/src/references.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { BoardEntry, Labels, Log, Message } from './record.js'
@@ -46,6 +47,9 @@ export function titlesIn(logs: () => Iterable<Log>): Titles {
         return root === undefined ? undefined : threadLabel(root.text)
       }
     }
+    const aliased = /^(th_[a-z2-7]{12})(?:-[0-9a-z]+)?$/.exec(id)?.[1]
+    if (aliased === undefined) return undefined
+    for (const log of logs()) for (const message of log.messages.values()) if (message.re === null && aliasOfRoot(message.id) === aliased) return threadLabel(message.text)
     return undefined
   }
 }
