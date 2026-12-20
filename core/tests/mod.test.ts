@@ -3,7 +3,7 @@ import type { RenderElement } from 'claude-code'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
 import corePackage from '../package.json' with { type: 'json' }
-import { clipboard, commands, config, defineMod, fs, http, MailId, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, DeviceId, SessionId, type CwdChange, type Job, type Listener, type Mail, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Timer } from '../src/mod.js'
+import { clipboard, commands, config, defineMod, device, fs, http, MailId, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, DeviceId, SessionId, type CwdChange, type Job, type Listener, type Mail, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Timer } from '../src/mod.js'
 import { coreVersion } from '../src/records.js'
 import type { ModSession } from '../src/harness.js'
 import { createLifecycle } from '../src/runtime/lifecycle.js'
@@ -3034,4 +3034,34 @@ test('a mod answers a read of its resource from the cmod plugin, and changed() t
 
   expect(calledAnswer('demo', read)).toEqual({ contents: [{ uri: 'ui://demo/runs', mimeType: 'text/html;profile=mcp-app', text }] })
   expect(told).toEqual([['ui://demo/runs']])
+})
+
+test('device.list answers every device the cmod/Devices provider links, with whether each is reachable now, and device.add and device.remove hand it the device', async () => {
+  const added: unknown[] = []
+  const removed: unknown[] = []
+  const studio = { id: 'c0ffee00c0ffee00c0ffee00c0ffee00', name: 'mac-studio', os: 'darwin', arch: 'arm64' } as const
+  const devbox = { id: 'deadbeefdeadbeefdeadbeefdeadbeef', name: 'devbox', os: 'linux', arch: 'x64' } as const
+  const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }), {
+    providers: [
+      {
+        name: 'cmod/Devices',
+        mod: 'anyhost',
+        program: 'anyhost',
+        methods: {
+          devices: () => [{ ...studio, isReachable: true }, { ...devbox, isReachable: false }],
+          send: () => undefined,
+          add: (target) => (added.push(target), devbox),
+          remove: (each) => (removed.push(each), null),
+        },
+      },
+    ],
+  })
+  await tested.start()
+
+  const listed = await device.list()
+  const linked = await device.add({ host: 'devbox.tail', user: 'jordan' })
+  await device.remove(linked)
+
+  expect(listed.map((each) => [each.device.name, each.device.os, each.isReachable])).toEqual([['mac-studio', 'darwin', true], ['devbox', 'linux', false]])
+  expect([added, removed, linked.name]).toEqual([[{ host: 'devbox.tail', user: 'jordan' }], [{ id: devbox.id, name: 'devbox' }], 'devbox'])
 })

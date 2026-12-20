@@ -154,8 +154,10 @@ declare module 'claude-code' {
     }
     'cmod/Devices': {
       methods: {
-        devices(): { id: string; name: string; address?: string }[]
+        devices(): { id: string; name: string; os: 'darwin' | 'linux'; arch: 'arm64' | 'x64'; isReachable: boolean; address?: string }[]
         send(device: string, message: unknown): void
+        add(target: { host: string; user?: string; port?: number }): { id: string; name: string; os: 'darwin' | 'linux'; arch: 'arm64' | 'x64' }
+        remove(device: { id: string; name: string }): null
       }
       events: { Change: { readonly device: string }; Message: { readonly device: string; readonly message: unknown } }
     }

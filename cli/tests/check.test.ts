@@ -27,6 +27,21 @@ test('cmod check refuses an install command that names no script', async () => {
   expect(result.exitCode).toBe(1)
 })
 
+test('cmod check refuses a provider method typed to take a session id, because cmod hands a provider the Session itself', async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  await writeFiles(home, { '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })
+  await writeFiles(root, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0', types: './types/index.d.ts' }),
+    'package.json': JSON.stringify({ name: 'demo' }),
+    'types/index.d.ts': "import type { Session } from '@cmodjs/core'\nexport type Demo = { review(input: { session: string }): Promise<void>; sameAs(input: { session: Session }): Promise<void> }\n",
+  })
+
+  const result = await cmod(home, 'check', root)
+
+  expect(result.stdout).toContain('Checking provider signatures…\n✘ ./types/index.d.ts types session: string, an id where cmod passes the primitive\n    fix: Type a session as Session and a device as Device from @cmodjs/core.')
+})
+
 test('cmod check has Claude Code write .claude-plugin/types/ for a fresh clone, beside a cmod plugin, with a config of its own and no reachable model, then type-checks', async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')

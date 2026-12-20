@@ -38,7 +38,7 @@ export function connectScript(name: string, project: string = process.cwd()): Sc
     provider: { mod: name, program: name },
     tell: async (_caller, heard, signal) => provided.answer(interfaceMethods.heard, heard, cmodPluginName, signal),
   })
-  const provided = createProviders({ held: (_label, run) => run(), name, call: (to, method, input) => answer(method, input, to), changed: () => undefined, after: (ms, then) => claude.clock.after(ms, then), report: (error) => report('providers', 'A provider listener failed', error) })
+  const provided = createProviders({ held: (_label, run) => run(), sessionOf: async (id) => id, name, call: (to, method, input) => answer(method, input, to), changed: () => undefined, after: (ms, then) => claude.clock.after(ms, then), report: (error) => report('providers', 'A provider listener failed', error) })
   const answer = async (method: string, input: unknown, to: string = cmodPluginName, caller = name): Promise<unknown> => {
     if (to !== cmodPluginName) throw new Error(`${to} is not installed. A cmod run script reaches only cmod serve.`)
     const answered = await conversations.answer({ to, method, input, caller })

@@ -36,7 +36,7 @@ import { createState } from './state.js'
 import { createToaster, type Failure, type ShownToast, type Toaster } from './toaster.js'
 import { toolCalls } from './tool-calls.js'
 import { createHotkeys } from './hotkeys.js'
-import { boardInterface, createProviders, filesInterface, sessionsInterface, telemetryInterface, type Registering, type SequencedChange } from './interfaces.js'
+import { boardInterface, createProviders, devicesInterface, filesInterface, sessionsInterface, telemetryInterface, type Registering, type SequencedChange } from './interfaces.js'
 import { drawnParts, type DrawnParts, type Parts } from './parts.js'
 import { createWatches, type FilesWatcher } from './watches.js'
 import { createUi, openLink, partMethods, stalePress, styledAt, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
@@ -900,6 +900,11 @@ async function createMod<State extends object, Declared extends Options>(definit
     if (drawn !== undefined) return drawn ?? undefined
     return parts?.emptyReason(styler, cached).kind === 'waiting' ? Box({}) : undefined
   }
+  const linker = async () => {
+    const [found] = await provided.providers(devicesInterface)
+    if (found === undefined) throw new Error(`No mod provides ${devicesInterface}, so cmod reaches no other device. anyhost links your devices.`)
+    return found as InterfaceProvider<typeof devicesInterface>
+  }
   const provided = createProviders({
     name: definition.name,
     call: (to, method, input) => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to, method, input })))),
@@ -907,6 +912,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     after: (ms, run) => claude.clock.after(ms, run),
     report: (error) => report({ id: 'interfaces', message: 'A provider listener failed', error }),
     held: (label, run) => heldFor(claude.ui, definition.name, label, run),
+    sessionOf: (id) => client.sessions.get(id),
   })
   const area = createUi<State>({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided(), drawnIn: runtime.drawnIn })
   leavePress = area.leavePress
@@ -1087,6 +1093,14 @@ async function createMod<State extends object, Declared extends Options>(definit
           device = undefined
           throw error
         })),
+      list: async () => (await (await linker()).devices()).map(({ isReachable, address: _address, ...each }) => ({ device: { ...each, id: DeviceId.parse(each.id) }, isReachable })),
+      add: async (target) => {
+        const added = await (await linker()).add({ ...target })
+        return { ...added, id: DeviceId.parse(added.id) }
+      },
+      remove: async (each) => {
+        await (await linker()).remove({ id: each.id, name: each.name })
+      },
     },
     clipboard: {
       async write(text) {

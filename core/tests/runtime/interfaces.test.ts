@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
+import { defineMod, provide, providers, sessions, type Provided, type Session } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals, type TerminalRecord } from '../../src/runtime/interfaces.js'
 import { changeGapMs, deviceRestMs, deviceWaitMs, listenerMs } from '../../src/runtime/deadline.js'
@@ -25,6 +25,7 @@ declare module 'claude-code' {
   interface CmodInterfaces {
     'demo/Echo': { methods: { echo(text: string): string }; events: { Change: { readonly text: string } } }
     'demo/Pool': { methods: { status(): unknown }; events: Record<never, never> }
+    'demo/Who': { methods: { title(session: Session): string; same(session: Session): Session }; events: Record<never, never> }
     'demo/Platform': { methods: { machines(region: string): string[] }; events: { MachineChange: { readonly name: string } } }
     'demo/Rules': { events: { Check: { readonly tool: string } } }
   }
@@ -150,7 +151,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
     })
     const answering = served
     const join = (named: string) => {
-      const made = createProviders({ held: (_label, run) => run(), name: named, call: async (_to, method, input) => answering.answer(method, input, named), changed: () => undefined, after: clock.after, report })
+      const made = createProviders({ held: (_label, run) => run(), sessionOf: async (id) => id, name: named, call: async (_to, method, input) => answering.answer(method, input, named), changed: () => undefined, after: clock.after, report })
       mods.set(named, made)
       return made
     }
@@ -174,6 +175,24 @@ test("a mod's session code provides an interface, and providers names the mod an
 
   expect(found.map((each) => each.mod)).toEqual(['demo'])
   expect(await found[0]?.echo('ping')).toBe('heard ping')
+})
+
+test("a Session handed to a provider method arrives there as a Session, and a Session it answers arrives back as one", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        provide('demo/Who', { title: (session) => `${session.title} ${typeof session.turns}`, same: (session) => session })
+      },
+    }),
+  )
+  await tested.start()
+
+  const [found] = await providers('demo/Who')
+  const answered = await found?.same(sessions.current)
+
+  expect(await found?.title(sessions.current)).toBe(`${sessions.current.title} function`)
+  expect([answered?.id, typeof answered?.turns]).toEqual([sessions.current.id, 'function'])
 })
 
 test("a provider method that returns a mod.state value answers its plain copy, because Claude Code clones each answer it passes to another plugin", async () => {
@@ -6947,7 +6966,7 @@ test("a mod's provider list and listener wait while the cmod plugin installs, an
     return null
   }
   const reported: unknown[] = []
-  const made = createProviders({ held: (_label, run) => run(), name: 'modes', call, changed: () => undefined, after: firesAtOnce, report: (error) => void reported.push(error) })
+  const made = createProviders({ held: (_label, run) => run(), sessionOf: async (id) => id, name: 'modes', call, changed: () => undefined, after: firesAtOnce, report: (error) => void reported.push(error) })
 
   const [rulebook] = await made.providers('rulebook/Rules')
   const listen = rulebook?.['onChange'] as ((listener: () => void) => { readonly ready: Promise<void> }) | undefined
@@ -6955,7 +6974,7 @@ test("a mod's provider list and listener wait while the cmod plugin installs, an
 
   expect(asked).toEqual([interfaceMethods.providers, interfaceMethods.providers, interfaceMethods.providers, interfaceMethods.listen, interfaceMethods.listen])
   expect(reported).toEqual([])
-  await expect(createProviders({ held: (_label, run) => run(), name: 'modes', call: async () => Promise.reject(new Error('cmod: no such method')), changed: () => undefined, after: firesAtOnce, report: () => undefined }).providers('rulebook/Rules')).rejects.toThrow('no such method')
+  await expect(createProviders({ held: (_label, run) => run(), sessionOf: async (id) => id, name: 'modes', call: async () => Promise.reject(new Error('cmod: no such method')), changed: () => undefined, after: firesAtOnce, report: () => undefined }).providers('rulebook/Rules')).rejects.toThrow('no such method')
 })
 
 
@@ -6969,7 +6988,7 @@ test("a mod's call to a provider reaches it only after the listener the mod adde
     return null
   }
   const neverFires = () => ({ cancel: () => undefined }) as never
-  const made = createProviders({ held: (_label, run) => run(), name: 'modes', call, changed: () => undefined, after: neverFires, report: () => undefined })
+  const made = createProviders({ held: (_label, run) => run(), sessionOf: async (id) => id, name: 'modes', call, changed: () => undefined, after: neverFires, report: () => undefined })
   const [rulebook] = (await made.providers('rulebook/Rules')) as unknown as readonly { readonly beforeCheck: (listener: () => undefined) => unknown; readonly check: (tool: string) => Promise<unknown> }[]
   if (rulebook === undefined) throw new Error('rulebook provides no demo/Rules')
 

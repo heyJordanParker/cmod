@@ -38,6 +38,7 @@ declare module 'claude-code' {
 ```
 
 - Each method takes one input and returns a promise.
+- A `Session` passed to a provider's method, or answered by one, arrives as a `Session`, as VS Code passes a `Uri` between extensions: cmod sends its reference and rebuilds it on the other side. A program, which speaks JSON-RPC, gets the session's id. `cmod check` refuses a types file that types a `session` or `device` as `string`, `SessionId`, or `DeviceId`.
 - Once the name is in `CmodDependencies`, `tsc` checks what the provider's own `setup` returns against it, so a method that returns another shape fails `cmod check`.
 - A types file augments only `'claude-code'`. Claude Code refuses a types file that augments any other module.
 

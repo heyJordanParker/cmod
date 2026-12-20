@@ -629,9 +629,15 @@ http.fetch(url: string, options?: HttpOptions): Promise<HttpResponse>
 
 ```ts
 device.read(): Promise<Device>
+device.list(): Promise<readonly { device: Device; isReachable: boolean }[]>
+device.add(target: SshTarget): Promise<Device>
+device.remove(device: Device): Promise<void>
 
 type Device = { id: DeviceId; name: string; os: 'darwin' | 'linux'; arch: 'arm64' | 'x64' }
+type SshTarget = { host: string; user?: string; port?: number }
 ```
+
+`list`, `add`, and `remove` go to the mod that provides `cmod/Devices`, anyhost, which links your devices: `list` answers each device it links with whether cmod reaches it now, `add` links the computer at `target` over ssh and answers it, and `remove` unlinks one. With no such mod each rejects with `No mod provides cmod/Devices, so cmod reaches no other device. anyhost links your devices.`
 
 - `id` is the same on one computer for every session, mod, and reinstall, and differs between computers. `cmod serve` reads the device from the operating system at each start and writes it to `device.json` in the cmod store, so a renamed computer shows its new name after the next start. Every other reader reads that file, and the operating system only while the file is missing: the IOPlatformUUID on macOS, and on Linux `/etc/machine-id`, or `/var/lib/dbus/machine-id` when that holds none, as systemd and D-Bus read them, hashed for cmod the way systemd's `sd_id128_get_machine_app_specific` hashes a machine id for an app, so the id never shows the computer's own.
 - `name` is the name the computer goes by on its network: its LocalHostName on macOS, such as `Mac-mini`, and its hostname on Linux.

@@ -111,6 +111,10 @@ export type RolePermissions = { readonly deny: readonly string[]; readonly ask: 
 
 export type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly metadata: Metadata }
 
+export type SshTarget = { readonly host: string; readonly user?: string; readonly port?: number }
+
+export type DeviceListing = { readonly device: Device; readonly isReachable: boolean }
+
 export type Span = {
   readonly trace: string
   readonly id: string
@@ -333,7 +337,7 @@ export type Imports = {
     spawn(argv: readonly string[], options?: ProcessSpawnOptions): Subprocess
   }
   readonly http: { fetch(url: string, options?: HttpOptions): Promise<HttpResponse> }
-  readonly device: { read(): Promise<Device> }
+  readonly device: { read(): Promise<Device>; list(): Promise<readonly DeviceListing[]>; add(target: SshTarget): Promise<Device>; remove(device: Device): Promise<void> }
   readonly clipboard: { write(text: string): Promise<void> }
   readonly mods: { isLoaded(name: string): Promise<boolean> }
   readonly telemetry: { query(filter: TelemetryFilter, options?: { on?: 'every' }): Promise<TelemetryPage> }
@@ -547,6 +551,9 @@ export const http: Imports['http'] = {
 
 export const device: Imports['device'] = {
   read: () => bound().device.read(),
+  list: () => bound().device.list(),
+  add: (target) => bound().device.add(target),
+  remove: (each) => bound().device.remove(each),
 }
 
 export const clipboard: Imports['clipboard'] = {

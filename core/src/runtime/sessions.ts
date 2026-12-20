@@ -33,6 +33,8 @@ export type Listened = { readonly event: RecordEvent; readonly matcher: SentMatc
 
 export const everySession = '*'
 
+export const sessionMark = Symbol.for('cmod.session')
+
 export const conversationMethods = {
   sessions: 'cmod:sessions',
   session: 'cmod:session',
@@ -491,6 +493,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
         roles: field(() => read().roles ?? []),
       },
     ) as Record<string, unknown>
+    Object.defineProperty(data, sessionMark, { value: true })
     const session = Object.assign(data, {
       search: (text: string, matcher?: Matcher<Message>) => recordPart(scope()).search(text, matcher),
       settings: (system: string): Metadata => read().roleSettings?.[system] ?? {},

@@ -41,3 +41,19 @@ ids.
 
 - The lint fails a provider signature with `session: string`.
 - A call to a provider on another device rebuilds its `Session` argument there.
+
+## As built
+
+- A `Session` crosses a provider call as `{ $mid: 'Session', id }`, VS Code's marshalling of a
+  `Uri`, and the receiving mod rebuilds it with `sessions.get`. A program and a script get the
+  id, as a language server gets a URI string.
+- The lint is a `cmod check` step, "Checking provider signatures", because `cmod check` runs
+  oxlint with the mod's own configuration: it refuses a types file that types a `session` or
+  `device` as `string`, `SessionId`, or `DeviceId`.
+- `device.list()`, `add()` and `remove()` call the `cmod/Devices` provider, whose `devices()`
+  now answers each device's `os`, `arch` and `isReachable`.
+- Waits on anyhost's Network: the address mode and its polling stay until anyhost's `send`
+  carries messages directly over the tailnet, because deleting them first would route every
+  device call through the relay's 2 messages a second.
+- Deviation: the mod API's existing id fields, such as `Offer.session`, stay ids, and move to
+  primitives in one breaking pass of their own.

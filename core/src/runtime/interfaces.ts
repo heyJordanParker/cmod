@@ -16,7 +16,7 @@ import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
 import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerRestMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, whileCmodInstalls } from './dependencies.js'
-import { conversationMethods } from './sessions.js'
+import { conversationMethods, sessionMark } from './sessions.js'
 import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields, withStatus as withStatusFields } from './session-copies.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
 import { historyPrompt, spokenIn } from './handoff.js'
@@ -3673,6 +3673,25 @@ export type Providers = {
   cancel(replyTo: string): void
 }
 
+type SessionReference = { readonly $mid: 'Session'; readonly id: string }
+
+const isSessionReference = (value: unknown): value is SessionReference => isObject(value) && value['$mid'] === 'Session' && typeof value['id'] === 'string'
+
+function marshalled(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(marshalled)
+  if (typeof value !== 'object' || value === null) return value
+  if ((value as { readonly [sessionMark]?: true })[sessionMark] === true) return { $mid: 'Session', id: (value as { readonly id: string }).id }
+  if (Object.getPrototypeOf(value) !== Object.prototype) return value
+  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, marshalled(item)]))
+}
+
+async function revived(value: unknown, sessionOf: (id: SessionId) => Promise<unknown>): Promise<unknown> {
+  if (isSessionReference(value)) return sessionOf(SessionId.parse(value.id))
+  if (Array.isArray(value)) return Promise.all(value.map((item) => revived(item, sessionOf)))
+  if (!isObject(value)) return value
+  return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([field, item]) => [field, await revived(item, sessionOf)] as const)))
+}
+
 function passable(method: string, value: unknown, path: string): unknown {
   if (typeof value === 'function' || typeof value === 'symbol') throw new Error(`${method} returned a value Claude Code cannot pass between plugins: ${path === '' ? 'the answer' : path} is a ${typeof value}.`)
   if (Array.isArray(value)) return value.map((item, index) => passable(method, item, `${path}[${index}]`))
@@ -3680,7 +3699,7 @@ function passable(method: string, value: unknown, path: string): unknown {
   return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, passable(method, item, path === '' ? field : `${path}.${field}`)]))
 }
 
-export function createProviders({ name, call, changed, after, report, held }: { readonly held: <Value>(label: string, run: () => Value) => Value; readonly name: string; readonly call: (to: string, method: string, input: unknown) => Promise<unknown>; readonly changed: () => Promise<void> | undefined; readonly after: ModSession['clock']['after']; readonly report: (error: unknown) => void }): Providers {
+export function createProviders({ name, call, changed, after, report, held, sessionOf }: { readonly sessionOf: (id: SessionId) => Promise<unknown>; readonly held: <Value>(label: string, run: () => Value) => Value; readonly name: string; readonly call: (to: string, method: string, input: unknown) => Promise<unknown>; readonly changed: () => Promise<void> | undefined; readonly after: ModSession['clock']['after']; readonly report: (error: unknown) => void }): Providers {
   const provided = new Map<string, Implementation>()
   const heard = new Map<string, Listener>()
   let nextListener = 0
@@ -3688,7 +3707,8 @@ export function createProviders({ name, call, changed, after, report, held }: { 
   const run = async ({ interface: named, method, args }: ProvidedCall) => {
     const runs = provided.get(named)?.[method] as ((...each: readonly unknown[]) => unknown) | undefined
     if (runs === undefined) throw new Error(`${name} provides no ${named}.${method}.`)
-    return passable(`${named}.${method}`, (await held(`its ${named} provider's ${method}`, () => runs(...args))) ?? null, '')
+    const given = (await revived(args, sessionOf)) as readonly unknown[]
+    return passable(`${named}.${method}`, marshalled((await held(`its ${named} provider's ${method}`, () => runs(...given))) ?? null), '')
   }
   const replyingTo = new Map<string, AbortController>()
   const replying = async (replyTo: string, run: (signal: AbortSignal) => Promise<unknown>) => {
@@ -3717,10 +3737,10 @@ export function createProviders({ name, call, changed, after, report, held }: { 
       named,
       identity,
       (method, args) => {
-        const asked: ProvidedCall = { interface: named, method, args, ...identity }
+        const asked: ProvidedCall = { interface: named, method, args: marshalled(args) as readonly unknown[], ...identity }
         return beforeDeadline({ after }, callDeadline, methodName(named, method), async () => {
           await Promise.all(listening.get(named) ?? [])
-          return identity.mod === name && identity.program === undefined ? run(asked) : call(identity.program === undefined ? identity.mod : cmodPluginName, interfaceMethods.provided, asked)
+          return revived(await (identity.mod === name && identity.program === undefined ? run(asked) : call(identity.program === undefined ? identity.mod : cmodPluginName, interfaceMethods.provided, asked)), sessionOf)
         })
       },
       (kind, event, matcher, listener, options) => {
