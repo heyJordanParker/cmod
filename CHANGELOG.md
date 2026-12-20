@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [28.1.2] - 2026-12-20
+
+### Fixed
+
+- `cmod sessions update` of a session cmod serve launched seconds ago waits for it to register before it decides another computer runs it, where it printed "runs on this computer" because the update went to the other devices in its place.
+
 ## [28.1.1] - 2026-12-20
 
 ### Changed
