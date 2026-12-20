@@ -879,6 +879,26 @@ esac
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string }[]).filter((each) => each.id === id).map((each) => each.parent)).toEqual([parent])
 })
 
+test('cmod sessions start inside a session with --parent lists the session that ran the start as startedBy, though --parent names another as the parent, and a start from no session lists none', async () => {
+  const home = await backgroundHome()
+  const [id, parent, caller] = ['4d5e6f70-0000-4000-8000-000000000015', '2b3c4d5e-0000-4000-8000-000000000002', '3c4d5e6f-0000-4000-8000-000000000003']
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '{"pid":${process.pid},"sessionId":"${id}","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/1.json"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: caller }, 'sessions', 'start', 'Run the retro.', '--id', id, '--parent', parent, '--cwd', join(home, 'work'), '--json')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
+
+  expect([started.exitCode, started.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
+  expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string; readonly startedBy?: string }[]).filter((each) => each.id === id).map((each) => [each.parent, each.startedBy])).toEqual([[parent, caller]])
+})
+
 test("a session a script starts asAgent under a session in a herdr-core terminal runs in a terminal with no parent, so Herdr pulls it into no tab, and a list of the parent's children names it", async () => {
   const home = await backgroundHome()
   const [id, parent] = ['4d5e6f70-0000-4000-8000-000000000007', '2b3c4d5e-0000-4000-8000-000000000002']
@@ -922,7 +942,7 @@ esac
   const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
 
   expect([started.exitCode, started.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
-  expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string }[]).filter((each) => each.id === id).map((each) => each.parent)).toEqual([undefined])
+  expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string; readonly startedBy?: string }[]).filter((each) => each.id === id).map((each) => [each.parent, each.startedBy])).toEqual([[undefined, undefined]])
 })
 
 test('cmod serve migrates a version 26 mail.sqlite in place, delivering a wake mail that was handed to its session and never confirmed, and leaving every other mail as it was', async () => {

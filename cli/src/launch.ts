@@ -63,6 +63,7 @@ export type SessionStart = {
   readonly metadata?: JsonValue
   readonly color?: string
   readonly parent?: SessionId
+  readonly startedBy?: SessionId
   readonly fork?: { readonly source: SessionId; readonly at?: string }
   readonly forkedFrom?: SessionId
   readonly pluginDirs?: readonly string[]
