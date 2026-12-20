@@ -21,6 +21,7 @@ export type BoardOptions = {
   readonly after: (ms: number, run: () => unknown) => void
   readonly authorOf: (actor: string) => Author
   readonly canon?: (actor: string) => string
+  readonly foreignLogs?: () => Iterable<Log>
   readonly onWrite: (holder: Holder, entries: readonly BoardEntry[]) => Promise<void>
 }
 
@@ -225,7 +226,7 @@ export function createLocalBoard(options: BoardOptions) {
     return entries
   }
 
-  const titleOf = titlesIn(() => [...held.values()].map((place) => place.log))
+  const titleOf = titlesIn(() => [...[...held.values()].map((place) => place.log), ...(options.foreignLogs?.() ?? [])])
   const view = (message: Message) => messageView(message, authorOf, titleOf)
 
   const sessionMention = /@\[person\+person\]\+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|(?<![\w@.-])@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w-])/gi

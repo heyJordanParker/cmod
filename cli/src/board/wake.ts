@@ -1,20 +1,20 @@
 import { sessionOfActor } from './identity.js'
 import type { Arrival } from './inbox.js'
 import { rootOf, type BoardEntry, type Log, type ThreadEntry } from './record.js'
-import { eventView, messageView, titlesIn, type Author } from './views.js'
+import { eventView, messageView, titlesIn, type Author, type Titles } from './views.js'
 
 export type Wake = { readonly session: string; readonly text: string }
 
-type Telling = { readonly authorOf: (actor: string) => Author; readonly cursorOf: (entry: BoardEntry) => string; readonly agentOf: (session: string) => string }
+type Telling = { readonly authorOf: (actor: string) => Author; readonly cursorOf: (entry: BoardEntry) => string; readonly agentOf: (session: string) => string; readonly titleOf?: Titles }
 
 const finished = new Set(['completed', 'failed', 'canceled'])
 
 const resumes = new Set(['mention', 'task'])
 
-function wakeOf(log: Log, entry: ThreadEntry, session: string, { authorOf, cursorOf }: Telling): Wake | undefined {
+function wakeOf(log: Log, entry: ThreadEntry, session: string, { authorOf, cursorOf, titleOf }: Telling): Wake | undefined {
   const message = log.messages.get(entry.payload.id)
   if (message === undefined) return undefined
-  const event = eventView(entry, cursorOf(entry), messageView(message, authorOf, titlesIn(() => [log])), authorOf)
+  const event = eventView(entry, cursorOf(entry), messageView(message, authorOf, titleOf ?? titlesIn(() => [log])), authorOf)
   return { session, text: `<board-event>${JSON.stringify(event)}</board-event>` }
 }
 

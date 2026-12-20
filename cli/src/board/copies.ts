@@ -2,7 +2,7 @@ import { createLocalBoard } from './engine.js'
 import { byOf } from './identity.js'
 import { holderOf } from './ids.js'
 import { createInbox, type ReaderEntry } from './inbox.js'
-import { isChannelEntry, type BoardEntry } from './record.js'
+import { isChannelEntry, type BoardEntry, type Log } from './record.js'
 import { createScheduler, runInShell, type Stored } from './schedules.js'
 import { cursorText, eventView, messageView, type Author } from './views.js'
 import type { BoardEvent, BoardInboxPage } from '@cmodjs/core/src/mod.js'
@@ -39,11 +39,11 @@ export function readsOf({ engine, inbox, scheduler }: HeldBoard) {
 
 export type BoardReads = ReturnType<typeof readsOf>
 
-export function heldBoard({ store, device, now, authorOf: ownAuthorOf, canon }: { readonly store: string; readonly device: string; readonly now: () => number; readonly authorOf: (actor: string) => Author; readonly canon?: (actor: string) => string }) {
+export function heldBoard({ store, device, now, authorOf: ownAuthorOf, canon, foreignLogs }: { readonly store: string; readonly device: string; readonly now: () => number; readonly authorOf: (actor: string) => Author; readonly canon?: (actor: string) => string; readonly foreignLogs?: () => Iterable<Log> }) {
   const after = () => undefined
   const authors = new Map<string, Author>()
   const authorOf = (actor: string) => authors.get(actor) ?? ownAuthorOf(actor)
-  const engine = createLocalBoard({ store, device, now, after, authorOf, ...(canon === undefined ? {} : { canon }), onWrite: async () => undefined })
+  const engine = createLocalBoard({ store, device, now, after, authorOf, ...(canon === undefined ? {} : { canon }), ...(foreignLogs === undefined ? {} : { foreignLogs }), onWrite: async () => undefined })
   const inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, ...(canon === undefined ? {} : { canon }), write: async () => undefined })
   const scheduler = createScheduler({
     store,

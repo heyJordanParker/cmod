@@ -139,7 +139,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const arrivals = (await inbox.heard(log, entries).catch((error: unknown) => (report(error), []))).filter(({ actor }) => !inbox.isPaused(actor))
     const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
-    for (const wake of wakesOf(log, entries.filter((entry): entry is ThreadEntry => !isChannelEntry(entry)), arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [key]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session) })) void sessions.wake(wake).catch(report)
+    for (const wake of wakesOf(log, entries.filter((entry): entry is ThreadEntry => !isChannelEntry(entry)), arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [key]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session), titleOf: engine.titleOf })) void sessions.wake(wake).catch(report)
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
       const message = isChannelEntry(entry) ? undefined : log.messages.get(entry.payload.id)
@@ -187,7 +187,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let hasScheduler = false
   const closing = new AbortController()
   const opened = (async () => {
-    engine = createLocalBoard({ store, device: await options.device, now, after, authorOf, canon, onWrite: heard, ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
+    engine = createLocalBoard({ store, device: await options.device, now, after, authorOf, canon, foreignLogs: () => copyLogs(), onWrite: heard, ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
     inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, canon, report })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: holdsHere, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
     hasScheduler = true
@@ -398,6 +398,9 @@ export function openBoard(options: BoardOptions): ServedBoard {
     return here()
   }
 
+  const logsOf = (held: Pick<LocalBoard, 'holders' | 'logOf'>) => held.holders().flatMap((holder) => held.logOf(holder) ?? [])
+  const ownLogs = () => logsOf(engine)
+  const copyLogs = (except?: string) => [...copies.values()].flatMap((copy) => (copy.key === except || copy.board === undefined ? [] : logsOf(copy.board.engine)))
   type Copy = { readonly key: string; name: string; board: ReturnType<typeof heldBoard> | undefined; reads: BoardReads | undefined; cursor: string | undefined; asOf: string | null; isCurrent: boolean; restUntil: number; work: Promise<void>; filling: Promise<void> | undefined }
   const copies = new Map<string, Copy>()
   const copyFor = (peer: BoardPeer): Copy => {
@@ -424,7 +427,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const filled = async (copy: Copy) => {
     try {
       const page = await storedOf(copy, undefined)
-      const board = heldBoard({ store, device: copy.key, now, authorOf, canon })
+      const board = heldBoard({ store, device: copy.key, now, authorOf, canon, foreignLogs: () => [...ownLogs(), ...copyLogs(copy.key)] })
       board.take(page)
       copy.board = board
       copy.reads = readsOf(board)
