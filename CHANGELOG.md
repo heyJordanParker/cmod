@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [31.0.1] - 2026-12-20
+
+### Fixed
+
+- A session claims and completes a Board task assigned to it before the Board knew its agent. The claim was refused as assigned to the session itself.
+
 ## [31.0.0] - 2026-12-20
 
 ### Removed
