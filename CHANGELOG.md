@@ -9,6 +9,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A mod's debug log names each `cmod.call` it makes, with the called mod, the method, and the milliseconds it took.
 - A Board post reads with its `references`: each thread, agent, channel, or project its text names, as `{ kind, id, start, end, label }`, so a client that cannot import cmod's parser draws each one from the post alone.
 
+### Removed
+
+- The setting "Run Claude's background agents as background sessions" and the cmod plugin's own routing of Claude Code's Agent tool are gone: cmod-claude-code starts a cmod subagent for every Agent call.
+
 ## [27.13.0] - 2026-12-20
 
 ### Added

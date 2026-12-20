@@ -3033,65 +3033,6 @@ test('the Dashboard is a view other apps list only while a running widget is on 
   expect(await views()).toEqual(['history', 'settings'])
 })
 
-function startsOnServe(tested: ReturnType<typeof testMod>): Readonly<Record<string, unknown>>[] {
-  const started: Readonly<Record<string, unknown>>[] = []
-  Object.assign(tested.fakes.serve, {
-    session: (session: string) => (session === 'test-session' ? { id: SessionId.parse(session), title: '', project: '/test/plugins/cmod', cwd: '/test/plugins/cmod', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '' } : undefined),
-    start: async (task: Readonly<Record<string, unknown>>) => (started.push(task), { id: SessionId.parse('1a2b3c4d-0000-4000-8000-000000000001'), title: String(task['title'] ?? ''), openedBy: '', openedAt: '2026-11-28T10:00:00.000Z', isBackground: true }),
-  })
-  return started
-}
-
-test("with Run Claude's background agents as background sessions on, an Agent call that runs in the background starts a background session, and Claude reads how to reach it", async () => {
-  const tested = testMod(cmodPlugin, { state: bound, files: { [`${store}/preferences.json`]: JSON.stringify({ runsAgentsAsSessions: true }) } })
-  const started = startsOnServe(tested)
-  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
-
-  const answer = await tested.raise.beforeToolCall({ name: 'Agent', input: { description: 'Map the auth code', prompt: 'Map every file the auth code reads.', subagent_type: 'Explore', model: 'haiku' } })
-
-  expect(started).toEqual([{ title: 'Map the auth code', prompt: 'Map every file the auth code reads.', agentType: 'Explore', model: 'haiku', cwd: '/test/plugins/cmod', parent: 'test-session' }])
-  expect(answer).toEqual({
-    result: { status: 'async_launched', agentId: '1a2b3c4d-0000-4000-8000-000000000001', description: 'Map the auth code', prompt: 'Map every file the auth code reads.', outputFile: '/test/transcripts/1a2b3c4d-0000-4000-8000-000000000001.jsonl', canReadOutputFile: false, canContinueAgent: false },
-    note: expect.stringContaining('"Map the auth code" runs as the background Claude Code session 1a2b3c4d-0000-4000-8000-000000000001'),
-  })
-  expect((answer as { readonly note: string }).note).toContain('cmod sessions send 1a2b3c4d <text>')
-})
-
-test("an Agent call Claude needs at once, one with a name or a worktree, and every Agent call while the preference is off run as Claude Code's own subagents", async () => {
-  const on = testMod(cmodPlugin, { state: bound, files: { [`${store}/preferences.json`]: JSON.stringify({ runsAgentsAsSessions: true }) } })
-  const off = testMod(cmodPlugin, { state: bound })
-  const agent = { description: 'Map the auth code', prompt: 'Map every file the auth code reads.' }
-  const [startedOn, startedOff] = [startsOnServe(on), startsOnServe(off)]
-
-  const answers = [
-    await on.raise.beforeToolCall({ name: 'Agent', input: { ...agent, run_in_background: false } }),
-    await on.raise.beforeToolCall({ name: 'Agent', input: { ...agent, name: 'mapper' } }),
-    await on.raise.beforeToolCall({ name: 'Agent', input: { ...agent, isolation: 'worktree' } }),
-    await off.raise.beforeToolCall({ name: 'Agent', input: agent }),
-  ]
-
-  expect(answers).toEqual([undefined, undefined, undefined, undefined])
-  expect([startedOn, startedOff]).toEqual([[], []])
-})
-
-test("with Run Claude's background agents as background sessions on, a headless session leaves its background Agent call to Claude Code, and a session with a terminal still starts a background session", async () => {
-  const runsAgentsAsSessions = { state: bound, files: { [`${store}/preferences.json`]: JSON.stringify({ runsAgentsAsSessions: true }) } }
-  const headless = testMod(cmodPlugin, runsAgentsAsSessions)
-  headless.fakes.session.isInteractive = async () => false
-  const inTerminal = testMod(cmodPlugin, runsAgentsAsSessions)
-  const [startedHeadless, startedInTerminal] = [startsOnServe(headless), startsOnServe(inTerminal)]
-  await Promise.all([headless, inTerminal].map((each) => claudeCodeOf(each).fire('SessionStart', { source: 'startup' })))
-  const agent = { name: 'Agent', input: { description: 'Map the auth code', prompt: 'Map every file the auth code reads.' } }
-
-  const left = await headless.raise.beforeToolCall(agent)
-  const routed = await inTerminal.raise.beforeToolCall(agent)
-
-  expect(left).toBeUndefined()
-  expect(startedHeadless).toEqual([])
-  expect(routed).toMatchObject({ result: { status: 'async_launched', agentId: '1a2b3c4d-0000-4000-8000-000000000001' } })
-  expect(startedInTerminal).toHaveLength(1)
-})
-
 test("a session another session started records who started it and its metadata in one metadata row at its first start, and never again", async () => {
   const tested = testMod(cmodPlugin, { state: bound })
   tested.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: 'parent-session', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-11-28T10:00:00.000Z', isBackground: true, metadata: { anyhost: { effort: 'high' } } }) } })
