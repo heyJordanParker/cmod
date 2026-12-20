@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "30.1.0";
+var coreVersion = "30.2.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2922,21 +2922,8 @@ function createModBoard({ served, session, isPersonActing }) {
       reopen: async (id, reason) => served().tasksReopen(await session(), id, reason),
       assign: async (id, actor) => served().tasksAssign(await session(), id, actor)
     },
-    inbox: {
-      items: async (query) => served().inboxItems(await session(), query),
-      mark: async (id, options) => served().inboxMark(await session(), id, options),
-      markAll: async () => served().inboxMarkAll(await session()),
-      catchUp: async (options) => served().inboxCatchUp(await session(), options),
-      pause: async (until) => served().inboxPause(await session(), until),
-      level: async (channel, level) => served().inboxLevel(await session(), channel, level),
-      snooze: async (id, until) => served().inboxSnooze(await session(), id, until),
-      done: async (id) => served().inboxDone(await session(), id),
-      save: async (id) => served().inboxSave(await session(), id),
-      unsave: async (id) => served().inboxUnsave(await session(), id),
-      settings: async () => served().inboxSettings(await session()),
-      follow: async (target) => served().inboxFollow(await session(), target),
-      unfollow: async (id) => served().inboxUnfollow(await session(), id)
-    },
+    inbox: inboxOf(served, session),
+    person: { inbox: inboxOf(served, async () => null) },
     labels: async () => served().labels(await session()),
     poll: async (query) => served().poll(await session(), query),
     onEvent: (...args) => served().onEvent(...args),
@@ -2946,6 +2933,23 @@ function createModBoard({ served, session, isPersonActing }) {
       const own = async (write, signal) => write.session === await session() ? listener(write, signal) : undefined;
       return served().beforePost(...hasMatcher ? [args[0], own, args[2]] : [own, args[1]]);
     }
+  };
+}
+function inboxOf(served, reader) {
+  return {
+    items: async (query) => served().inboxItems(await reader(), query),
+    mark: async (id, options) => served().inboxMark(await reader(), id, options),
+    markAll: async () => served().inboxMarkAll(await reader()),
+    catchUp: async (options) => served().inboxCatchUp(await reader(), options),
+    pause: async (until) => served().inboxPause(await reader(), until),
+    level: async (channel, level) => served().inboxLevel(await reader(), channel, level),
+    snooze: async (id, until) => served().inboxSnooze(await reader(), id, until),
+    done: async (id) => served().inboxDone(await reader(), id),
+    save: async (id) => served().inboxSave(await reader(), id),
+    unsave: async (id) => served().inboxUnsave(await reader(), id),
+    settings: async () => served().inboxSettings(await reader()),
+    follow: async (target) => served().inboxFollow(await reader(), target),
+    unfollow: async (id) => served().inboxUnfollow(await reader(), id)
   };
 }
 function base64Of(bytes) {
@@ -13336,7 +13340,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rjsQFs/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-3mp7mN/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13771,7 +13775,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rjsQFs/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-3mp7mN/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13961,7 +13965,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rjsQFs/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-3mp7mN/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14310,7 +14314,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rjsQFs/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-3mp7mN/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14969,7 +14973,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-rjsQFs/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-3mp7mN/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
