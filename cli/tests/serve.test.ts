@@ -172,6 +172,26 @@ test.concurrent('cmod serve tells a watched path that did not exist yet once it 
   expect(await changes()).toEqual({ root: join(home, 'work/later/rulebook.config.ts'), path: join(home, 'work/later/rulebook.config.ts'), type: 'add' })
 })
 
+test.concurrent('a file saved in a watched folder that was made after cmod serve started reaches its listeners and cmod/Files.find, each time it is saved', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { '.claude/.keep': '' })
+  const serve = await servedChanges(home)
+  const folder = join(home, '.claude/cmods/roles')
+  const changes = await serve.listen('cmod/Files', { root: folder })
+  const described = async () => ((await serve.request('cmod/Files.find', [[join(folder, '*.md')]])) as { readonly description?: string }[]).map((file) => file.description)
+
+  await writeFiles(home, { '.claude/cmods/roles/locked.md': '---\ndescription: old\n---\n' })
+  const first = await changes()
+  await writeFiles(home, { '.claude/cmods/roles/locked.md': '---\ndescription: new text\n---\n' })
+  const second = await changes()
+
+  expect([first, second]).toEqual([
+    { root: folder, path: join(folder, 'locked.md'), type: 'add' },
+    { root: folder, path: join(folder, 'locked.md'), type: 'change' },
+  ])
+  expect(await described()).toEqual(['new text'])
+})
+
 test.concurrent('a cmod serve older than the newest cmod installed exits 0 and takes its socket away, so its service starts the newer one', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { '.local/share/cmod/programs/cmod': cmodExecutable, [`.local/share/cmod/bin/cmod/${Number(version.split('.')[0]) + 1}.0.0/cmod`]: cmodExecutable })
