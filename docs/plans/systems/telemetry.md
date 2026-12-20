@@ -52,3 +52,22 @@ export type TelemetryPage = { readonly spans: readonly Span[]; readonly unreache
 - A query with every other device silent answers this device's spans and names the others in
   `unreached`.
 - Spans older than their roles' `keep` are pruned.
+
+## As built
+
+- `cmod serve` listens on `127.0.0.1:4318` and takes OTLP http/json at `/v1/traces` and
+  `/v1/logs`. Each log record is kept as an event, a span with no length named by its
+  `event.name`. `/v1/metrics` is accepted and dropped, because every metric Claude Code exports
+  is a sum of the events it also sends.
+- Spans live in `telemetry.sqlite` beside `cmod.sqlite`, outside the replicated Store, so no
+  device syncs or backs them up.
+- Every launch intent carries `telemetry: { endpoint }`, and the harness turns its own export on
+  from it, so cmod names no harness. The cmod-claude-code plugin sets Claude Code's
+  `OTEL_*` variables. A session the person opens outside cmod exports only when its harness
+  plugin turns that on, which #th_tjel3u2ojqvt takes to Jordan.
+- Retention runs per session as its spans arrive and every hour: spans older than the
+  `telemetry.keep` of the session's roles are deleted. A session with no `keep` keeps them.
+- Deviation: a span names its session by `SessionId` and its device by `{ id, name }`, because a
+  page can hold thousands of spans; `sessions.get(span.session)` gives the `Session`.
+- Deviation: cmod records no spans of its own work yet. It adds them when a slow cmod step needs
+  one.

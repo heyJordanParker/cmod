@@ -131,6 +131,8 @@ export const databaseInterface = 'cmod/Database'
 
 export const moveInterface = 'cmod/Move'
 
+export const telemetryInterface = 'cmod/Telemetry'
+
 export const storeParts = ['plugins', 'widgets', 'buildFailures', 'preferences', 'links', 'pluginsOff'] as const
 
 export type StorePart = (typeof storeParts)[number]
@@ -837,6 +839,7 @@ export function routeSessions({
   files,
   database,
   board,
+  telemetry,
   onProvidersChange = () => undefined,
   onIntake = () => undefined,
   onTurn = () => undefined,
@@ -856,6 +859,7 @@ export function routeSessions({
   readonly files?: Implementation
   readonly board?: Implementation
   readonly database?: Implementation
+  readonly telemetry?: Implementation
   readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
   readonly onIntake?: (mail: Mail) => void
   readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void
@@ -1131,7 +1135,7 @@ export function routeSessions({
     }
   }
 
-  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface) || (database !== undefined && name === databaseInterface)
+  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface) || (database !== undefined && name === databaseInterface) || (telemetry !== undefined && name === telemetryInterface)
 
   const endOf = (reason: EndReason, by?: string, message?: string): SessionEnd => sessionEnd(reason, now(), by, message)
 
@@ -2476,7 +2480,7 @@ export function routeSessions({
     },
     initialOf: async (listening) =>
       names.includes(listening.interface) && listening.event === 'Change' ? (await Promise.all(await listSessions(listening.initial))).map((data) => ({ args: [data.id], payload: { session: data.id, part: 'running', sequence: latestOf(data.id), data } satisfies SequencedChange })) : [],
-    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(database === undefined ? {} : { [databaseInterface]: database }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
+    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(database === undefined ? {} : { [databaseInterface]: database }), ...(telemetry === undefined ? {} : { [telemetryInterface]: telemetry }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
     onHeld: (listening) => (listening.interface === filesInterface ? onFilesWatched() : undefined),
     onListen: (_connection, listening) => {
       if (listening.interface === uiInterface) {

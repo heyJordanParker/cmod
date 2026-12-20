@@ -3,13 +3,13 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, sep } from 'node:path'
-import { claudeCodeHarness, dataFolder, devicePath, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, settingsRow, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, dataFolder, parseDuration, devicePath, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, settingsRow, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
 import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, MessageId, mintAgentId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { boardInterface, databaseInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { boardInterface, databaseInterface, telemetryInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -40,6 +40,7 @@ import { cachedRepository, checkoutRootOf, isGuarded, lookupRepository, reposito
 import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
+import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, type TelemetryFilter, type TelemetryPage } from './telemetry.js'
 import { catalogFor, withRoles } from './agents.js'
 import { openStore, serveDatabase } from './database.js'
 import { boardDatabase } from './board/stream.js'
@@ -103,6 +104,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   const mail = openMail(join(storeFolder(process.env), 'mail.sqlite'), join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks'))
   const store = openStore(join(storeFolder(process.env), 'cmod.sqlite'))
   const records = sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }))
+  const telemetry = openTelemetry(join(storeFolder(process.env), 'telemetry.sqlite'))
 
   const checkoutsOf = async (found: IndexedSession | undefined) => (found?.repository === undefined ? [] : await index.checkoutsOf(found.repository))
 
@@ -496,6 +498,13 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       await writeChoice(session, found.transcriptPath, settings, {})
     }
   }
+  const placedRoles = async (session: string) => {
+    const id = SessionId.parse(session)
+    const found = await index.getSession({ session: id, project: '', held: [], harnessRunning: runningSessions(), by: 'telemetry' })
+    if (found === undefined) return undefined
+    const { agentType } = chosenFor(id, found)
+    return withRoles([{ ...(agentType === undefined ? {} : { agentType }), project: found.project, cwd: found.cwd }])[0]
+  }
   const chosenFor = (session: SessionId, found?: IndexedSession) => {
     const agentType = records.agentTypeOf(session)
     return { ...(found === undefined ? {} : resumedOn(found)), ...resumedChoice(mail.choiceOf(session)), ...(agentType === undefined ? {} : { agentType }) }
@@ -598,6 +607,16 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     terminalRecords: (session) => words.get(session),
     files: serveFiles({ fs: nodeFiles, yaml: bunYaml, warn: (message) => report('skipped a file while it found files for a mod', new Error(message), 'warning') }),
     database: serveDatabase(store),
+    telemetry: serveTelemetry(telemetry, {
+      here: async () => (await device).device ?? { id: noDevice, name: '' },
+      rolesOf: async (session) => (await placedRoles(session))?.roles?.map((role) => role.name) ?? [],
+      others: async () => {
+        const here = (await device).device?.id
+        return (await routing.providers.list(telemetryInterface)).flatMap((provider) =>
+          provider.device === undefined || provider.device.id === here || provider.mod !== cmodPluginName ? [] : [{ device: provider.device, query: (filter: TelemetryFilter) => routing.providers.call({ interface: telemetryInterface, method: 'query', args: [filter], ...provider }) as Promise<TelemetryPage> }],
+        )
+      },
+    }),
     programs: {
       store: storeFolder(process.env),
       files: {
@@ -1180,6 +1199,18 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       .catch((error: unknown) => report('could not tear down a mod only a --plugin-dir session set up', error))
   const developmentMods = setInterval(sweepDevelopmentMods, developmentSweepMs)
   sweepDevelopmentMods()
+  const pruneTelemetry = async (sessions: readonly (string | null)[] = telemetry.sessions()) => {
+    for (const session of sessions) {
+      if (session === null) continue
+      const placed = await placedRoles(session)
+      const settings = placed?.roleSettings?.['cmod']
+      const keep = isObject(settings) && isObject(settings['telemetry']) ? settings['telemetry']['keep'] : undefined
+      if (typeof keep === 'string') telemetry.prune(session, Date.now() - parseDuration(keep))
+    }
+  }
+  const otlp = serveOtlp(telemetry, telemetryPort(), { recorded: (sessions) => pruneTelemetry(sessions).catch((error: unknown) => report('pruned telemetry', error)), report: (error) => report('listened for OpenTelemetry', error) })
+  const pruning = setInterval(() => void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error)), telemetryPruneMs)
+  void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error))
   const releasing = setInterval(() => {
     for (const session of unreached(Date.now(), [...new Set(runningSessions())], (each) => routing.registeredSession(each) !== undefined)) report(`sees session ${session} run with no cmod plugin reaching it for ${unreachedGraceMs / 60_000} minutes, so it takes no mail and no Board wake until /reload-plugins runs in it`, new Error('Its cmod plugin stopped polling cmod serve and did not connect again.'), 'warning')
     releaseIdle({
@@ -1241,6 +1272,9 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       isClosed = true
       updating.abort()
       clearInterval(releasing)
+      clearInterval(pruning)
+      void otlp?.stop(true)
+      telemetry.close()
       clearInterval(developmentMods)
       stopHearingIndex()
       watchingWords.close()
@@ -1253,6 +1287,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
 }
 
 const releaseCheckMs = 30_000
+
+const telemetryPruneMs = 60 * 60_000
 
 const runningBatchMs = 25
 

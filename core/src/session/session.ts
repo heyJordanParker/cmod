@@ -249,6 +249,7 @@ export type LaunchIntent = {
   readonly agentType?: string
   readonly instructions?: string
   readonly permissions?: RolePermissions
+  readonly telemetry?: { readonly endpoint: string }
   readonly parent?: SessionId
   readonly forkedFrom?: SessionId
   readonly metadata?: JsonValue

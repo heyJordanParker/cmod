@@ -645,6 +645,21 @@ const here = await device.read()
 const elsewhere = (await sessions.current.turns()).filter((turn) => turn.device !== undefined && turn.device.id !== here.id)
 ```
 
+## telemetry: what sessions did and how long it took
+
+```ts
+telemetry.query(filter: TelemetryFilter, options?: { on?: 'every' }): Promise<TelemetryPage>
+```
+
+Answers the OpenTelemetry spans and events of the sessions on this device, oldest first, as `{ spans, unreached }`. Each `Span` holds its `trace`, `id`, `parent` span id, `name`, `session`, `device`, `start`, `end`, and `attributes`. `cmod serve` receives them on `127.0.0.1:4318` as OTLP http/json from every session cmod starts or resumes, whose harness turns its export on from the launch intent's `telemetry`, as the spans of a turn, its tool calls, and its model requests with their cost. `filter` narrows by `since`, `sessions`, `roles`, `name`, and `attributes`, and `limit` caps each device's answer, 1000 by default. `{ on: 'every' }` asks every device cmod reaches, and `unreached` names each one that did not answer.
+
+A device keeps its own spans and never backs them up. A session keeps them for the `telemetry.keep` its roles set under `cmod` in their `metadata`, such as `14d`, and for good without one ([agents and roles](#agents-and-roles-who-an-agent-is-and-what-it-may-do)).
+
+```ts
+const page = await telemetry.query({ name: 'api_request', since: new Date(Date.now() - 86_400_000).toISOString() }, { on: 'every' })
+const dollars = page.spans.reduce((sum, span) => sum + Number(span.attributes['cost'] ?? 0), 0)
+```
+
 ## mods: the other mods that run
 
 ```ts

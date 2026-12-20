@@ -13,7 +13,7 @@ import { claudeCodeOf } from '@cmodjs/core/src/testing/claude-code.js'
 import { calledAnswer } from '@cmodjs/core/src/testing/fake-claude.js'
 import { retriesAtOnce } from '@cmodjs/core/src/testing/fake-serve.js'
 import { answered } from '../src/serve.js'
-import { cmod, cmodExecutable, startCmod, serveChanges, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, startCmod, startCmodWith, serveChanges, temporaryHome, writeFiles } from './cmod.js'
 
 export const stops: (() => Promise<unknown>)[] = []
 
@@ -221,7 +221,7 @@ esac
 
 export type DeviceHome = { readonly home: string; readonly device: { readonly id: DeviceId; readonly name: string }; readonly address: string; readonly serving: ReturnType<typeof startCmod> }
 
-export async function deviceHome(name: string, platform: string, files: (home: string) => Record<string, string> = () => ({})): Promise<DeviceHome> {
+export async function deviceHome(name: string, platform: string, files: (home: string) => Record<string, string> = () => ({}), env: Record<string, string> = {}): Promise<DeviceHome> {
   const home = await temporaryHome()
   await writeFiles(home, {
     'bin/uname': `#!/bin/sh\nif [ "$1" = -snm ]; then echo 'Darwin ${name} arm64'; else exec /usr/bin/uname "$@"; fi\n`,
@@ -233,7 +233,7 @@ export async function deviceHome(name: string, platform: string, files: (home: s
     'bin/devices-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/devices.ts"\n`,
     ...files(home),
   })
-  const serving = startCmod(home, 'serve')
+  const serving = startCmodWith(home, env, 'serve')
   await serving.firstLine()
   const { id } = JSON.parse((await cmod(home, 'device', '--json')).stdout) as { readonly id: string }
   return { home, device: { id: DeviceId.parse(id), name }, address: join(home, '.local/share/cmod/serve.sock'), serving }

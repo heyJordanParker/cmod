@@ -7,6 +7,7 @@ import { checkOptions, type Option, type Options, type OptionValues } from './op
 import { bound } from './runtime/bound.js'
 import type { FoundReference } from './references.js'
 import type { Device } from './session/context/turn/device.js'
+import type { SessionId } from './ids.js'
 import { Mod as modSender } from './session/context/turn/message/sender.js'
 import type { BeforeMethod, CommandRun, CommandRunAnswer, Job as SessionJob, JsonValue, OnMethod, ProcessRunner, ProcessStatus, ReleasePolicy, SessionEnd, Sessions } from './session/session.js'
 import type { Widget, WidgetInit } from './ui/areas.js'
@@ -109,6 +110,22 @@ export type ToolInfo = { readonly name: string; readonly description: string; re
 export type RolePermissions = { readonly deny: readonly string[]; readonly ask: readonly string[] }
 
 export type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly metadata: Metadata }
+
+export type Span = {
+  readonly trace: string
+  readonly id: string
+  readonly parent: string | null
+  readonly name: string
+  readonly session: SessionId | null
+  readonly device: Pick<Device, 'id' | 'name'>
+  readonly start: string
+  readonly end: string
+  readonly attributes: Readonly<Record<string, JsonValue>>
+}
+
+export type TelemetryFilter = { readonly since?: string; readonly sessions?: readonly SessionId[]; readonly roles?: readonly string[]; readonly name?: string; readonly attributes?: Readonly<Record<string, JsonValue>>; readonly limit?: number }
+
+export type TelemetryPage = { readonly spans: readonly Span[]; readonly unreached: readonly Pick<Device, 'id' | 'name'>[] }
 
 export type AgentType = { readonly name: string; readonly description: string; readonly roles: readonly Role[]; readonly instructions: string; readonly model?: string; readonly effort?: string; readonly color?: string; readonly metadata: Metadata }
 
@@ -319,6 +336,7 @@ export type Imports = {
   readonly device: { read(): Promise<Device> }
   readonly clipboard: { write(text: string): Promise<void> }
   readonly mods: { isLoaded(name: string): Promise<boolean> }
+  readonly telemetry: { query(filter: TelemetryFilter, options?: { on?: 'every' }): Promise<TelemetryPage> }
   readonly board: {
     upload(file: { data: Uint8Array; name: string; type?: string }): Promise<BoardAttachment>
     download(id: string): Promise<BoardAttachment & { data: Uint8Array }>
@@ -447,6 +465,10 @@ export const fs: Imports['fs'] = {
   list: (path) => bound().fs.list(path),
   stat: (path, options) => bound().fs.stat(path, options),
   onChange: (matcher, listener) => bound().fs.onChange(matcher, listener),
+}
+
+export const telemetry: Imports['telemetry'] = {
+  query: (filter, options) => bound().telemetry.query(filter, options),
 }
 
 export const board: Imports['board'] = {

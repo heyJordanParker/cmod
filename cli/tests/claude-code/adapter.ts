@@ -175,8 +175,21 @@ export function launch(intent: LaunchIntent, now: Date = new Date()): LaunchSpec
     ...(intent.args ?? []),
     ...(intent.prompt === undefined ? [] : ['--', intent.prompt]),
   ]
-  if (intent.isBackground === true) return { program: 'cmod-claude-code', args: ['detach', '--', ...(intent.kind === 'resume' ? ['--resume', intent.native] : []), ...owned], env: {}, cwd: intent.cwd, isDetached: true }
-  return { program: claudeCode(), args: [intent.kind === 'start' ? '--session-id' : '--resume', intent.native, ...owned], env: {}, cwd: intent.cwd }
+  if (intent.isBackground === true) return { program: 'cmod-claude-code', args: ['detach', '--', ...(intent.kind === 'resume' ? ['--resume', intent.native] : []), ...owned], env: telemetryEnvironment(intent), cwd: intent.cwd, isDetached: true }
+  return { program: claudeCode(), args: [intent.kind === 'start' ? '--session-id' : '--resume', intent.native, ...owned], env: telemetryEnvironment(intent), cwd: intent.cwd }
+}
+
+function telemetryEnvironment(intent: LaunchIntent): Record<string, string> {
+  if (intent.telemetry === undefined) return {}
+  return {
+    CLAUDE_CODE_ENABLE_TELEMETRY: '1',
+    CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: '1',
+    OTEL_LOGS_EXPORTER: 'otlp',
+    OTEL_TRACES_EXPORTER: 'otlp',
+    OTEL_METRICS_EXPORTER: 'none',
+    OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json',
+    OTEL_EXPORTER_OTLP_ENDPOINT: intent.telemetry.endpoint,
+  }
 }
 
 function settingsOf(intent: LaunchIntent, compactAt: string | undefined, permissionMode: string | undefined, now: Date): string[] {

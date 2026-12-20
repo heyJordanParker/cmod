@@ -96,7 +96,7 @@ type Harness = {
   events: { Change: { harness: string; native: string; part: 'discovered' | 'messages' | 'status' | 'running' | 'ended' } }
 }
 type HarnessRunning = { native: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; hasBackgroundWork: boolean; waitingFor?: { dialog: string }; cwd: string; title?: string; isHosted: boolean }
-type LaunchIntent = { kind: 'start' | 'resume'; native: string; cwd: string; prompt?: string; title?: string; model?: string; effort?: string; agentType?: string; instructions?: string; permissions?: { deny: string[]; ask: string[] }; parent?: string; forkedFrom?: string; metadata?: JsonValue; color?: string; options?: Record<string, string>; isBackground?: boolean }
+type LaunchIntent = { kind: 'start' | 'resume'; native: string; cwd: string; prompt?: string; title?: string; model?: string; effort?: string; agentType?: string; instructions?: string; permissions?: { deny: string[]; ask: string[] }; telemetry?: { endpoint: string }; parent?: string; forkedFrom?: string; metadata?: JsonValue; color?: string; options?: Record<string, string>; isBackground?: boolean }
 type LaunchSpec = { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
 ```
 

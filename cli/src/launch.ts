@@ -18,6 +18,7 @@ import { installDevelopmentProgram } from './program.js'
 import { capture, cmodArgv, inLoginShell, sessionEnvironment } from './process.js'
 import { wakeSupervisor } from './supervise.js'
 import { withAgentType } from './agents.js'
+import { telemetryEndpoint } from './telemetry.js'
 
 export type Harness = {
   capabilities(): Promise<{ readonly harness: string }>
@@ -121,7 +122,7 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
     ...(forkedFrom === undefined ? {} : { forkedFrom }),
     isBackground: parentTerminal === undefined && !hasHerdrCore(),
   }
-  const ran = await run(start.harness, await harness.launch(withAgentType(intent)), intent, parentTerminal, start.isBranch !== true)
+  const ran = await run(start.harness, await harness.launch({ ...withAgentType(intent), telemetry: { endpoint: telemetryEndpoint() } }), intent, parentTerminal, start.isBranch !== true)
   const id = sessionOfNative({ harness: harnessId, id: NativeId.parse(ran.native) })
   return { started: { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }, ...(ran.terminal === undefined ? {} : { terminal: ran.terminal }) }
 }
@@ -137,7 +138,7 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   const developed = (await readJson(developmentPath(storeFolder(process.env), session))) as { readonly pluginDirs?: readonly string[] } | undefined
   const pluginDirs = resumed.pluginDirs ?? developed?.pluginDirs
   const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }) }
-  const ran = await run(resumed.harness, await timedStep('launch spec', () => harness.launch(withAgentType(intent))), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)), resumed.isBranch !== true)
+  const ran = await run(resumed.harness, await timedStep('launch spec', () => harness.launch({ ...withAgentType(intent), telemetry: { endpoint: telemetryEndpoint() } })), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)), resumed.isBranch !== true)
   return ran.terminal
 }
 

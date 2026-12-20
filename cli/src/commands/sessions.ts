@@ -1050,7 +1050,7 @@ function waitConditionOf(value: unknown): readonly WaitCondition[] | undefined {
   return given as WaitCondition[]
 }
 
-function sinceOf(value: unknown): { readonly since?: string } {
+export function sinceOf(value: unknown): { readonly since?: string } {
   if (typeof value !== 'string') return {}
   const span = spanOf(value)
   if (span !== undefined) return { since: new Date(Date.now() - span).toISOString() }

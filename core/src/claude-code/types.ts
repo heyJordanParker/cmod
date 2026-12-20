@@ -105,6 +105,11 @@ declare module 'claude-code' {
       methods: { changed(part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff'): void }
       events: { Change: { readonly part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff' } }
     }
+    'cmod/Telemetry': {
+      methods: {
+        query(filter: { since?: string; sessions?: string[]; name?: string; attributes?: Record<string, JsonValue>; limit?: number }, options?: { on?: 'every' }): { spans: { trace: string; id: string; parent: string | null; name: string; session: string | null; device: { id: string; name: string }; start: string; end: string; attributes: Record<string, JsonValue> }[]; unreached: { id: string; name: string }[] }
+      }
+    }
     'cmod/Move': {
       methods: {
         move(session: string, to: { id: string; name: string }): null

@@ -215,6 +215,7 @@ export function environment(home: string): Record<string, string | undefined> {
     HC_TERMINAL_ID: undefined,
     PATH: `${join(home, 'bin')}:${process.env['PATH']}`,
     CMOD_CORE: `file:${join(import.meta.dir, '..', '..', 'core')}`,
+    CMOD_TELEMETRY_PORT: '0',
   }
 }
 

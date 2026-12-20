@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A file in `~/.agents/agents`, such as a one-file agent, no longer makes `cmod sessions list`, `cmod roles`, and every launch fail with `ENOTDIR`. cmod reads only the folders there as agents.
+
+### Added
+
+- Telemetry: `cmod serve` receives the OpenTelemetry traces and events of every session cmod starts or resumes on `127.0.0.1:4318`, keeps them on the device, never backed up, and prunes each session's after the `telemetry.keep` its roles set under `cmod` in their `metadata`. `telemetry.query(filter, { on: 'every' })` and `cmod telemetry query` read them by session, role, name, and attribute, on this device or every device. Every launch intent carries the endpoint as `telemetry`, so a harness turns its export on.
+
 ### Changed
 
 - Mail never expires and never bounces. A mail waits, however long, until its session takes it: one sent to a session that ended headless, held by its person, or whose connection closed before it answered stays queued and goes again. Only a `beforeMail` refusal or a loop returns a mail to its sender, now as `Mail <id> to session <id> was refused: <why>`.

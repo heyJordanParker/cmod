@@ -1,4 +1,4 @@
-import { SessionId } from '../ids.js'
+import { DeviceId, SessionId } from '../ids.js'
 import { heldFor } from './holds.js'
 import type { RenderElement, UiPressArgument } from '../ui/types.js'
 import type { Caught, ClassicHookInputs, PluginOptions, Timer, EventInput, EventAnswer } from '../harness.js'
@@ -36,7 +36,7 @@ import { createState } from './state.js'
 import { createToaster, type Failure, type ShownToast, type Toaster } from './toaster.js'
 import { toolCalls } from './tool-calls.js'
 import { createHotkeys } from './hotkeys.js'
-import { boardInterface, createProviders, filesInterface, sessionsInterface, type Registering, type SequencedChange } from './interfaces.js'
+import { boardInterface, createProviders, filesInterface, sessionsInterface, telemetryInterface, type Registering, type SequencedChange } from './interfaces.js'
 import { drawnParts, type DrawnParts, type Parts } from './parts.js'
 import { createWatches, type FilesWatcher } from './watches.js'
 import { createUi, openLink, partMethods, stalePress, styledAt, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
@@ -1091,6 +1091,12 @@ async function createMod<State extends object, Declared extends Options>(definit
     clipboard: {
       async write(text) {
         await toaster.copy(text)
+      },
+    },
+    telemetry: {
+      query: async (filter, options) => {
+        const page = await (provided.serveProvider(telemetryInterface) as InterfaceProvider<typeof telemetryInterface>).query({ ...(filter.since === undefined ? {} : { since: filter.since }), ...(filter.name === undefined ? {} : { name: filter.name }), ...(filter.limit === undefined ? {} : { limit: filter.limit }), ...(filter.sessions === undefined ? {} : { sessions: [...filter.sessions] }), ...(filter.roles === undefined ? {} : { roles: [...filter.roles] }), ...(filter.attributes === undefined ? {} : { attributes: { ...filter.attributes } }) }, options)
+        return { spans: page.spans.map((span) => ({ ...span, session: span.session === null ? null : SessionId.parse(span.session), device: { id: DeviceId.parse(span.device.id), name: span.device.name } })), unreached: page.unreached.map((device) => ({ id: DeviceId.parse(device.id), name: device.name })) }
       },
     },
     board: createModBoard({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
