@@ -4,6 +4,42 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [30.0.0] - 2026-12-20
+
+### Fixed
+
+- A file in `~/.agents/agents`, such as a one-file agent, no longer makes `cmod sessions list`, `cmod roles`, and every launch fail with `ENOTDIR`. cmod reads only the folders there as agents.
+
+### Added
+
+- Telemetry: `cmod serve` receives the OpenTelemetry traces and events of every session cmod starts or resumes on `127.0.0.1:4318`, keeps them on the device, never backed up, and prunes each session's after the `telemetry.keep` its roles set under `cmod` in their `metadata`. `telemetry.query(filter, { on: 'every' })` and `cmod telemetry query` read them by session, role, name, and attribute, on this device or every device. Every launch intent carries the endpoint as `telemetry`, so a harness turns its export on.
+
+- `cmod/Database` `changes` takes `style: 'all_docs'` and answers each document's `leaves`, every leaf revision, so a replicator copies a conflict on to a third device.
+- `device.list()`, `device.add(target)`, and `device.remove(device)` list, link, and unlink your devices through the mod that provides `cmod/Devices`, anyhost.
+- A `Session` passed to another mod's provider method, or answered by one, arrives as a `Session`, and `cmod check` refuses a types file that types a provider's `session` or `device` as an id.
+
+### Changed
+
+- Mail never expires and never bounces. A mail waits, however long, until its session takes it: one sent to a session that ended headless, held by its person, or whose connection closed before it answered stays queued and goes again. Only a `beforeMail` refusal or a loop returns a mail to its sender, now as `Mail <id> to session <id> was refused: <why>`.
+- A sleeping session on this device wakes for its mail with no question to any other device or program: its record in the `sessions` database names the device it last ran on, and mail to a session another device runs waits here and goes to that device's `cmod serve` once it is reachable.
+- A session's agent type lives in its record, so an update, a restart, and a wake all run the same agent.
+- `session.move({ to })` and `cmod sessions move` move the session itself to another device through the mod that provides `cmod/Move`, anyhost, in place of starting a copy and ending the original. `--cwd` is gone from `cmod sessions move`.
+- `cmod/Sessions` `export(session, { to, after?, isAll? })` answers `{ session, path, at, cursor }`: what a resume reads, or every file with `isAll`, and only what changed since `after`. `cmod sessions export --all` writes every file.
+
+- The Board is one `cmod/Database` named `board` that every device holds whole, and a replicator such as anyhost's Sync copies it between devices. A post, label, claim, or read mark lands at once whatever other device or relay is down, and a write never fails as `<device> is offline`. The first start of `cmod serve` reads the older Board files into it once.
+- Two devices that wrote to one thread while apart show its replies in one order. A claim two devices made on one task while apart goes to the one written first, and the other claim's proof is refused with `claim_lost`.
+- A post wakes a session only from the device that wrote it, and a schedule sends only from the device that made it or the one that runs its session.
+- A reply to a `th_` thread ends in two characters of the device that wrote it.
+- `cmod board --store` reads a copy of another computer's `cmod.sqlite`, or the Board files an older cmod wrote.
+
+### Added
+
+- `cmod/Database` `changes` takes `prefix`, to list only the documents whose ids start with it.
+
+### Removed
+
+- A Board list names no device in `unreached`: every device lists every thread. A mod's Board it could not reach is still named there.
+
 ## [29.0.0] - 2026-12-20
 
 ### Added

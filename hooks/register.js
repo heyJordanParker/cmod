@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "29.0.0";
+var coreVersion = "30.0.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1203,7 +1203,10 @@ var process = {
   spawn: (argv, options) => bound().process.spawn(argv, options)
 };
 var device = {
-  read: () => bound().device.read()
+  read: () => bound().device.read(),
+  list: () => bound().device.list(),
+  add: (target) => bound().device.add(target),
+  remove: (each) => bound().device.remove(each)
 };
 var clipboard = {
   write: (text) => bound().clipboard.write(text)
@@ -4321,6 +4324,7 @@ var defaultReleasePolicy = { idleAfterMs: 86400000, holdWhileShownMs: 90000, max
 
 // node_modules/@cmodjs/core/runtime/sessions.js
 var everySession = "*";
+var sessionMark = Symbol.for("cmod.session");
 var conversationMethods = {
   sessions: "cmod:sessions",
   session: "cmod:session",
@@ -4744,6 +4748,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       releasePolicy: field(() => read().release ?? defaultReleasePolicy),
       roles: field(() => read().roles ?? [])
     });
+    Object.defineProperty(data, sessionMark, { value: true });
     const session = Object.assign(data, {
       search: (text, matcher) => recordPart(scope()).search(text, matcher),
       settings: (system) => read().roleSettings?.[system] ?? {},
@@ -4856,8 +4861,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
         await act(id(), "release", null, owned);
       },
       async move(options) {
-        const moved = await act(id(), "move", options, owned);
-        return { session: SessionId.parse(moved.session) };
+        await act(id(), "move", { to: { id: options.to.id, name: options.to.name } }, owned);
       },
       async visit(at) {
         await act(id(), "visit", at ?? new Date().toISOString(), owned);
@@ -5678,6 +5682,7 @@ var beforeMethod = "$/before";
 var missedMethod = "$/missed";
 var syncedMethod = "$/synced";
 var sessionsInterface = "cmod/Sessions";
+var devicesInterface = "cmod/Devices";
 var styleInterface = "cmod/Style";
 var uiInterface = "cmod/UI";
 var uiParts = ["widgets", "views", "pages"];
@@ -5698,6 +5703,7 @@ var sessionActs = {
 };
 var providersInterface = "cmod/Providers";
 var storeInterface = "cmod/Store";
+var telemetryInterface = "cmod/Telemetry";
 var programsInterface = "cmod/Programs";
 var filesInterface = "cmod/Files";
 var boardInterface = "cmod/Board";
@@ -6071,8 +6077,7 @@ function providerClient(name, identity, call, listen) {
   });
 }
 var acceptMs = callDeadline.ms;
-var mailTtlMs = longestMs;
-var sweepMs = mailTtlMs / 10;
+var sweepMs = longestMs / 10;
 var loggedActions = ["reloadPlugins", "reloadSkills", "restart"];
 var pidActions = ["open", "send", ...loggedActions];
 async function findSession(ask, id, scope = {}) {
@@ -6188,6 +6193,27 @@ ${id}`);
     ask: (provider, asked) => askInTurn(heldFor(provider, asked, "before").map(({ caller, listening }) => ({ ...listening, listener: caller, ask: (signal) => hear(caller, { id: listening.id, payload: asked.payload }, signal) })), after, report, asked.first === true)
   };
 }
+var isSessionReference = (value) => isObject(value) && value["$mid"] === "Session" && typeof value["id"] === "string";
+function marshalled(value) {
+  if (Array.isArray(value))
+    return value.map(marshalled);
+  if (typeof value !== "object" || value === null)
+    return value;
+  if (value[sessionMark] === true)
+    return { $mid: "Session", id: value.id };
+  if (Object.getPrototypeOf(value) !== Object.prototype)
+    return value;
+  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, marshalled(item)]));
+}
+async function revived(value, sessionOf) {
+  if (isSessionReference(value))
+    return sessionOf(SessionId.parse(value.id));
+  if (Array.isArray(value))
+    return Promise.all(value.map((item) => revived(item, sessionOf)));
+  if (!isObject(value))
+    return value;
+  return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([field, item]) => [field, await revived(item, sessionOf)])));
+}
 function passable(method, value, path) {
   if (typeof value === "function" || typeof value === "symbol")
     throw new Error(`${method} returned a value Claude Code cannot pass between plugins: ${path === "" ? "the answer" : path} is a ${typeof value}.`);
@@ -6197,7 +6223,7 @@ function passable(method, value, path) {
     return value;
   return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, passable(method, item, path === "" ? field : `${path}.${field}`)]));
 }
-function createProviders({ name, call, changed, after, report, held }) {
+function createProviders({ name, call, changed, after, report, held, sessionOf }) {
   const provided = new Map;
   const heard = new Map;
   let nextListener = 0;
@@ -6206,7 +6232,8 @@ function createProviders({ name, call, changed, after, report, held }) {
     const runs = provided.get(named)?.[method];
     if (runs === undefined)
       throw new Error(`${name} provides no ${named}.${method}.`);
-    return passable(`${named}.${method}`, await held(`its ${named} provider's ${method}`, () => runs(...args)) ?? null, "");
+    const given = await revived(args, sessionOf);
+    return passable(`${named}.${method}`, marshalled(await held(`its ${named} provider's ${method}`, () => runs(...given)) ?? null), "");
   };
   const replyingTo = new Map;
   const replying = async (replyTo, run) => {
@@ -6230,10 +6257,10 @@ function createProviders({ name, call, changed, after, report, held }) {
   };
   const listening = new Map;
   const client = (named, identity) => providerClient(named, identity, (method, args) => {
-    const asked = { interface: named, method, args, ...identity };
+    const asked = { interface: named, method, args: marshalled(args), ...identity };
     return beforeDeadline({ after }, callDeadline, methodName(named, method), async () => {
       await Promise.all(listening.get(named) ?? []);
-      return identity.mod === name && identity.program === undefined ? run(asked) : call(identity.program === undefined ? identity.mod : cmodPluginName, interfaceMethods.provided, asked);
+      return revived(await (identity.mod === name && identity.program === undefined ? run(asked) : call(identity.program === undefined ? identity.mod : cmodPluginName, interfaceMethods.provided, asked)), sessionOf);
     });
   }, (kind, event, matcher, listener, options) => {
     const id = `${named}#${nextListener += 1}`;
@@ -10101,13 +10128,20 @@ async function createMod(definition, runtime) {
       return drawn ?? undefined;
     return parts?.emptyReason(styler, cached).kind === "waiting" ? Box({}) : undefined;
   };
+  const linker = async () => {
+    const [found] = await provided.providers(devicesInterface);
+    if (found === undefined)
+      throw new Error(`No mod provides ${devicesInterface}, so cmod reaches no other device. anyhost links your devices.`);
+    return found;
+  };
   const provided = createProviders({
     name: definition.name,
     call: (to, method, input) => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to, method, input })))),
     changed: () => area.relisted(),
     after: (ms, run) => claude.clock.after(ms, run),
     report: (error) => report({ id: "interfaces", message: "A provider listener failed", error }),
-    held: (label, run) => heldFor(claude.ui, definition.name, label, run)
+    held: (label, run) => heldFor(claude.ui, definition.name, label, run),
+    sessionOf: (id) => client.sessions.get(id)
   });
   const area = createUi({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided(), drawnIn: runtime.drawnIn });
   leavePress = area.leavePress;
@@ -10281,11 +10315,25 @@ async function createMod(definition, runtime) {
       read: () => device ??= claude.device.read().catch((error) => {
         device = undefined;
         throw error;
-      })
+      }),
+      list: async () => (await (await linker()).devices()).map(({ isReachable, address: _address, ...each }) => ({ device: { ...each, id: DeviceId.parse(each.id) }, isReachable })),
+      add: async (target) => {
+        const added = await (await linker()).add({ ...target });
+        return { ...added, id: DeviceId.parse(added.id) };
+      },
+      remove: async (each) => {
+        await (await linker()).remove({ id: each.id, name: each.name });
+      }
     },
     clipboard: {
       async write(text) {
         await toaster.copy(text);
+      }
+    },
+    telemetry: {
+      query: async (filter, options) => {
+        const page = await provided.serveProvider(telemetryInterface).query({ ...filter.since === undefined ? {} : { since: filter.since }, ...filter.name === undefined ? {} : { name: filter.name }, ...filter.limit === undefined ? {} : { limit: filter.limit }, ...filter.sessions === undefined ? {} : { sessions: [...filter.sessions] }, ...filter.roles === undefined ? {} : { roles: [...filter.roles] }, ...filter.attributes === undefined ? {} : { attributes: { ...filter.attributes } } }, options);
+        return { spans: page.spans.map((span) => ({ ...span, session: span.session === null ? null : SessionId.parse(span.session), device: { id: DeviceId.parse(span.device.id), name: span.device.name } })), unreached: page.unreached.map((device) => ({ id: DeviceId.parse(device.id), name: device.name })) };
       }
     },
     board: createModBoard({ served: () => provided.serveProvider(boardInterface), session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
@@ -13288,7 +13336,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NNqkgw/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-TZfwhL/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13723,7 +13771,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NNqkgw/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-TZfwhL/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13913,7 +13961,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NNqkgw/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-TZfwhL/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14262,7 +14310,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NNqkgw/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-TZfwhL/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14921,7 +14969,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-NNqkgw/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-TZfwhL/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
