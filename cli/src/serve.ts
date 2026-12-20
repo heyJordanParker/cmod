@@ -750,7 +750,13 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         mail.keepMarks(session, marks)
       },
       async choose(session, { title, model, effort, agentType }, context, registeredSession) {
-        const found = await index.getSession({ session, project: projectOf(session, context, registeredSession), held: [], harnessRunning: runningSessions(), by: 'choose' })
+        const indexed = () => index.getSession({ session, project: projectOf(session, context, registeredSession), held: [], harnessRunning: runningSessions(), by: 'choose' })
+        let found = await indexed()
+        const startedAt = registeredSession(session) === undefined ? undefined : Date.now()
+        while (found?.transcriptPath === undefined && startedAt !== undefined && Date.now() - startedAt < transcriptWaitMs) {
+          await Bun.sleep(250)
+          found = await indexed()
+        }
         if (found?.transcriptPath === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(model === undefined && effort === undefined && agentType === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), ...(agentType === undefined ? {} : { agentType }), sessionId: session }])]
         await appendFile(found.transcriptPath, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
@@ -1354,6 +1360,7 @@ function indexTranscripts({ index, report }: { readonly index: HistoryIndex; rea
 const restartMs = 1_000
 
 const adapterWaitMs = 10_000
+const transcriptWaitMs = 20_000
 
 type Supervised = { isRunning(): boolean; close(): void }
 

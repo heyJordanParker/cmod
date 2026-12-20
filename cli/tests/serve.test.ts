@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { appendFile, chmod, mkdir, rename, stat, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataOf } from '@cmodjs/core/src/records.js'
@@ -1249,6 +1249,22 @@ test.concurrent('cmod sessions update --metadata on an ended session appends a r
   expect(rows).toHaveLength(3)
   expect(JSON.parse(read.stdout)).toEqual({ anyhost: { effort: 'xhigh' } })
   expect((JSON.parse(listed.stdout) as { readonly id: string }[]).map(({ id }) => id)).toEqual(['ended'])
+})
+
+test.concurrent('cmod sessions update of a session that registered before its transcript exists waits for the transcript and takes the title', async () => {
+  const { home, folder, client, stop } = await servedHome()
+  const outside = { CLAUDE_CODE_SESSION_ID: '' }
+  await client.request('$/registerSession', { session: 'fresh', project: project(home), cwd: project(home) })
+
+  const renaming = cmodWith(home, outside, 'sessions', 'update', 'fresh', '--title', 'Port the parser')
+  await Bun.sleep(1000)
+  writeFileSync(join(home, folder, 'fresh.jsonl'), `${JSON.stringify({ type: 'user', sessionId: 'fresh', cwd: project(home), message: { role: 'user', content: 'hi' }, uuid: 'u1', timestamp: new Date().toISOString() })}\n`)
+  const renamed = await renaming
+  const rows = readFileSync(join(home, folder, 'fresh.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+  stop()
+
+  expect(renamed).toEqual({ exitCode: 0, stdout: 'Updated session fresh.\n', stderr: '' })
+  expect(rows.at(-1)).toEqual({ type: 'custom-title', customTitle: 'Port the parser', sessionId: 'fresh' })
 })
 
 test.concurrent('cmod sessions update --title on an ended session appends a custom-title row the list shows, and --color there is refused, because it changes only a running session', async () => {
