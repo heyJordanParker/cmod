@@ -127,6 +127,8 @@ export const keptChanges = 256
 
 export const storeInterface = 'cmod/Store'
 
+export const databaseInterface = 'cmod/Database'
+
 export const storeParts = ['plugins', 'widgets', 'buildFailures', 'preferences', 'links', 'pluginsOff'] as const
 
 export type StorePart = (typeof storeParts)[number]
@@ -829,6 +831,7 @@ export function routeSessions({
   terminals,
   terminalRecords,
   files,
+  database,
   board,
   onProvidersChange = () => undefined,
   onIntake = () => undefined,
@@ -848,6 +851,7 @@ export function routeSessions({
   readonly terminalRecords?: (session: SessionId) => TerminalRecord | undefined
   readonly files?: Implementation
   readonly board?: Implementation
+  readonly database?: Implementation
   readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
   readonly onIntake?: (mail: Mail) => void
   readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void
@@ -1123,7 +1127,7 @@ export function routeSessions({
     }
   }
 
-  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface)
+  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface) || (database !== undefined && name === databaseInterface)
 
   const endOf = (reason: EndReason, by?: string, message?: string): SessionEnd => sessionEnd(reason, now(), by, message)
 
@@ -2522,7 +2526,7 @@ export function routeSessions({
     },
     initialOf: async (listening) =>
       names.includes(listening.interface) && listening.event === 'Change' ? (await Promise.all(await listSessions(listening.initial))).map((data) => ({ args: [data.id], payload: { session: data.id, part: 'running', sequence: latestOf(data.id), data } satisfies SequencedChange })) : [],
-    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
+    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(database === undefined ? {} : { [databaseInterface]: database }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
     onHeld: (listening) => (listening.interface === filesInterface ? onFilesWatched() : undefined),
     onListen: (_connection, listening) => {
       if (listening.interface === uiInterface) {

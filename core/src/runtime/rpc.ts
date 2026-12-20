@@ -21,6 +21,7 @@ export const rpcCodes = {
   notHeld: -32098,
   notProvided: -32097,
   unreached: -32096,
+  conflict: -32095,
   cancelled: -32800,
 } as const
 

@@ -9,7 +9,7 @@ import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
 import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, MessageId, mintAgentId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { boardInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { boardInterface, databaseInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -42,6 +42,7 @@ import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
 import { catalogFor, withRoles } from './agents.js'
+import { openStore, serveDatabase } from './database.js'
 import { resolve as resolveAgentType } from '@cmodjs/core/src/runtime/agents.js'
 
 export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
@@ -99,6 +100,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   const projectOf = (session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf) => registeredSession(session)?.project ?? (typeof context['project'] === 'string' ? context['project'] : '')
 
   const mail = openMail(join(storeFolder(process.env), 'mail.sqlite'), join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks'))
+  const store = openStore(join(storeFolder(process.env), 'cmod.sqlite'))
 
   const checkoutsOf = async (found: IndexedSession | undefined) => (found?.repository === undefined ? [] : await index.checkoutsOf(found.repository))
 
@@ -599,6 +601,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     terminals: herdrTerminals(pidOf),
     terminalRecords: (session) => words.get(session),
     files: serveFiles({ fs: nodeFiles, yaml: bunYaml, warn: (message) => report('skipped a file while it found files for a mod', new Error(message), 'warning') }),
+    database: serveDatabase(store),
     programs: {
       store: storeFolder(process.env),
       files: {
@@ -827,6 +830,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       ...mail.computer,
     },
   })
+  store.onChange((database, { sequence }) => routing.interfaces.emit(databaseInterface, 'Change', { database, sequence }))
 
   const harnessOf = (provider: ProviderIdentity): Harness => harnessThrough((method, args, signal) => routing.providers.call({ interface: harnessInterface, method, args, ...provider }, signal))
   const isOwnAdapter = (provider: ProviderIdentity) => provider.mod === cmodPluginName && adapters.some((each) => each.program === provider.program)

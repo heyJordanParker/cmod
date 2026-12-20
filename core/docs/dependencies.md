@@ -98,11 +98,12 @@ isLoaded(name: string): Promise<boolean>
 
 A provider is a mod, or a mod's program, that implements a feature an interface defines. It follows VS Code's providers: an extension registers a `HoverProvider` with `registerHoverProvider`, and VS Code asks every registered `HoverProvider` for its hover. A caller asks `providers(name)` for every provider that runs and calls each one, where a dependency is one mod your mod calls by name. So a terminal app, a remote device, or a Markdown styler can each come from any mod.
 
-An interface is named `<mod>/<Name>`, after the mod that defines it, such as `demo/Platform`, and cmod defines ten:
+An interface is named `<mod>/<Name>`, after the mod that defines it, such as `demo/Platform`, and cmod defines eleven:
 
 - `cmod/Sessions` lists, searches, finds one by its id with `session`, and reads sessions, acts on them, and tells a `Change` for each session that starts or stops running, is visited or deleted, or changes its tasks, goal, or status, and for each session whose messages changed when the listener's matcher names `part: 'messages'`, as one VS Code `FileSystemProvider` reads, writes, and reports changes for its scheme. `cmod serve` provides it for this computer, the `cmod serve` of each device a `cmod/Devices` provider names provides it for that device, and a mod whose program serves another device's sessions provides it for that device ([session.md](session.md#sessions-providers)).
 - `cmod/Harness` starts, resumes, forks, exports, and reads the sessions of one harness, the program a session runs in, and tells a `Change { session, part }` when one of its sessions is discovered, writes messages, changes status, or ends, as a Language Server Protocol server answers one language for every editor. `cmod serve` starts the installed `cmod-claude-code` program, which provides it for Claude Code, and a mod's program provides it for another harness, such as Codex ([session.md](session.md#harnesses)).
 - `cmod/Store` tells a `Change { part }` each time a cmod command or session writes a file of the cmod store a session reads, where `part` is `plugins`, `widgets`, `buildFailures`, `preferences`, or `links`, and when Claude Code's `installed_plugins.json` changes. Its `changed(part)` is how a writer tells it. `cmod serve` provides it, so a reader reads the file again on each `Change` and each time it connects, and watches no file.
+- `cmod/Database` keeps named databases of documents on this device, each with its revision history, as CouchDB does, and gives a replicator the tools to copy them between devices. `cmod serve` provides it ([cmod/Database](#cmod-database-documents-on-this-device)).
 - `cmod/Programs` tells a `Change { mod, program }` each time the holder of a `singleInstance` or `isService` program writes or deletes `instances/<mod>/<program>.json`, so a session reads that file again at once. `cmod serve` provides it.
 - `cmod/Devices` says where the `cmod serve` of each of your other devices listens, or carries its messages, so `cmod serve` reaches the providers there ([cmod/Devices](#cmod-devices-providers-on-your-other-devices)).
 - `cmod/Repository` keeps whole files in storage off this computer, so cmod moves weeks of its conversation index there and reads them back when a search reaches them, as an Elasticsearch snapshot repository does ([cmod/Repository](#cmod-repository-files-kept-off-this-computer)).
@@ -308,6 +309,42 @@ relay.onPeersChange((device) => devices.tell('Change', { device }))
 - A call whose message `send` fails rejects with `<mod>'s <program> program carried no message to <device>: <its error>`.
 - `cmod serve` carries each call and listener on another device's provider to that device's `cmod serve`. Each `cmod serve` offers another device only its own computer's providers, never ones it carries, so a call takes one hop even when two devices list each other.
 - A session's own providers stay in that session, as a VS Code window's do.
+
+### cmod/Database: documents on this device
+
+`cmod serve` keeps every database in one SQLite file, `cmod.sqlite` in the cmod store, as Couchbase Lite runs CouchDB's database on SQLite. A program reaches it through `connect()`:
+
+```ts
+'cmod/Database': {
+  methods: {
+    databases(): DatabaseInfo[]
+    create(options: { name: string; isReplicated: boolean }): DatabaseInfo
+    info(database: string): DatabaseInfo
+    get(database: string, id: string): Document | null
+    all(database: string, options?: { prefix?: string }): Document[]
+    put(database: string, write: { id: string; body: JsonValue; base: Revision | null; isDeleted?: boolean }): Document
+    changes(database: string, options?: { since?: number; limit?: number; to?: Device }): Change[]
+    revsDiff(database: string, offered: { id: string; revisions: Revision[] }[]): { id: string; missing: Revision[] }[]
+    bulkGet(database: string, wanted: { id: string; revision: Revision }[]): Document[]
+    bulkDocs(database: string, documents: Document[]): null
+    conflicts(database: string, id: string): Document[]
+    getLocal(database: string, name: string): JsonValue | null
+    putLocal(database: string, name: string, body: JsonValue): null
+    setRevisionLimit(database: string, limit: number): null
+  }
+  events: { Change: { database: string; sequence: number } }
+}
+type Revision = { edits: number; hash: string }
+type Document = { id: string; revision: Revision; history: Revision[]; isDeleted: boolean; body: JsonValue }
+type Change = { sequence: number; document: Document }
+```
+
+- A database name is lowercase, such as `board` or `mod:anyhost`. `create` makes one, or changes whether it is replicated, and a mod keeps its shared state in `mod:<its name>`.
+- `put` writes a document on top of `base`, the revision it read, or `null` for a new one, and answers the new revision. A `base` that is no longer the newest fails with `ConflictError`, as CouchDB answers 409, so the writer reads again. `isDeleted` deletes it, and the delete replicates like any change.
+- `changes` lists each document whose newest change comes after the sequence `since`, oldest first, with its winning revision. `to` keeps only the documents the database's filter sends to that device, as a CouchDB filter function does. `Change` tells each one as it commits.
+- `revsDiff`, `bulkGet`, and `bulkDocs` are CouchDB's replication steps: which offered revisions this device lacks, each revision with its history, and writing another device's revisions as they were, with no new revision. A document two devices changed apart keeps both, and every device picks the same winner by CouchDB's rule: a revision that is not a delete wins over one that is, then the most edits, then the highest hash. `conflicts` lists the losing revisions for the system that owns the document.
+- `getLocal` and `putLocal` keep a replicator's checkpoints, which never leave this device and never appear in `changes`.
+- `setRevisionLimit` keeps at most that many revisions of each document, 1000 by default.
 
 ### cmod/Repository: files kept off this computer
 

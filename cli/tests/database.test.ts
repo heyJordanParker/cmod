@@ -1,0 +1,104 @@
+import { afterAll, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DeviceId } from '@cmodjs/core/src/ids.js'
+import { ConflictError, type Document } from '@cmodjs/core/src/store.js'
+import { openStore, type Database, type Store } from '../src/database.js'
+
+const folders: string[] = []
+afterAll(() => {
+  for (const folder of folders) rmSync(folder, { recursive: true, force: true })
+})
+
+const newStore = (): Store => {
+  const folder = mkdtempSync(join(tmpdir(), 'cmod-store-'))
+  folders.push(folder)
+  return openStore(join(folder, 'cmod.sqlite'))
+}
+
+const labels = new WeakMap<Database, string>()
+const replicate = (source: Database, target: Database) => {
+  const label = labels.get(source) ?? String(labels.set(source, crypto.randomUUID()).get(source))
+  const checkpoint = `from-${label}`
+  const since = (target.getLocal(checkpoint) as number | null) ?? 0
+  const changes = source.changes({ since })
+  const offered = changes.map(({ document }) => ({ id: document.id, revisions: [document.revision, ...source.conflicts(document.id).map((each) => each.revision)] }))
+  const wanted = target.revsDiff(offered).flatMap(({ id, missing }) => missing.map((revision) => ({ id, revision })))
+  target.bulkDocs(source.bulkGet(wanted))
+  if (changes.length > 0) target.putLocal(checkpoint, changes.at(-1)?.sequence ?? since)
+}
+
+test('a write on top of the current revision makes the next one, and a write on an older revision is refused', () => {
+  const board = newStore().create({ name: 'board', isReplicated: true })
+
+  const first = board.put({ id: 'thread-1', body: { text: 'Ship it' }, base: null })
+  const second = board.put({ id: 'thread-1', body: { text: 'Ship it today' }, base: first.revision })
+
+  expect([first.revision.edits, second.revision.edits, second.history, board.get('thread-1')?.body]).toEqual([1, 2, [first.revision], { text: 'Ship it today' }])
+  expect(() => board.put({ id: 'thread-1', body: { text: 'Late' }, base: first.revision })).toThrow(ConflictError)
+})
+
+test('two devices that edit one document apart pick the same winner on every device, and keep the losing revision as a conflict', () => {
+  const [mac, devbox, studio] = [newStore(), newStore(), newStore()].map((store) => store.create({ name: 'board', isReplicated: true }))
+  if (mac === undefined || devbox === undefined || studio === undefined) throw new Error('three stores')
+  const first = mac.put({ id: 'task-1', body: { owner: null }, base: null })
+  replicate(mac, devbox)
+  mac.put({ id: 'task-1', body: { owner: 'mac' }, base: first.revision })
+  devbox.put({ id: 'task-1', body: { owner: 'devbox' }, base: first.revision })
+
+  replicate(devbox, studio)
+  replicate(mac, studio)
+  replicate(mac, devbox)
+  replicate(devbox, mac)
+
+  const winners = [mac, devbox, studio].map((each) => each.get('task-1')?.body)
+  expect(new Set(winners.map((each) => JSON.stringify(each))).size).toBe(1)
+  expect(studio.conflicts('task-1').map((each) => each.body)).toHaveLength(1)
+})
+
+test('a delete replicates as a delete, and the document reads as gone on the other device', () => {
+  const [mac, devbox] = [newStore(), newStore()].map((store) => store.create({ name: 'sessions', isReplicated: true }))
+  if (mac === undefined || devbox === undefined) throw new Error('two stores')
+  const written = mac.put({ id: 's1', body: { title: 'Build' }, base: null })
+  replicate(mac, devbox)
+
+  mac.put({ id: 's1', body: {}, base: written.revision, isDeleted: true })
+  replicate(mac, devbox)
+
+  expect([devbox.get('s1'), devbox.info().documents, devbox.changes().at(-1)?.document.isDeleted]).toEqual([null, 0, true])
+})
+
+test('a listener hears each change as it commits, and changes after a sequence lists the same changes', () => {
+  const store = newStore()
+  const mail = store.create({ name: 'mail', isReplicated: true })
+  const heard: number[] = []
+  const anywhere: string[] = []
+  mail.onChange((change) => heard.push(change.sequence))
+  store.onChange((database, change) => anywhere.push(`${database}:${change.document.id}`))
+
+  const one = mail.put({ id: 'm1', body: { text: 'Hi' }, base: null })
+  mail.put({ id: 'm2', body: { text: 'Again' }, base: null })
+  mail.put({ id: 'm1', body: { text: 'Hi there' }, base: one.revision })
+
+  expect([heard, mail.changes({ since: 1 }).map((change) => [change.sequence, change.document.id]), anywhere]).toEqual([[1, 2, 3], [[2, 'm2'], [3, 'm1']], ['mail:m1', 'mail:m2', 'mail:m1']])
+})
+
+test("a database's filter sends a device only the documents meant for it, and checkpoints never leave the device", () => {
+  const devbox = { id: DeviceId.parse('devbox'), name: 'devbox', os: 'linux' as const, arch: 'x64' as const }
+  const mail = newStore().create({ name: 'mail', isReplicated: true, filter: (document: Document, to) => (document.body as { device?: string }).device === to.id })
+  mail.put({ id: 'm1', body: { device: 'devbox' }, base: null })
+  mail.put({ id: 'm2', body: { device: 'mac' }, base: null })
+  mail.putLocal('from-mac', 7)
+
+  expect([mail.changes({ to: devbox }).map((change) => change.document.id), mail.changes().map((change) => change.document.id), mail.getLocal('from-mac')]).toEqual([['m1'], ['m1', 'm2'], 7])
+})
+
+test('a revision limit keeps that many revisions of each document', () => {
+  const board = newStore().create({ name: 'board', isReplicated: true })
+  board.setRevisionLimit(2)
+  let last = board.put({ id: 'd', body: { n: 0 }, base: null })
+  for (let n = 1; n < 5; n += 1) last = board.put({ id: 'd', body: { n }, base: last.revision })
+
+  expect([last.revision.edits, last.history.map((revision) => revision.edits)]).toEqual([5, [4]])
+})

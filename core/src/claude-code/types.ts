@@ -1,5 +1,7 @@
 import type { CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
 import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, SessionWire } from '../mod.js'
+import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
+import type { Device } from '../session/context/turn/device.js'
 import type { Job as SessionJob, SessionStart, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus } from '../session/session.js'
 
 declare module 'claude-code' {
@@ -102,6 +104,25 @@ declare module 'claude-code' {
     'cmod/Store': {
       methods: { changed(part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff'): void }
       events: { Change: { readonly part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff' } }
+    }
+    'cmod/Database': {
+      methods: {
+        databases(): DatabaseInfo[]
+        create(options: { name: string; isReplicated: boolean }): DatabaseInfo
+        info(database: string): DatabaseInfo
+        get(database: string, id: string): Document | null
+        all(database: string, options?: { prefix?: string }): Document[]
+        put(database: string, write: DocumentWrite): Document
+        changes(database: string, options?: { since?: number; limit?: number; to?: Device }): Change[]
+        revsDiff(database: string, offered: RevisionsOffered[]): RevisionsMissing[]
+        bulkGet(database: string, wanted: { id: string; revision: Revision }[]): Document[]
+        bulkDocs(database: string, documents: Document[]): null
+        conflicts(database: string, id: string): Document[]
+        getLocal(database: string, name: string): JsonValue | null
+        putLocal(database: string, name: string, body: JsonValue): null
+        setRevisionLimit(database: string, limit: number): null
+      }
+      events: { Change: { readonly database: string; readonly sequence: number } }
     }
     'cmod/Programs': {
       methods: {

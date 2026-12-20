@@ -68,10 +68,22 @@ export type Database = {
 
 ```diff
 + 'cmod/Database', provided by cmod serve on every device
-+   databases(): Promise<readonly Database[]>
-+   create(options: { name: string; isReplicated: boolean; filter?: Filter }):
-+     Promise<Database>
++   databases(), create({ name, isReplicated }), info(database)
++   get(database, id), all(database, { prefix }), put(database, { id, body, base, isDeleted })
++   changes(database, { since, limit, to }), revsDiff, bulkGet, bulkDocs, conflicts
++   getLocal, putLocal, setRevisionLimit
++   events: Change { database, sequence }
 ```
+
+Deviations from the approved draft, each forced by the code:
+
+- A filter is code, so it cannot cross an interface: the system that creates a database
+  registers its filter inside `cmod serve`, and a replicator passes `to` to `changes`, as
+  CouchDB runs a filter on the source.
+- `get`, `all` and `put` are added: every system that owns a database writes and reads it,
+  and `put` refuses a write on a stale revision, as CouchDB answers 409.
+- Interface methods take the database's name until Extensions rebuilds primitives across
+  interfaces.
 
 ## Migration
 

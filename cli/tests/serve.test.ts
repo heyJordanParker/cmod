@@ -103,6 +103,17 @@ test.concurrent('a running cmod serve exits 0 once cmod/Store tells that the plu
   expect(stderr).toMatch(/cmod serve: \S+ exits, because a newer cmod is installed\n/)
 })
 
+test.concurrent("cmod serve keeps a program's database on this device: a write is read back, a stale write is refused, and listeners hear each change", async () => {
+  const { home, client } = await servedHome()
+  const heard = await serveChanges(home).listen('cmod/Database', { database: 'mod:demo' })
+
+  await client.request('cmod/Database.create', [{ name: 'mod:demo', isReplicated: true }])
+  const written = await client.request<{ revision: { edits: number; hash: string } }>('cmod/Database.put', ['mod:demo', { id: 'pins', body: { pinned: ['s1'] }, base: null }])
+  const stale = await client.request('cmod/Database.put', ['mod:demo', { id: 'pins', body: { pinned: [] }, base: null }]).catch((error: unknown) => (error as Error).message)
+
+  expect([written.revision.edits, await heard(), (await client.request<{ body: unknown }>('cmod/Database.get', ['mod:demo', 'pins'])).body, stale]).toEqual([1, { database: 'mod:demo', sequence: 1 }, { pinned: ['s1'] }, expect.stringContaining('pins changed since the revision this write names')])
+})
+
 test.concurrent('a cmod serve that gets SIGTERM writes that it exits because of it', async () => {
   const { stopped } = await servedHome()
 
