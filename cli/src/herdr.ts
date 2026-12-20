@@ -220,6 +220,74 @@ async function herdrApp(...args: string[]): Promise<string> {
   return stdout
 }
 
+export type TerminalWord = { readonly state: string; readonly msg?: string; readonly at: number }
+
+const eventsRestartMs = 1000
+
+export function watchTerminalWords(onWord: (session: string, word: TerminalWord | undefined) => void, report: (error: unknown) => void): { close(): void } {
+  const hc = installed('hc')
+  if (hc === undefined) return { close: () => undefined }
+  const sessions = new Map<string, string | undefined>()
+  const state = { isClosed: false }
+  let child: { kill(): void } | undefined
+  const wordOf = (data: unknown): TerminalWord | undefined => {
+    if (!isObject(data) || !isObject(data['status']) || typeof data['status']['state'] !== 'string' || typeof data['status_ms'] !== 'number') return undefined
+    return { state: data['status']['state'], at: data['status_ms'], ...(typeof data['status']['msg'] === 'string' ? { msg: data['status']['msg'] } : {}) }
+  }
+  const sessionOf = async (address: string): Promise<string | undefined> => {
+    if (sessions.has(address)) return sessions.get(address)
+    const { exitCode, stdout } = await capture([hc, 'get', '--json', address])
+    const found: unknown = exitCode === 0 ? JSON.parse(stdout) : undefined
+    const labels = isObject(found) && isObject(found['labels']) ? found['labels'] : {}
+    const session = typeof labels[sessionLabel] === 'string' ? labels[sessionLabel] : undefined
+    if (session !== undefined) sessions.set(address, session)
+    return session
+  }
+  const heard = async (line: string) => {
+    const message: unknown = JSON.parse(line)
+    if (!isObject(message)) return
+    if (Array.isArray(message['terminals'])) {
+      for (const terminal of message['terminals']) {
+        const labels = isObject(terminal) && isObject(terminal['labels']) ? terminal['labels'] : {}
+        if (!isObject(terminal) || typeof terminal['address'] !== 'string' || typeof labels[sessionLabel] !== 'string') continue
+        sessions.set(terminal['address'], labels[sessionLabel])
+        const word = wordOf(terminal)
+        if (word !== undefined) onWord(labels[sessionLabel], word)
+      }
+      return
+    }
+    const params = message['params']
+    if (message['method'] !== 'event' || !isObject(params) || params['type'] !== 'status' || typeof params['terminal'] !== 'string') return
+    const session = await sessionOf(params['terminal'])
+    if (session !== undefined) onWord(session, wordOf(params['data']))
+  }
+  const run = async () => {
+    const started = Bun.spawn([hc, 'events', '--json'], { stdout: 'pipe', stderr: 'ignore' })
+    child = started
+    herdrCalls.add(started)
+    const lines = new Response(started.stdout).body?.pipeThrough(new TextDecoderStream()).getReader()
+    let held = ''
+    for (let chunk = await lines?.read(); chunk !== undefined && !chunk.done; chunk = await lines?.read()) {
+      const parts = (held + chunk.value).split('\n')
+      held = parts.pop() ?? ''
+      for (const line of parts) if (line !== '') await heard(line).catch(report)
+    }
+    herdrCalls.delete(started)
+  }
+  void (async () => {
+    while (!state.isClosed) {
+      await run().catch(report)
+      await new Promise((resolve) => setTimeout(resolve, eventsRestartMs))
+    }
+  })()
+  return {
+    close() {
+      state.isClosed = true
+      child?.kill()
+    },
+  }
+}
+
 export const pressTerminal = async (terminal: string, keys: string): Promise<void> => void (await herdrCore('terminal.keys', { terminal, keys: keyNamesOf(keys) }))
 
 export const herdrTerminals = (pidOf: (session: string) => number | undefined): SessionTerminals => ({

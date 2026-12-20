@@ -114,7 +114,9 @@ export type SessionStatus = Told
 
 export type VisitedAt = Readonly<Record<string, string>>
 
-export type SessionStatusData = Pick<SessionData, 'process' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'>
+export type SessionStatusData = Pick<SessionData, 'process' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall' | 'activity'>
+
+export type TerminalRecord = { readonly state: string; readonly msg?: string; readonly at: number }
 
 export type SessionsChange = { readonly session: SessionId; readonly part: SessionPart; readonly sequence?: Sequence; readonly data?: SessionData; readonly status?: SessionStatusData }
 
@@ -234,6 +236,24 @@ const namedOnlyParts: readonly unknown[] = ['messages', 'indexed', 'release'] sa
 const payloadParts: readonly SessionPart[] = ['running', 'title', 'metadata', 'visit', 'indexed', 'status', 'release']
 
 type StatusSource = Pick<SessionData, 'id' | 'process' | 'waitingFor'>
+
+const recordedStatus: Readonly<Record<string, 'running' | 'ready'>> = { working: 'running', idle: 'ready', done: 'ready' }
+
+function withRecord<Listed extends StatusSource>(listed: Listed, record: TerminalRecord | undefined): Listed & Pick<SessionData, 'activity'> {
+  const process = listed.process
+  if (record === undefined || process === undefined) return listed
+  const isOwn = process.status !== undefined && process.status !== 'starting'
+  const settled = recordedStatus[record.state] ?? (record.state === 'error' && !isOwn ? 'error' : undefined)
+  const isNewer = !isOwn || ((process.status === 'running' || process.status === 'ready') && !(record.at <= Date.parse(process.statusSince ?? '')))
+  const status = settled === undefined || !isNewer ? process.status : settled === 'ready' && process.hasBackgroundWork === true ? 'running' : settled
+  const moved = status !== process.status
+  const activity = status === 'running' && record.state === 'working' ? record.msg : undefined
+  return {
+    ...listed,
+    ...(moved && status !== undefined ? { process: { ...process, status, statusSince: new Date(record.at).toISOString() } } : {}),
+    ...(activity === undefined ? {} : { activity }),
+  }
+}
 
 
 function statusDataOf(viewed: SessionStatusData): SessionStatusData {
@@ -806,6 +826,7 @@ export function routeSessions({
   aliases = [],
   programs,
   terminals,
+  terminalRecords,
   files,
   board,
   onProvidersChange = () => undefined,
@@ -821,6 +842,7 @@ export function routeSessions({
   readonly aliases?: readonly string[]
   readonly programs?: ProgramReach
   readonly terminals?: SessionTerminals
+  readonly terminalRecords?: (session: SessionId) => TerminalRecord | undefined
   readonly files?: Implementation
   readonly board?: Implementation
   readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
@@ -2249,7 +2271,8 @@ export function routeSessions({
     return process === undefined ? told : { ...told, process }
   }
 
-  const toldStatus = <Listed extends StatusSource>(listed: Listed, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): Listed & SessionStatusData => {
+  const toldStatus = <Listed extends StatusSource>(given: Listed, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): Listed & SessionStatusData => {
+    const listed = withRecord(given, terminalRecords?.(given.id))
     if (registration === undefined) return listed
     const { told, toldAt: statusAt } = registration
     const recordedStatus = listed.process?.status

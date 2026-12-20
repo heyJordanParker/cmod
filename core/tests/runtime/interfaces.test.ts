@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
-import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals, type TerminalRecord } from '../../src/runtime/interfaces.js'
 import { changeGapMs, deviceRestMs, deviceWaitMs, listenerMs } from '../../src/runtime/deadline.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
@@ -97,7 +97,7 @@ function manualClock() {
   }
 }
 
-function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, board, hasExited = async () => false, onProvidersChange }: { readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly board?: Implementation; readonly hasExited?: ProgramReach['hasExited']; readonly onProvidersChange?: (name: string) => Promise<void> } = {}) {
+function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, terminalRecords, board, hasExited = async () => false, onProvidersChange }: { readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly terminalRecords?: (session: SessionId) => TerminalRecord | undefined; readonly board?: Implementation; readonly hasExited?: ProgramReach['hasExited']; readonly onProvidersChange?: (name: string) => Promise<void> } = {}) {
   const computer: SessionComputer = { ...memoryMail(), ...given }
   const files = {
     list: async (path: string) => {
@@ -117,7 +117,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
   const reportedTimes = (count: number) => new Promise<void>((resolve) => (reported.length >= count ? resolve() : waiting.push({ count, resolve })))
   const fetch: HttpFetch = (url, init) => fetchOf((socketPath) => (socketPath === '/store/serve.sock' ? serve.routes : programs[socketPath ?? '']))(url, init)
   const clock = manualClock()
-  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, note: (text) => void noted.push(text), programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }) })
+  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, note: (text) => void noted.push(text), programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(terminalRecords === undefined ? {} : { terminalRecords }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }) })
   const connect = (name: string, provider?: ProviderIdentity) => {
     const listeners = interfaceListeners({ report })
     let served: ServedProviders | undefined
@@ -5347,6 +5347,62 @@ test("cmod serve shows no background work for a parent whose open task's child n
   computer.serve.close()
 
   expect(heard.at(-1)).toEqual({ session: 's1', part: 'status', sequence: expect.any(String), status: { process } })
+})
+
+const startedAt = '2026-12-14T07:00:00.000Z'
+
+const later = (ms: number) => Date.parse(startedAt) + ms
+
+async function statusWith(process: Record<string, unknown>, record: TerminalRecord | undefined): Promise<SessionsChange['status']> {
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, status: () => ({ process: { pid: 42, startedAt, jobs: [], ...process } }) }, terminalRecords: () => record })
+  const caller = computer.connect('notes', { mod: 'notes', program: 'notes' })
+  const connection = programConnection({ client: caller.client, listeners: caller.listeners, served: caller.served, after: computer.clock.after })
+  const heard: SessionsChange[] = []
+  let heardOne: () => void = () => undefined
+  const isHeard = new Promise<void>((resolve) => (heardOne = resolve))
+  const registering = connection.listen('cmod/Sessions', 'Change', (payload) => {
+    heard.push(payload as SessionsChange)
+    heardOne()
+  }, { matcher: { part: 'status' } }) as Registering
+  await registering.ready
+
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'status' })
+  await isHeard
+  await caller.client.close()
+  computer.serve.close()
+  return heard.at(-1)?.status
+}
+
+test("cmod serve shows a session running, with the record's message as its activity, when the terminal's working word is newer than the harness's ready", async () => {
+  const status = await statusWith({ status: 'ready', statusSince: new Date(later(0)).toISOString(), hasBackgroundWork: false }, { state: 'working', msg: 'Printing hc-events', at: later(5000) })
+
+  expect([status?.process?.status, status?.process?.statusSince, status?.activity]).toEqual(['running', new Date(later(5000)).toISOString(), 'Printing hc-events'])
+})
+
+test("cmod serve keeps the harness's status when it is newer than the terminal's word, and shows no activity for a record that is not working", async () => {
+  const stale = await statusWith({ status: 'ready', statusSince: new Date(later(9000)).toISOString(), hasBackgroundWork: false }, { state: 'working', at: later(5000) })
+  const done = await statusWith({ status: 'running', statusSince: new Date(later(0)).toISOString(), hasBackgroundWork: false }, { state: 'done', msg: 'old', at: later(5000) })
+
+  expect([stale?.process?.status, done?.process?.status, done?.activity]).toEqual(['ready', 'ready', undefined])
+})
+
+test("cmod serve leaves a waiting harness waiting, and a harness with background work running, whatever the terminal's word says", async () => {
+  const waiting = await statusWith({ status: 'waiting', statusSince: new Date(later(0)).toISOString(), hasBackgroundWork: false }, { state: 'idle', at: later(5000) })
+  const background = await statusWith({ status: 'running', statusSince: new Date(later(0)).toISOString(), hasBackgroundWork: true }, { state: 'done', at: later(5000) })
+
+  expect([waiting?.process?.status, background?.process?.status]).toEqual(['waiting', 'running'])
+})
+
+test("cmod serve lets the terminal's word decide the status of a harness that has none of its own, for working, done, and error, and ignores blocked", async () => {
+  const [working, done, error, blocked] = await Promise.all((['working', 'done', 'error', 'blocked'] as const).map((state) => statusWith({}, { state, at: later(5000) })))
+
+  expect([working?.process?.status, done?.process?.status, error?.process?.status, blocked?.process?.status]).toEqual(['running', 'ready', 'error', undefined])
+})
+
+test("cmod serve ignores a blocked word for a harness with a status of its own, as a permission dialog sets nothing", async () => {
+  const status = await statusWith({ status: 'running', statusSince: new Date(later(0)).toISOString(), hasBackgroundWork: false }, { state: 'blocked', msg: 'Allow Bash?', at: later(5000) })
+
+  expect([status?.process?.status, status?.activity]).toEqual(['running', undefined])
 })
 
 test("cmod serve's call log names a client by the command, process, and version its $/initialize gave, as LSP's clientInfo does", async () => {

@@ -26,7 +26,7 @@ import { dropClaim, keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
-import { herdrTerminals, killTerminal, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
+import { herdrTerminals, killTerminal, watchTerminalWords, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
 import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSession, type Harness } from './launch.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { keptWhenListFailed, runningOf, type Running } from './running.js'
@@ -523,6 +523,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     }
   }
 
+  const words = new Map<string, TerminalWord>()
   const routing = routeSessions({
     note: (text) => process.stderr.write(workLine(new Date(), text)),
     cursors: {
@@ -550,6 +551,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     report: (error) => report('missed a message between sessions, programs, and devices', error, 'warning'),
     aliases: olderPluginNames,
     terminals: herdrTerminals(pidOf),
+    terminalRecords: (session) => words.get(session),
     files: serveFiles({ fs: nodeFiles, yaml: bunYaml, warn: (message) => report('skipped a file while it found files for a mod', new Error(message), 'warning') }),
     programs: {
       store: storeFolder(process.env),
@@ -955,6 +957,12 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       void seeded.then(() => discover(session)).catch((error: unknown) => report('read the repository of a folder', error))
     }
   })
+  const watchingWords = watchTerminalWords((session, word) => {
+    if (!SessionId.is(session)) return
+    if (word === undefined) words.delete(session)
+    else words.set(session, word)
+    routing.changed({ session, part: 'status' })
+  }, (error) => report('missed a word of a session terminal', error, 'warning'))
   const indexing = indexTranscripts({ index, report: (error) => report('kept the conversation index as it was', error) })
   const harnessChanged = (payload: unknown) => {
     if (!isObject(payload) || !HarnessId.is(payload['harness']) || !NativeId.is(payload['native'])) return
@@ -1183,6 +1191,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       clearInterval(releasing)
       clearInterval(developmentMods)
       stopHearingIndex()
+      watchingWords.close()
       stopPrograms()
       for (const observer of observers) observer.close()
       routing.close()

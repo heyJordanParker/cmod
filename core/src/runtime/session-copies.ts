@@ -3,7 +3,7 @@ import type { SessionData } from '../session/conversation.js'
 import type { SessionPart } from '../session/session.js'
 import type { RpcMessage } from './rpc.js'
 
-export const statusFields = ['process', 'waitingFor', 'contextPercent', 'lastTurn', 'openCall'] as const satisfies readonly (keyof SessionData)[]
+export const statusFields = ['process', 'waitingFor', 'contextPercent', 'lastTurn', 'openCall', 'activity'] as const satisfies readonly (keyof SessionData)[]
 
 export const copiedParts: readonly SessionPart[] = ['running', 'title', 'metadata', 'visit', 'status', 'deleted']
 

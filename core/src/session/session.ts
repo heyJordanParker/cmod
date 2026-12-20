@@ -302,6 +302,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly root?: string
   readonly pinned?: boolean
   readonly resting?: boolean
+  readonly activity?: string
   readonly agentType?: string
   readonly effort?: string
   readonly contextPercent?: number

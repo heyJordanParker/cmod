@@ -41,6 +41,7 @@ export type SessionData = {
   readonly release?: ReleasePolicy
   readonly pinned?: boolean
   readonly resting?: boolean
+  readonly activity?: string
   readonly waitingFor?: Session['waitingFor']
   readonly contextPercent?: number
   readonly lastTurn?: Session['lastTurn']
