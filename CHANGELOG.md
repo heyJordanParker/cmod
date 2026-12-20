@@ -4,9 +4,15 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.15.0] - 2026-12-20
+
 ### Added
 
 - A session record names the session that started it in `startedBy`, the session whose process ran the start, kept when `--parent` names another session as the parent, and absent when no session started it.
+
+### Removed
+
+- The setting "Run Claude's background agents as background sessions" and the cmod plugin's own routing of Claude Code's Agent tool are gone: cmod-claude-code starts a cmod subagent for every Agent call.
 
 ## [27.14.1] - 2026-12-20
 
@@ -23,10 +29,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - A session that ended is resumed by a new thread in a channel it follows and by a new post in a thread it asked to follow (`cmod board inbox follow`), as Slack notifies a member of a channel or thread they follow, where only a mention, a task, or a `wake` label resumed it. A thread it only posted in stays a running session's, and a thread whose task finished wakes no one.
-
-### Removed
-
-- The setting "Run Claude's background agents as background sessions" and the cmod plugin's own routing of Claude Code's Agent tool are gone: cmod-claude-code starts a cmod subagent for every Agent call.
 
 ## [27.13.0] - 2026-12-20
 
