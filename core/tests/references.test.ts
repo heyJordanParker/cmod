@@ -24,6 +24,21 @@ test('references leaves out the punctuation after a thread id, a thread id with 
   expect(references('abc#6649fe37-6z7 and a bare #channel and #channel: here')).toEqual([])
 })
 
+test('references finds a thread id of today\'s form, th_ and twelve letters, and a reply of it, bare, after #, and in backticks, and no word that only holds one', () => {
+  const text = 'See th_u433li6gtpsc, #th_u433li6gtpsc, th_u433li6gtpsc-fi1, `th_u433li6gtpsc-fi1`, and #th_u433li6gtpsc-fi1.'
+
+  const found = references(text)
+
+  expect(found.map((each) => [each.kind, each.id, text.slice(each.start, each.end)])).toEqual([
+    ['thread', 'th_u433li6gtpsc', 'th_u433li6gtpsc'],
+    ['thread', 'th_u433li6gtpsc', '#th_u433li6gtpsc'],
+    ['thread', 'th_u433li6gtpsc-fi1', 'th_u433li6gtpsc-fi1'],
+    ['thread', 'th_u433li6gtpsc-fi1', 'th_u433li6gtpsc-fi1'],
+    ['thread', 'th_u433li6gtpsc-fi1', '#th_u433li6gtpsc-fi1'],
+  ])
+  expect(references('xth_u433li6gtpsc and th_short and th_u433li6gtpscxyz')).toEqual([])
+})
+
 test('describe answers each kind\'s label, in order', async () => {
   const longLine = 'x'.repeat(100)
   const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }), {

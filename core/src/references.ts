@@ -9,19 +9,19 @@ export type FoundReference = Reference & { readonly start: number; readonly end:
 
 export type Opened = { readonly href: string } | { readonly isOpened: true }
 
-const written = /@\[person\+([^\]\s]+)\]|(?<!\w)#(?:channel:(\w[\w-]*(?:\/\w[\w-]*)*)|project:(\w[\w-]*(?:\.\w[\w-]*)*\/\w[\w-]*(?:\.\w[\w-]*)*)|([0-9a-f]{8}(?:-[0-9a-z]+)+))/g
+const written = /@\[person\+([^\]\s]+)\]|(?<!\w)#(?:channel:(\w[\w-]*(?:\/\w[\w-]*)*)|project:(\w[\w-]*(?:\.\w[\w-]*)*\/\w[\w-]*(?:\.\w[\w-]*)*)|([0-9a-f]{8}(?:-[0-9a-z]+)+))|(?:(?<!\w)#|(?<![\w#]))(th_[0-9a-z]{12}(?:-[0-9a-z]+)?)(?!\w)/g
 
 const labelLength = 80
 
 export function references(text: string): FoundReference[] {
   return [...text.matchAll(written)].map((match) => {
-    const [whole, agent, channel, project, thread] = match
+    const [whole, agent, channel, project, thread, board] = match
     const start = match.index
     const end = start + whole.length
     if (agent !== undefined) return { kind: 'agent', id: agent, start, end }
     if (channel !== undefined) return { kind: 'channel', id: channel, start, end }
     if (project !== undefined) return { kind: 'project', id: project, start, end }
-    return { kind: 'thread', id: thread ?? '', start, end }
+    return { kind: 'thread', id: thread ?? board ?? '', start, end }
   })
 }
 

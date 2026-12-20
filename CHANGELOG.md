@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `references()` finds a Board thread id of today's form, `th_<12 letters>` and `th_<12 letters>-<reply>`, bare, after `#`, and inside backticks, as well as the older `#<8 hex>-<name>`.
 - An agent type `cmod sessions update` gives a session stays its agent through every later resume, restart and wake, as its model and effort do, where Claude Code wrote back the agent it was launched with and the next resume ran that one.
 
 ## [27.12.9] - 2026-12-20
