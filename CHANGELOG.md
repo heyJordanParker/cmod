@@ -4,6 +4,25 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [29.0.0] - 2026-12-20
+
+### Added
+
+- Roles: a role is one Markdown file, `~/.agents/roles/<role>.md` or `<project>/.agents/roles/<role>.md`, whose body holds the instructions every agent with the role shares and whose frontmatter holds its `description`, `color`, `permissions` (`deny` and `ask`), and `metadata`, each system's settings under its own key.
+- An agent type is a folder, `~/.agents/agents/<agent>/` or `<project>/.agents/agents/<agent>/`: its `AGENT.md` lists its `roles` in order with its `model`, `effort`, `color`, and `metadata`, and its `INSTRUCTIONS.md` holds its own instructions.
+- Every session cmod starts or resumes gets its roles' instructions in order, then its agent type's, and its roles' permissions, through its harness, so a compaction keeps them. A session with no agent type gets the role named `default`.
+- `session.roles` and `session.settings(system)` answer a session's roles and its merged settings for one system: the `default` role, then each role, then the agent type, the last value winning. `roles.list()` lists every role.
+- `cmod roles` lists the roles and agent types a session in a folder reads, and every file it skipped with why. `cmod sessions list` shows each session's roles.
+
+### Changed
+
+- `agents.list()` answers `AgentType`, with its roles and instructions, from the `.agents/agents` folders, in place of `AgentInfo` from Claude Code's agent files.
+- An agent type is single-instance through `metadata: { cmod: { singleInstance: true } }` in its `AGENT.md`, in place of `single-instance: true`.
+
+### Removed
+
+- `cmod/Harness` has no `agentType` method: a harness reads no agent files.
+
 ## [28.2.2] - 2026-12-20
 
 ### Fixed
