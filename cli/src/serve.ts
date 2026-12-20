@@ -3,7 +3,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, sep } from 'node:path'
-import { claudeCodeHarness, dataFolder, devicePath, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, settingsRow, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, dataFolder, devicePath, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, settingsRow, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
@@ -137,7 +137,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const harness = found?.harness ?? claudeCodeHarness
     const cwd = found?.cwd || project || process.cwd()
     const checkouts = await checkoutsOf(found)
-    if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...(found === undefined ? {} : resumedOn(found)), ...(owner === undefined ? {} : { owner }), ...(mail.computer.isBranch(session) ? { isBranch: true } : {}) }, pidSettled)))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
+    if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...(found === undefined ? {} : resumedOn(found)), ...resumedChoice(mail.choiceOf(session)), ...(owner === undefined ? {} : { owner }), ...(mail.computer.isBranch(session) ? { isBranch: true } : {}) }, pidSettled)))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
     return { session }
   }
 
@@ -471,8 +471,37 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const metadata = metadataScopeOf(scope['metadata'])
     const listed = await index.listSessions({ project: project ?? '', everyProject, since, held: [...told.keys()], harnessRunning: runningSessions(), ...(typeof scope['running'] === 'boolean' ? { running: scope['running'] } : {}), ...(metadata === undefined ? {} : { metadata }) })
     const isInScope = (session: IndexedSession | SessionData) => (everyProject || session.cwd === project || session.cwd.startsWith(`${project}${sep}`)) && session.startedAt >= since && holdsMetadata(session.metadata, metadata ?? {})
-    const unindexed = scope['running'] === false ? [] : [...records.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
+    const unindexed = scope['running'] === false ? [] : [...records.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).map(withChoice).filter(isInScope)
     return sessionsData([...unindexed, ...listed], here, visits, records, told)
+  }
+  const writeChoice = async (session: SessionId, transcriptPath: string, { title, model, effort, agentType }: ChosenSettings, context: SessionContext): Promise<{ readonly note: string } | null> => {
+    const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(model === undefined && effort === undefined && agentType === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), ...(agentType === undefined ? {} : { agentType }), sessionId: session }])]
+    await appendFile(transcriptPath, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
+    await index.indexSessions([session])
+    if (title !== undefined) {
+      routing.changed({ session, part: 'title' })
+      retitled(session, title)
+    }
+    const entry = newestRunning(session)
+    if ((model === undefined && effort === undefined && agentType === undefined) || entry === undefined) return null
+    const named = [...(model === undefined ? [] : [`model ${model}`]), ...(effort === undefined ? [] : [`effort ${effort}`]), ...(agentType === undefined ? [] : [`agent ${agentType}`])].join(' and ')
+    if (!ownedBy(entry)) return { note: `It runs in a terminal you opened, so cmod leaves it running, and it takes ${named} the next time cmod resumes it.` }
+    rolls.set(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined))
+    void releasePending().catch((error: unknown) => report('did not reopen a session on its new model or effort', error))
+    return null
+  }
+  const settleChoices = async () => {
+    for (const [session, settings] of mail.choices()) {
+      const found = await index.getSession({ session, project: '', held: [], harnessRunning: runningSessions(), by: 'choose' })
+      if (found?.transcriptPath === undefined) continue
+      mail.forgetChoice(session)
+      await writeChoice(session, found.transcriptPath, settings, {})
+    }
+  }
+  const withChoice = <Row extends SessionData>(found: Row): Row => {
+    const kept = mail.choiceOf(found.id)
+    if (kept === undefined || 'transcriptPath' in found) return found
+    return { ...found, ...(kept.title === undefined ? {} : { title: kept.title }), ...(kept.model === undefined ? {} : { model: kept.model }), ...(kept.agentType === undefined ? {} : { agentType: kept.agentType }) }
   }
   const carriedLabels = new Map<SessionId, Readonly<Record<string, string>>>()
   const openSteps = async (...[session, context, registeredSession, prompt]: Parameters<SessionComputer['open']>) => {
@@ -602,7 +631,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         const base = launch?.started ?? indexed
         const found = launch === undefined || base === undefined ? (indexed ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })) : { ...base, ...indexed, id: session, isRunning: true, metadata: { ...indexed?.metadata, ...launch.started?.metadata }, ...(launch.started?.forkedFrom === undefined ? {} : { forkedFrom: launch.started.forkedFrom }) }
         if (found === undefined) return undefined
-        return sessionsData([found], here, visits, records, told)[0]
+        return sessionsData([withChoice(found)], here, visits, records, told)[0]
       },
       launchedAt: (session) => {
         const launch = liveLaunch(session)
@@ -749,28 +778,15 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         if (!runs(session) && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         mail.keepMarks(session, marks)
       },
-      async choose(session, { title, model, effort, agentType }, context, registeredSession) {
-        const indexed = () => index.getSession({ session, project: projectOf(session, context, registeredSession), held: [], harnessRunning: runningSessions(), by: 'choose' })
-        let found = await indexed()
-        const startedAt = registeredSession(session) === undefined ? undefined : Date.now()
-        while (found?.transcriptPath === undefined && startedAt !== undefined && Date.now() - startedAt < transcriptWaitMs) {
-          await Bun.sleep(250)
-          found = await indexed()
-        }
-        if (found?.transcriptPath === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-        const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(model === undefined && effort === undefined && agentType === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), ...(agentType === undefined ? {} : { agentType }), sessionId: session }])]
-        await appendFile(found.transcriptPath, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
-        await index.indexSessions([session])
-        if (title !== undefined) {
+      async choose(session, settings, context, registeredSession) {
+        const found = await index.getSession({ session, project: projectOf(session, context, registeredSession), held: [], harnessRunning: runningSessions(), by: 'choose' })
+        if (found?.transcriptPath !== undefined) return writeChoice(session, found.transcriptPath, settings, context)
+        if (registeredSession(session) === undefined && newestRunning(session) === undefined && liveLaunch(session) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        mail.keepChoice(session, settings)
+        if (settings.title !== undefined) {
           routing.changed({ session, part: 'title' })
-          retitled(session, title)
+          retitled(session, settings.title)
         }
-        const entry = newestRunning(session)
-        if ((model === undefined && effort === undefined && agentType === undefined) || entry === undefined) return null
-        const named = [...(model === undefined ? [] : [`model ${model}`]), ...(effort === undefined ? [] : [`effort ${effort}`]), ...(agentType === undefined ? [] : [`agent ${agentType}`])].join(' and ')
-        if (!ownedBy(entry)) return { note: `It runs in a terminal you opened, so cmod leaves it running, and it takes ${named} the next time cmod resumes it.` }
-        rolls.set(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined))
-        void releasePending().catch((error: unknown) => report('did not reopen a session on its new model or effort', error))
         return null
       },
       async starter(pid) {
@@ -993,7 +1009,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     else words.set(session, word)
     routing.changed({ session, part: 'status' })
   }, (error) => report('missed a word of a session terminal', error, 'warning'))
-  const indexing = indexTranscripts({ index, report: (error) => report('kept the conversation index as it was', error) })
+  const indexing = indexTranscripts({ index, afterPass: settleChoices, report: (error) => report('kept the conversation index as it was', error) })
   const harnessChanged = (payload: unknown) => {
     if (!isObject(payload) || !HarnessId.is(payload['harness']) || !NativeId.is(payload['native'])) return
     const { harness, native, part, paths } = payload as HarnessChange
@@ -1317,7 +1333,7 @@ const indexLatestMs = 5_000
 const indexSweepMs = 300_000
 const developmentSweepMs = 60_000
 
-function indexTranscripts({ index, report }: { readonly index: HistoryIndex; readonly report: (error: unknown) => void }): { mark(session: SessionId, paths?: readonly string[]): void; sweep(): void; close(): void } {
+function indexTranscripts({ index, report, afterPass }: { readonly index: HistoryIndex; readonly report: (error: unknown) => void; readonly afterPass: () => Promise<void> }): { mark(session: SessionId, paths?: readonly string[]): void; sweep(): void; close(): void } {
   const changed = new Map<SessionId, Set<string> | undefined>()
   let isSweep = true
   let isClosed = false
@@ -1332,7 +1348,11 @@ function indexTranscripts({ index, report }: { readonly index: HistoryIndex; rea
     const files = Object.fromEntries([...changed].flatMap(([session, paths]) => (paths === undefined ? [] : [[session, [...paths]]])))
     isSweep = false
     changed.clear()
-    passes = passes.then(() => (isClosed ? [] : index.indexSessions(sessions, files))).then(undefined, (error: unknown) => (isClosed ? undefined : report(error)))
+    passes = passes.then(async () => {
+      if (isClosed) return
+      await index.indexSessions(sessions, files)
+      await afterPass()
+    }).then(undefined, (error: unknown) => (isClosed ? undefined : report(error)))
   }
   const sweep = () => {
     isSweep = true
@@ -1360,7 +1380,6 @@ function indexTranscripts({ index, report }: { readonly index: HistoryIndex; rea
 const restartMs = 1_000
 
 const adapterWaitMs = 10_000
-const transcriptWaitMs = 20_000
 
 type Supervised = { isRunning(): boolean; close(): void }
 
@@ -1554,6 +1573,9 @@ pragma user_version = 30;`
 const mailPost = `alter table queue add column post text;
 pragma user_version = 31;`
 
+const mailChoices = `create table choices (session text primary key, title text, model text, effort text, agentType text);
+pragma user_version = 32;`
+
 const mailMarks = `alter table agents add column pinned integer not null default 0;
 alter table agents add column resting integer not null default 0;
 pragma user_version = 25;`
@@ -1611,6 +1633,17 @@ function folderTasks(folder: string): { readonly parent: string; readonly task: 
   )
 }
 
+type ChoiceRow = { session: string; title: string | null; model: string | null; effort: string | null; agentType: string | null }
+
+function choiceOfRow(row: ChoiceRow): ChosenSettings {
+  return { ...(row.title === null ? {} : { title: row.title }), ...(row.model === null ? {} : { model: row.model }), ...(row.effort === null ? {} : { effort: row.effort }), ...(row.agentType === null ? {} : { agentType: row.agentType }) }
+}
+
+function resumedChoice(chosen: ChosenSettings | undefined): { readonly model?: string; readonly effort?: string; readonly agentType?: string } {
+  const { title: _title, ...settings } = chosen ?? {}
+  return settings
+}
+
 function resumedOn(found: IndexedSession): { readonly model?: string; readonly effort?: string; readonly agentType?: string; readonly options?: Readonly<Record<string, string>> } {
   const { effort, agentType: launchedAs, compactAt, permissionMode } = found.settings ?? {}
   const agentType = found.chosen?.agentType ?? found.agentType ?? (typeof launchedAs === 'string' ? launchedAs : undefined)
@@ -1620,7 +1653,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'keepStartedBy' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly startedBy: ReadonlyMap<SessionId, SessionId>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; moveLaunch(from: SessionId, to: SessionId): void; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'keepStartedBy' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly startedBy: ReadonlyMap<SessionId, SessionId>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; keepChoice(session: SessionId, chosen: ChosenSettings): void; choiceOf(session: SessionId): ChosenSettings | undefined; choices(): readonly (readonly [SessionId, ChosenSettings])[]; forgetChoice(session: SessionId): void; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; moveLaunch(from: SessionId, to: SessionId): void; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1670,6 +1703,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 28) db.transaction(() => db.exec(mailStartedBy))()
   if (version() === 29) db.transaction(() => db.exec(mailForeground))()
   if (version() === 30) db.transaction(() => db.exec(mailPost))()
+  if (version() === 31) db.transaction(() => db.exec(mailChoices))()
   const launchOf = (session: SessionId): Launch | undefined => {
     const row = db.query<LaunchRow, [string]>('select * from launches where session = ? and openedAt is not null').get(session)
     return row === null ? undefined : launchOfRow(row)
@@ -1923,11 +1957,20 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
         db.query('delete from repositories where session = ?').run(session)
         db.query('delete from launches where session = ?').run(session)
         db.query('delete from started where session = ?').run(session)
+        db.query('delete from choices where session = ?').run(session)
       })(),
     keepRepository: (session, found) => void db.query('insert into repositories (session, repository, repository_url, root) values (?, ?, ?, ?) on conflict (session) do update set repository = excluded.repository, repository_url = excluded.repository_url, root = excluded.root').run(session, found.repository, found.repositoryUrl, found.root ?? null),
     forgetRepository: (session) => void db.query('delete from repositories where session = ?').run(session),
     repositories: () => db.query<{ session: string; repository: string; repositoryUrl: string; root: string | null }, []>('select session, repository, repository_url as repositoryUrl, root from repositories').all().map(({ root, ...kept }) => ({ ...kept, ...(root === null ? {} : { root }) })),
     launchOf,
+    keepChoice: (session, { title, model, effort, agentType }) =>
+      void db.query('insert into choices (session, title, model, effort, agentType) values (?1, ?2, ?3, ?4, ?5) on conflict (session) do update set title = coalesce(?2, title), model = coalesce(?3, model), effort = coalesce(?4, effort), agentType = coalesce(?5, agentType)').run(session, title ?? null, model ?? null, effort ?? null, agentType ?? null),
+    choiceOf: (session) => {
+      const row = db.query<ChoiceRow, [string]>('select * from choices where session = ?').get(session)
+      return row === null ? undefined : choiceOfRow(row)
+    },
+    choices: () => db.query<ChoiceRow, []>('select * from choices').all().map((row) => [SessionId.parse(row.session), choiceOfRow(row)] as const),
+    forgetChoice: (session) => void db.query('delete from choices where session = ?').run(session),
     launches: () => db.query<LaunchRow, []>('select * from launches where openedAt is not null').all().map(launchOfRow),
     claimLaunch: (session, { harness, cwd }, isLive, started) =>
       db.transaction(() => {

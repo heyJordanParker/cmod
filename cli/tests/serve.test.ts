@@ -3,7 +3,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { appendFile, chmod, mkdir, rename, stat, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { claudeCodeHarness, sessionMetadataOf } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, sessionMetadataOf, settingsRow } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
@@ -1251,20 +1251,28 @@ test.concurrent('cmod sessions update --metadata on an ended session appends a r
   expect((JSON.parse(listed.stdout) as { readonly id: string }[]).map(({ id }) => id)).toEqual(['ended'])
 })
 
-test.concurrent('cmod sessions update of a session that registered before its transcript exists waits for the transcript and takes the title', async () => {
+test.concurrent('cmod sessions update of a registered session with no transcript answers at once and reads the new title and agent, then its transcript, created later, gets each row once', async () => {
   const { home, folder, client, stop } = await servedHome()
   const outside = { CLAUDE_CODE_SESSION_ID: '' }
   await client.request('$/registerSession', { session: 'fresh', project: project(home), cwd: project(home) })
 
-  const renaming = cmodWith(home, outside, 'sessions', 'update', 'fresh', '--title', 'Port the parser')
-  await Bun.sleep(1000)
+  const renamed = await cmodWith(home, outside, 'sessions', 'update', 'fresh', '--title', 'Port the parser', '--agent-type', 'engineer')
+  const fresh = await client.request<{ readonly title: string; readonly agentType?: string }>('cmod/Sessions.session', ['fresh'])
   writeFileSync(join(home, folder, 'fresh.jsonl'), `${JSON.stringify({ type: 'user', sessionId: 'fresh', cwd: project(home), message: { role: 'user', content: 'hi' }, uuid: 'u1', timestamp: new Date().toISOString() })}\n`)
-  const renamed = await renaming
-  const rows = readFileSync(join(home, folder, 'fresh.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+  const rows = async () => {
+    for (let tries = 0; tries < 100; tries += 1) {
+      const read = readFileSync(join(home, folder, 'fresh.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+      if (read.length > 1) return read
+      await Bun.sleep(100)
+    }
+    return []
+  }
+  const written = await rows()
   stop()
 
   expect(renamed).toEqual({ exitCode: 0, stdout: 'Updated session fresh.\n', stderr: '' })
-  expect(rows.at(-1)).toEqual({ type: 'custom-title', customTitle: 'Port the parser', sessionId: 'fresh' })
+  expect({ title: fresh.title, agentType: fresh.agentType }).toEqual({ title: 'Port the parser', agentType: 'engineer' })
+  expect(written.slice(1)).toEqual([{ type: 'custom-title', customTitle: 'Port the parser', sessionId: 'fresh' }, { type: settingsRow, agentType: 'engineer', sessionId: 'fresh' }])
 })
 
 test.concurrent('cmod sessions update --title on an ended session appends a custom-title row the list shows, and --color there is refused, because it changes only a running session', async () => {
