@@ -15,7 +15,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - `cmod sessions update` of a session cmod serve launched seconds ago waits for it to register before it decides another computer runs it, where it printed "runs on this computer" because the update went to the other devices in its place.
-
 - `cmod sessions update --title`, `--model`, `--effort`, and `--agent-type` of a session that registered seconds ago waits for its transcript, where it printed "This provider holds no session" until the first turn wrote it.
 
 ## [28.1.1] - 2026-12-20
