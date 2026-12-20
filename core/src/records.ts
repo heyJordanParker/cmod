@@ -418,15 +418,15 @@ export function devicePath(store: string): string {
   return `${store}/device.json`
 }
 
-export type Preferences = { readonly showsInstalledModErrors: boolean; readonly servesTailnet: boolean; readonly servesApi: boolean; readonly runsAgentsAsSessions: boolean; readonly roundsBarEnds: boolean; readonly profileServeUntil?: string }
+export type Preferences = { readonly showsInstalledModErrors: boolean; readonly servesTailnet: boolean; readonly servesApi: boolean; readonly roundsBarEnds: boolean; readonly profileServeUntil?: string }
 
-const preferenceKeys = ['showsInstalledModErrors', 'servesTailnet', 'servesApi', 'runsAgentsAsSessions', 'roundsBarEnds'] as const satisfies readonly (keyof Preferences)[]
+const preferenceKeys = ['showsInstalledModErrors', 'servesTailnet', 'servesApi', 'roundsBarEnds'] as const satisfies readonly (keyof Preferences)[]
 
 export function parsePreferences(value: unknown, path: string): Preferences {
   if (value !== undefined && (!isObject(value) || preferenceKeys.some((key) => value[key] !== undefined && typeof value[key] !== 'boolean'))) throw new Error(`${path} is not a map of cmod's preferences to true or false. Delete it, and cmod uses its defaults.`)
   const saved = isObject(value) ? value : {}
   const until = saved['profileServeUntil']
-  return { showsInstalledModErrors: saved['showsInstalledModErrors'] === true, servesTailnet: saved['servesTailnet'] !== false, servesApi: saved['servesApi'] === true, runsAgentsAsSessions: saved['runsAgentsAsSessions'] === true, roundsBarEnds: saved['roundsBarEnds'] === true, ...(typeof until === 'string' && !Number.isNaN(Date.parse(until)) ? { profileServeUntil: until } : {}) }
+  return { showsInstalledModErrors: saved['showsInstalledModErrors'] === true, servesTailnet: saved['servesTailnet'] !== false, servesApi: saved['servesApi'] === true, roundsBarEnds: saved['roundsBarEnds'] === true, ...(typeof until === 'string' && !Number.isNaN(Date.parse(until)) ? { profileServeUntil: until } : {}) }
 }
 
 export function tailnetFolder(store: string, mod: string): string {
