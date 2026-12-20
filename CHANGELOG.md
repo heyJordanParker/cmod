@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [30.1.0] - 2026-12-20
+
 ### Changed
 
 - Starting a Board thread follows it, for a person and a session alike, so each later reply in it reaches its starter's inbox with the reason `thread`, as in Slack. A reply follows nothing, as before. `cmod board inbox unfollow <id>` stops it, and a later reply of yours does not follow it again. A session hears the threads it started while it runs, and none resumes an ended session.
