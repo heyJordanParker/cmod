@@ -485,21 +485,35 @@ test("a post in a thread labeled wake=<session> wakes that session, except its o
   expect(JSON.parse((wakes[1] as Wake).text.replace(/^<board-event>|<\/board-event>$/g, ''))).toMatchObject({ type: 'message.posted', message: { text: 'thanks', re: root.id } })
 })
 
-test("a running session hears each post in a thread it follows, with no wake label, and an ended one is resumed only when mentioned", async () => {
+test("a running session hears each post in a thread it follows, and an ended one is resumed by a thread it asked to follow, not by one it only posted in", async () => {
   let isWorkerRunning = true
   const { board, wakes } = await boardOn({ sessions: { runs: async (session) => session === worker && isWorkerRunning } })
   const root = await board.post(lead, 'work', { text: 'review the fix' })
   await board.reply(worker, root.id, 'version 1 is up')
+  const posted = await board.post(lead, 'work', { text: 'another review' })
+  await board.reply(worker, posted.id, 'looking')
   await board.inboxFollow(worker, root.id)
   await board.reply(lead, root.id, 'verdict: accepted')
   isWorkerRunning = false
   await board.reply(lead, root.id, 'one more note')
+  await board.reply(lead, posted.id, 'a note in a thread the worker only posted in')
   await board.reply(lead, root.id, '@11111111 please ship it')
 
   expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([
     [worker, 'verdict: accepted'],
+    [worker, 'one more note'],
     [worker, `@[person+${worker}] please ship it`],
   ])
+})
+
+test("a new thread in a channel an ended session follows resumes it, and a new thread in another channel does not", async () => {
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
+  await board.inboxFollow(worker, { channel: 'work' })
+
+  await board.post(lead, 'other', { text: 'a thread elsewhere' })
+  await board.post(lead, 'work', { text: 'a new thread in work' })
+
+  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([[worker, 'a new thread in work']])
 })
 
 test("a post in a thread whose task finished wakes no one, the session its wake label names included", async () => {

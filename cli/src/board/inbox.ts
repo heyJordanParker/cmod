@@ -7,7 +7,7 @@ import { inChannel, labelFiltersOf, matches, mentionsOf, messageView, refuse, ti
 
 type Reason = 'mention' | 'task' | 'thread' | 'channel'
 
-export type Arrival = { readonly actor: string; readonly entry: ThreadEntry; readonly reasons: readonly Reason[] }
+export type Arrival = { readonly actor: string; readonly entry: ThreadEntry; readonly reasons: readonly Reason[]; readonly isAsked: boolean }
 
 const reasonOrder: readonly Reason[] = ['mention', 'task', 'thread', 'channel']
 
@@ -288,8 +288,9 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       const arrived: Arrival[] = []
       for (const entry of entries.filter((each): each is ThreadEntry => !isChannelEntry(each)))
         for (const [actor, each] of arrivalsFor(log, entry)) {
-          await append(readerOf(actor), each)
-          for (const one of each) if (one.type === 'item.arrived') arrived.push({ actor, entry, reasons: one.reasons })
+          const reader = readerOf(actor)
+          await append(reader, each)
+          for (const one of each) if (one.type === 'item.arrived') arrived.push({ actor, entry, reasons: one.reasons, isAsked: one.reasons.includes('channel') || (one.reasons.includes('thread') && reader.threads.get(one.thread)?.by === 'asked') })
         }
       return arrived
     },

@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A session that ended is resumed by a new thread in a channel it follows and by a new post in a thread it asked to follow (`cmod board inbox follow`), as Slack notifies a member of a channel or thread they follow, where only a mention, a task, or a `wake` label resumed it. A thread it only posted in stays a running session's, and a thread whose task finished wakes no one.
+
 ### Added
 
 - A mod's debug log names each `cmod.call` it makes, with the called mod, the method, and the milliseconds it took.
