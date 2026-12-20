@@ -379,7 +379,9 @@ export function createLocalBoard(options: BoardOptions) {
 
   const claimed = (place: Held, id: string, epoch: number, token: string, until: string): BoardClaim => ({ task: view(messageIn(place.log, id)), epoch, token, until })
 
-  const assignedTo = (task: Task, by: By) => task.for !== null && (by.actor === task.for || by.actor.startsWith(`${task.for}/`))
+  const canonOf = options.canon ?? ((actor: string) => actor)
+
+  const assignedTo = (task: Task, by: By) => task.for !== null && (canonOf(by.actor) === canonOf(task.for) || canonOf(by.actor).startsWith(`${canonOf(task.for)}/`))
 
   const actorIdOf = (value: string | null): string | null => (value === null ? null : namedActor(value))
 
@@ -837,13 +839,12 @@ export function createLocalBoard(options: BoardOptions) {
       const labels = labelFiltersOf(given['label'])
       const channel = typeof given['channel'] === 'string' ? given['channel'] : undefined
       const owner = typeof given['owner'] === 'string' ? given['owner'] : undefined
-      const forGiven = typeof given['for'] === 'string' ? (options.canon ?? ((actor: string) => actor))(actorIdOf(given['for']) as string) : undefined
-      const canonical = options.canon ?? ((actor: string) => actor)
+      const forGiven = typeof given['for'] === 'string' ? canonOf(actorIdOf(given['for']) as string) : undefined
       const need = typeof given['needs'] === 'string' ? given['needs'] : undefined
       const bound = typeof given['cursor'] === 'string' ? parsePage(given['cursor']) : undefined
       const inState = (task: Task) => (state === 'open' ? !finished(task.state) : state === 'all' ? true : state === 'ready' ? stateNow(task) === 'ready' : state === 'claimed' ? task.state === 'claimed' && !lapsed(task) : task.state === state)
       const rows = tasksOf()
-        .filter(({ message }) => inState(message.task) && (channel === undefined || inChannel(message.channel, channel)) && (owner === undefined || message.task.owner === owner) && (forGiven === undefined || (message.task.for !== null && canonical(message.task.for) === forGiven) || (message.task.state === 'claimed' && !lapsed(message.task) && message.task.claim !== null && canonical(message.task.claim.actor) === forGiven)) && (need === undefined || message.task.needs.includes(need)))
+        .filter(({ message }) => inState(message.task) && (channel === undefined || inChannel(message.channel, channel)) && (owner === undefined || message.task.owner === owner) && (forGiven === undefined || (message.task.for !== null && canonOf(message.task.for) === forGiven) || (message.task.state === 'claimed' && !lapsed(message.task) && message.task.claim !== null && canonOf(message.task.claim.actor) === forGiven)) && (need === undefined || message.task.needs.includes(need)))
         .filter(({ message }) => matches(message, message, labels.length === 0 ? {} : { label: labels }, filterCaller, authorOf))
         .map(({ place, message }) => {
           const { replies } = threadOf(place.log, message)
@@ -884,7 +885,7 @@ export function createLocalBoard(options: BoardOptions) {
       const candidates = tasksOf()
         .filter(({ message }) => stateNow(message.task) === 'ready' && inChannel(message.channel, channel) && labelsHold(labels, message, message))
         .sort((left, right) => byPlace({ at: Date.parse(left.message.createdAt), id: left.message.id }, { at: Date.parse(right.message.createdAt), id: right.message.id }))
-      const pick = candidates.find(({ message }) => message.task.for === acting.by.actor && message.task.owner === acting.by.principal) ?? candidates.find(({ message }) => message.task.for === null && owners.has(message.task.owner))
+      const pick = candidates.find(({ message }) => message.task.for !== null && canonOf(message.task.for) === canonOf(acting.by.actor) && message.task.owner === acting.by.principal) ?? candidates.find(({ message }) => message.task.for === null && owners.has(message.task.owner))
       if (pick === undefined) return null
       const token = typeof given['token'] === 'string' ? given['token'] : (options?.token ?? randomBytes(16).toString('base64url'))
       const made = claimEntries(pick.message, acting, lease, token)

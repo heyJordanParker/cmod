@@ -327,6 +327,19 @@ test("tasks --for finds the tasks assigned to an agent and the claims it holds, 
   expect(await idsFor(worker, 'claimed')).toEqual([claimed.task.id])
 })
 
+test("a task assigned to a session before its agent was known is claimed and completed by that session, which acts as its agent", async () => {
+  let isKnown = false
+  const { board } = await boardOn({ sessions: { ...asAgent, knownAgentOf: (session) => (isKnown ? ofAgent[session] : undefined) } })
+  const { task } = await board.tasksCreate(lead, 'work', 'verified and ready to close')
+  await board.tasksAssign(lead, task.id, worker)
+  isKnown = true
+
+  const claim = (await board.tasksClaim(worker, task.id)) as BoardClaim
+  const done = await board.tasksComplete(worker, task.id, { epoch: claim.epoch, token: claim.token }, 'shipped')
+
+  expect(done.task?.['state']).toBe('completed')
+})
+
 test('delete turns one message into a tombstone for its author or the person, refuses another session, and leaves the rest of the thread', async () => {
   const { board } = await boardOn()
   const root = await board.post(lead, 'dev', 'root')
