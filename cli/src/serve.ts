@@ -20,8 +20,7 @@ import { isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import type { BoardClaim } from '@cmodjs/core/src/mod.js'
-import { deviceKeyOf } from './board/ids.js'
-import { boardPeerOf, otherBoardsOf } from './board/peers.js'
+import { boardModsOf, boardPeerOf } from './board/peers.js'
 import { dropClaim, keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
@@ -43,6 +42,7 @@ import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
 import { catalogFor, withRoles } from './agents.js'
 import { openStore, serveDatabase } from './database.js'
+import { boardDatabase } from './board/stream.js'
 import { resolve as resolveAgentType } from '@cmodjs/core/src/runtime/agents.js'
 
 export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
@@ -403,6 +403,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   }
   const board = openBoard({
     store: storeFolder(process.env),
+    database: store.create({ name: boardDatabase, isReplicated: true }),
     device: device.then((measured) => measured.device?.id ?? noDevice),
     now: () => Date.now(),
     after: (ms, run) => void setTimeout(run, ms).unref(),
@@ -439,28 +440,17 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         return { cancel: () => clearTimeout(timer) }
       }),
   })
-  const otherBoards = async () => otherBoardsOf(await routing.providers.list(boardInterface), (await device).device?.id ?? noDevice)
-  const boardPeers = async (): Promise<BoardPeer[]> => (await otherBoards()).map((provider) => boardPeerOf(provider, (method, args, signal) => routing.providers.call({ interface: boardInterface, method, args, ...provider }, signal)))
+  const boardMods = async () => boardModsOf(await routing.providers.list(boardInterface), (await device).device?.id ?? noDevice)
+  const boardPeers = async (): Promise<BoardPeer[]> => (await boardMods()).map((provider) => boardPeerOf(provider, (method, args, signal) => routing.providers.call({ interface: boardInterface, method, args, ...provider }, signal)))
   let boardsHeard: readonly Subscription[] = []
   let hearingBoards = Promise.resolve()
   const hearBoards = () =>
     (hearingBoards = hearingBoards
       .then(async () => {
-        const others = await otherBoards()
-        const devices = others.filter((provider) => provider.mod === cmodPluginName)
-        const mods = others.filter((provider) => provider.mod !== cmodPluginName)
+        const mods = await boardMods()
         const replaced = boardsHeard
-        boardsHeard = await Promise.all([
-          ...devices.map((provider) => routing.providers.hear(listeningOf(boardInterface, 'on', 'Change', [], undefined), provider, () => board.heard(deviceKeyOf(provider.device?.id ?? '')))),
-          ...mods.map((provider) =>
-            routing.providers.hear(listeningOf(boardInterface, 'on', 'Event', [], undefined), provider, (event) => {
-              routing.interfaces.emit(boardInterface, 'Event', event)
-              board.heard()
-            }),
-          ),
-        ])
+        boardsHeard = await Promise.all(mods.map((provider) => routing.providers.hear(listeningOf(boardInterface, 'on', 'Event', [], undefined), provider, (event) => routing.interfaces.emit(boardInterface, 'Event', event))))
         for (const each of replaced) each.remove()
-        for (const provider of devices) board.heard(deviceKeyOf(provider.device?.id ?? ''))
       })
       .catch(reportBoard))
   const listings = new Map<string, Promise<readonly SessionData[]>>()
@@ -587,10 +577,9 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     onIntake: (mail) => mail.post === undefined || board.intake(mail.session, mail.post),
     onTurn: (session, change) => (change === 'ended' ? board.turnEnded(session) : board.refreshed(session)),
     onFilesWatched: () => filesWatch.look(),
-    onProvidersChange: async (name, from) => {
+    onProvidersChange: async (name) => {
       if (name === harnessInterface) void hearHarnesses()
       if (name === sessionsInterface) void hearBoards()
-      if (name === boardInterface && from !== undefined) board.relinked(deviceKeyOf(from.id))
       if (name === boardInterface) await hearBoards()
     },
     device: async () => (await device).device ?? { id: noDevice, name: '' },
@@ -935,7 +924,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       return own === undefined ? each : { ...each, startedAt: own.openedAt }
     }), ...opened].toSorted((one, other) => Date.parse(one.startedAt) - Date.parse(other.startedAt))
     const read = new Map(running.map((each) => [each.session, summaryOf(each)]))
-    for (const session of read.keys()) void board.openSession(session).catch(reportBoard)
+    for (const session of read.keys()) board.sessionHere(session)
     if (isBaseline) {
       known = read
       return

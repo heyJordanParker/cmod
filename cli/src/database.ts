@@ -21,6 +21,8 @@ type RevisionRow = { edits: number; hash: string; parent: string | null; isDelet
 
 type DocumentRow = { id: string; edits: number; hash: string; isDeleted: number; sequence: number }
 
+type JoinedRow = DocumentRow & { body: string | null; parent: string | null }
+
 type DatabaseRow = { name: string; isReplicated: number; revisionLimit: number; sequence: number }
 
 export type Store = {
@@ -37,6 +39,7 @@ export type Database = {
   get<Body extends JsonValue = JsonValue>(id: string): Document<Body> | null
   all<Body extends JsonValue = JsonValue>(options?: { readonly prefix?: string }): Document<Body>[]
   put<Body extends JsonValue = JsonValue>(write: DocumentWrite<Body>): Document<Body>
+  putAll<Body extends JsonValue = JsonValue>(writes: readonly DocumentWrite<Body>[]): Document<Body>[]
   changes(options?: ChangesOptions): Change[]
   onChange(listener: (change: Change) => void): () => void
   revsDiff(offered: readonly RevisionsOffered[]): RevisionsMissing[]
@@ -95,6 +98,9 @@ export function openStore(path: string): Store {
       }
       return history
     }
+    const joinedOf = <Body extends JsonValue>(row: JoinedRow): Document<Body> | null =>
+      row.body === null ? null : { id: row.id, revision: { edits: row.edits, hash: row.hash }, history: row.parent === null ? [] : historyOf(row.id, row.parent), isDeleted: row.isDeleted === 1, body: JSON.parse(row.body) as Body }
+    const joined = 'select d.id, d.edits, d.hash, d.isDeleted, d.sequence, r.body, r.parent from documents d join revisions r on r.database = d.database and r.id = d.id and r.edits = d.edits and r.hash = d.hash'
     const documentOf = <Body extends JsonValue>(id: string, revision: Revision): Document<Body> | null => {
       const row = revisionRow(id, revision)
       if (row === null || row.body === null) return null
@@ -134,30 +140,33 @@ export function openStore(path: string): Store {
       },
       all: <Body extends JsonValue>({ prefix = '' }: { readonly prefix?: string } = {}) =>
         sqlite
-          .query<DocumentRow, [string, string, string]>("select id, edits, hash, isDeleted, sequence from documents where database = ? and isDeleted = 0 and id >= ? and id < ? order by id")
+          .query<JoinedRow, [string, string, string]>(`${joined} where d.database = ? and d.isDeleted = 0 and d.id >= ? and d.id < ? order by d.id`)
           .all(name, prefix, `${prefix}\uffff`)
-          .flatMap((row) => documentOf<Body>(row.id, { edits: row.edits, hash: row.hash }) ?? []),
-      put: <Body extends JsonValue>({ id, body, base, isDeleted = false }: DocumentWrite<Body>) => {
-        const change = sqlite.transaction(() => {
-          const winner = winnerOf(id)
-          const isOnTop = winner === undefined ? base === null : base === null ? winner.isDeleted : isSameRevision(base, winner.revision)
-          if (!isOnTop) throw new ConflictError(id)
-          const parent = winner?.revision ?? null
-          const revision = { edits: (parent?.edits ?? 0) + 1, hash: hashOf(parent, isDeleted, body) }
-          insert(id, revision, parent, isDeleted, body)
-          prune(id, revision)
-          return changed(id)
-        })()
-        told(change)
-        return change.document as Document<Body>
+          .flatMap((row) => joinedOf<Body>(row) ?? []),
+      put: <Body extends JsonValue>(write: DocumentWrite<Body>) => database.putAll([write])[0] as Document<Body>,
+      putAll: <Body extends JsonValue>(writes: readonly DocumentWrite<Body>[]) => {
+        const changes = sqlite.transaction(() =>
+          writes.map(({ id, body, base, isDeleted = false }) => {
+            const winner = winnerOf(id)
+            const isOnTop = winner === undefined ? base === null : base === null ? winner.isDeleted : isSameRevision(base, winner.revision)
+            if (!isOnTop) throw new ConflictError(id)
+            const parent = winner?.revision ?? null
+            const revision = { edits: (parent?.edits ?? 0) + 1, hash: hashOf(parent, isDeleted, body) }
+            insert(id, revision, parent, isDeleted, body)
+            prune(id, revision)
+            return changed(id)
+          }),
+        )()
+        for (const change of changes) told(change)
+        return changes.map((change) => change.document as Document<Body>)
       },
-      changes: ({ since = 0, limit, to }: ChangesOptions = {}) => {
+      changes: ({ since = 0, limit, to, prefix = '' }: ChangesOptions = {}) => {
         const filter = to === undefined ? undefined : filters.get(name)
         return sqlite
-          .query<DocumentRow, [string, number, number]>('select id, edits, hash, isDeleted, sequence from documents where database = ? and sequence > ? order by sequence limit ?')
-          .all(name, since, limit ?? -1)
+          .query<JoinedRow, [string, number, string, string, number]>(`${joined} where d.database = ? and d.sequence > ? and d.id >= ? and d.id < ? order by d.sequence limit ?`)
+          .all(name, since, prefix, `${prefix}\uffff`, limit ?? -1)
           .flatMap((row): Change[] => {
-            const document = documentOf(row.id, { edits: row.edits, hash: row.hash })
+            const document = joinedOf(row)
             if (document === null || (filter !== undefined && to !== undefined && !filter(document, to))) return []
             return [{ sequence: row.sequence, document }]
           })
@@ -268,7 +277,7 @@ export function serveDatabase(store: Store): Implementation {
     changes: (database: unknown, options: unknown) => {
       const given = isObject(options) ? options : {}
       const to = isObject(given['to']) && typeof given['to']['id'] === 'string' ? (given['to'] as unknown as Device) : undefined
-      return named(database).changes({ ...(typeof given['since'] === 'number' ? { since: given['since'] } : {}), ...(typeof given['limit'] === 'number' ? { limit: given['limit'] } : {}), ...(to === undefined ? {} : { to }) })
+      return named(database).changes({ ...(typeof given['since'] === 'number' ? { since: given['since'] } : {}), ...(typeof given['limit'] === 'number' ? { limit: given['limit'] } : {}), ...(to === undefined ? {} : { to }), ...(typeof given['prefix'] === 'string' ? { prefix: given['prefix'] } : {}) })
     },
     revsDiff: (database: unknown, offered: unknown) => {
       if (!Array.isArray(offered)) throw new RpcError(rpcCodes.invalidParams, `${databaseInterface}.revsDiff takes [{ id, revisions }].`)

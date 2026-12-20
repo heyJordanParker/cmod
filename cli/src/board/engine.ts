@@ -1,13 +1,15 @@
 import type { ThreadStatus } from './status.js'
-import { ifMissing } from '../files.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
+import { readdir, readFile } from 'node:fs/promises'
 import type { BoardAttachment, BoardLabelChange, BoardChannel, BoardChannels, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks } from '@cmodjs/core/src/mod.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import { appendLines, listLineFiles, readLines } from './files.js'
-import { deviceKeyOf, formatId, holderKey, holderOf, isThreadId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
-import { emptyLog, foldChannel, foldEntry, isChannelEntry, rootOf, threadOf, type BoardEntry, type By, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
+import { listLineFiles, readLines } from './files.js'
+import { ifMissing } from '../files.js'
+import type { Database } from '../database.js'
+import { createStream, type Streamed } from './stream.js'
+import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
+import { emptyLog, foldEntry, isChannelEntry, rootOf, threadOf, type BoardEntry, type By, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { actorIdOf as namedActor, byOf, person } from './identity.js'
 import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, refuse, type Author, type Cursor, type Filters } from './views.js'
@@ -16,6 +18,7 @@ export type Acting = { readonly by: By; readonly author: Author }
 
 export type BoardOptions = {
   readonly store: string
+  readonly database: Database
   readonly runs?: (session: string) => Promise<boolean>
   readonly device: string
   readonly now: () => number
@@ -23,11 +26,10 @@ export type BoardOptions = {
   readonly authorOf: (actor: string) => Author
   readonly canon?: (actor: string) => string
   readonly statusesOf?: (thread: string) => ThreadStatus[]
-  readonly foreignLogs?: () => Iterable<Log>
-  readonly onWrite: (holder: Holder, entries: readonly BoardEntry[]) => Promise<void>
+  readonly onWrite: (holder: Holder, entries: readonly BoardEntry[], isOwn: boolean) => Promise<void>
 }
 
-type Held = { readonly holder: Holder; readonly log: Log; readonly folder: string }
+type Held = { readonly holder: Holder; log: Log }
 
 type Written = Omit<BoardEntry, 'seq' | 'at'> & { readonly at?: string }
 
@@ -182,53 +184,63 @@ export function createLocalBoard(options: BoardOptions) {
     return { by, author: authorOf(by.actor) }
   }
   const device: Holder = { kind: 'device', device: deviceKeyOf(options.device) }
-  const held = new Map<string, Held>()
+  const { database } = options
+  const stream = createStream(database, device.device)
+  const deviceTag = deviceTagOf(device.device)
+  const place: Held = { holder: device, log: emptyLog(options.canon) }
+  const held = new Map<string, Held>([[device.device, place]])
+  let lastKey = ''
 
-  const folderOf = (holder: Holder) => (holder.kind === 'session' ? join(store, 'sessions', holder.session, 'threads') : join(store, 'board'))
+  const heldOf = (holder: Holder): Held => (holder.kind === 'provider' ? notHeld(holderKey(holder)) : place)
 
-  const heldOf = (holder: Holder): Held => {
-    const key = holderKey(holder)
-    const found = held.get(key)
-    if (found !== undefined) return found
-    if (holder.kind === 'provider' || (holder.kind === 'device' && holder.device !== device.device)) return notHeld(key)
-    const fresh = { holder, log: emptyLog(options.canon), folder: folderOf(holder) }
-    held.set(key, fresh)
-    return fresh
-  }
+  const holderOfMessage = (id: string): Held | undefined => (place.log.messages.has(id) ? place : undefined)
 
-  const holderOfMessage = (id: string): Held | undefined => [...held.values()].find((place) => place.log.messages.has(id))
+  const homeOf = (id: string): Holder | undefined => holderOfMessage(id)?.holder
 
-  const homeOf = (id: string): Holder | undefined => holderOfMessage(id)?.holder ?? (isThreadId(id) ? undefined : holderOf(id))
-
-  const heldFor = (id: string): Held => {
-    const holder = homeOf(id)
-    const found = holder === undefined ? undefined : held.get(holderKey(holder))
-    return found ?? notHeld(id)
-  }
+  const heldFor = (id: string): Held => holderOfMessage(id) ?? refuse('message_not_found', 404, `message not found: #${id}`)
 
   const messageIn = (log: Log, id: string): Message => log.messages.get(id) ?? refuse('message_not_found', 404, `message not found: #${id}`)
 
-  const fileOf = (place: Held, root: Message) => (place.holder.kind === 'session' ? join(place.folder, `${root.id}.jsonl`) : join(place.folder, ...root.channel.split('/'), `${root.id}.jsonl`))
-
   const isoNow = () => new Date(now()).toISOString()
 
-  const write = async (place: Held, written: readonly Written[], quiet = false): Promise<BoardEntry[]> => {
-    const at = isoNow()
-    const entries = written.map((each, index) => ({ ...each, seq: place.log.seq + 1 + index, at: each.at ?? at }) as BoardEntry)
-    const lines = new Map<string, BoardEntry[]>()
-    for (const entry of entries) {
-      foldEntry(place.log, entry)
-      if (isChannelEntry(entry)) for (const other of held.values()) if (other !== place) foldChannel(other.log, entry)
-      const file = isChannelEntry(entry) ? join(place.folder, 'channels.jsonl') : fileOf(place, rootOf(place.log, entry.payload.id) as Message)
-      lines.set(file, [...(lines.get(file) ?? []), entry])
-    }
-    for (const [file, each] of lines) await appendLines(file, each)
-    for (const entry of entries) if (entry.type === 'task.claimed' || entry.type === 'task.renewed') expireAt(place, entry.payload.id, entry.payload.epoch, entry.payload.until, Math.max(Date.parse(entry.payload.until) - now(), leaseRange[0] * 1000))
-    if (!quiet) await onWrite(place.holder, entries)
+  const claimGraceMs = 5 * 60_000
+
+  const timeClaims = (entries: readonly BoardEntry[], isOwn: boolean) => {
+    for (const entry of entries) if (entry.type === 'task.claimed' || entry.type === 'task.renewed') expireAt(place, entry.payload.id, entry.payload.epoch, entry.payload.until, Math.max(Date.parse(entry.payload.until) - now(), leaseRange[0] * 1000), isOwn ? 0 : claimGraceMs)
+  }
+
+  const byKey = (one: { readonly id: string }, other: { readonly id: string }) => (one.id < other.id ? -1 : one.id > other.id ? 1 : 0)
+
+  const refold = () => {
+    const log = emptyLog(options.canon)
+    const all = stream.read<BoardEntry>('e/')
+    for (const { sequence, entry } of all) foldEntry(log, { ...entry, seq: sequence })
+    place.log = log
+    lastKey = all.at(-1)?.id ?? ''
+    stream.observe([lastKey])
+  }
+
+  const foldIn = (arrived: readonly Streamed<BoardEntry>[]): BoardEntry[] => {
+    const sorted = [...arrived].sort(byKey)
+    const entries = sorted.map(({ sequence, entry }) => ({ ...entry, seq: sequence }))
+    const first = sorted[0]
+    if (first === undefined) return entries
+    if (first.id > lastKey) {
+      for (const entry of entries) foldEntry(place.log, entry)
+      lastKey = sorted.at(-1)?.id ?? lastKey
+    } else refold()
     return entries
   }
 
-  const titleOf = titlesIn(() => [...[...held.values()].map((place) => place.log), ...(options.foreignLogs?.() ?? [])])
+  const write = async (target: Held, written: readonly Written[], quiet = false): Promise<BoardEntry[]> => {
+    const at = isoNow()
+    const entries = foldIn(stream.append('e', written.map((each) => ({ ...each, at: each.at ?? at }) as BoardEntry)))
+    timeClaims(entries, true)
+    if (!quiet) await onWrite(target.holder, entries, true)
+    return entries
+  }
+
+  const titleOf = titlesIn(() => [place.log])
   const view = (message: Message) => messageView(message, authorOf, titleOf)
 
   const sessionMention = /@\[person\+person\]\+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|(?<![\w@.-])@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w-])/gi
@@ -269,7 +281,7 @@ export function createLocalBoard(options: BoardOptions) {
   const posted = (place: Held, acting: Acting, payload: { readonly channel: string; readonly re: string | null; readonly replyTo: string | null; readonly input: PostInput; readonly schedule?: { readonly id: string; readonly n: number } }): Written & Pick<PostedEntry, 'payload'> => ({
     type: 'message.posted',
     payload: {
-      id: payload.re === null ? newThreadId() : isThreadId(payload.re) ? replyIdOf(threadIdOf(payload.re), place.log.seq + 1) : formatId(place.holder, place.log.seq + 1),
+      id: payload.re === null ? newThreadId() : isThreadId(payload.re) ? replyIdOf(threadIdOf(payload.re), stream.next(), deviceTag) : formatId(place.holder, stream.next()),
       key: payload.input.key,
       channel: payload.channel,
       text: payload.schedule === undefined ? settled(place.log, payload.input.text) : payload.input.text,
@@ -327,23 +339,23 @@ export function createLocalBoard(options: BoardOptions) {
 
   const renewAheadMs = 10_000
 
-  const expireAt = (place: Held, id: string, epoch: number, until: string, leaseMs: number) => {
+  const expireAt = (target: Held, id: string, epoch: number, until: string, leaseMs: number, graceMs = 0) => {
     const current = () => {
-      const task = held.get(holderKey(place.holder)) === place ? place.log.messages.get(id)?.task : undefined
+      const task = target.log.messages.get(id)?.task
       return task === undefined || task.state !== 'claimed' || task.epoch !== epoch || task.claim === null ? undefined : task.claim
     }
     const expire = () => {
       const claim = current()
-      if (claim === undefined || Date.parse(claim.until) - now() > 1000) return
-      return write(place, [{ type: 'task.expired', payload: { id, thread: id, epoch } }])
+      if (claim === undefined || Date.parse(claim.until) + graceMs - now() > 1000) return
+      return write(target, [{ type: 'task.expired', payload: { id, thread: id, epoch } }])
     }
     after(Math.max(Date.parse(until) - now() - renewAheadMs, 0), async () => {
       const claim = current()
       if (claim === undefined || Date.parse(claim.until) !== Date.parse(until)) return undefined
-      after(Math.max(Date.parse(until) - now(), 0), expire)
+      after(Math.max(Date.parse(until) + graceMs - now(), 0), expire)
       const profile = claim.actor.startsWith(`${person}+`) ? claim.actor.slice(person.length + 1) : undefined
       if (profile !== undefined && (await options.runs?.(profile)) === true) {
-        await write(place, [{ type: 'task.renewed', payload: { id, thread: id, epoch, until: new Date(now() + leaseMs).toISOString(), by: byOf(profile) } }])
+        await write(target, [{ type: 'task.renewed', payload: { id, thread: id, epoch, until: new Date(now() + leaseMs).toISOString(), by: byOf(profile) } }])
       }
       return undefined
     })
@@ -419,10 +431,6 @@ export function createLocalBoard(options: BoardOptions) {
     return write(place, [{ type: 'task.unblocked', payload: { id: task.id, thread: task.id, by: acting.by } }, ...(satisfied ? [{ type: 'task.ready', payload: { id: task.id, thread: task.id, for: task.task.for } } as Written] : [])])
   }
 
-  const replayChannels = (log: Log) => {
-    for (const entry of heldOf(device).log.entries) if (isChannelEntry(entry)) foldChannel(log, entry, Date.parse(entry.at))
-  }
-
   const channelStates = () => heldOf(device).log.channels
 
   const isMessageId = (path: string) => [...held.values()].some((place) => place.log.messages.has(path))
@@ -474,14 +482,43 @@ export function createLocalBoard(options: BoardOptions) {
 
   const channelWrite = (entry: Written) => write(heldOf(device), [entry])
 
-  const filesFolder = join(store, 'attachments')
-  const storedOf = async (id: string): Promise<BoardAttachment> => {
-    const text = attachmentShape.test(id) ? await readFile(join(filesFolder, `${id}.json`), 'utf8').catch(ifMissing(undefined)) : undefined
-    return text === undefined ? refuse('attachment_not_found', 404, `attachment not found: ${id}`) : (JSON.parse(text) as BoardAttachment)
+  const importFiles = async () => {
+    const linesIn = async (folder: string, files: readonly string[]) => ((await Promise.all(files.map((file) => readLines(join(folder, file))))).flat() as BoardEntry[]).sort((one, other) => one.seq - other.seq)
+    const boardFolder = join(store, 'board')
+    const holders = [await linesIn(boardFolder, (await listLineFiles(boardFolder)).filter((file) => file.includes('/') || file === 'channels.jsonl'))]
+    const bySession = new Map<string, string[]>()
+    for (const file of (await listLineFiles(join(store, 'sessions'))).filter((each) => each.split('/')[1] === 'threads')) bySession.set(file.split('/')[0] ?? '', [...(bySession.get(file.split('/')[0] ?? '') ?? []), file])
+    for (const files of bySession.values()) holders.push(await linesIn(join(store, 'sessions'), files))
+    const merged: BoardEntry[] = []
+    const at = holders.map(() => 0)
+    for (;;) {
+      let pick = -1
+      holders.forEach((lines, index) => {
+        const head = lines[at[index] ?? 0]
+        if (head !== undefined && (pick === -1 || head.at < (holders[pick]?.[at[pick] ?? 0]?.at ?? ''))) pick = index
+      })
+      if (pick === -1) break
+      merged.push(holders[pick]?.[at[pick] ?? 0] as BoardEntry)
+      at[pick] = (at[pick] ?? 0) + 1
+    }
+    stream.append('e', merged.map(({ seq: _seq, ...entry }) => entry))
+    const folder = join(store, 'attachments')
+    for (const name of (await readdir(folder).catch(ifMissing([] as string[]))).filter((each) => each.endsWith('.json'))) {
+      const attachment = JSON.parse(await readFile(join(folder, name), 'utf8')) as BoardAttachment
+      if (database.get(attachmentKey(attachment.id)) !== null) continue
+      database.put({ id: attachmentKey(attachment.id), body: { attachment, data: (await readFile(join(folder, attachment.id))).toString('base64') }, base: null })
+    }
+  }
+
+  const attachmentKey = (id: string) => `a/${id}`
+  const storedOf = (id: string): { readonly attachment: BoardAttachment; readonly data: string } => {
+    const found = attachmentShape.test(id) ? database.get<{ attachment: BoardAttachment; data: string }>(attachmentKey(id)) : null
+    return found === null ? refuse('attachment_not_found', 404, `attachment not found: ${id}`) : found.body
   }
 
   return {
     deviceKey: device.device,
+    stream,
     titleOf,
     async upload(as: string | null, file: unknown): Promise<BoardAttachment> {
       actorOf(as)
@@ -491,107 +528,43 @@ export function createLocalBoard(options: BoardOptions) {
       if (bytes.length > attachmentBytesMax) return refuse('file_too_large', 413, `data: a file is at most ${attachmentBytesMax / 1024 / 1024} MB`)
       const name = fileNameOf(given['name'])
       const stored: BoardAttachment = { id: `${device.device}-f${randomBytes(16).toString('hex')}`, name, type: mediaTypeOf(given['type'], name), size: bytes.length }
-      await mkdir(filesFolder, { recursive: true })
-      await writeFile(join(filesFolder, stored.id), bytes, { flag: 'wx' })
-      await writeFile(join(filesFolder, `${stored.id}.json`), `${JSON.stringify(stored)}\n`, { flag: 'wx' })
+      database.put({ id: attachmentKey(stored.id), body: { attachment: stored, data: given['data'] }, base: null })
       return stored
     },
     async attachment(as: string | null, id: string): Promise<BoardAttachment> {
       actorOf(as)
-      return storedOf(id)
+      return storedOf(id).attachment
     },
     async download(as: string | null, id: string): Promise<BoardAttachment & { data: string }> {
       actorOf(as)
-      const stored = await storedOf(id)
-      return { ...stored, data: (await readFile(join(filesFolder, id))).toString('base64') }
+      const { attachment, data } = storedOf(id)
+      return { ...attachment, data }
     },
 
-    holders: () => [...held.values()].map((place) => place.holder),
+    holders: () => [place.holder],
 
-    settle: (holder: Holder, text: string) => settled((held.get(holderKey(holder)) ?? heldOf(device)).log, text),
+    settle: (_holder: Holder, text: string) => settled(place.log, text),
 
     cursor: headCursor,
 
     async open(): Promise<void> {
-      const fold = async (holder: Holder, files: readonly string[], folder: string) => {
-        const place = heldOf(holder)
-        const lines = (await Promise.all(files.map((file) => readLines(join(folder, file))))).flat() as BoardEntry[]
-        const channelLines = holder.kind === 'device' ? ((await readLines(join(folder, 'channels.jsonl'))) as BoardEntry[]) : []
-        for (const entry of [...lines, ...channelLines].sort((left, right) => left.seq - right.seq)) foldEntry(place.log, entry)
-        if (holder.kind === 'session') replayChannels(place.log)
-        for (const message of place.log.messages.values()) if (message.task?.state === 'claimed' && message.task.claim !== null) expireAt(place, message.id, message.task.epoch, message.task.claim.until, leaseDefault * 1000)
-      }
-      await fold(device, (await listLineFiles(join(store, 'board'))).filter((file) => file.includes('/')), join(store, 'board'))
-      const sessionFiles = await listLineFiles(join(store, 'sessions'))
-      const bySession = new Map<string, string[]>()
-      for (const file of sessionFiles) {
-        const [session, folder, name] = file.split('/')
-        if (session !== undefined && folder === 'threads' && name !== undefined) bySession.set(session, [...(bySession.get(session) ?? []), name])
-      }
-      for (const [session, files] of bySession) await fold({ kind: 'session', session }, files, join(store, 'sessions', session, 'threads'))
+      if (stream.read('e/').length === 0) await importFiles()
+      refold()
+      for (const message of place.log.messages.values()) if (message.task?.state === 'claimed' && message.task.claim !== null) expireAt(place, message.id, message.task.epoch, message.task.claim.until, leaseDefault * 1000)
     },
 
-    async openSession(session: string): Promise<void> {
-      const holder: Holder = { kind: 'session', session }
-      if (held.has(holderKey(holder))) return
-      const folder = folderOf(holder)
-      const files = await listLineFiles(folder)
-      if (files.length === 0) return
-      const place = heldOf(holder)
-      const lines = (await Promise.all(files.map((file) => readLines(join(folder, file))))).flat() as BoardEntry[]
-      for (const entry of lines.sort((left, right) => left.seq - right.seq)) foldEntry(place.log, entry)
-      replayChannels(place.log)
+    async arrived(arrived: readonly Streamed<BoardEntry>[]): Promise<void> {
+      if (arrived.length === 0) return
+      const entries = foldIn(arrived)
+      timeClaims(entries, false)
+      return onWrite(place.holder, entries, false)
     },
 
-    closeSession(session: string): void {
-      held.delete(holderKey({ kind: 'session', session }))
-    },
-
-    logOf: (holder: Holder): Log | undefined => held.get(holderKey(holder))?.log,
+    logOf: (holder: Holder): Log | undefined => (holder.kind === 'provider' ? undefined : place.log),
 
     homeOf,
 
-    epochOf: (id: string): number => {
-      const place = holderOfMessage(id)
-      const root = place === undefined ? undefined : rootOf(place.log, id)
-      return place === undefined || root === undefined ? -1 : (place.log.adopted.get(root.id) ?? 0)
-    },
-
-    adopt: async (id: string, from: Log, epoch: number, source: string): Promise<void> => {
-      const root = rootOf(from, id)
-      if (root === undefined) return notHeld(id)
-      const place = heldOf(device)
-      const replayed = from.entries.filter((entry): entry is Exclude<BoardEntry, { readonly type: `channel.${string}` }> => !isChannelEntry(entry) && rootOf(from, entry.payload.id)?.id === root.id && entry.type !== 'thread.adopted')
-      await write(place, replayed.map(({ type, payload, at }) => ({ type, payload, at })), true)
-      await write(place, [{ type: 'thread.adopted', payload: { id: root.id, thread: root.id, epoch, from: source } }])
-    },
-
-    logFor: (id: string): Log | undefined => {
-      const holder = homeOf(id)
-      return holder === undefined ? undefined : held.get(holderKey(holder))?.log
-    },
-
-    stored(after: Cursor): { readonly entries: Readonly<Record<string, readonly BoardEntry[]>>; readonly cursor: Cursor } {
-      const entries: Record<string, readonly BoardEntry[]> = {}
-      for (const [key, place] of held) {
-        const from = after[key] ?? 0
-        if (from > place.log.seq) return refuse('cursor_gone', 410, `this board holds ${key} only to ${place.log.seq}, before the cursor's ${from}: read it again from its start`)
-        const newer = place.log.entries.filter((entry) => entry.seq > from)
-        if (newer.length > 0) entries[key] = newer
-      }
-      return { entries, cursor: headCursor() }
-    },
-
-    take(key: string, entries: readonly BoardEntry[]): void {
-      const holder = holderOf(`${key}-0`)
-      const isNew = !held.has(key)
-      const place = heldOf(holder)
-      if (isNew && holder.kind === 'session') replayChannels(place.log)
-      for (const entry of entries) {
-        foldEntry(place.log, entry)
-        if (isChannelEntry(entry)) for (const other of held.values()) if (other !== place) foldChannel(other.log, entry)
-      }
-    },
+    logFor: (id: string): Log | undefined => (holderOfMessage(id) === undefined ? undefined : place.log),
 
     activeOf(id: string): number {
       const place = heldFor(id)
@@ -639,12 +612,6 @@ export function createLocalBoard(options: BoardOptions) {
       postable(to)
       if (root.channel === to) return view(root)
       const from = root.channel
-      const old = fileOf(place, root)
-      const moved = place.holder.kind === 'session' ? old : join(place.folder, ...to.split('/'), `${root.id}.jsonl`)
-      if (moved !== old) {
-        await mkdir(dirname(moved), { recursive: true })
-        await rename(old, moved)
-      }
       await write(place, [{ type: 'thread.moved', payload: { id: root.id, thread: root.id, from, to, by: acting.by } }])
       return view(root)
     },

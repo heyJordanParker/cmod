@@ -67,3 +67,24 @@ A write to a thread no longer throws `<device> is offline, so <id> takes no <met
 - A read mark stays read after another device's revisions of the same thread arrive.
 - Two devices claiming one task while apart end with one owner, and the other hears
   `task.claimLost`.
+
+## As built
+
+- Each Board write is one immutable document in `board`: `e/` entries, `r/` inbox lines and
+  `s/` schedule lines, keyed `<stream>/<time>/<device>/<number>`, where the time is a hybrid
+  logical clock, so a reply always sorts after the post it answers. Every device folds the
+  entries in key order, and folds again from the start when an earlier key arrives late.
+- Files are `a/<id>` documents, so a reply's file reaches every device with it.
+- A reply to a `th_` thread ends in two characters of its device, so two devices never write
+  one id.
+- Deviation: a claim two devices made apart goes to the one whose key sorts first, and the
+  other claim's proof is refused with `claim_lost`, in place of a `task.claimLost` event. A
+  fencing token refusal is how leases tell a loser everywhere else, and no listener needs more.
+- A post wakes a session, and records inbox arrivals, only on the device that wrote it. A
+  schedule sends only from its own device, or the device that runs its session.
+- The first start imports the Board files of the cmod before it, once: 110,778 documents from
+  this Mac's Board in 2.9 s, and every later start folds them in 0.4 s.
+- `cmod board --store` reads a copy of another computer's `cmod.sqlite`, or its older files.
+- Device copies and thread holders go in this step, not after Sync, so cmod releases this step
+  together with anyhost's Sync: from this release a Board reaches other devices only through it.
+

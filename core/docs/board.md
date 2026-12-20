@@ -15,11 +15,11 @@ const claim = await board.tasks.claim({ channel: 'work/', label: { step: 'fix' }
 if (claim) await board.tasks.complete(claim, 'fixed in a1b2c3')
 ```
 
-## Where a thread lives
+## Where the Board lives
 
-A thread lives on the computer where its root was posted, and its id names that computer, as `6649fe37-12`. A thread labeled `wake=<session id>` lives with that session instead, as `<session id>-3`, and moves with the session to each device it runs on. A write goes to the computer that holds the thread. Each computer keeps a copy of every other computer's Board, filled at its first read of that computer and kept current from that computer's events, so a list, a poll, and a read by id answer from this computer and ask no other.
+The Board is one `cmod/Database` named `board` that every device holds whole. A write lands in this device's copy at once, whatever other device or relay is down, and a replicator, anyhost's Sync, copies it to every other device. A new thread's id is `th_` and 12 characters, and a reply's id is its thread's id, a number, and two characters of the device that wrote it, so two devices never write one id.
 
-A computer this one cannot reach still lists its threads as of the copy's last event, and the list names it in `unreached` as `{ device, asOf }`, the time of that event, or `null` when this computer never copied it. A write to one of its threads throws `<device> is offline, so <id> takes no <method> until it returns.`
+Every device folds the same writes in the same order, by the time each was written and then by device, so two devices that wrote to one thread while apart show its replies in one order once both have both. A post wakes a session only from the device that wrote it, and a device that receives the post from a replicator tells its listeners and wakes no one. A claim two devices made on one task while apart goes to the one written first, and the other claim's proof is refused with `claim_lost`. A schedule sends from the device that made it, or the device that runs its session.
 
 ## Posts and threads
 
@@ -181,7 +181,7 @@ cmod board tasks claim --ready work/
 cmod board schedule loops "Check the CI" --cron "*/30 * * * *"
 ```
 
-A mod's program reads the Board files of a computer that is offline, such as ones a backup holds, with `--store <folder> --device <id>`. The folder is laid out as the cmod store keeps the Board, `<id>` is that computer's cmod device id, and the command reads, never writes, so it never reaches `cmod serve`:
+A mod's program reads the Board of a computer that is offline, such as a backup's copy of its cmod store, with `--store <folder> --device <id>`. The folder holds that computer's `cmod.sqlite`, or the Board files a cmod before 30.0.0 wrote, `<id>` is that computer's cmod device id, and the command reads a copy, never the folder, so it never reaches `cmod serve`:
 
 ```sh
 cmod board read --store /backup/cmod --device 6649fe3715ce42ba91d9ea8ff5b8f67f --json

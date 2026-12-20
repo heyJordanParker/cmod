@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { BoardInboxItem, BoardInboxPage } from '@cmodjs/core/src/mod.js'
-import { appendLines, listLineFiles, readLines } from './files.js'
+import { listLineFiles, readLines } from './files.js'
+import type { Stream, Streamed } from './stream.js'
 import { isActor, person } from './identity.js'
 import { isChannelEntry, rootOf, threadOf, type BoardEntry, type Log, type Message, type ThreadEntry } from './record.js'
 import { inChannel, labelFiltersOf, matches, mentionsOf, messageView, refuse, titlesIn, type Author } from './views.js'
@@ -47,12 +48,10 @@ type Reader = {
 
 export type Inbox = ReturnType<typeof createInbox>
 
-export function createInbox({ store, now, logs, authorOf, canon = (actor) => actor, write = appendLines, report = (error: unknown) => { throw error } }: { readonly store: string; readonly now: () => number; readonly logs: () => readonly Log[]; readonly authorOf: (actor: string) => Author; readonly canon?: (actor: string) => string; readonly write?: (path: string, lines: readonly unknown[]) => Promise<void>; readonly report?: (error: unknown) => void }) {
+export function createInbox({ stream, store, now, logs, authorOf, canon = (actor) => actor, report = (error: unknown) => { throw error } }: { readonly stream: Stream; readonly store: string; readonly now: () => number; readonly logs: () => readonly Log[]; readonly authorOf: (actor: string) => Author; readonly canon?: (actor: string) => string; readonly report?: (error: unknown) => void }) {
   const folder = join(store, 'inbox')
   const removedFollows = join(store, 'removed-follows.jsonl')
   const readers = new Map<string, Reader>()
-
-  const fileOf = (actor: string) => join(folder, `${actor}.jsonl`)
 
   const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, catchUp: { current: null, seen: [] }, threads: new Map(), items: new Map(), cleared: new Map(), saved: new Map(), levels: new Map(), order: 0 })
 
@@ -150,7 +149,14 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
 
   const append = async (reader: Reader, entries: readonly ReaderEntry[]) => {
     for (const entry of entries) fold(reader, entry)
-    await write(fileOf(reader.actor), entries)
+    stream.append('r', entries.map((entry) => ({ ...entry, actor: reader.actor })))
+  }
+
+  const loaded = (documents: readonly Streamed<ReaderEntry & { readonly actor: string }>[]) => {
+    for (const { entry } of documents) {
+      const { actor, ...line } = entry
+      fold(readerOf(actor), line)
+    }
   }
 
   const readerOf = (named: string) => {
@@ -274,16 +280,17 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
     },
 
     async open(): Promise<void> {
-      for (const file of await listLineFiles(folder)) {
-        if (!isActor(file.slice(0, -'.jsonl'.length))) continue
-        const reader = readerOf(file.slice(0, -'.jsonl'.length))
-        for (const entry of (await readLines(join(folder, file))) as ReaderEntry[]) fold(reader, entry)
+      if (stream.read('r/').length === 0) {
+        for (const file of await listLineFiles(folder)) {
+          const actor = file.slice(0, -'.jsonl'.length)
+          if (!isActor(actor)) continue
+          stream.append('r', ((await readLines(join(folder, file))) as ReaderEntry[]).map((entry) => ({ ...entry, actor })))
+        }
       }
-      const removed = [...readers.values()].flatMap((reader) => [...reader.threads].filter(([, followed]) => followed.by !== 'asked').map(([thread, followed]) => ({ reader, line: { actor: reader.actor, thread, by: followed.by, at: followed.at, removedAt: iso() } })))
-      if (removed.length === 0) return
-      await write(removedFollows, removed.map(({ line }) => line))
-      for (const { reader, line } of removed) await append(reader, [{ type: 'thread.unfollowed', thread: line.thread, at: line.removedAt }])
+      loaded(stream.read('r/'))
     },
+
+    arrived: loaded,
 
     async restoreFollows(): Promise<{ readonly restored: number }> {
       const lines = (await readLines(removedFollows)) as { readonly actor: string; readonly thread: string; readonly by: 'posted' | 'mentioned' }[]
@@ -295,21 +302,6 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
         restored += 1
       }
       return { restored }
-    },
-
-    stored(after: Readonly<Record<string, number>>): { readonly lines: Readonly<Record<string, readonly ReaderEntry[]>>; readonly counts: Readonly<Record<string, number>> } {
-      const lines: Record<string, readonly ReaderEntry[]> = {}
-      for (const [actor, reader] of readers) {
-        const from = after[actor] ?? 0
-        if (from > reader.lines.length) return refuse('cursor_gone', 410, `this board holds ${reader.lines.length} inbox lines of ${actor}, fewer than the cursor's ${from}: read it again from its start`)
-        if (reader.lines.length > from) lines[actor] = reader.lines.slice(from)
-      }
-      return { lines, counts: Object.fromEntries([...readers].map(([actor, reader]) => [actor, reader.lines.length])) }
-    },
-
-    take(actor: string, entries: readonly ReaderEntry[]): void {
-      const reader = readerOf(actor)
-      for (const entry of entries) fold(reader, entry)
     },
 
     async heard(log: Log, entries: readonly BoardEntry[]): Promise<readonly Arrival[]> {

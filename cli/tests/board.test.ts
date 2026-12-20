@@ -1,13 +1,15 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardLabels, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
 import { aliasOfRoot } from '../src/board/aliases.js'
 import { claimFile } from '../src/board/claims.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
-import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
-import { deviceRestMs, deviceWaitMs, openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
+import { openStore, type Database, type Store } from '../src/database.js'
+import { boardDatabase } from '../src/board/stream.js'
+import { deviceWaitMs, openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
 import type { Wake } from '../src/board/wake.js'
 import { retriedAfterDeadline } from '../src/board/retry.js'
 import { ifMissing } from '../src/files.js'
@@ -17,8 +19,10 @@ import { cmod, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmodWit
 setDefaultTimeout(spawningTestLimitMs)
 
 const folders: string[] = []
+const stores: Store[] = []
 
 afterAll(async () => {
+  for (const each of stores.splice(0)) each.close()
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true })
   await deleteTemporaryHomes()
 })
@@ -105,8 +109,12 @@ async function boardOn(options: { readonly store?: string; readonly device?: str
   if (options.store === undefined) folders.push(store)
   const clock = options.clock ?? fakeClock()
   const wakes: Wake[] = []
+  const opened = openStore(join(store, 'cmod.sqlite'))
+  stores.push(opened)
+  const database = opened.create({ name: boardDatabase, isReplicated: true })
   const served = openBoard({
     store,
+    database,
     device: Promise.resolve(options.device ?? device),
     now: clock.now,
     after: clock.after,
@@ -130,47 +138,38 @@ async function boardOn(options: { readonly store?: string; readonly device?: str
     ...(options.ask === undefined ? {} : { ask: options.ask }),
   })
   await served.opened
-  return { board: served.implementation as unknown as Board, served, store, clock, wakes }
+  return { board: served.implementation as unknown as Board, served, store, database, clock, wakes }
 }
+
+const checkpoints = new WeakMap<Database, string>()
+const replicate = (source: Database, target: Database) => {
+  const label = checkpoints.get(source) ?? String(checkpoints.set(source, crypto.randomUUID()).get(source))
+  const since = (target.getLocal(`from-${label}`) as number | null) ?? 0
+  const changes = source.changes({ since })
+  const offered = changes.map(({ document }) => ({ id: document.id, revisions: [document.revision] }))
+  target.bulkDocs(source.bulkGet(target.revsDiff(offered).flatMap(({ id, missing }) => missing.map((revision) => ({ id, revision })))))
+  if (changes.length > 0) target.putLocal(`from-${label}`, changes.at(-1)?.sequence ?? since)
+}
+
+const linesOf = (database: Database) =>
+  database
+    .changes()
+    .filter(({ document }) => document.id.startsWith('e/'))
+    .map(({ sequence, document }) => `${JSON.stringify({ ...(document.body as object), seq: sequence })}\n`)
+    .join('')
 
 const devboxDevice = '0a1b2c3d4e5f40718293a4b5c6d7e8f9'
 
-async function linkedDevices(holds: { readonly mac?: (session: string) => boolean; readonly devbox?: (session: string) => boolean } = {}, devboxStore?: string, macSessions: Partial<BoardSessions> = {}) {
+async function linkedDevices(macSessions: Partial<BoardSessions> = {}, devboxSessions: Partial<BoardSessions> = {}) {
   const clock = fakeClock()
-  const reached: { devbox: boolean | 'silent' | 'refused' } = { devbox: true }
-  const calls = { devbox: 0 }
-  const requests: { devbox: (readonly [unknown, unknown])[] } = { devbox: [] }
-  const asked = Promise.withResolvers<void>()
-  const boards: { mac?: Awaited<ReturnType<typeof boardOn>>; devbox?: Awaited<ReturnType<typeof boardOn>> } = {}
-  const peerOf = (name: 'mac' | 'devbox', key: string): BoardPeer => ({
-    key,
-    name,
-    isDevice: true,
-    call: async (method, args, signal) => {
-      if (name === 'devbox') calls.devbox += 1
-      if (name === 'devbox') requests.devbox.push(method === 'local' ? [args[0], (args[1] as readonly unknown[])[1]] : [method, args[1]])
-      if (name === 'devbox' && reached.devbox === 'refused') throw new Error('anyhost carries at most 2 cmod messages a second from each machine, so this message did not go.')
-      if (name === 'devbox' && reached.devbox === 'silent') {
-        asked.resolve()
-        return new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true }))
-      }
-      if (name === 'devbox' && !reached.devbox) throw new RpcUnreached('The cmod serve of devbox has not linked yet.')
-      const served = boards[name]?.served.implementation as unknown as Record<string, (...args: readonly unknown[]) => unknown> | undefined
-      return served?.[method]?.(...args)
-    },
-  })
   const told: { mac: BoardEvent[]; devbox: BoardEvent[] } = { mac: [], devbox: [] }
-  const toldWaits: { readonly text: string; readonly resolve: () => void }[] = []
-  const toldMac = (text: string) => new Promise<void>((resolve) => (told.mac.some((event) => event.message?.text === text) ? resolve() : void toldWaits.push({ text, resolve })))
-  const tellMac = (event: BoardEvent) => {
-    told.mac.push(event)
-    for (const each of toldWaits.filter((wait) => wait.text === event.message?.text)) each.resolve()
+  const mac = await boardOn({ clock, sessions: macSessions, told: (event) => void told.mac.push(event) })
+  const devbox = await boardOn({ clock, device: devboxDevice, sessions: devboxSessions, told: (event) => void told.devbox.push(event) })
+  const sync = () => {
+    replicate(mac.database, devbox.database)
+    replicate(devbox.database, mac.database)
   }
-  boards.mac = await boardOn({ clock, sessions: { holds: async (session) => holds.mac?.(session) ?? true, ...macSessions }, peers: async () => [peerOf('devbox', '0a1b2c3d')], changed: () => boards.devbox?.served.heard('6649fe37'), told: tellMac })
-  boards.devbox = await boardOn({ clock, device: devboxDevice, ...(devboxStore === undefined ? {} : { store: devboxStore }), sessions: { holds: async (session) => holds.devbox?.(session) ?? true }, peers: async () => [peerOf('mac', '6649fe37')], changed: () => boards.mac?.served.heard('0a1b2c3d'), told: (event) => told.devbox.push(event) })
-  boards.mac.served.heard('0a1b2c3d')
-  boards.devbox.served.heard('6649fe37')
-  return { mac: boards.mac, devbox: boards.devbox, clock, reached, calls, requests, told, toldMac, asked: asked.promise }
+  return { mac, devbox, clock, sync, told }
 }
 
 const repliesOf = async (board: Board, id: string) => (await board.thread(null, id)).replies.map((reply) => reply.text)
@@ -221,7 +220,7 @@ test('a thread made before th_ ids shows as a th_ id, and its old id and its th_
   const first = await boardOn()
   const made = await first.board.post(worker, 'dev', 'checkout times out')
   await first.board.reply(lead, made.id, 'on it')
-  const text = (await readFile(join(first.store, 'board', 'dev', `${made.id}.jsonl`), 'utf8')).replaceAll(`${made.id}-`, '6649fe37-').replaceAll(made.id, '6649fe37-1')
+  const text = linesOf(first.database).replaceAll(`${made.id}-`, '6649fe37-').replaceAll(made.id, '6649fe37-1')
   const store = await mkdtemp(join(tmpdir(), 'cmod-board-old-'))
   folders.push(store)
   await mkdir(join(store, 'board', 'dev'), { recursive: true })
@@ -239,54 +238,12 @@ test('a thread made before th_ ids shows as a th_ id, and its old id and its th_
   expect((await board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id)).toEqual([alias])
 })
 
-test("a device that is off past a thread's lease hands the thread to the device that writes to it, and takes it back through that device when it returns", async () => {
-  const { mac, devbox, clock, reached } = await linkedDevices()
-  const there = await devbox.board.post(worker, 'dev', 'the devbox build is red')
-  await mac.board.reply(lead, there.id, 'looking')
-  await mac.board.threads(null, { channel: 'dev' })
-  reached.devbox = false
 
-  const early = await mac.board.reply(lead, there.id, 'still there?').catch((error: unknown) => (error as Error).message)
-  await clock.advance(61_000)
-  const taken = await mac.board.reply(lead, there.id, 'taking it')
-  reached.devbox = true
-  mac.served.heard('0a1b2c3d')
-  devbox.served.heard('6649fe37')
-  await devbox.board.threads(null, { channel: 'dev' })
-  await devbox.board.reply(worker, there.id, 'back')
-
-  expect(early).toContain('offline')
-  expect(taken.re).toBe(there.id)
-  expect(await repliesOf(mac.board, there.id)).toEqual(['looking', 'taking it', 'back'])
-  expect(await repliesOf(devbox.board, there.id)).toEqual(['looking', 'taking it', 'back'])
-  expect(await readdir(join(mac.store, 'board', 'dev'))).toEqual([`${there.id}.jsonl`])
-})
-
-test("a thread in a session's log on a device that is off past its lease is taken by the device that writes to it", async () => {
-  const made = await boardOn()
-  const root = await made.board.post(worker, 'dev', 'checkout times out')
-  await made.board.reply(lead, root.id, 'on it')
-  const text = (await readFile(join(made.store, 'board', 'dev', `${root.id}.jsonl`), 'utf8')).replaceAll(`${root.id}-`, `${lead}-`).replaceAll(root.id, `${lead}-1`)
-  const store = await mkdtemp(join(tmpdir(), 'cmod-board-session-'))
-  folders.push(store)
-  await mkdir(join(store, 'sessions', lead, 'threads'), { recursive: true })
-  await writeFile(join(store, 'sessions', lead, 'threads', `${lead}-1.jsonl`), text)
-  const { mac, devbox, clock, reached } = await linkedDevices({ mac: () => false, devbox: () => true }, store)
-  await devbox.served.openSession(lead)
-  await mac.board.threads(null, { channel: 'dev' })
-  reached.devbox = false
-
-  await expect(mac.board.reply(lead, `${lead}-1`, 'still there?')).rejects.toThrow('offline')
-  await clock.advance(61_000)
-  await mac.board.reply(lead, `${lead}-1`, 'taking it')
-
-  expect(await repliesOf(mac.board, `${lead}-1`)).toEqual(['on it', 'taking it'])
-})
 
 test("a post that names a thread stored under an old id by its th_ id labels the reference with that thread's first line", async () => {
   const first = await boardOn()
   const made = await first.board.post(worker, 'dev', 'Checkout times out\nit takes 40 s')
-  const text = (await readFile(join(first.store, 'board', 'dev', `${made.id}.jsonl`), 'utf8')).replaceAll(`${made.id}-`, '6649fe37-').replaceAll(made.id, '6649fe37-1')
+  const text = linesOf(first.database).replaceAll(`${made.id}-`, '6649fe37-').replaceAll(made.id, '6649fe37-1')
   const store = await mkdtemp(join(tmpdir(), 'cmod-board-old-'))
   folders.push(store)
   await mkdir(join(store, 'board', 'dev'), { recursive: true })
@@ -301,7 +258,7 @@ test("a post that names a thread stored under an old id by its th_ id labels the
 test("an edit of a thread stored under an old id tells label.changed under its th_ id and under its old id", async () => {
   const first = await boardOn()
   const made = await first.board.post(worker, 'dev', 'Checkout times out')
-  const text = (await readFile(join(first.store, 'board', 'dev', `${made.id}.jsonl`), 'utf8')).replaceAll(`${made.id}-`, '6649fe37-').replaceAll(made.id, '6649fe37-1')
+  const text = linesOf(first.database).replaceAll(`${made.id}-`, '6649fe37-').replaceAll(made.id, '6649fe37-1')
   const store = await mkdtemp(join(tmpdir(), 'cmod-board-old-'))
   folders.push(store)
   await mkdir(join(store, 'board', 'dev'), { recursive: true })
@@ -349,15 +306,6 @@ test("a post that mentions an agent's old session form lands in the inbox of the
   expect((await board.inboxItems(forked, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: expect.arrayContaining(['mention']) }])
 })
 
-test("a device reads an agent record another device keeps, so its actors for that agent's old session forms read as the agent", async () => {
-  const { mac, devbox } = await linkedDevices({}, undefined, { ...asAgent, agentRecords: () => [[worker, agent, 1]] })
-  await mac.board.post(lead, 'dev', 'the mac knows the agent')
-
-  await devbox.board.threads(null, { channel: 'dev' })
-  const written = await devbox.board.post(worker, 'dev', 'the devbox writes as the session')
-
-  expect(written.by.actor).toBe(`person+${agent}`)
-})
 
 test("a post that mentions an agent's old session form wakes the agent, not the old session", async () => {
   const { board, wakes } = await boardOn({ sessions: asAgent })
@@ -393,7 +341,7 @@ test('delete turns one message into a tombstone for its author or the person, re
   await board.delete(null, third.id)
 
   expect(await view()).toEqual([[mine.id, '', true], [other.id, 'a right reply', false], [third.id, '', true]])
-  await expect(board.delete(lead, `${root.id}-zzz`)).rejects.toThrow('No device holds thread')
+  await expect(board.delete(lead, `${root.id}-zzz`)).rejects.toThrow('message not found')
 })
 
 test('move refiles one thread whole in another channel, with its replies, labels, and task, and the new channel keeps it after a restart', async () => {
@@ -459,16 +407,6 @@ test('the Board keeps every thread across a restart of cmod serve', async () => 
   expect((await again.board.post(null, 'dev', 'next')).id).toMatch(/^th_[a-z2-7]{12}$/)
 })
 
-test("the Board drops the local.db that cmod 19's Board left in its folder, and keeps every thread", async () => {
-  const first = await boardOn()
-  await first.board.post(worker, 'dev', 'kept')
-  await writeFile(join(first.store, 'board', 'local.db'), 'cmod 19')
-
-  const again = await boardOn({ store: first.store })
-
-  expect(await readdir(join(first.store, 'board'))).not.toContain('local.db')
-  expect((await again.board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.text)).toEqual(['kept'])
-})
 
 test('a post with an idempotency key posts once, however often it is sent', async () => {
   const { board } = await boardOn()
@@ -687,6 +625,148 @@ test("a Board read asks for an author's title once a half minute, however many t
   await board.thread(null, root.id)
 
   expect([withinHalfMinute, asked.filter((session) => session === worker).length]).toEqual([0, 1])
+})
+
+test("a thread one device writes reads, takes replies, and lists on the other once the devices replicate, with the same replies on both", async () => {
+  const { mac, devbox, sync } = await linkedDevices()
+  const there = await devbox.board.post(worker, 'dev', 'the devbox build is red')
+  const here = await mac.board.post(lead, 'dev', 'the mac build is green')
+
+  sync()
+  await mac.board.reply(lead, there.id, 'looking')
+  await mac.board.label(null, there.id, { set: { status: 'triaged' } })
+  sync()
+
+  expect(await repliesOf(devbox.board, there.id)).toEqual(['looking'])
+  expect((await devbox.board.thread(null, there.id)).message.labels).toMatchObject({ status: 'triaged' })
+  expect((await mac.board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id).toSorted()).toEqual([there.id, here.id].toSorted())
+})
+
+test('replies two devices write to one thread while apart reach both, in the same order on each', async () => {
+  const { mac, devbox, clock, sync } = await linkedDevices()
+  const root = await mac.board.post(lead, 'dev', 'checkout times out')
+  sync()
+
+  await devbox.board.reply(worker, root.id, 'devbox first')
+  await clock.advance(1000)
+  await mac.board.reply(lead, root.id, 'mac second')
+  sync()
+
+  expect(await repliesOf(mac.board, root.id)).toEqual(['devbox first', 'mac second'])
+  expect(await repliesOf(devbox.board, root.id)).toEqual(['devbox first', 'mac second'])
+  expect(new Set((await mac.board.thread(null, root.id)).replies.map((reply) => reply.id)).size).toBe(2)
+})
+
+test("two devices that claim one task while apart agree on one claim, and the other claim's proof is refused", async () => {
+  const { mac, devbox, clock, sync } = await linkedDevices()
+  const { task } = await mac.board.tasksCreate(lead, 'work', 'migrate the schema')
+  sync()
+
+  const first = await devbox.board.tasksClaim(worker, task.id)
+  await clock.advance(1000)
+  const second = await mac.board.tasksClaim(lead, task.id)
+  if (first === null || second === null) throw new Error('a device claimed nothing')
+  sync()
+  await devbox.board.tasksComplete(worker, task.id, { epoch: first.epoch, token: first.token }, 'migrated')
+  sync()
+
+  await expect(mac.board.tasksComplete(lead, task.id, { epoch: second.epoch, token: second.token }, 'also migrated')).rejects.toThrow()
+  expect((await mac.board.thread(null, task.id)).message.task).toMatchObject({ state: 'completed', result: 'migrated' })
+})
+
+test('a post that wakes a session wakes it from the device that wrote it, and the other device tells its listeners with no wake', async () => {
+  const { mac, devbox, sync, told } = await linkedDevices()
+
+  const thread = await mac.board.post(lead, 'dev', { text: 'take the login bug', labels: { wake: worker } })
+  sync()
+  await devbox.board.threads(null, { channel: 'dev' })
+
+  expect(mac.wakes.map((wake) => wake.session)).toEqual([worker])
+  expect(devbox.wakes).toEqual([])
+  expect(told.devbox.filter((event) => event.type === 'message.posted').map((event) => event.message?.id)).toEqual([thread.id])
+})
+
+test("a person's inbox on one device lists the mentions written on the other, newest first", async () => {
+  const { mac, devbox, clock, sync } = await linkedDevices()
+  await mac.board.post(worker, 'dev', 'first @person')
+  await clock.advance(60_000)
+  await devbox.board.post(worker, 'dev', 'second @person')
+  sync()
+
+  const inbox = await mac.board.inboxItems(null, {})
+
+  expect(inbox.items.map((item) => (item['last'] as BoardMessage).text)).toEqual(['second @person', 'first @person'])
+})
+
+test("a read mark made on one device stays read on the other, after either device writes more to the thread that mentions no one", async () => {
+  const { mac, devbox, clock, sync } = await linkedDevices()
+  const root = await mac.board.post(lead, 'dev', `look @[person+${worker}]`)
+  sync()
+
+  await devbox.board.inboxMark(worker, root.id)
+  await clock.advance(1000)
+  await mac.board.label(null, root.id, { set: { status: 'triaged' } })
+  sync()
+
+  expect((await mac.board.inboxItems(worker, { unread: true })).items).toEqual([])
+  expect((await devbox.board.inboxItems(worker, { unread: true })).items).toEqual([])
+})
+
+test('a file one device stores reaches the other with the reply that carries it', async () => {
+  const { mac, devbox, sync } = await linkedDevices()
+  const there = await devbox.board.post(worker, 'dev', 'the devbox build is red')
+  sync()
+  const log = await mac.board.upload(lead, { data: Buffer.from('red on step 3').toString('base64'), name: 'build.log' })
+
+  await mac.board.reply(lead, there.id, { text: 'here is my log', attachments: [log.id] })
+  sync()
+
+  expect((await devbox.board.thread(null, there.id)).replies[0]?.attachments).toEqual([log])
+  expect(Buffer.from((await devbox.board.download(worker, log.id)).data, 'base64').toString()).toBe('red on step 3')
+})
+
+test("a device's schedule sends only from that device, and the other device lists it", async () => {
+  const { mac, devbox, clock, sync } = await linkedDevices()
+  const root = await mac.board.post(lead, 'work', 'loop')
+  await mac.board.schedule(null, { re: root.id }, { text: 'tick', every: '30m' })
+  sync()
+
+  await clock.advance(30 * 60_000)
+  sync()
+
+  expect(await repliesOf(devbox.board, root.id)).toEqual(['tick'])
+  expect((await devbox.board.schedules(null)).map((each) => each.sent)).toEqual([1])
+})
+
+test("a root post that lands from another device tells label.changed here, with its channel and its author", async () => {
+  const { devbox, sync, told } = await linkedDevices()
+
+  const there = await devbox.board.post(worker, 'ops', 'Deploy stuck\nsince noon')
+  sync()
+  await devbox.board.threads(null, {})
+
+  expect(told.mac.filter((event) => event.type === 'label.changed').map((event) => event.payload)).toEqual([
+    { kind: 'thread', id: there.id, label: 'Deploy stuck' },
+    { kind: 'channel', id: 'ops', label: 'ops' },
+    { kind: 'agent', id: worker, label: 'Fix the login bug' },
+  ])
+})
+
+test('a Board kept in files by an older cmod is read into its database once, with every thread, inbox item, and schedule', async () => {
+  const first = await boardOn()
+  const root = await first.board.post(worker, 'dev', 'checkout times out @person')
+  await first.board.reply(lead, root.id, 'on it')
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-files-'))
+  folders.push(store)
+  await mkdir(join(store, 'board', 'dev'), { recursive: true })
+  await writeFile(join(store, 'board', 'dev', `${root.id}.jsonl`), linesOf(first.database))
+
+  const { board, database } = await boardOn({ store })
+  const again = await boardOn({ store })
+
+  expect(await repliesOf(board, root.id)).toEqual(['on it'])
+  expect(database.changes().filter(({ document }) => document.id.startsWith('e/')).length).toBe(2)
+  expect(await repliesOf(again.board, root.id)).toEqual(['on it'])
 })
 
 test('cmod board takes the start of a session id in a wake label, as cmod sessions does, and labels the thread with the whole id', async () => {
@@ -914,39 +994,6 @@ test('a mention shows that reply and follows nothing, a post follows nothing, an
   expect(await unread(worker)).toEqual([[['mention', 'thread'], 1]])
 })
 
-test('the first start of a Board removes every follow a post or a mention made, keeps the follows a reader asked for, writes the removed ones to a file first, and restore-follows puts them back', async () => {
-  const first = await boardOn()
-  await first.board.post(lead, 'dev', 'warm-up')
-  const roots = [await first.board.post(lead, 'dev', 'one'), await first.board.post(lead, 'dev', 'two'), await first.board.post(lead, 'dev', 'three')]
-  const at = '2026-12-11T09:00:00.000Z'
-  const lines = [
-    { type: 'thread.followed', thread: roots[0]?.id, by: 'posted', at },
-    { type: 'thread.followed', thread: roots[1]?.id, by: 'mentioned', at },
-    { type: 'thread.followed', thread: roots[2]?.id, by: 'asked', at },
-  ]
-  await mkdir(join(first.store, 'inbox'), { recursive: true })
-  await writeFile(join(first.store, 'inbox', `person+${worker}.jsonl`), `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`)
-  const { board, store } = await boardOn({ store: first.store })
-  const heard = async () => {
-    for (const root of roots) await board.reply(lead, root.id, 'later')
-    const threads = (await board.inboxItems(worker, { unread: true })).items.map((each) => each['thread'])
-    for (const thread of threads) await board.inboxMark(worker, String(thread))
-    return roots.map((root) => threads.includes(root.id))
-  }
-
-  const afterStart = await heard()
-  const saved = (await readFile(join(store, 'removed-follows.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
-  const restored = await board.inboxRestoreFollows(null)
-  const afterRestore = await heard()
-
-  expect(afterStart).toEqual([false, false, true])
-  expect(saved.map((each) => [each['actor'], each['thread'], each['by']])).toEqual([
-    [`person+${worker}`, roots[0]?.id, 'posted'],
-    [`person+${worker}`, roots[1]?.id, 'mentioned'],
-  ])
-  expect(restored).toEqual({ restored: 2 })
-  expect(afterRestore).toEqual([true, true, true])
-})
 
 test('mark all reads every unread item of the reader at once, tasks included, and the unread count falls to 0', async () => {
   const { board } = await boardOn()
@@ -1265,7 +1312,7 @@ test('a schedule that comes due while cmod serve shuts down sends nothing there,
   expect({ lost: lost.length, replies: await repliesOf(again.board, root.id), woken: again.wakes.map((wake) => wake.session) }).toEqual({ lost: 0, replies: ['tick'], woken: [lead] })
 })
 
-test("a session's schedule waits while it is unknown whether this computer holds the session, and sends here again once the session comes back", async () => {
+test("a session's schedule waits while it is unknown whether this computer holds the session, sends nothing while the session runs elsewhere, and sends here again once the session runs here", async () => {
   const clock = fakeClock()
   let held: boolean | 'unknown' = true
   const { board, served } = await boardOn({ clock, sessions: { holds: async () => held } })
@@ -1280,36 +1327,17 @@ test("a session's schedule waits while it is unknown whether this computer holds
   const onceHeld = await repliesOf(board, root.id)
   held = false
   await clock.advance(29 * 60_000)
-  const whileAway = (await board.schedules(null)).length
+  const whileAway = await repliesOf(board, root.id)
   held = true
-  await served.openSession(lead)
+  served.sessionHere(lead)
   await clock.advance(0)
 
   expect(whileUnknown).toEqual([])
   expect(onceHeld).toEqual(['tick'])
-  expect(whileAway).toBe(0)
+  expect(whileAway).toEqual(['tick'])
   expect(await repliesOf(board, root.id)).toEqual(['tick', 'tick'])
 })
 
-test("a session's threads and schedules that arrive in its folder are read once the session runs here", async () => {
-  const clock = fakeClock()
-  let held = false
-  const before = await boardOn({ clock, sessions: { holds: async () => !held } })
-  const root = await before.board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
-  await before.board.reply(lead, root.id, 'first pass done')
-  await before.board.schedule(lead, { re: root.id }, { text: 'tick', every: '30m' })
-  const copy = await mkdtemp(join(tmpdir(), 'cmod-board-copy-'))
-  folders.push(copy)
-  await cp(before.store, copy, { recursive: true })
-  const after = await boardOn({ clock, store: copy, sessions: { holds: async () => held } })
-
-  held = true
-  await after.served.openSession(lead)
-  await clock.advance(30 * 60_000)
-
-  expect(await repliesOf(after.board, root.id)).toEqual(['first pass done', 'tick'])
-  expect(await readFile(join(before.store, 'board', 'work', `${root.id}.jsonl`), 'utf8')).not.toContain('tick')
-})
 
 test('a cron schedule names its next send, such as 9:00 on the next weekday', () => {
   const friday = new Date(2026, 11, 11, 10, 0).getTime()
@@ -1318,158 +1346,21 @@ test('a cron schedule names its next send, such as 9:00 on the next weekday', ()
   expect(() => parseCron('0 9 * *')).toThrow("isn't a cron of five fields")
 })
 
-test("a thread another device holds reads, takes replies, and lists from this device by its id, beside this device's own threads", async () => {
-  const { mac, devbox } = await linkedDevices()
-  const there = await devbox.board.post(worker, 'dev', 'the devbox build is red')
-  const here = await mac.board.post(lead, 'dev', 'the mac build is green')
 
-  await mac.board.reply(lead, there.id, 'looking')
-  await mac.board.label(null, there.id, { set: { status: 'triaged' } })
 
-  expect(there.id).toMatch(/^th_[a-z2-7]{12}$/)
-  expect(await repliesOf(devbox.board, there.id)).toEqual(['looking'])
-  expect((await devbox.board.thread(null, there.id)).message.labels).toEqual({ status: 'triaged' })
-  expect((await mac.board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id).sort()).toEqual([there.id, here.id].sort())
-  expect((await devbox.board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id).sort()).toEqual([there.id, here.id].sort())
-})
 
-test("a reply on another device's thread carries a file this device stored, and that device downloads it from here", async () => {
-  const { mac, devbox } = await linkedDevices()
-  const there = await devbox.board.post(worker, 'dev', 'the devbox build is red')
-  const log = await mac.board.upload(lead, { data: Buffer.from('red on step 3').toString('base64'), name: 'build.log' })
 
-  await mac.board.reply(lead, there.id, { text: 'here is my log', attachments: [log.id] })
-  const [reply] = (await devbox.board.thread(null, there.id)).replies
 
-  expect(reply?.attachments).toEqual([log])
-  expect(Buffer.from((await devbox.board.download(worker, log.id)).data, 'base64').toString()).toBe('red on step 3')
-})
 
-test('a thread labeled wake for a session is written in the device log that holds the session, and the session folder keeps no log of it', async () => {
-  const { mac, devbox } = await linkedDevices({ mac: (session) => session !== worker, devbox: (session) => session === worker })
 
-  const thread = await mac.board.post(lead, 'dev', { text: 'take the login bug', labels: { wake: worker } })
 
-  expect(await readdir(join(devbox.store, 'board', 'dev'))).toEqual([`${thread.id}.jsonl`])
-  expect(await readdir(join(devbox.store, 'sessions')).catch(ifMissing([]))).toEqual([])
-  expect(devbox.wakes.map((wake) => wake.session)).toEqual([worker])
-})
 
-test('a thread for a session lives on the device that holds the session, and its posts wake the session there', async () => {
-  const { mac, devbox } = await linkedDevices({ mac: (session) => session !== worker, devbox: (session) => session === worker })
 
-  const thread = await mac.board.post(lead, 'dev', { text: 'take the login bug', labels: { wake: worker } })
-
-  expect(thread.id).toMatch(/^th_[a-z2-7]{12}$/)
-  expect(devbox.wakes.map((wake) => wake.session)).toEqual([worker])
-  expect(mac.wakes).toEqual([])
-  expect(await repliesOf(mac.board, thread.id)).toEqual([])
-})
-
-test("a wait on this device's events returns as soon as another device's Board changes", async () => {
-  const { mac, devbox, clock } = await linkedDevices()
-  const start = await mac.board.poll(null, {})
-
-  const waiting = mac.board.poll(null, { after: start.cursor, wait: 20 })
-  await devbox.board.post(worker, 'dev', 'deployed')
-  const heard = await waiting
-
-  expect(heard.events.map((event) => event.message?.text)).toEqual(['deployed'])
-  expect(clock.now()).toBe(Date.parse('2026-12-11T09:00:00Z'))
-  expect((await mac.board.poll(null, { after: heard.cursor })).events).toEqual([])
-})
-
-test("a Board read with a device's link silent answers that device's threads from this device's copy, and names the device unreached as of the copy's last event", async () => {
-  const { mac, devbox, reached, clock, asked } = await linkedDevices()
-  const there = await devbox.board.post(worker, 'dev', 'held on the devbox')
-  await mac.board.post(lead, 'dev', 'held on the mac')
-  await mac.board.threads(null, { channel: 'dev' })
-  reached.devbox = 'silent'
-
-  await clock.advance(60_000)
-  await devbox.board.post(worker, 'dev', 'posted while the link is silent')
-  await asked
-  await clock.advance(deviceWaitMs)
-  const listed = await mac.board.threads(null, { channel: 'dev' })
-
-  expect({ threads: listed.threads.map((each) => each.message.text).sort(), unreached: listed.unreached }).toEqual({ threads: ['held on the devbox', 'held on the mac'], unreached: [{ device: 'devbox', asOf: there.createdAt }] })
-})
-
-test("a post on another device reaches this device's copy through that device's Change, and the next read shows it with no call to that device", async () => {
-  const { mac, devbox, calls, toldMac } = await linkedDevices()
-  await devbox.board.post(worker, 'dev', 'held on the devbox')
-  await mac.board.threads(null, { channel: 'dev' })
-
-  await devbox.board.post(worker, 'dev', 'new on the devbox')
-  await toldMac('new on the devbox')
-  const before = calls.devbox
-  const listed = await mac.board.threads(null, { channel: 'dev' })
-
-  expect({ threads: listed.threads.map((each) => each.message.text).sort(), calls: calls.devbox - before }).toEqual({ threads: ['held on the devbox', 'new on the devbox'], calls: 0 })
-})
-
-test("the first read of another device fills this device's copy of its whole Board with one poll of its stored entries", async () => {
-  const { mac, devbox, requests, toldMac } = await linkedDevices()
-  for (let each = 0; each < 250; each += 1) await devbox.board.post(worker, 'dev', `post ${each}`)
-  await toldMac('post 249')
-  requests.devbox.length = 0
-
-  const listed = await mac.board.threads(null, { channel: 'dev', limit: 500 })
-
-  expect({ threads: listed.threads.length, requests: requests.devbox }).toEqual({ threads: 250, requests: [['poll', { entries: true }]] })
-})
-
-test('a device that does not answer leaves its threads out of lists, named as unreached, and refuses a write to them by name', async () => {
-  const { mac, devbox, reached } = await linkedDevices()
-  const there = await devbox.board.post(worker, 'dev', 'held on the devbox')
-  await mac.board.post(lead, 'dev', 'held on the mac')
-  reached.devbox = false
-
-  const listed = await mac.board.threads(null, { channel: 'dev' })
-  const refused = await mac.board.reply(lead, there.id, 'still there?').catch((error: unknown) => (error as Error).message)
-
-  expect(listed.threads.map((each) => each.message.text)).toEqual(['held on the mac'])
-  expect(listed.unreached).toEqual([{ device: 'devbox', asOf: null }])
-  expect(refused).toBe(`devbox is offline, so ${there.id} takes no reply until it returns.`)
-})
-
-test('a device whose call fails leaves its threads out of lists, named as unreached, and no list asks it again until deviceRestMs passed', async () => {
-  const { mac, devbox, reached, calls, clock } = await linkedDevices()
-  await devbox.board.post(worker, 'dev', 'held on the devbox')
-  await mac.board.post(lead, 'dev', 'held on the mac')
-  reached.devbox = 'refused'
-  const before = calls.devbox
-
-  const first = await mac.board.threads(null, { channel: 'dev' })
-  const asked = calls.devbox - before
-  const resting = await mac.board.threads(null, { channel: 'dev' })
-  const restingCalls = calls.devbox - before - asked
-  reached.devbox = true
-  await clock.advance(deviceRestMs)
-  const back = await mac.board.threads(null, { channel: 'dev' })
-
-  expect({ first: first.unreached, asked, resting: resting.unreached, restingCalls, back: back.threads.map((each) => each.message.text).sort() }).toEqual({ first: [{ device: 'devbox', asOf: null }], asked: 1, resting: [{ device: 'devbox', asOf: null }], restingCalls: 0, back: ['held on the devbox', 'held on the mac'] })
-})
-
-test('a device whose answer does not come within deviceWaitMs leaves its threads and tasks out of lists, named as unreached', async () => {
-  const { mac, devbox, reached, clock, asked } = await linkedDevices()
-  await devbox.board.post(worker, 'dev', 'held on the devbox')
-  await mac.board.post(lead, 'dev', 'held on the mac')
-  reached.devbox = 'silent'
-
-  const listing = mac.board.threads(null, { channel: 'dev' })
-  await asked
-  await clock.advance(deviceWaitMs)
-  const listed = await listing
-
-  expect(listed.threads.map((each) => each.message.text)).toEqual(['held on the mac'])
-  expect(listed.unreached).toEqual([{ device: 'devbox', asOf: null }])
-})
 
 test('a mod Board that never answers leaves channels and threads answering with this computer\'s rows within deviceWaitMs', async () => {
   const clock = fakeClock()
   const asked = Promise.withResolvers<void>()
-  const silent: BoardPeer = { key: 'mirror:', name: 'mirror', isDevice: false, call: (_method, _args, signal) => (asked.resolve(), new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))) }
+  const silent: BoardPeer = { key: 'mirror:', name: 'mirror', call: (_method, _args, signal) => (asked.resolve(), new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))) }
   const { board } = await boardOn({ clock, peers: async () => [silent] })
   await board.post(lead, 'dev', 'held here')
 
@@ -1483,7 +1374,7 @@ test('a mod Board that never answers leaves channels and threads answering with 
 
 test("a post and a task on a mod's own channel go to the mod that provides it, and a channel no mod provides is refused by name", async () => {
   const called: { readonly method: string; readonly args: readonly unknown[] }[] = []
-  const inbox: BoardPeer = { key: 'inbox:', name: 'inbox', isDevice: false, call: async (method, args) => (called.push({ method, args }), { id: 'inbox:7', channel: args[1] }) }
+  const inbox: BoardPeer = { key: 'inbox:', name: 'inbox', call: async (method, args) => (called.push({ method, args }), { id: 'inbox:7', channel: args[1] }) }
   const { board } = await boardOn({ peers: async () => [inbox] })
 
   const posted = await board.post(worker, 'inbox:review', { text: 'approve the plan' })
@@ -1499,28 +1390,7 @@ test("a post and a task on a mod's own channel go to the mod that provides it, a
   expect(refused).toBe('No mod named notes provides cmod/Board, so nothing holds notes:today.')
 })
 
-test("a claim from this device takes a ready task another device holds, and the claim's proof completes it there", async () => {
-  const { mac, devbox } = await linkedDevices()
-  const { task } = await devbox.board.tasksCreate(lead, 'work', 'migrate the schema')
 
-  const claim = await mac.board.tasksClaim(worker, { channel: 'work' })
-  if (claim === null) throw new Error('the mac claimed nothing')
-  await mac.board.tasksComplete(worker, claim.task.id, { epoch: claim.epoch, token: claim.token }, 'migrated')
-
-  expect(claim.task.id).toBe(task.id)
-  expect((await devbox.board.thread(null, task.id)).message.task).toMatchObject({ state: 'completed', result: 'migrated' })
-})
-
-test("a person's inbox lists the mentions every device holds, newest first", async () => {
-  const { mac, devbox, clock } = await linkedDevices()
-  await mac.board.post(worker, 'dev', 'first @person')
-  await clock.advance(60_000)
-  await devbox.board.post(worker, 'dev', 'second @person')
-
-  const inbox = await mac.board.inboxItems(null, {})
-
-  expect(inbox.items.map((item) => (item['last'] as BoardMessage).text)).toEqual(['second @person', 'first @person'])
-})
 
 test("a session's post, reply, and edit take the text and labels a beforePost listener gives, and a person's post asks nothing", async () => {
   const asked: BoardWrite[] = []
@@ -1547,33 +1417,7 @@ test('a beforePost refusal stops the post and says why', async () => {
   expect((await board.threads(null, { channel: 'dev' })).threads).toEqual([])
 })
 
-test("every Board event of this device and of each device it reaches is told on this device once, in order", async () => {
-  const { mac, devbox, told } = await linkedDevices()
 
-  const here = await mac.board.post(lead, 'dev', 'on the mac')
-  const there = await devbox.board.post(worker, 'dev', 'on the devbox')
-  await devbox.board.reply(lead, here.id, 'seen from the devbox')
-  await mac.board.post(lead, 'dev', 'flush')
-
-  expect(told.mac.filter((event) => event.type !== 'label.changed').map((event) => `${event.type} ${event.message?.text ?? ''}`)).toEqual(['message.posted on the mac', 'message.posted on the devbox', 'message.posted seen from the devbox', 'message.posted flush'])
-  expect(told.devbox.map((event) => event.message?.id)).toContain(there.id)
-})
-
-test('labels answers every thread, channel, agent and project of this computer and of each device it reaches, so a client holds every reference label from its start', async () => {
-  const { mac, devbox } = await linkedDevices({}, undefined, { projects: async () => ['parkerlabs/cmod'] })
-  const here = await mac.board.post(lead, 'dev', 'Login loops\nit never ends')
-  const there = await devbox.board.post(worker, 'ops', 'Deploy stuck\nsince noon')
-
-  const labels = await mac.board.labels(null)
-
-  expect(labels).toEqual({
-    threads: { [here.id]: 'Login loops', [there.id]: 'Deploy stuck' },
-    messages: {},
-    agents: { [lead]: 'Lead', [worker]: 'Fix the login bug' },
-    channels: { dev: 'dev', ops: 'ops' },
-    projects: { 'parkerlabs/cmod': 'parkerlabs/cmod' },
-  })
-})
 
 test('a root post, its edit and its delete each tell label.changed with the first line and then null, a reply tells only its new author, and a channel and an author tell once', async () => {
   const told: BoardEvent[] = []
@@ -1611,18 +1455,6 @@ test('a channel that is created, renamed and deleted tells label.changed for eac
   ])
 })
 
-test("a root post that lands from another device tells label.changed here, with its channel and its author", async () => {
-  const { devbox, told, toldMac } = await linkedDevices()
-
-  const there = await devbox.board.post(worker, 'ops', 'Deploy stuck\nsince noon')
-  await toldMac('Deploy stuck\nsince noon')
-
-  expect(told.mac.filter((event) => event.type === 'label.changed').map((event) => event.payload)).toEqual([
-    { kind: 'thread', id: there.id, label: 'Deploy stuck' },
-    { kind: 'channel', id: 'ops', label: 'ops' },
-    { kind: 'agent', id: worker, label: 'Fix the login bug' },
-  ])
-})
 
 test("a session's new title tells label.changed for its agent at once, where the author's name waited for the name cache", async () => {
   const told: BoardEvent[] = []
@@ -1804,12 +1636,11 @@ test('archiving hides a channel from channels and keeps its threads, and unarchi
 test("a channel an older cmod made under a path today's refuses, such as a thread id with #, lists and can be renamed, archived, and deleted by that path", async () => {
   const first = await boardOn()
   const root = await first.board.post(worker, 'dev', 'posted under a thread id')
-  await first.served.close()
   const stray = '#d784a290-3900-4af1-9c53-adf42b208f67-d'
-  const file = join(first.store, 'board', 'dev', `${root.id}.jsonl`)
-  await writeFiles(first.store, { [join('board', stray, `${root.id}.jsonl`)]: (await readFile(file, 'utf8')).replaceAll('"channel":"dev"', `"channel":"${stray}"`) })
-  await rm(join(first.store, 'board', 'dev'), { recursive: true })
-  const { board } = await boardOn({ store: first.store })
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-stray-'))
+  folders.push(store)
+  await writeFiles(store, { [join('board', stray, `${root.id}.jsonl`)]: linesOf(first.database).replaceAll('"channel":"dev"', `"channel":"${stray}"`) })
+  const { board } = await boardOn({ store })
 
   await board.archiveChannel(lead, stray)
 
@@ -2060,6 +1891,6 @@ test('cmod board --board scratch writes to its own store and nothing to the defa
 
   expect([posted.exitCode, posted.stderr, read.exitCode, read.stderr]).toEqual([0, '', 0, ''])
   expect(read.stdout).toContain('hello')
-  expect(Object.keys(await filesOf(join(store, 'boards', 'scratch', 'board'))).length).toBe(1)
+  expect(existsSync(join(store, 'boards', 'scratch', 'cmod.sqlite'))).toBe(true)
   expect(await readdir(join(store, 'board')).catch(ifMissing('none'))).toBe('none')
 })

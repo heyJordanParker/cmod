@@ -3,6 +3,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { appendFile, chmod, mkdir, rename, stat, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { openStore } from '../src/database.js'
 import { claudeCodeHarness, sessionMetadataOf, settingsRow } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
@@ -1339,10 +1340,12 @@ test.concurrent('a mention reaches the session it names when the inbox holds a r
 
   const posted = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'older' }, 'board', 'post', 'dev', 'Nine builds are past due, @[person+ended], and a @mention beside it.', '--json')
   const id = (JSON.parse(posted.stdout) as { readonly id: string }).id
-  const inbox = readFileSync(join(home, '.local/share/cmod/inbox/person+ended.jsonl'), 'utf8')
   stop()
+  const store = openStore(join(home, '.local/share/cmod/cmod.sqlite'))
+  const lines = store.open('board').all({ prefix: 'r/' }).map((document) => document.body)
+  store.close()
 
-  expect(inbox).toContain(`"message":"${id}","reasons":["mention"]`)
+  expect(lines).toContainEqual(expect.objectContaining({ actor: 'person+ended', message: id, reasons: ['mention'] }))
 })
 
 test.concurrent('mail to an ended headless session bounces to the Log as a warning naming the mail and wakes nothing, while mail to an ended session with a terminal still wakes it', async () => {

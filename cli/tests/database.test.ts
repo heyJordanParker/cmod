@@ -102,3 +102,21 @@ test('a revision limit keeps that many revisions of each document', () => {
 
   expect([last.revision.edits, last.history.map((revision) => revision.edits)]).toEqual([5, [4]])
 })
+
+test('putAll writes every document at once, and one write on an older revision refuses them all', () => {
+  const board = newStore().create({ name: 'board', isReplicated: true })
+  const first = board.put({ id: 'thread-1', body: { text: 'Ship it' }, base: null })
+
+  const written = board.putAll([{ id: 'thread-2', body: { text: 'Deploy' }, base: null }, { id: 'thread-3', body: { text: 'Review' }, base: null }])
+
+  expect(written.map((each) => each.id)).toEqual(['thread-2', 'thread-3'])
+  expect(() => board.putAll([{ id: 'thread-4', body: { text: 'Lost' }, base: null }, { id: 'thread-1', body: { text: 'Stale' }, base: null }])).toThrow(ConflictError)
+  expect([board.get('thread-4'), board.get('thread-1')?.revision]).toEqual([null, first.revision])
+})
+
+test('changes with a prefix lists only the documents whose ids start with it, in sequence order', () => {
+  const board = newStore().create({ name: 'board', isReplicated: true })
+  board.putAll([{ id: 'e/1', body: 1, base: null }, { id: 'r/1', body: 2, base: null }, { id: 'e/2', body: 3, base: null }])
+
+  expect(board.changes({ prefix: 'e/' }).map(({ sequence, document }) => [sequence, document.id])).toEqual([[1, 'e/1'], [3, 'e/2']])
+})

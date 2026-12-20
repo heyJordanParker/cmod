@@ -323,7 +323,7 @@ relay.onPeersChange((device) => devices.tell('Change', { device }))
     get(database: string, id: string): Document | null
     all(database: string, options?: { prefix?: string }): Document[]
     put(database: string, write: { id: string; body: JsonValue; base: Revision | null; isDeleted?: boolean }): Document
-    changes(database: string, options?: { since?: number; limit?: number; to?: Device }): Change[]
+    changes(database: string, options?: { since?: number; limit?: number; to?: Device; prefix?: string }): Change[]
     revsDiff(database: string, offered: { id: string; revisions: Revision[] }[]): { id: string; missing: Revision[] }[]
     bulkGet(database: string, wanted: { id: string; revision: Revision }[]): Document[]
     bulkDocs(database: string, documents: Document[]): null
@@ -341,7 +341,7 @@ type Change = { sequence: number; document: Document }
 
 - A database name is lowercase, such as `board` or `mod:anyhost`. `create` makes one, or changes whether it is replicated, and a mod keeps its shared state in `mod:<its name>`.
 - `put` writes a document on top of `base`, the revision it read, or `null` for a new one, and answers the new revision. A `base` that is no longer the newest fails with `ConflictError`, as CouchDB answers 409, so the writer reads again. `isDeleted` deletes it, and the delete replicates like any change.
-- `changes` lists each document whose newest change comes after the sequence `since`, oldest first, with its winning revision. `to` keeps only the documents the database's filter sends to that device, as a CouchDB filter function does. `Change` tells each one as it commits.
+- `changes` lists each document whose newest change comes after the sequence `since`, oldest first, with its winning revision. `prefix` keeps only the documents whose ids start with it, as the Board reads its `e/` entries. `to` keeps only the documents the database's filter sends to that device, as a CouchDB filter function does. `Change` tells each one as it commits.
 - `revsDiff`, `bulkGet`, and `bulkDocs` are CouchDB's replication steps: which offered revisions this device lacks, each revision with its history, and writing another device's revisions as they were, with no new revision. A document two devices changed apart keeps both, and every device picks the same winner by CouchDB's rule: a revision that is not a delete wins over one that is, then the most edits, then the highest hash. `conflicts` lists the losing revisions for the system that owns the document.
 - `getLocal` and `putLocal` keep a replicator's checkpoints, which never leave this device and never appear in `changes`.
 - `setRevisionLimit` keeps at most that many revisions of each document, 1000 by default.

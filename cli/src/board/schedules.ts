@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import type { BoardMessage } from '@cmodjs/core/src/mod.js'
 import { nextCron, parseCron, type Cron } from './cron.js'
 import { attachmentsOf, type LocalBoard } from './engine.js'
-import { appendLines, listLineFiles, readLines } from './files.js'
+import { listLineFiles, readLines } from './files.js'
+import type { Streamed } from './stream.js'
 import { byOf } from './identity.js'
 import { holderKey, holderOf, type Holder } from './ids.js'
 import type { Attachment, By, Labels } from './record.js'
@@ -100,11 +101,10 @@ export function createScheduler(options: SchedulerOptions) {
   const schedules = new Map<string, Schedule>()
   const crons = new Map<string, Cron>()
   const counts = new Map<string, number>()
-  const kept = new Map<string, Stored[]>()
-  const keep = (holder: Holder, lines: readonly Stored[]) => kept.set(holderKey(holder), [...(kept.get(holderKey(holder)) ?? []), ...lines])
   const firing = new Set<string>()
-
-  const fileOf = (holder: Holder) => (holder.kind === 'session' ? join(store, 'sessions', holder.session, 'schedules.jsonl') : join(store, 'board', 'schedules.jsonl'))
+  const awaiting = new Set<string>()
+  const { stream } = board
+  const isOwn = (holder: Holder) => holder.kind !== 'device' || holder.device === board.deviceKey
   const iso = (ms: number) => new Date(ms).toISOString()
   const sessionOf = (schedule: Schedule) => (schedule.holder.kind === 'session' ? schedule.holder.session : null)
 
@@ -189,8 +189,23 @@ export function createScheduler(options: SchedulerOptions) {
   }
 
   const append = async (holder: Holder, lines: readonly Stored[]) => {
-    keep(holder, lines)
-    await appendLines(fileOf(holder), lines)
+    stream.append('s', lines.map((line) => ({ ...line, holder: holderKey(holder) })))
+  }
+
+  const reload = () => {
+    schedules.clear()
+    crons.clear()
+    counts.clear()
+    const byHolder = new Map<string, Stored[]>()
+    for (const { entry } of stream.read<Stored & { readonly holder: string }>('s/')) {
+      const { holder, ...line } = entry
+      byHolder.set(holder, [...(byHolder.get(holder) ?? []), line])
+    }
+    for (const [key, lines] of byHolder) {
+      const holder = holderOf(`${key}-0`)
+      take(holder, lines)
+      if (isOwn(holder)) caught(holder, now())
+    }
   }
 
   const record = async (schedule: Schedule, line: Line) => {
@@ -238,7 +253,7 @@ export function createScheduler(options: SchedulerOptions) {
   }
 
   const fireOnce = async (schedule: Schedule) => {
-    if (schedules.get(schedule.id) !== schedule || firing.has(schedule.id)) return
+    if (schedules.get(schedule.id) !== schedule || firing.has(schedule.id) || !isOwn(schedule.holder)) return
     firing.add(schedule.id)
     try {
       const session = sessionOf(schedule)
@@ -248,7 +263,10 @@ export function createScheduler(options: SchedulerOptions) {
           after(minEveryMs, () => fire(schedule).catch((error: unknown) => options.onFail(schedule.id, error)))
           return
         }
-        if (!held) return
+        if (!held) {
+          awaiting.add(schedule.id)
+          return
+        }
         if (schedule.last !== null) {
           const forbidden = await options.forbids(session, schedule.last)
           if (forbidden !== null) return await skip(schedule, forbidden)
@@ -279,7 +297,6 @@ export function createScheduler(options: SchedulerOptions) {
   }
 
   const take = (holder: Holder, lines: readonly Stored[]) => {
-    keep(holder, lines)
     for (const line of lines) {
       const id = scheduleIdOf(holder, line.schedule)
       if (line.type === 'schedule.created') {
@@ -292,11 +309,6 @@ export function createScheduler(options: SchedulerOptions) {
       const schedule = schedules.get(id)
       if (schedule !== undefined) fold(schedule, line)
     }
-  }
-
-  const load = async (holder: Holder, file: string) => {
-    take(holder, (await readLines(file)) as Stored[])
-    caught(holder, now())
   }
 
   const owned = (id: string, as: string | null): Schedule => {
@@ -313,36 +325,34 @@ export function createScheduler(options: SchedulerOptions) {
     },
 
     async open(): Promise<void> {
-      await load({ kind: 'device', device: board.deviceKey }, join(store, 'board', 'schedules.jsonl'))
-      for (const file of await listLineFiles(join(store, 'sessions'))) {
-        const [session, name] = file.split('/')
-        if (session !== undefined && name === 'schedules.jsonl') await load({ kind: 'session', session }, join(store, 'sessions', file))
+      if (stream.read('s/').length === 0) {
+        const files = [join(store, 'board', 'schedules.jsonl'), ...(await listLineFiles(join(store, 'sessions'))).filter((file) => file.endsWith('/schedules.jsonl')).map((file) => join(store, 'sessions', file))]
+        for (const file of files) {
+          const session = file.startsWith(join(store, 'sessions')) ? file.split('/').at(-2) : undefined
+          const holder: Holder = session === undefined ? { kind: 'device', device: board.deviceKey } : { kind: 'session', session }
+          await append(holder, (await readLines(file)) as Stored[])
+        }
+      }
+      reload()
+    },
+
+    sessionHere(session: string): void {
+      for (const id of awaiting) {
+        const schedule = schedules.get(id)
+        if (schedule === undefined || sessionOf(schedule) !== session) continue
+        awaiting.delete(id)
+        arm(schedule)
       }
     },
 
-    stored(after: Readonly<Record<string, number>>): { readonly lines: Readonly<Record<string, readonly Stored[]>>; readonly counts: Readonly<Record<string, number>> } {
-      const lines: Record<string, readonly Stored[]> = {}
-      for (const [key, each] of kept) {
-        const from = after[key] ?? 0
-        if (from > each.length) return refuse('cursor_gone', 410, `this board holds ${each.length} schedule lines of ${key}, fewer than the cursor's ${from}: read it again from its start`)
-        if (each.length > from) lines[key] = each.slice(from)
+    arrived(documents: readonly Streamed<Stored & { readonly holder: string }>[]): void {
+      for (const { entry } of documents) {
+        const { holder: key, ...line } = entry
+        const holder = holderOf(`${key}-0`)
+        take(holder, [line])
+        const schedule = schedules.get(scheduleIdOf(holder, line.schedule))
+        if (schedule !== undefined && isOwn(holder)) arm(schedule)
       }
-      return { lines, counts: Object.fromEntries([...kept].map(([key, each]) => [key, each.length])) }
-    },
-
-    take: (key: string, lines: readonly Stored[]) => take(holderOf(`${key}-0`), lines),
-
-    closeSession(session: string): void {
-      for (const schedule of schedules.values()) {
-        if (schedule.holder.kind !== 'session' || schedule.holder.session !== session) continue
-        schedules.delete(schedule.id)
-        crons.delete(schedule.id)
-      }
-    },
-
-    async openSession(session: string): Promise<void> {
-      if ([...schedules.values()].some((schedule) => schedule.holder.kind === 'session' && schedule.holder.session === session)) return
-      await load({ kind: 'session', session }, join(store, 'sessions', session, 'schedules.jsonl'))
     },
 
     async schedule(as: string | null, target: string | { readonly re: string }, input: Readonly<Record<string, unknown>>, folder: string | null): Promise<ScheduleView> {

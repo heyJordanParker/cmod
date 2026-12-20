@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { providers, sessions } from '@cmodjs/core/src/mod.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
+import type { Document, RevisionsMissing } from '@cmodjs/core/src/store.js'
 import { claudeCodeOf } from '@cmodjs/core/src/testing/claude-code.js'
 import { cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startCmodWith, serveChanges, until } from './cmod.js'
 import { connect, type Echo, servedHome, sessionOn, deviceHome, startProgram, listsDevices, elsewhereProgram, endedOn, ownerProgram, starterProgram, sessionsProvidersOn, stopAll } from './interfaces-kit.js'
@@ -183,44 +184,24 @@ test("any other error a connect() program's cmod/Sessions method throws ends the
   expect(failed).toBe('offline cannot reach s2')
 })
 
-test("a post that names a thread another device holds labels the reference with that thread's first line, as it does for a thread this device holds", async () => {
+test("a replicator that copies the board database through each cmod serve's cmod/Database brings one device's threads, replies, and references to the other", async () => {
   const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
-  await listsDevices(mac, devbox)
-  const there = JSON.parse((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', 'Checkout times out\nit takes 40 s', '--json')).stdout) as { readonly id: string }
-  await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', 'dev')
-
-  const post = JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', `see #${there.id}`, '--json')).stdout) as { readonly references: readonly { readonly id: string; readonly label: string }[] }
-
-  expect(post.references.map((each) => [each.id, each.label])).toEqual([[there.id, 'Checkout times out']])
-})
-
-test("a post another device holds that names a thread this device holds reads here with that thread's first line", async () => {
-  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
-  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
-  await listsDevices(mac, devbox)
+  const from = connect(devbox.address).client
+  const to = connect(mac.address).client
+  const replicate = async () => {
+    const changes = await from.request<readonly { readonly document: Document }[]>('cmod/Database.changes', ['board', { since: 0 }])
+    const missing = await to.request<readonly RevisionsMissing[]>('cmod/Database.revsDiff', ['board', changes.map(({ document }) => ({ id: document.id, revisions: [document.revision] }))])
+    const documents = await from.request<readonly Document[]>('cmod/Database.bulkGet', ['board', missing.flatMap(({ id, missing: revisions }) => revisions.map((revision) => ({ id, revision })))])
+    await to.request('cmod/Database.bulkDocs', ['board', documents])
+  }
   const here = JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', 'Login loops\nit never ends', '--json')).stdout) as { readonly id: string }
-  const there = JSON.parse((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', `see #${here.id}`, '--json')).stdout) as { readonly id: string }
-  await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', 'dev')
+  const there = JSON.parse((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', 'Checkout times out\nit takes 40 s', '--json')).stdout) as { readonly id: string }
+  await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'reply', there.id, `see #${here.id}`)
 
-  const read = JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', there.id, '--json')).stdout) as { readonly message: { readonly references: readonly { readonly id: string; readonly label: string }[] } }
+  await replicate()
+  const read = JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', there.id, '--json')).stdout) as { readonly message: { readonly text: string }; readonly replies: readonly { readonly text: string; readonly references: readonly { readonly id: string; readonly label: string }[] }[] }
 
-  expect(read.message.references.map((each) => [each.id, each.label])).toEqual([[here.id, 'Login loops']])
-})
-
-test("cmod board read lists another device's threads from this device's copy, and once that device's cmod serve stops, still lists them and names it unreached as of the copy's last event", async () => {
-  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
-  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
-  await listsDevices(mac, devbox)
-  const posted = JSON.parse((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', 'held on the devbox', '--json')).stdout) as { readonly createdAt: string }
-  const linked = await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', 'dev')
-
-  devbox.serving.child.kill('SIGTERM')
-  await devbox.serving.done
-  const stopped = await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', 'dev')
-
-  expect(linked.stdout).toContain('held on the devbox')
-  expect(linked.stdout).not.toContain('unreached')
-  expect(stopped.stdout).toContain('held on the devbox')
-  expect(stopped.stdout).toContain(`devbox unreached, as of ${posted.createdAt}`)
+  expect(read.message.text).toBe('Checkout times out\nit takes 40 s')
+  expect(read.replies.map((reply) => [reply.text, reply.references.map((each) => [each.id, each.label])])).toEqual([[`see #${here.id}`, [[here.id, 'Login loops']]]])
 })

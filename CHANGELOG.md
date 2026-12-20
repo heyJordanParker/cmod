@@ -4,6 +4,22 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- The Board is one `cmod/Database` named `board` that every device holds whole, and a replicator such as anyhost's Sync copies it between devices. A post, label, claim, or read mark lands at once whatever other device or relay is down, and a write never fails as `<device> is offline`. The first start of `cmod serve` reads the older Board files into it once.
+- Two devices that wrote to one thread while apart show its replies in one order. A claim two devices made on one task while apart goes to the one written first, and the other claim's proof is refused with `claim_lost`.
+- A post wakes a session only from the device that wrote it, and a schedule sends only from the device that made it or the one that runs its session.
+- A reply to a `th_` thread ends in two characters of the device that wrote it.
+- `cmod board --store` reads a copy of another computer's `cmod.sqlite`, or the Board files an older cmod wrote.
+
+### Added
+
+- `cmod/Database` `changes` takes `prefix`, to list only the documents whose ids start with it.
+
+### Removed
+
+- A Board list names no device in `unreached`: every device lists every thread. A mod's Board it could not reach is still named there.
+
 ## [29.0.0] - 2026-12-20
 
 ### Added

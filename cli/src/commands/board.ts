@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { BoardAttachment, BoardChannel, BoardChannelRule, BoardEvent, BoardInboxItem, BoardMessage, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
@@ -8,6 +8,8 @@ import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
 import { retriedAfterDeadline } from '../board/retry.js'
 import { openBoard, readBoard } from '../board/route.js'
+import { openStore } from '../database.js'
+import { boardDatabase } from '../board/stream.js'
 import { claimOf, dropClaim, heldClaim, keepClaim } from '../board/claims.js'
 import { startingHere } from '../lookup.js'
 import { withScript } from '../script.js'
@@ -358,8 +360,12 @@ function unreachedLines(page: unknown): string[] {
 
 async function named(name: string): Promise<{ readonly board: Served; readonly close: () => Promise<void> }> {
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(name)) throw new Error(`--board takes a name of lowercase letters, digits, - and _, got: ${name}`)
+  const folder = join(storeFolder(process.env), 'boards', name)
+  await mkdir(folder, { recursive: true })
+  const store = openStore(join(folder, 'cmod.sqlite'))
   const served = openBoard({
-    store: join(storeFolder(process.env), 'boards', name),
+    store: folder,
+    database: store.create({ name: boardDatabase, isReplicated: false }),
     device: Promise.resolve(createHash('sha256').update(name).digest('hex').slice(0, 32)),
     now: Date.now,
     after: (ms, run) => void setTimeout(run, ms).unref(),
@@ -367,7 +373,7 @@ async function named(name: string): Promise<{ readonly board: Served; readonly c
     sessions: { titleOf: () => undefined, folderOf: async () => undefined, wake: async () => undefined, holds: async () => false, forbids: async () => null },
   })
   await served.opened
-  return { board: served.implementation as unknown as Served, close: served.close }
+  return { board: served.implementation as unknown as Served, close: async () => (await served.close(), store.close()) }
 }
 
 const taskVerbs = new Set(['list', 'create', 'claim', 'renew', 'release', 'complete', 'fail', 'block', 'unblock', 'cancel', 'reopen', 'assign'])

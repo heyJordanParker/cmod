@@ -125,6 +125,7 @@ export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
 function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thread.adopted' }>): Message | undefined {
   if (entry.type === 'message.posted') {
     const { payload } = entry
+    if (log.messages.has(payload.id)) return undefined
     const message: Message = {
       id: payload.id,
       key: payload.key,

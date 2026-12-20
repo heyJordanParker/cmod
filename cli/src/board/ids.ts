@@ -39,4 +39,6 @@ export const newThreadId = (): string => `th_${Array.from(randomBytes(12), (byte
 
 export const threadIdOf = (id: string): string => (id.startsWith('th_') ? id.slice(0, 15) : id)
 
-export const replyIdOf = (thread: string, seq: number): string => `${thread}-${seq.toString(36)}`
+export const deviceTagOf = (deviceKey: string): string => (Number.parseInt(deviceKey, 16) % 1296).toString(36).padStart(2, '0')
+
+export const replyIdOf = (thread: string, seq: number, tag: string): string => `${thread}-${seq.toString(36)}${tag}`

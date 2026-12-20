@@ -23,7 +23,7 @@ export type DatabaseInfo = { readonly name: string; readonly isReplicated: boole
 
 export type Filter = (document: Document, to: Device) => boolean
 
-export type ChangesOptions = { readonly since?: number; readonly limit?: number; readonly to?: Device }
+export type ChangesOptions = { readonly since?: number; readonly limit?: number; readonly to?: Device; readonly prefix?: string }
 
 export class ConflictError extends Error {
   readonly document: string
