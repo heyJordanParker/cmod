@@ -340,19 +340,21 @@ test.concurrent('cmod serve answers the cmod/SessionStore and cmod/Session names
   expect(listener).toBe('cmod/Session tells only Change, because a mod hears only the session it runs in.')
 })
 
-test.concurrent('cmod serve tears down a mod that only a --plugin-dir session set up once that session has ended, and keeps one a running development session loaded and one set up with no development session', async () => {
+test.concurrent('cmod serve tears down a mod that only a --plugin-dir session set up once that session has ended, and keeps one a running development session loaded, one set up with no development session, and one Claude Code also lists in another scope', async () => {
   const home = await servedFiles(await temporaryHome())
   const store = join(home, '.local/share/cmod')
   const ended = 'a1b2c3d4-0000-4000-8000-000000000001'
   const record = (name: string, session: string) => JSON.stringify({ name, version: '0.1.0', root: join(home, 'dev', name), installedAt: '2026-12-19T10:00:00.000Z', scriptsSha256: '', uninstall: null, program: null, keys: {}, permissions: [], grantedOnUpdate: [], installedBy: { session, pid: 1 } })
   await writeFiles(home, {
-    'bin/claude': backgroundClaude.replace('  *) exit 1 ;;', "  plugin) echo '[]' ;;\n  *) exit 1 ;;"),
+    'bin/claude': backgroundClaude.replace('  *) exit 1 ;;', `  plugin) echo '${JSON.stringify([{ id: 'listed@market', version: '0.1.0', scope: 'user', enabled: true, installPath: join(home, 'dev', 'listed') }])}' ;;\n  *) exit 1 ;;`),
     '.local/share/cmod/records/tried.json': record('tried', ended),
+    '.local/share/cmod/records/listed.json': record('listed', ended),
     '.local/share/cmod/records/running.json': record('running', 'older'),
     '.local/share/cmod/records/plain.json': record('plain', 'a1b2c3d4-0000-4000-8000-000000000002'),
-    [`.local/share/cmod/development/${ended}.json`]: JSON.stringify({ pluginDirs: [join(home, 'dev', 'tried')] }),
+    [`.local/share/cmod/development/${ended}.json`]: JSON.stringify({ pluginDirs: [join(home, 'dev', 'tried'), join(home, 'dev', 'listed')] }),
     '.local/share/cmod/development/older.json': JSON.stringify({ pluginDirs: [join(home, 'dev', 'running')] }),
     'dev/tried/.keep': '',
+    'dev/listed/.claude-plugin/plugin.json': JSON.stringify({ name: 'listed', version: '0.1.0' }),
     'dev/running/.keep': '',
     'dev/plain/.keep': '',
   })
@@ -361,7 +363,7 @@ test.concurrent('cmod serve tears down a mod that only a --plugin-dir session se
   for (let waited = 0; existsSync(join(store, 'records/tried.json')) && waited < 5000; waited += 50) await Bun.sleep(50)
   stop()
 
-  expect([existsSync(join(store, 'records/tried.json')), existsSync(join(store, 'records/running.json')), existsSync(join(store, 'records/plain.json'))]).toEqual([false, true, true])
+  expect([existsSync(join(store, 'records/tried.json')), existsSync(join(store, 'records/listed.json')), existsSync(join(store, 'records/running.json')), existsSync(join(store, 'records/plain.json'))]).toEqual([false, true, true, true])
 })
 
 test.concurrent('cmod serve labels each supervised runner terminal with its session once at its start, and leaves a labeled one and a plain one alone', async () => {
