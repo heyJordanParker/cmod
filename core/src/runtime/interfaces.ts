@@ -1250,6 +1250,7 @@ export function routeSessions({
     const chosen = chosenOf(changes)
     const { pinned, resting, repositoryUrl, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
     const { parent } = rest
+    if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined) await startingRegistration(session)
     if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined && (await computer.session(session, registeredSession, toldAt(), 'update'))?.isRunning !== true) {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw await refusedOn(session, 'update', runner, context, `so this computer keeps no ${pinned !== undefined || resting !== undefined ? 'mark' : 'title, model, or effort'} for it`)

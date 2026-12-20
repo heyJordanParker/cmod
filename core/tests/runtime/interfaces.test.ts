@@ -2971,6 +2971,11 @@ test("a mail from a session that runs no agent type carries no agent in its head
 const unsigned = (id: number, text: string) => `<cmod-message id="${id}">\n${text}\n</cmod-message>`
 const fromPlanner = (id: number, text: string) => `<cmod-message from="${planner.session}" title="${planner.title}" reply="cmod sessions send 4b1e9c2a --reply-to ${id}">\n${text}\n</cmod-message>`
 
+function withoutProcess(id: string) {
+  const { process: _listed, ...rest } = sessionNamed(id, true)
+  return rest
+}
+
 function sessionNamed(id: string, isRunning: boolean) {
   return { id: SessionId.parse(id), title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning, ...(isRunning ? { process: { pid: 1, startedAt: '2026-11-20T10:00:00.000Z' } } : {}) }
 }
@@ -4543,7 +4548,7 @@ test('cmod serve asks every cmod/Sessions provider at once whether it runs a ses
 
 test("an update of a session that runs on this computer takes its model before the session's cmod plugin registers, though a program on this computer that owns sessions lists it running too", async () => {
   const chosen: unknown[] = []
-  const { serve, connect, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: (id) => (id === 'worker' ? sessionNamed(id, true) : undefined), choose: async (session, settings) => (chosen.push([session, settings]), null) } })
+  const { serve, connect, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: (id) => (id === 'worker' ? withoutProcess(id) : undefined), choose: async (session, settings) => (chosen.push([session, settings]), null) } })
   const program = connect('anyhost', { mod: 'anyhost', program: 'sessions' })
   program.served.provide('cmod/Sessions', { session: async (id: string) => ({ ...sessionNamed(id, true), device: { id: 'mac-id', name: 'mac' } }) })
   await program.client.request('$/providers', { interface: 'cmod/Sessions' })
@@ -4593,6 +4598,39 @@ test("an update right after a start waits for the session to register and is tak
   await app.close()
   await fresh.plugin.close()
   await program.client.close()
+  serve.close()
+})
+
+test("an update right after a start waits for the session to register when this computer already lists it running from its launch, so no device is asked in its place", async () => {
+  const chosen: unknown[] = []
+  const registering: (() => unknown)[] = []
+  let isRegistered = false
+  const { serve, fetch, reported } = servedComputer({}, {}, {
+    computer: {
+      ...noSessions,
+      session: () => withoutProcess('fresh'),
+      status: () => ({}),
+      launchedAt: () => (registering.forEach((run) => void run()), 0),
+      choose: async (session, settings) => {
+        if (!isRegistered) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        chosen.push([session, settings])
+        return null
+      },
+    },
+  })
+  const { app } = appOn(fetch)
+  const fresh = heldBy(fetch, 'fresh')
+  registering.push(async () => {
+    isRegistered = true
+    await fresh.hold(true)
+  })
+
+  const answer = await app.request('cmod/Sessions.update', ['fresh', { agentType: 'general-purpose' }]).catch((error: unknown) => (error as Error).message)
+
+  expect({ answer, chosen }).toEqual({ answer: null, chosen: [['fresh', { agentType: 'general-purpose' }]] })
+  expect(reported).toEqual([])
+  await app.close()
+  await fresh.plugin.close()
   serve.close()
 })
 

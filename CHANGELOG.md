@@ -20,7 +20,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - A stopped turn stops every foreground session it started, where the first one with no turn to stop ended the loop and left the next one running. A session with no turn to stop counts as stopped, and a session whose stop fails is logged with its id and leaves the others stopped.
 - `board.labels()` lists a thread stored under an old id under that id and under its `th_` alias, and maps each old reply id to its thread, and `label.changed` names both ids of such a thread, so a client finds the label under whichever id a post names.
-- `cmod sessions update`, `end`, `open`, and `release` of a session that cmod serve launched less than 20 seconds ago wait for it to register, where they refused it as running on this computer, because a program on this computer lists it running before its own process list does.
+- `cmod sessions update`, `end`, `open`, and `release` of a session that cmod serve launched less than 20 seconds ago wait for it to register, where they refused it as running on this computer or on another device, because a program on this computer lists it running before its own process list does and the update then went to the devices in its place.
 
 ## [28.0.1] - 2026-12-20
 
