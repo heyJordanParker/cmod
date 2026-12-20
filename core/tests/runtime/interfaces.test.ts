@@ -4551,6 +4551,28 @@ test("an update of a session that runs on this computer with no transcript yet i
   serve.close()
 })
 
+test("an update right after a start waits for the session to register and is taken, though this computer lists no process for it yet and a program on this computer lists it running", async () => {
+  const chosen: unknown[] = []
+  const registering: (() => unknown)[] = []
+  const { serve, connect, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, session: () => undefined, status: () => ({}), launchedAt: () => (registering.forEach((run) => void run()), 0), choose: async (session, settings) => (chosen.push([session, settings]), null) } })
+  const program = connect('anyhost', { mod: 'anyhost', program: 'sessions' })
+  program.served.provide('cmod/Sessions', { session: async (id: string) => ({ ...sessionNamed(id, true), device: { id: 'mac-id', name: 'mac' } }) })
+  await program.client.request('$/providers', { interface: 'cmod/Sessions' })
+  const { app } = appOn(fetch)
+
+  const fresh = heldBy(fetch, 'fresh')
+  registering.push(() => fresh.hold(true))
+  const asked = app.request('cmod/Sessions.update', ['fresh', { agentType: 'general-purpose' }]).catch((error: unknown) => (error as Error).message)
+  const answer = await asked
+
+  expect(answer).toBeNull()
+  expect(reported).toEqual([])
+  await app.close()
+  await fresh.plugin.close()
+  await program.client.close()
+  serve.close()
+})
+
 test("cmod serve notes each act it refuses because a program lists the session running elsewhere, with the session, the act, the caller, and that program", async () => {
   const { serve, connect, fetch, noted } = servedComputer({}, {}, { computer: { ...noSessions, session: () => undefined, status: () => ({}) } })
   const program = connect('anyhost', { mod: 'anyhost', program: 'sessions' })

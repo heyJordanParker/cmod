@@ -599,6 +599,10 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         if (found === undefined) return undefined
         return sessionsData([found], here, visits, records, told)[0]
       },
+      launchedAt: (session) => {
+        const launch = liveLaunch(session)
+        return launch === undefined ? undefined : Date.parse(launch.openedAt)
+      },
       async status(session, told) {
         await harnessesStarted
         const record = newestRunning(session)

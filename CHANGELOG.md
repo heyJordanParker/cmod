@@ -7,6 +7,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - `board.labels()` lists a thread stored under an old id under that id and under its `th_` alias, and maps each old reply id to its thread, and `label.changed` names both ids of such a thread, so a client finds the label under whichever id a post names.
+- `cmod sessions update`, `end`, `open`, and `release` of a session that cmod serve launched less than 20 seconds ago wait for it to register, where they refused it as running on this computer, because a program on this computer lists it running before its own process list does.
 
 ### Added
 

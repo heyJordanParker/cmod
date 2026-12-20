@@ -681,6 +681,7 @@ const sweepMs = mailTtlMs / 10
 export type SessionComputer = {
   sessions(scope: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf, told: ToldAt): readonly SessionData[] | Promise<readonly SessionData[]>
   session(session: SessionId, registeredSession: RegisteredSessionOf, told: ToldAt, by?: string): SessionData | undefined | Promise<SessionData | undefined>
+  launchedAt?(session: SessionId): number | undefined
   status(session: SessionId, told: ToldAt): Pick<SessionData, 'process' | 'waitingFor'> | Promise<Pick<SessionData, 'process' | 'waitingFor'>>
   search(text: string, options: Readonly<Record<string, unknown>>): unknown
   indexed(session: SessionId): Promise<void>
@@ -1294,7 +1295,7 @@ export function routeSessions({
 
   const startingRegistration = async (session: SessionId) => {
     const found = await computer.session(session, registeredSession, toldAt(), 'startingRegistration')
-    const startedAt = found?.isRunning === true && found.process !== undefined ? Date.parse(found.process.startedAt) : Number.NaN
+    const startedAt = found?.isRunning === true && found.process !== undefined ? Date.parse(found.process.startedAt) : (computer.launchedAt?.(session) ?? Number.NaN)
     const left = Math.min(startedAt + registerWithinMs - now(), registerWithinMs)
     if (left > 0 && registrationOf(session) === undefined) await whenRegistered(session, left)
     return registrationOf(session)
@@ -1542,6 +1543,7 @@ export function routeSessions({
   const runnerElsewhere = async (session: string): Promise<ProviderIdentity | undefined> => {
     const here = (await device()).id
     if ((await computer.status(session as SessionId, toldAt())).process !== undefined) return undefined
+    if (registrationOf(session) !== undefined || (await startingRegistration(session as SessionId)) !== undefined) return undefined
     const runners = await Promise.all(
       (await providers.list(sessionsInterface)).map(async (other) => {
         const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...other })
