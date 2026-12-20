@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A mod's debug log names each `cmod.call` it makes, with the called mod, the method, and the milliseconds it took.
+
 ## [27.13.0] - 2026-12-20
 
 ### Added

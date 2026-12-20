@@ -38,6 +38,18 @@ export function withBareRefusals(claude: ModSession): ModSession {
   return { ...claude, cmod: { call } }
 }
 
+export function timingCalls(claude: ModSession): ModSession {
+  const call: ModSession['cmod']['call'] = async (input) => {
+    const start = performance.now()
+    try {
+      return await claude.cmod.call(input)
+    } finally {
+      claude.ui.log(`${claude.plugin.name}: cmod.call ${input.to}.${input.method} took ${Math.round(performance.now() - start)} ms`, { to: 'debug' })
+    }
+  }
+  return { ...claude, cmod: { call } }
+}
+
 export function answeringOwnCalls(claude: ModSession, router: Router): ModSession {
   const name = claude.plugin.name
   const call: ModSession['cmod']['call'] = async (input) => {

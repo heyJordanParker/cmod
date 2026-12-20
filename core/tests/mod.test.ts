@@ -2229,7 +2229,18 @@ test('a size from the state that is not a whole number above 0 keeps the pane at
   await tested.shown.pane.press('Next')
 
   expect(paneOpens(tested)).toEqual([{ id: 'steps', title: 'Steps' }])
-  expect(tested.shown.debug).toEqual(['demo: the Steps pane kept its size: the pane "steps" gets columns 0.5 from its state. Return a whole number above 0, or undefined for Claude Code\'s default.'])
+  expect(tested.shown.debug.filter((line) => !line.includes('cmod.call'))).toEqual(['demo: the Steps pane kept its size: the pane "steps" gets columns 0.5 from its state. Return a whole number above 0, or undefined for Claude Code\'s default.'])
+})
+
+test("a mod's call to another mod logs its method and milliseconds", async () => {
+  const provider = testMod(providerMod)
+  provider.fakes.fs.read = async () => 'export function parse(text: string) {}\n'
+  const consumer = testMod(consumerMod)
+  consumer.fakes.cmod.call = relayTo(provider)
+
+  await consumer.type('/outline src/a.ts')
+
+  expect(consumer.shown.debug).toContainEqual(expect.stringMatching(/^consumer: cmod\.call provider\.\w+ took \d+ ms$/))
 })
 
 type HistoryState = { project: { count: number; stepsBack: number } }

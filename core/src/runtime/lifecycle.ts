@@ -15,7 +15,7 @@ import { announcementMs, announcementOf } from './announce.js'
 import { bind } from './bound.js'
 import type { Conversations, Replies } from './conversations.js'
 import { hookTimes } from './hook-times.js'
-import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, noMethod, overranHook, stillInstalling, whileCmodInstalls, withBareRefusals } from './dependencies.js'
+import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, noMethod, overranHook, stillInstalling, timingCalls, whileCmodInstalls, withBareRefusals } from './dependencies.js'
 import type { Device } from '../session/context/turn/device.js'
 import { keepEngine } from './engine.js'
 import { classicFailure, classicHook, userSkillHook, type Hook, type HookFields, type HookListener, type RoutedEvent } from './hooks.js'
@@ -877,7 +877,7 @@ async function createMod<State extends object, Declared extends Options>(definit
   const { router, toaster } = runtime
   const report = (failure: Failure) => void toaster.fail(failure)
   let leavePress = async () => {}
-  const claude = afterPress(answeringOwnCalls(withBareRefusals(runtime.claude), router), () => leavePress())
+  const claude = afterPress(timingCalls(answeringOwnCalls(withBareRefusals(runtime.claude), router)), () => leavePress())
   const added: string[] = []
   const announce = (feature: string) => {
     added.push(feature)
