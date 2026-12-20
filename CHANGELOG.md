@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.8] - 2026-12-20
+
 ### Fixed
 
 - A Board listing no longer asks the index about an author session that has no transcript on this computer, such as one of another device, so those authors cost no read.
