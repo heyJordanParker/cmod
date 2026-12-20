@@ -397,7 +397,6 @@ export type Imports = {
       assign(id: string, actor: string | null): Promise<BoardMessage>
     }
     readonly inbox: BoardInbox
-    readonly person: { readonly inbox: BoardInbox }
     labels(): Promise<BoardLabels>
     poll(query?: BoardEventsQuery): Promise<BoardEvents>
     onEvent: ProviderOn<BoardEvent>
@@ -537,11 +536,6 @@ export const board: Imports['board'] = {
   },
   get inbox() {
     return boundInbox(() => bound().board.inbox)
-  },
-  person: {
-    get inbox() {
-      return boundInbox(() => bound().board.person.inbox)
-    },
   },
   labels: () => bound().board.labels(),
   poll: (query) => bound().board.poll(query),

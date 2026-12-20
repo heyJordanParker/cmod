@@ -1,4 +1,4 @@
-import type { BoardClaim, BoardInbox, BoardWrite, BoardWriteListener, Imports, InterfaceProvider } from '../mod.js'
+import type { BoardClaim, BoardWrite, BoardWriteListener, Imports, InterfaceProvider } from '../mod.js'
 
 type Served = InterfaceProvider<'cmod/Board'>
 
@@ -47,8 +47,21 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
       reopen: async (id, reason) => served().tasksReopen(await session(), id, reason),
       assign: async (id, actor) => served().tasksAssign(await session(), id, actor),
     },
-    inbox: inboxOf(served, session),
-    person: { inbox: inboxOf(served, async () => null) },
+    inbox: {
+      items: async (query) => served().inboxItems(await session(), query),
+      mark: async (id, options) => served().inboxMark(await session(), id, options),
+      markAll: async () => served().inboxMarkAll(await session()),
+      catchUp: async (options) => served().inboxCatchUp(await session(), options),
+      pause: async (until) => served().inboxPause(await session(), until),
+      level: async (channel, level) => served().inboxLevel(await session(), channel, level),
+      snooze: async (id, until) => served().inboxSnooze(await session(), id, until),
+      done: async (id) => served().inboxDone(await session(), id),
+      save: async (id) => served().inboxSave(await session(), id),
+      unsave: async (id) => served().inboxUnsave(await session(), id),
+      settings: async () => served().inboxSettings(await session()),
+      follow: async (target) => served().inboxFollow(await session(), target),
+      unfollow: async (id) => served().inboxUnfollow(await session(), id),
+    },
     labels: async () => served().labels(await session()),
     poll: async (query) => served().poll(await session(), query),
     onEvent: ((...args: unknown[]) => (served().onEvent as (...given: unknown[]) => unknown)(...args)) as Imports['board']['onEvent'],
@@ -58,24 +71,6 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
       const own = async (write: BoardWrite, signal: AbortSignal) => (write.session === (await session()) ? listener(write, signal) : undefined)
       return (served().beforePost as (...given: unknown[]) => unknown)(...(hasMatcher ? [args[0], own, args[2]] : [own, args[1]]))
     }) as Imports['board']['beforePost'],
-  }
-}
-
-function inboxOf(served: () => Served, reader: () => Promise<string | null>): BoardInbox {
-  return {
-    items: async (query) => served().inboxItems(await reader(), query),
-    mark: async (id, options) => served().inboxMark(await reader(), id, options),
-    markAll: async () => served().inboxMarkAll(await reader()),
-    catchUp: async (options) => served().inboxCatchUp(await reader(), options),
-    pause: async (until) => served().inboxPause(await reader(), until),
-    level: async (channel, level) => served().inboxLevel(await reader(), channel, level),
-    snooze: async (id, until) => served().inboxSnooze(await reader(), id, until),
-    done: async (id) => served().inboxDone(await reader(), id),
-    save: async (id) => served().inboxSave(await reader(), id),
-    unsave: async (id) => served().inboxUnsave(await reader(), id),
-    settings: async () => served().inboxSettings(await reader()),
-    follow: async (target) => served().inboxFollow(await reader(), target),
-    unfollow: async (id) => served().inboxUnfollow(await reader(), id),
   }
 }
 
