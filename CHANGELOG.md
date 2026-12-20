@@ -4,10 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.10] - 2026-12-20
+
+### Fixed
+
+- An agent type `cmod sessions update` gives a session stays its agent through every later resume, restart and wake, as its model and effort do, where Claude Code wrote back the agent it was launched with and the next resume ran that one.
+
 ## [27.12.9] - 2026-12-20
 
 ### Fixed
 
+- A session's agent that cmod sessions update chose stays its agent: cmod keeps it as its own choice, as it keeps the model and effort, and the next resume launches it, where Claude Code's own agent-setting row, which it rewrites from the agent it launched with, undid the update within one turn of a session running in a terminal the person opened.
 - `cmod sessions update`, `end`, `open` and `release` act on a session in its first seconds on this computer, where a program on the same computer that already listed it running made cmod refuse it as running elsewhere, and cmod serve logs each act it refuses with its caller and reason.
 
 ## [27.12.8] - 2026-12-20
