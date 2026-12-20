@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [28.1.1] - 2026-12-20
+
+### Changed
+
+- Every agent learns the Board's tag form from the cmod plugin's reply rules: `#th_<id>` for a thread, `#th_<id>-<reply>` for a message, `@[person+<id>]` for an agent, `#channel:`, `#project:`, and `#time:<UTC time ending in Z>`, so each draws as a chip with its name, and a bare or backticked id or a raw date stays plain text.
+
 ## [28.1.0] - 2026-12-20
 
 ### Added
