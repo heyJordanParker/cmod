@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { appendFile, rm, writeFile } from 'node:fs/promises'
@@ -118,6 +119,20 @@ test.concurrent("an update of an ended session's agent type writes it, and the n
   const args = await resumed()
 
   expect(updated).toEqual({ exitCode: 0, stdout: 'Updated session worker.\n', stderr: '' })
+  expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
+})
+
+test.concurrent("an open of a session whose chosen agent the transcript does not hold yet runs the chosen agent", async () => {
+  const { home, resumed } = await worker('ended', { isOwned: false })
+  await appendFile(transcriptOf(home), row(home, { type: 'agent-setting', agentSetting: 'cto' }))
+  const kept = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  kept.query("insert into choices (session, agentType) values ('worker', 'jarvis')").run()
+  kept.close()
+
+  const opened = await cmodWith(home, outside, 'sessions', 'open', 'worker')
+  const args = await resumed()
+
+  expect(opened.exitCode).toBe(0)
   expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
 })
 

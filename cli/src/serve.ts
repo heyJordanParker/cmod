@@ -523,6 +523,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
           cwd,
           checkouts,
           ...resumedOn(found),
+          ...resumedChoice(mail.choiceOf(session)),
           ...(owner === undefined ? {} : { owner }),
           ...(mail.computer.isBranch(session) ? { isBranch: true } : {}),
           ...(prompt === undefined ? {} : { prompt }),
