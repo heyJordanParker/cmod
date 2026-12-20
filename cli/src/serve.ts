@@ -289,13 +289,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     return started
   }
 
-  const recordedAgentOf = async (session: SessionId) => {
-    await index.indexSessions([session])
-    return index.getSession({ session, project: '', held: [], harnessRunning: runningSessions(), by: 'recordedAgent' })
-  }
-
   const stopOnce = async (session: SessionId, end: SessionEnd): Promise<boolean> => {
-    const recordedAgent = (await recordedAgentOf(session))?.agentType
     await mail.computer.endSession(session, end)
     await refreshRunning()
     const copies = runningOfSession(session)
@@ -308,13 +302,6 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     }
     if (signal !== undefined) await mail.computer.endSession(session, { ...end, signal })
     await refreshRunning()
-    if (recordedAgent !== undefined) {
-      const after = await recordedAgentOf(session)
-      if (after !== undefined && after.agentType !== recordedAgent) {
-        await appendFile(after.transcriptPath, `${JSON.stringify({ type: 'agent-setting', agentSetting: recordedAgent, sessionId: session })}\n`)
-        await index.indexSessions([session])
-      }
-    }
     if (end.message !== undefined) {
       const written = [...new Set(terminals)].flatMap((terminal) => (terminal === undefined ? [] : [writeToTerminal(terminal, `\r\n${end.message}\r\n`)]))
       messageShown.set(session, written.includes(true))
@@ -745,7 +732,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       async choose(session, { title, model, effort, agentType }, context, registeredSession) {
         const found = await index.getSession({ session, project: projectOf(session, context, registeredSession), held: [], harnessRunning: runningSessions(), by: 'choose' })
         if (found?.transcriptPath === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-        const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(agentType === undefined ? [] : [{ type: 'agent-setting', agentSetting: agentType, sessionId: session }]), ...(model === undefined && effort === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), sessionId: session }])]
+        const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(model === undefined && effort === undefined && agentType === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), ...(agentType === undefined ? {} : { agentType }), sessionId: session }])]
         await appendFile(found.transcriptPath, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
         await index.indexSessions([session])
         if (title !== undefined) routing.changed({ session, part: 'title' })
@@ -1576,7 +1563,7 @@ function folderTasks(folder: string): { readonly parent: string; readonly task: 
 
 function resumedOn(found: IndexedSession): { readonly model?: string; readonly effort?: string; readonly agentType?: string; readonly options?: Readonly<Record<string, string>> } {
   const { effort, agentType: launchedAs, compactAt, permissionMode } = found.settings ?? {}
-  const agentType = found.agentType ?? (typeof launchedAs === 'string' ? launchedAs : undefined)
+  const agentType = found.chosen?.agentType ?? found.agentType ?? (typeof launchedAs === 'string' ? launchedAs : undefined)
   const model = found.chosen?.model ?? found.model
   const chosenEffort = found.chosen?.effort ?? (typeof effort === 'string' ? effort : undefined)
   const options = { ...(typeof compactAt === 'number' ? { compactAt: String(compactAt) } : {}), ...(typeof permissionMode === 'string' ? { permissionMode } : {}) }

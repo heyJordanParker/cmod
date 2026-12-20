@@ -121,7 +121,7 @@ test.concurrent("an update of an ended session's agent type writes it, and the n
   expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
 })
 
-test.concurrent("a session resumes as the agent its record names last, whichever agent an update or its launch named before", async () => {
+test.concurrent("a session resumes as the agent an update chose, though Claude Code wrote its launch agent after the update", async () => {
   const { home, resumed } = await worker('ended', { isOwned: false })
 
   await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
@@ -130,7 +130,7 @@ test.concurrent("a session resumes as the agent its record names last, whichever
   await cmodWith(home, outside, 'sessions', 'send', 'worker', 'Go on')
   const args = await resumed()
 
-  expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'cto'])
+  expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
 })
 
 test.concurrent("a restart of a session the person opened in a herdr-core terminal ends it and resumes it as the agent an update named, though Claude Code writes its old agent as it exits, in a new terminal that carries every label of the old one", async () => {
