@@ -332,12 +332,13 @@ A mod that keeps files in storage off this computer, such as cloud object storag
 
 ## References: tags that open a page or an agent
 
-A reply or a Board post names an agent, a thread, a channel, or a project with a written reference, and an app draws each as a tag a person presses. Four kinds exist, each written one way:
+A reply or a Board post names an agent, a thread, a channel, a project, or a time with a written reference, and an app draws each as a tag a person presses. Five kinds exist, each written one way:
 
 - agent: `@[person+<session id>]`
 - thread: `#<thread id>`, a Board thread id such as `6649fe37-6z7`
 - channel: `#channel:<path>`
 - project: `#project:<owner>/<name>`
+- time: `#time:<UTC time ending in Z>`, such as `#time:2026-12-20T03:30Z` or `#time:2026-12-20T03:30:15Z`, with its id the time as written, so an app draws it in the reader's own zone. A date alone, a time with no `Z`, and a value that is no real time stay plain text, and `describe` answers a time's id as its label.
 
 `references`, `describe`, and `open` are imported from `mod.js`, so a mod that draws replies finds each reference, names it, and opens it with no knowledge of the app that shows it, as VS Code's `env.openExternal` routes a link to the extension that claimed it:
 

@@ -38,6 +38,20 @@ test('references finds a thread id of today\'s form, th_ and twelve letters, and
   expect(references('x#th_u433li6gtpsc and #th_short and #th_u433li6gtpscxyz')).toEqual([])
 })
 
+test('references finds a time written #time: with a UTC time to the minute or second ending in Z, and nothing for a date alone, a zoneless or bare time, a word, or an impossible value', () => {
+  const text = 'From #time:2026-12-20T03:30Z to #time:2026-12-20T03:30:15Z, at #time:2026-12-20T03:30Z.'
+
+  const found = references(text)
+
+  expect(found.map((each) => [each.kind, each.id, text.slice(each.start, each.end)])).toEqual([
+    ['time', '2026-12-20T03:30Z', '#time:2026-12-20T03:30Z'],
+    ['time', '2026-12-20T03:30:15Z', '#time:2026-12-20T03:30:15Z'],
+    ['time', '2026-12-20T03:30Z', '#time:2026-12-20T03:30Z'],
+  ])
+  for (const none of ['#time:2026-12-20', '#time:2026-12-20Z', '#time:2026-12-20 03:30', '2026-12-20T03:30Z', '#time:yesterday', '#time:2026-02-30T25:00Z', '#time:2026-12-20T03:30Zx'])
+    expect(references(none)).toEqual([])
+})
+
 test('describe answers each kind\'s label, in order', async () => {
   const longLine = 'x'.repeat(100)
   const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }), {

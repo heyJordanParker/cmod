@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `references()` finds a time, `#time:<UTC time ending in Z>` to the minute or second, as kind `time` with the time as its id, so an agent tags a time and each client draws it in the reader's zone, where a raw date stayed plain text. A date alone, a time with no `Z`, and an impossible value find nothing.
+
 ## [28.0.1] - 2026-12-20
 
 ### Fixed

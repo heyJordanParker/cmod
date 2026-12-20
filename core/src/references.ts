@@ -1,7 +1,7 @@
 import { bound } from './runtime/bound.js'
 import { firstLine } from './utils/text.js'
 
-export type ReferenceKind = 'agent' | 'thread' | 'channel' | 'project'
+export type ReferenceKind = 'agent' | 'thread' | 'channel' | 'project' | 'time'
 
 export type Reference = { readonly kind: ReferenceKind; readonly id: string }
 
@@ -9,21 +9,27 @@ export type FoundReference = Reference & { readonly start: number; readonly end:
 
 export type Opened = { readonly href: string } | { readonly isOpened: true }
 
-const written = /@\[person\+([^\]\s]+)\]|(?<!\w)#(?:channel:(\w[\w-]*(?:\/\w[\w-]*)*)|project:(\w[\w-]*(?:\.\w[\w-]*)*\/\w[\w-]*(?:\.\w[\w-]*)*)|([0-9a-f]{8}(?:-[0-9a-z]+)+)|(th_[0-9a-z]{12}(?:-[0-9a-z]+)?)(?!\w))/g
+const written = /@\[person\+([^\]\s]+)\]|(?<!\w)#(?:channel:(\w[\w-]*(?:\/\w[\w-]*)*)|project:(\w[\w-]*(?:\.\w[\w-]*)*\/\w[\w-]*(?:\.\w[\w-]*)*)|([0-9a-f]{8}(?:-[0-9a-z]+)+)|(th_[0-9a-z]{12}(?:-[0-9a-z]+)?)(?!\w)|time:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z)(?!\w))/g
 
 const labelLength = 80
 
 export const threadLabel = (text: string): string => firstLine(text).slice(0, labelLength)
 
+const isTime = (id: string): boolean => {
+  const at = new Date(id)
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 16) === id.slice(0, 16)
+}
+
 export function references(text: string): FoundReference[] {
-  return [...text.matchAll(written)].map((match) => {
-    const [whole, agent, channel, project, thread, board] = match
+  return [...text.matchAll(written)].flatMap((match): FoundReference[] => {
+    const [whole, agent, channel, project, thread, board, time] = match
     const start = match.index
     const end = start + whole.length
-    if (agent !== undefined) return { kind: 'agent', id: agent, start, end }
-    if (channel !== undefined) return { kind: 'channel', id: channel, start, end }
-    if (project !== undefined) return { kind: 'project', id: project, start, end }
-    return { kind: 'thread', id: thread ?? board ?? '', start, end }
+    if (agent !== undefined) return [{ kind: 'agent', id: agent, start, end }]
+    if (channel !== undefined) return [{ kind: 'channel', id: channel, start, end }]
+    if (project !== undefined) return [{ kind: 'project', id: project, start, end }]
+    if (time !== undefined) return isTime(time) ? [{ kind: 'time', id: time, start, end }] : []
+    return [{ kind: 'thread', id: thread ?? board ?? '', start, end }]
   })
 }
 
