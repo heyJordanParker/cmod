@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A Board listing no longer asks the index about an author session that has no transcript on this computer, such as one of another device, so those authors cost no read.
 - A Board listing reads the titles of the sessions it names in one index query, where each session cost its own `getSession` read, so a restart's burst of up to 81 reads at once is one.
 
 ### Added

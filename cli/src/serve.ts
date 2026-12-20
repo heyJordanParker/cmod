@@ -383,7 +383,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       .then(async (found) => {
         const held = new Set(found.map((row) => row.id))
         for (const row of found) if (row.title !== '') titles.set(row.id, row.title)
-        await Promise.all(wanted.filter((session) => !held.has(session)).map((session) => indexedSession(session, 'titleOf').then((indexed) => (indexed === undefined || indexed.title === '' ? undefined : void titles.set(session, indexed.title)))))
+        await Promise.all(wanted.filter((session) => !held.has(session) && hasTranscript(SessionId.parse(session), '')).map((session) => indexedSession(session, 'titleOf').then((indexed) => (indexed === undefined || indexed.title === '' ? undefined : void titles.set(session, indexed.title)))))
       })
       .catch(reportBoard)
       .finally(() => wanted.forEach(answered))
