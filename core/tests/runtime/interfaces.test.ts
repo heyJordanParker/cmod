@@ -4477,6 +4477,38 @@ test("an update of a session that runs on this computer takes its model before t
   serve.close()
 })
 
+test("an update of a session that runs on this computer with no transcript yet is taken here, though a program on this computer lists it running too", async () => {
+  const chosen: unknown[] = []
+  const running = { process: sessionNamed('fresh', true).process }
+  const { serve, connect, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: () => undefined, status: (id) => (id === 'fresh' ? running : {}), choose: async (session, settings) => (chosen.push([session, settings]), null) } })
+  const program = connect('anyhost', { mod: 'anyhost', program: 'sessions' })
+  program.served.provide('cmod/Sessions', { session: async (id: string) => ({ ...sessionNamed(id, true), device: { id: 'mac-id', name: 'mac' } }) })
+  await program.client.request('$/providers', { interface: 'cmod/Sessions' })
+  const { app } = appOn(fetch)
+
+  const answer = await app.request('cmod/Sessions.update', ['fresh', { agentType: 'general-purpose' }]).catch((error: unknown) => (error as Error).message)
+
+  expect({ answer, chosen }).toEqual({ answer: null, chosen: [['fresh', { agentType: 'general-purpose' }]] })
+  await app.close()
+  await program.client.close()
+  serve.close()
+})
+
+test("cmod serve notes each act it refuses because a program lists the session running elsewhere, with the session, the act, the caller, and that program", async () => {
+  const { serve, connect, fetch, noted } = servedComputer({}, {}, { computer: { ...noSessions, session: () => undefined, status: () => ({}) } })
+  const program = connect('anyhost', { mod: 'anyhost', program: 'sessions' })
+  program.served.provide('cmod/Sessions', { session: async (id: string) => ({ ...sessionNamed(id, true), device: { id: 'other-id', name: 'other' } }) })
+  await program.client.request('$/providers', { interface: 'cmod/Sessions' })
+  const { app } = appOn(fetch)
+
+  const answer = await app.request('cmod/Sessions.update', ['away', { agentType: 'general-purpose' }, { caller: 'planner' }]).catch((error: unknown) => (error as Error).message)
+
+  expect({ answer, noted }).toEqual({ answer: 'Session away runs on mac, so this computer keeps no title, model, or effort for it.', noted: ['refused update of session away, asked by session planner, because the anyhost/sessions provider on mac lists it running and this computer\'s own process list holds none for it'] })
+  await app.close()
+  await program.client.close()
+  serve.close()
+})
+
 test("mail to an ended session whose files are on this computer resumes it here, and never reaches another program on this computer that also lists it", async () => {
   const resumed: unknown[] = []
   const sentThere: unknown[] = []

@@ -1172,7 +1172,7 @@ export function routeSessions({
     if (action === 'update' && isObject(input) && ['pinned', 'resting', 'repositoryUrl', 'parent', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
     if (action === 'open' || action === 'release') {
       const runner = await runnerElsewhere(session)
-      if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
+      if (runner !== undefined) throw await refusedOn(session, action, runner, context, `so this computer takes no ${action} for it`)
       if (action === 'release') return computer.release(session, endOf('release', callerOf(context)))
       return restoreSession(session, context, true)
     }
@@ -1222,7 +1222,7 @@ export function routeSessions({
     const { parent } = rest
     if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined && (await computer.session(session, registeredSession, toldAt(), 'update'))?.isRunning !== true) {
       const runner = await runnerElsewhere(session)
-      if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no ${pinned !== undefined || resting !== undefined ? 'mark' : 'title, model, or effort'} for it.`)
+      if (runner !== undefined) throw await refusedOn(session, 'update', runner, context, `so this computer keeps no ${pinned !== undefined || resting !== undefined ? 'mark' : 'title, model, or effort'} for it`)
     }
     if (parent === null) {
       const [task] = await computer.tasks({ child: session })
@@ -1280,12 +1280,17 @@ export function routeSessions({
     return pid === undefined ? 'no caller named' : `process ${pid}`
   }
 
+  const refusedOn = async (session: SessionId, action: string, runner: ProviderIdentity, context: SessionContext, reason: string) => {
+    note(`refused ${action} of session ${session}, asked by ${await askedBy(context)}, because the ${runner.mod}/${runner.program ?? runner.mod} provider on ${nameOf(runner)} lists it running and this computer's own process list holds none for it`)
+    return new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, ${reason}.`)
+  }
+
   const acted = async (session: SessionId, action: string, input: unknown, context: SessionContext): Promise<unknown> => {
     const registration = registrationOf(session) ?? (action === 'startTask' ? undefined : await startingRegistration(session))
     if (loggedActions.includes(action)) note(`${action} of session ${session}, which ${registration === undefined ? 'sleeps' : 'runs'}, asked by ${await askedBy(context)}`)
     if (registration !== undefined) return registration.connection.request(sessionActs.act, { action, input, ...context })
     const runner = action === 'startTask' ? undefined : await runnerElsewhere(session)
-    if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
+    if (runner !== undefined) throw await refusedOn(session, action, runner, context, `so this computer takes no ${action} for it`)
     const answer = await computer.unheld(session, action, input, context, registeredSession)
     return action === 'startTask' ? keptStart(session, answer) : answer
   }
@@ -1497,6 +1502,7 @@ export function routeSessions({
 
   const runnerElsewhere = async (session: string): Promise<ProviderIdentity | undefined> => {
     const here = (await device()).id
+    if ((await computer.status(session as SessionId, toldAt())).process !== undefined) return undefined
     const runners = await Promise.all(
       (await providers.list(sessionsInterface)).map(async (other) => {
         const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...other })
