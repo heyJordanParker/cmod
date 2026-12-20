@@ -1203,7 +1203,7 @@ export function routeSessions({
     const target = isObject(input) ? input['device'] : undefined
     if (typeof target !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.move takes device, the name of the device the session moves to.`)
     const cwd = isObject(input) ? input['cwd'] : undefined
-    const found = await computer.session(session, registeredSession, toldAt())
+    const found = await computer.session(session, registeredSession, toldAt(), 'move')
     if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No device holds session ${session}. cmod sessions list names each session's device.`)
     const reached = withAgent(found, (await device()).id)
     if (reached.agent === undefined) throw new Error(`Session ${session} has no agent, so cmod cannot carry its threads, claims, and inbox to ${target}.`)
@@ -1220,7 +1220,7 @@ export function routeSessions({
     const chosen = chosenOf(changes)
     const { pinned, resting, repositoryUrl, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
     const { parent } = rest
-    if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined && (await computer.session(session, registeredSession, toldAt()))?.isRunning !== true) {
+    if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined && (await computer.session(session, registeredSession, toldAt(), 'update'))?.isRunning !== true) {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no ${pinned !== undefined || resting !== undefined ? 'mark' : 'title, model, or effort'} for it.`)
     }
@@ -1264,7 +1264,7 @@ export function routeSessions({
     })
 
   const startingRegistration = async (session: SessionId) => {
-    const found = await computer.session(session, registeredSession, toldAt())
+    const found = await computer.session(session, registeredSession, toldAt(), 'startingRegistration')
     const startedAt = found?.isRunning === true && found.process !== undefined ? Date.parse(found.process.startedAt) : Number.NaN
     const left = Math.min(startedAt + registerWithinMs - now(), registerWithinMs)
     if (left > 0 && registrationOf(session) === undefined) await whenRegistered(session, left)
@@ -1362,7 +1362,7 @@ export function routeSessions({
     eachTask(
       open.filter((task) => task.pausedWith === undefined),
       async (task) => {
-        if (task.device === undefined && registrationOf(task.child) === undefined && (await computer.session(task.child, registeredSession, toldAt()))?.isRunning !== true) return
+        if (task.device === undefined && registrationOf(task.child) === undefined && (await computer.session(task.child, registeredSession, toldAt(), 'pauseTasks'))?.isRunning !== true) return
         await computer.pauseTask(task.child, parent)
         await endTask(task, parent)
       },
@@ -1386,7 +1386,7 @@ export function routeSessions({
   }
 
   const restoreSession = async (session: SessionId, context: SessionContext, isAsked: boolean): Promise<SessionProcess> => {
-    note(`open of session ${session}, which ${(await computer.session(session, registeredSession, toldAt()))?.isRunning === true ? 'runs' : 'sleeps'}, asked by ${isAsked ? await askedBy(context) : 'cmod serve restoring it'}`)
+    note(`open of session ${session}, which ${(await computer.session(session, registeredSession, toldAt(), 'restoreSession'))?.isRunning === true ? 'runs' : 'sleeps'}, asked by ${isAsked ? await askedBy(context) : 'cmod serve restoring it'}`)
     const row = (await computer.keptSessions(session))[0]
     const prompt = await continuationOf(row, isAsked)
     if (row?.pausedWith !== undefined) await computer.moveSession(session, { pausedWith: null })
@@ -1398,7 +1398,7 @@ export function routeSessions({
   const lost = async (session: SessionId) => {
     const row = (await computer.keptSessions(session))[0]
     if (row === undefined || row.end !== undefined || row.pausedWith !== undefined || registrationOf(session) !== undefined) return
-    if ((await computer.session(session, registeredSession, toldAt()))?.isRunning === true || (await runnerElsewhere(session)) !== undefined) return
+    if ((await computer.session(session, registeredSession, toldAt(), 'lost'))?.isRunning === true || (await runnerElsewhere(session)) !== undefined) return
     await computer.endSession(session, endOf('lost'))
     changed({ session, part: 'running' })
     await moveTaskOf(session)
@@ -1409,7 +1409,7 @@ export function routeSessions({
       try {
         if (row.pausedWith !== undefined || registrationOf(row.session) !== undefined) continue
         if (row.end !== undefined && row.end.reason !== 'shutdown') continue
-        const found = await computer.session(row.session, registeredSession, toldAt())
+        const found = await computer.session(row.session, registeredSession, toldAt(), 'restore')
         if (found?.isRunning === true || (await runnerElsewhere(row.session)) !== undefined) continue
         if (found === undefined) {
           await computer.endSession(row.session, endOf('lost'))
@@ -1463,7 +1463,7 @@ export function routeSessions({
       placed.add(agent)
       const listedInstance = rows.find((each) => each.agent === agent && !computer.isBranch(each.id))
       const instanceId = listedInstance?.id ?? computer.agentSessions(agent)[0]
-      const read = listedInstance ?? (instanceId === undefined ? undefined : await computer.session(instanceId, registeredSession, toldAt()))
+      const read = listedInstance ?? (instanceId === undefined ? undefined : await computer.session(instanceId, registeredSession, toldAt(), 'agentRows'))
       const newest = branches.toSorted((one, other) => Date.parse(other.lastAt) - Date.parse(one.lastAt))
       const head = read === undefined ? (newest[0] as SessionData) : listedInstance ?? (await viewOf(read))
       const inside = newest.filter((each) => each.id !== head.id)
@@ -1598,7 +1598,7 @@ export function routeSessions({
   type HeldSource = { readonly data: SessionData; readonly messages: () => Promise<unknown> }
 
   const sourceOf = async (source: SessionId): Promise<HeldSource> => {
-    const here = await computer.session(source, registeredSession, toldAt())
+    const here = await computer.session(source, registeredSession, toldAt(), 'sourceOf')
     if (here !== undefined) return { data: here, messages: async () => computer.read(source, 'messages', {}, registeredSession) }
     for (const other of await providers.list(sessionsInterface)) {
       const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...other })
@@ -1742,7 +1742,7 @@ export function routeSessions({
     const claim = current.claim
     const row = (await computer.keptSessions(session))[0]
     if (row?.end === undefined || row.end.reason === 'shutdown' || registrationOf(session) !== undefined) return
-    const data = await computer.session(session, registeredSession, toldAt())
+    const data = await computer.session(session, registeredSession, toldAt(), 'settle')
     if (data?.isRunning === true) return
     const end = row.end
     await settleWith(session, { ...current, claim }, async () => {
@@ -1817,7 +1817,7 @@ export function routeSessions({
   const unansweredLookups = new Set<string>()
 
   const unheldRoute = async (session: SessionId): Promise<Unheld> => {
-    const found = await computer.session(session, registeredSession, toldAt())
+    const found = await computer.session(session, registeredSession, toldAt(), 'unheldRoute')
     if (found?.isRunning === true) return { to: 'wait' }
     try {
       const runner = await runnerElsewhere(session)
@@ -1943,7 +1943,7 @@ export function routeSessions({
   const sentWithAsk = new Set<number>()
 
   const askOf = async (mail: Mail, registration: Registration, send?: object) => {
-    const here = await computer.session(registration.session, registeredSession, toldAt())
+    const here = await computer.session(registration.session, registeredSession, toldAt(), 'askOf')
     const process = here === undefined ? undefined : (await viewOf(here)).process
     return { mail: mailSeenBy(mail, registration.session), ...(process === undefined ? {} : { process }), ...(send === undefined ? {} : { send }) }
   }
@@ -2005,7 +2005,7 @@ export function routeSessions({
       await bounce(reworded, `mail ${mail.id} looped`)
       return undefined
     }
-    if (registrationOf(target) === undefined && (await computer.session(target, registeredSession, toldAt())) === undefined) {
+    if (registrationOf(target) === undefined && (await computer.session(target, registeredSession, toldAt(), 'consult')) === undefined) {
       await bounce(reworded, `Session ${target} is not on this computer, so mail ${mail.id} cannot go there.`)
       return undefined
     }
@@ -2142,7 +2142,7 @@ export function routeSessions({
     }
     const from = SessionId.is(answer['from']) && answer['from'] !== written.from ? answer['from'] : undefined
     const { fromTitle: writtenTitle, fromAgent: writtenAgent, ...rest } = written
-    const fromSession = from === undefined ? undefined : await computer.session(from, registeredSession, toldAt())
+    const fromSession = from === undefined ? undefined : await computer.session(from, registeredSession, toldAt(), 'sendersAnswer')
     const fromTitle = from === undefined ? writtenTitle : fromSession?.title
     const fromAgent = from === undefined ? writtenAgent : fromSession?.agentType
     return {
@@ -2159,7 +2159,7 @@ export function routeSessions({
 
   const asItsAgent = async (mail: SentMail & { readonly from: SessionId }): Promise<SentMail> => {
     const instance = actingAs(mail.from)
-    const title = (await computer.session(instance, registeredSession, toldAt()))?.title
+    const title = (await computer.session(instance, registeredSession, toldAt(), 'asItsAgent'))?.title
     return { ...mail, from: instance, sender: mail.sender ?? mail.from, ...(title === undefined ? {} : { fromTitle: title }) }
   }
 
@@ -2168,7 +2168,7 @@ export function routeSessions({
     const written = mail.from !== undefined && computer.isBranch(mail.from) ? await asItsAgent({ ...mail, from: mail.from }) : mail
     const sent = asksSend(written) ? await sendersAnswer(session, written, context) : written
     const isConnected = registrationOf(session) !== undefined
-    const found = isConnected ? undefined : await computer.session(session, registeredSession, toldAt())
+    const found = isConnected ? undefined : await computer.session(session, registeredSession, toldAt(), 'send')
     if (!isConnected && found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
     const stored = { session, ...sent, ...caller, sentAt: new Date(now()).toISOString() }
@@ -2185,7 +2185,7 @@ export function routeSessions({
 
   const notified = async (session: SessionId) => {
     for (const each of [...notifying].filter((entry) => entry.session === session)) {
-      const listed = await computer.session(session, registeredSession, toldAt())
+      const listed = await computer.session(session, registeredSession, toldAt(), 'notified')
       if (listed === undefined) continue
       const data = await viewOf(listed)
       const reached: WaitCondition = data.isRunning ? (data.process?.status ?? 'starting') : 'ended'
@@ -2200,7 +2200,7 @@ export function routeSessions({
     if (!SessionId.is(caller)) throw new RpcError(rpcCodes.invalidParams, 'notify takes the session to message, as { session }.')
     const conditions = Array.isArray(condition) && condition.length > 0 ? condition : ['ended']
     if (!conditions.every((each): each is WaitCondition => typeof each === 'string' && waitConditions.includes(each as WaitCondition))) throw new RpcError(rpcCodes.invalidParams, `notify takes a condition of ${waitConditions.join(', ')}.`)
-    if (registrationOf(target) === undefined && (await computer.session(target, registeredSession, toldAt())) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${target} on this computer.`)
+    if (registrationOf(target) === undefined && (await computer.session(target, registeredSession, toldAt(), 'notify')) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${target} on this computer.`)
     notifying.add({ session: target, condition: conditions, caller })
     void notified(target).catch(report)
     return null
@@ -2208,7 +2208,7 @@ export function routeSessions({
 
   const readMail = async (session: SessionId, options: Readonly<Record<string, unknown>>) => {
     const kept = (await computer.mail(session, { ...(typeof options['last'] === 'number' ? { last: options['last'] } : {}), ...(MailId.is(options['id']) ? { id: options['id'] } : {}) })).map((mail) => mailSeenBy(mail, session))
-    if (kept.length > 0 || registrationOf(session) !== undefined || (await computer.session(session, registeredSession, toldAt())) !== undefined) return kept
+    if (kept.length > 0 || registrationOf(session) !== undefined || (await computer.session(session, registeredSession, toldAt(), 'readMail')) !== undefined) return kept
     throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
   }
 
@@ -2276,7 +2276,7 @@ export function routeSessions({
       const elsewhere = agentIdPattern.test(asked) ? await agentElsewhere(asked) : undefined
       if (elsewhere !== undefined) return elsewhere.session
       const session = resolvedSession(asked)
-      const found = await computer.session(session, registeredSession, toldAt())
+      const found = await computer.session(session, registeredSession, toldAt(), 'listSessions')
       if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
       return viewOf(found)
     },
@@ -2289,7 +2289,7 @@ export function routeSessions({
     start,
     subscribe: async (session: SessionId, after?: unknown): Promise<SessionSubscribed> => {
       const before = latestOf(session)
-      const found = await computer.session(session, registeredSession, toldAt())
+      const found = await computer.session(session, registeredSession, toldAt(), 'listSessions')
       if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
       const missed = missedSince(session, after)
       if (missed !== undefined) return { sequence: latestOf(session), changes: missed }
@@ -2324,7 +2324,7 @@ export function routeSessions({
   const showing = async (session: string) => {
     const registration = registrationOf(session)
     if (registration !== undefined) return registration.connection
-    const isRunning = (await computer.session(SessionId.parse(session), registeredSession, new Map()))?.isRunning === true
+    const isRunning = (await computer.session(SessionId.parse(session), registeredSession, new Map(), 'showing'))?.isRunning === true
     throw new RpcError(rpcCodes.notHeld, isRunning ? `Session ${session} runs here, but no cmod plugin of 7.0.0 or later in it reaches cmod serve, so its views show only in Claude Code. Run /reload-plugins in it to show them here.` : `No session ${session} runs on this computer, so it shows no UI.`)
   }
 
@@ -2670,7 +2670,7 @@ export function routeSessions({
     shownAt: (session) => shownAt.get(session),
     heldFor: (session) => Object.entries(perSession).flatMap(([name, each]) => (each.has(session) ? [name] : [])),
     read: async (session) => {
-      const found = await computer.session(session, registeredSession, toldAt())
+      const found = await computer.session(session, registeredSession, toldAt(), 'routes')
       return found === undefined ? undefined : viewOf(found)
     },
     ownerHolds,

@@ -8,6 +8,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - A Board listing reads the titles of the sessions it names in one index query, where each session cost its own `getSession` read, so a restart's burst of up to 81 reads at once is one.
 
+### Added
+
+- The index work line's `asked by` names each `computer.session` caller by its function, such as `send`, `restoreSession`, and `listSessions`, where 23 sites counted as `session`.
+
 ## [27.12.7] - 2026-12-20
 
 ### Fixed
