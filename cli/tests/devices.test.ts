@@ -190,7 +190,7 @@ test("a post that names a thread another device holds labels the reference with 
   const there = JSON.parse((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', 'Checkout times out\nit takes 40 s', '--json')).stdout) as { readonly id: string }
   await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', 'dev')
 
-  const post = JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', `see ${there.id}`, '--json')).stdout) as { readonly references: readonly { readonly id: string; readonly label: string }[] }
+  const post = JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', `see #${there.id}`, '--json')).stdout) as { readonly references: readonly { readonly id: string; readonly label: string }[] }
 
   expect(post.references.map((each) => [each.id, each.label])).toEqual([[there.id, 'Checkout times out']])
 })
@@ -200,7 +200,7 @@ test("a post another device holds that names a thread this device holds reads he
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
   await listsDevices(mac, devbox)
   const here = JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', 'Login loops\nit never ends', '--json')).stdout) as { readonly id: string }
-  const there = JSON.parse((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', `see ${here.id}`, '--json')).stdout) as { readonly id: string }
+  const there = JSON.parse((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', `see #${here.id}`, '--json')).stdout) as { readonly id: string }
   await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', 'dev')
 
   const read = JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', there.id, '--json')).stdout) as { readonly message: { readonly references: readonly { readonly id: string; readonly label: string }[] } }

@@ -187,18 +187,18 @@ test('a post and its replies read back as one thread, each by the session that w
   expect(thread.replies).toMatchObject([{ id: reply.id, re: root.id, text: 'on it', author: { name: 'Lead' } }])
 })
 
-test("a read gives each reference in a post with its offsets and its label: the title of a thread, a bare reply id's thread, and the name of an agent", async () => {
+test("a read gives each reference in a post with its offsets and its label: the title of a thread, a reply id's thread, and the name of an agent, and a bare id is no reference", async () => {
   const { board } = await boardOn()
   const target = await board.post(worker, 'dev', 'Checkout times out\nit takes 40 s')
   const answer = await board.reply(lead, target.id, 'on it')
-  const text = `see #${target.id} and ${answer.id} for @[person+${lead}]`
+  const text = `see #${target.id} and #${answer.id}, not ${target.id}, for @[person+${lead}]`
   const post = await board.post(worker, 'dev', text)
 
   const thread = await board.thread(null, post.id)
 
   expect(thread.message.references).toEqual([
     { kind: 'thread', id: target.id, start: text.indexOf(`#${target.id}`), end: text.indexOf(`#${target.id}`) + target.id.length + 1, label: 'Checkout times out' },
-    { kind: 'thread', id: answer.id, start: text.indexOf(answer.id), end: text.indexOf(answer.id) + answer.id.length, label: 'Checkout times out' },
+    { kind: 'thread', id: answer.id, start: text.indexOf(`#${answer.id}`), end: text.indexOf(`#${answer.id}`) + answer.id.length + 1, label: 'Checkout times out' },
     { kind: 'agent', id: lead, start: text.indexOf('@[person+'), end: text.length, label: 'Lead' },
   ])
   expect(target.references).toEqual([])
@@ -293,7 +293,7 @@ test("a post that names a thread stored under an old id by its th_ id labels the
   await writeFile(join(store, 'board', 'dev', '6649fe37-1.jsonl'), text)
   const { board } = await boardOn({ store })
 
-  const post = await board.post(lead, 'dev', `see ${aliasOfRoot('6649fe37-1')}`)
+  const post = await board.post(lead, 'dev', `see #${aliasOfRoot('6649fe37-1')}`)
 
   expect(post.references.map((each) => each.label)).toEqual(['Checkout times out'])
 })

@@ -9,7 +9,7 @@ export type FoundReference = Reference & { readonly start: number; readonly end:
 
 export type Opened = { readonly href: string } | { readonly isOpened: true }
 
-const written = /@\[person\+([^\]\s]+)\]|(?<!\w)#(?:channel:(\w[\w-]*(?:\/\w[\w-]*)*)|project:(\w[\w-]*(?:\.\w[\w-]*)*\/\w[\w-]*(?:\.\w[\w-]*)*)|([0-9a-f]{8}(?:-[0-9a-z]+)+))|(?:(?<!\w)#|(?<![\w#]))(th_[0-9a-z]{12}(?:-[0-9a-z]+)?)(?!\w)/g
+const written = /@\[person\+([^\]\s]+)\]|(?<!\w)#(?:channel:(\w[\w-]*(?:\/\w[\w-]*)*)|project:(\w[\w-]*(?:\.\w[\w-]*)*\/\w[\w-]*(?:\.\w[\w-]*)*)|([0-9a-f]{8}(?:-[0-9a-z]+)+)|(th_[0-9a-z]{12}(?:-[0-9a-z]+)?)(?!\w))/g
 
 const labelLength = 80
 
