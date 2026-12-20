@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [28.2.2] - 2026-12-20
+
+### Fixed
+
+- `cmod sessions restart` of a session whose agent `cmod sessions update` chose before its first turn runs that agent, where it ran the agent the session started with, and `cmod sessions list` shows the chosen agent for every session that holds one.
+
 ## [28.2.1] - 2026-12-20
 
 ### Fixed
