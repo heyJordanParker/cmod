@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `board.person.inbox` reads and changes the person's own Board inbox from a mod, with every member of `board.inbox`, so a mod's view can list, mark, snooze, and clear the person's items as the browser app does.
+
 ## [30.1.0] - 2026-12-20
 
 ### Changed

@@ -296,6 +296,22 @@ export type InterfaceProvider<Name extends InterfaceName> = { readonly mod: stri
   readonly [Method in keyof MethodsOf<Name>]: MethodsOf<Name>[Method] extends (...args: infer Args) => infer Result ? (...args: Args) => Promise<Awaited<Result>> : never
 } & { readonly [Event in keyof EventsOf<Name> & string as `on${Event}`]: ProviderOn<EventsOf<Name>[Event]> } & { readonly [Event in keyof EventsOf<Name> & string as `before${Event}`]: ProviderBefore<EventsOf<Name>[Event]> }
 
+export type BoardInbox = {
+  items(query?: BoardInboxQuery): Promise<BoardInboxPage>
+  mark(id: string, options?: { unread?: boolean }): Promise<BoardInboxItem>
+  markAll(): Promise<{ marked: number }>
+  catchUp(options?: { keep?: boolean }): Promise<{ item: BoardInboxItem | null; left: number }>
+  pause(until: string | null): Promise<{ until: string | null }>
+  level(channel: string, level: 'all' | 'mentions' | 'mute'): Promise<{ channel: string; level: string }>
+  snooze(id: string, until: string | null): Promise<BoardInboxItem>
+  done(id: string): Promise<{ ok: true }>
+  save(id: string): Promise<BoardInboxItem>
+  unsave(id: string): Promise<{ ok: true }>
+  settings(): Promise<BoardInboxSettings>
+  follow(target: string | { channel?: string; id?: string }): Promise<Record<string, JsonValue>>
+  unfollow(id: string): Promise<{ ok: true }>
+}
+
 export type Imports = {
   readonly sessions: Sessions
   readonly commands: {
@@ -380,21 +396,8 @@ export type Imports = {
       reopen(id: string, reason: string): Promise<BoardMessage>
       assign(id: string, actor: string | null): Promise<BoardMessage>
     }
-    readonly inbox: {
-      items(query?: BoardInboxQuery): Promise<BoardInboxPage>
-      mark(id: string, options?: { unread?: boolean }): Promise<BoardInboxItem>
-      markAll(): Promise<{ marked: number }>
-      catchUp(options?: { keep?: boolean }): Promise<{ item: BoardInboxItem | null; left: number }>
-      pause(until: string | null): Promise<{ until: string | null }>
-      level(channel: string, level: 'all' | 'mentions' | 'mute'): Promise<{ channel: string; level: string }>
-      snooze(id: string, until: string | null): Promise<BoardInboxItem>
-      done(id: string): Promise<{ ok: true }>
-      save(id: string): Promise<BoardInboxItem>
-      unsave(id: string): Promise<{ ok: true }>
-      settings(): Promise<BoardInboxSettings>
-      follow(target: string | { channel?: string; id?: string }): Promise<Record<string, JsonValue>>
-      unfollow(id: string): Promise<{ ok: true }>
-    }
+    readonly inbox: BoardInbox
+    readonly person: { readonly inbox: BoardInbox }
     labels(): Promise<BoardLabels>
     poll(query?: BoardEventsQuery): Promise<BoardEvents>
     onEvent: ProviderOn<BoardEvent>
@@ -475,6 +478,24 @@ export const telemetry: Imports['telemetry'] = {
   query: (filter, options) => bound().telemetry.query(filter, options),
 }
 
+function boundInbox(inbox: () => BoardInbox): BoardInbox {
+  return {
+    items: (query) => inbox().items(query),
+    mark: (id, options) => inbox().mark(id, options),
+    markAll: () => inbox().markAll(),
+    catchUp: (options) => inbox().catchUp(options),
+    pause: (until) => inbox().pause(until),
+    level: (channel, level) => inbox().level(channel, level),
+    snooze: (id, until) => inbox().snooze(id, until),
+    done: (id) => inbox().done(id),
+    save: (id) => inbox().save(id),
+    unsave: (id) => inbox().unsave(id),
+    settings: () => inbox().settings(),
+    follow: (target) => inbox().follow(target),
+    unfollow: (id) => inbox().unfollow(id),
+  }
+}
+
 export const board: Imports['board'] = {
   upload: (file) => bound().board.upload(file),
   download: (id) => bound().board.download(id),
@@ -514,21 +535,8 @@ export const board: Imports['board'] = {
     reopen: (id, reason) => bound().board.tasks.reopen(id, reason),
     assign: (id, actor) => bound().board.tasks.assign(id, actor),
   },
-  inbox: {
-    items: (query) => bound().board.inbox.items(query),
-    mark: (id, options) => bound().board.inbox.mark(id, options),
-    markAll: () => bound().board.inbox.markAll(),
-    catchUp: (options) => bound().board.inbox.catchUp(options),
-    pause: (until) => bound().board.inbox.pause(until),
-    level: (channel, level) => bound().board.inbox.level(channel, level),
-    snooze: (id, until) => bound().board.inbox.snooze(id, until),
-    done: (id) => bound().board.inbox.done(id),
-    save: (id) => bound().board.inbox.save(id),
-    unsave: (id) => bound().board.inbox.unsave(id),
-    settings: () => bound().board.inbox.settings(),
-    follow: (target) => bound().board.inbox.follow(target),
-    unfollow: (id) => bound().board.inbox.unfollow(id),
-  },
+  inbox: boundInbox(() => bound().board.inbox),
+  person: { inbox: boundInbox(() => bound().board.person.inbox) },
   labels: () => bound().board.labels(),
   poll: (query) => bound().board.poll(query),
   onEvent: ((...args: Parameters<Imports['board']['onEvent']>) => bound().board.onEvent(...(args as [never, never]))) as Imports['board']['onEvent'],

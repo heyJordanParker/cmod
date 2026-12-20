@@ -80,3 +80,26 @@ test("a Board write a person's press runs is the person's, so it wakes the sessi
     ['test-session', 'm1', 'checked'],
   ])
 })
+
+test("a mod reads and changes the person's inbox through board.person.inbox at any time, and its session's inbox through board.inbox", async () => {
+  const called: unknown[] = []
+  const methods = {
+    inboxItems: (as: string | null) => (called.push(['items', as]), { items: [], mentions: 0, unread: 0, next: null }) as never,
+    inboxSnooze: (as: string | null, id: string, until: string | null) => (called.push(['snooze', as, id, until]), {}) as never,
+    inboxDone: (as: string | null, id: string) => (called.push(['done', as, id]), { ok: true }) as never,
+  }
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods }] })
+  await tested.start()
+
+  await board.person.inbox.items()
+  await board.person.inbox.snooze('th_a', '2026-12-21T09:00:00Z')
+  await board.person.inbox.done('th_a')
+  await board.inbox.items()
+
+  expect(called).toEqual([
+    ['items', null],
+    ['snooze', null, 'th_a', '2026-12-21T09:00:00Z'],
+    ['done', null, 'th_a'],
+    ['items', 'test-session'],
+  ])
+})
