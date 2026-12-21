@@ -76,7 +76,9 @@ const watchStaleMs = 15_000
 
 const reloadEcho = '<command-name>/reload-plugins</command-name>'
 
-const reloadNote = '<local-command-caveat>cmod reloaded the plugins.</local-command-caveat>'
+const skillsEcho = '<command-name>/reload-skills</command-name>'
+
+const reloadNote = '<local-command-caveat>cmod reloaded the plugins and skills.</local-command-caveat>'
 
 const reloadToast = 'reload'
 
@@ -411,8 +413,10 @@ export const cmodPlugin = defineMod({
       withdrawOffer()
       try {
         const state = await pluginsState()
-        await claude.store.set(await hidingReloadKey(), true)
-        await claude.command.run({ command: 'reload-plugins' })
+        for (const command of ['reload-skills', 'reload-plugins']) {
+          await claude.store.set(await hidingReloadKey(), true)
+          await claude.command.run({ command })
+        }
         reloaded(state)
         await loading
       } catch (error) {
@@ -424,7 +428,7 @@ export const cmodPlugin = defineMod({
       await checkChanges()
     }
     const reload = (): Promise<void> => reloadNow().catch((error: unknown) => report({ id: reloadToast, message: 'Could not reload the plugins', error, retry: reload, isCritical: true }))
-    engineOf(mod).onReloadPlugins(reloadNow)
+    engineOf(mod).onReload(reloadNow)
     const stopWorking = () => {
       isWorking = false
       if (isReloadDue && reloadWait?.isRunning !== true) reloadAfter(reloadDelayMs)
@@ -446,8 +450,9 @@ export const cmodPlugin = defineMod({
     })
     router.add('session.append', async (e, next) => {
       if (e.door !== 'command' || e.message.isMeta === true) return next(e)
-      const isReloadEcho = JSON.stringify(e.message.content).includes(reloadEcho)
-      const isOwnReload = isReloadEcho && e.origin.kind === 'plugin' && 'name' in e.origin && e.origin.name === mod.name
+      const text = JSON.stringify(e.message.content)
+      const isReloadEcho = text.includes(reloadEcho)
+      const isOwnReload = (isReloadEcho || text.includes(skillsEcho)) && e.origin.kind === 'plugin' && 'name' in e.origin && e.origin.name === mod.name
       if (isReloadEcho && !isOwnReload) {
         void pluginsState()
           .then((state) => {

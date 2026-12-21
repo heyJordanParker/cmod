@@ -70,12 +70,11 @@ const questionTool = 'AskUserQuestion'
 
 const permissionPrompt = 'permission prompt'
 
-
-const devCommands = { reloadPlugins: 'reload-plugins', reloadSkills: 'reload-skills', restart: 'restart' } as const
 const renameCommand = 'rename'
 
-type DevCommand = (typeof devCommands)[keyof typeof devCommands]
+type DevCommand = 'reload' | 'restart'
 
+const unrun = (command: DevCommand) => (command === 'reload' ? 'Could not reload the plugins and skills' : 'Could not run /restart')
 
 type Reply = { readonly replyTo: string; readonly value?: unknown; readonly error?: string }
 
@@ -147,7 +146,7 @@ export type Conversations = {
   onMetadata(listener: (told: ToldMetadata) => void): void
   onUnreached(listener: () => void): void
   onStoreChange(listener: (part: StorePart | undefined) => void): void
-  onReloadPlugins(reload: () => Promise<void>): void
+  onReload(reload: () => Promise<void>): void
   holdMailUntil(started: (deciders: ReadonlySet<string>) => Promise<void>): void
   ready(): void
   tellStore(part: StorePart): void
@@ -229,8 +228,9 @@ export function serveConversations({
   let compactsAfterTurn: { readonly keep?: string } | undefined
   const commandsAfterTurn = new Set<DevCommand>()
   const settingsAfterTurn = new Map<string, string>()
-  let reloadPlugins = async () => {
-    await claude.command.run({ command: devCommands.reloadPlugins })
+  let reload = async () => {
+    await claude.command.run({ command: 'reload-skills' })
+    await claude.command.run({ command: 'reload-plugins' })
   }
   let markReady = () => {}
   const isReady = new Promise<void>((resolve) => (markReady = resolve))
@@ -467,11 +467,7 @@ export function serveConversations({
     await claude.prompt.fill({ text, mode: 'replace' })
     await claude.store.delete(draftKey())
   }
-  const runCommand = async (command: DevCommand) => {
-    if (command === devCommands.reloadPlugins) await reloadPlugins()
-    else if (command === devCommands.restart) await restart()
-    else await claude.command.run({ command })
-  }
+  const runCommand = (command: DevCommand) => (command === 'reload' ? reload() : restart())
   const changeSettings = async () => {
     const asked = [...settingsAfterTurn]
     settingsAfterTurn.clear()
@@ -480,7 +476,7 @@ export function serveConversations({
   const runAfterTurn = async () => {
     const asked = [...commandsAfterTurn]
     commandsAfterTurn.clear()
-    for (const command of asked) await runCommand(command).catch((error: unknown) => report(command, `Could not run /${command}`, error))
+    for (const command of asked) await runCommand(command).catch((error: unknown) => report(command, unrun(command), error))
   }
   router.add('classic.Stop', async (e, next) => {
     reportJobs('', e.background_tasks)
@@ -1358,14 +1354,12 @@ export function serveConversations({
         })
       return null
     }
-    if (action === 'reloadPlugins' || action === 'reloadSkills' || action === 'restart') {
+    if (action === 'reload' || action === 'restart') {
       if (engineTurns.has('')) {
-        commandsAfterTurn.add(devCommands[action])
+        commandsAfterTurn.add(action)
         return { runs: 'afterTurn' }
       }
-      const command = devCommands[action]
-      if (command === devCommands.reloadSkills) await runCommand(command)
-      else claude.clock.after(0, () => void runCommand(command).catch((error: unknown) => report('command', `Could not run /${command}`, error)))
+      claude.clock.after(0, () => void runCommand(action).catch((error: unknown) => report('command', unrun(action), error)))
       return { runs: 'now' }
     }
     if (action === 'send') {
@@ -1700,8 +1694,8 @@ export function serveConversations({
     onStoreChange(listener) {
       storeChanged = listener
     },
-    onReloadPlugins(reload) {
-      reloadPlugins = reload
+    onReload(asked) {
+      reload = asked
     },
     holdMailUntil(started) {
       modsStarted = started

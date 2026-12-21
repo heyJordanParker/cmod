@@ -357,15 +357,14 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   visit(at?: string): Promise<void>
   delete(): Promise<void>
   restart(): Promise<CommandRunsAt>
-  reloadPlugins(): Promise<CommandRunsAt>
-  reloadSkills(): Promise<CommandRunsAt>
+  reload(): Promise<CommandRunsAt>
 }
 
 export type Session = SessionCore & { readonly native: HarnessRef }
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' | 'atWake' }
 
-export type SubagentOwner = Omit<Session, 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'subagent' | 'compact' | 'open' | 'release' | 'move' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
+export type SubagentOwner = Omit<Session, 'callTool' | 'delete' | 'reload' | 'restart' | 'subagent' | 'compact' | 'open' | 'release' | 'move' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 

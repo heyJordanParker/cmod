@@ -37,7 +37,6 @@ import { storePath, takeLock } from '../store.js'
 
 export const summary = 'Find, read, and drive Claude Code sessions on every device cmod reaches.'
 
-const devCommands: ReadonlyMap<string, 'reloadPlugins' | 'reloadSkills' | 'restart'> = new Map([['reload-plugins', 'reloadPlugins'], ['reload-skills', 'reloadSkills'], ['restart', 'restart']])
 
 export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [--running] [--device <name>] [--timeout <duration>] [--metadata <name>.<key>=<json>]... [--project <folder>] [--json]
        cmod sessions search <text> [--every-project] [--since 2d] [--running] [--timeout <duration>] [--metadata <name>.<key>=<json>]... [--project <folder>] [--session <id> [--subagent <id>] [--turn <id>] [--context <n>] [--agent]] [--limit <n>] [--before <session>:<id>] [--sessions] [--max-tokens <n>] [--json]
@@ -72,8 +71,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions move <session> --device <name> [--json]
        cmod sessions wait [<session>] [--condition <status>[,<status>]...] [--held <duration>] [--timeout <duration>] [--notify] [--json]
        cmod sessions compact [<session>] [--keep <text>]
-       cmod sessions reload-plugins [<session>]
-       cmod sessions reload-skills [<session>]
+       cmod sessions reload [<session>]
        cmod sessions restart [<session>] [--plugin-dir <folder>]...
        cmod sessions delete <session>
        cmod sessions follow [<session>...] [--running] [--json]
@@ -270,9 +268,9 @@ for, prints why and exits 1. With --notify, wait returns at once and cmod serve 
 a one-time subscription that mails the session it runs in, as a note from the waited
 session, when the condition is reached, until cmod serve restarts. compact compacts
 the conversation once its turn ends, keeping what --keep names.
-reload-plugins, reload-skills, and restart run
-Claude Code's /reload-plugins, /reload-skills, and /restart in the session: at
-once while no turn runs, or once its running turn ends, and say which.
+reload reloads the session's
+plugins and skills, and restart runs Claude Code's /restart in it: at once
+while no turn runs, or once its running turn ends, and each says which.
 Claude Code restarts a session only for a /restart typed at its prompt, so
 restart types it in the session's terminal, keeping any draft in the prompt
 box to put back once the session is up again, and fails for a session no
@@ -554,7 +552,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (part === 'hooks') {
       const mods = [...new Set((await listRows()).map((row) => row.name.split('@')[0] ?? row.name))].filter((name) => name !== 'cmod')
       const hooks = (await act(session, 'hooks', { mods })) as { readonly cmod: HookTimes; readonly mods: Readonly<Record<string, HookTimes>>; readonly unanswered: Readonly<Record<string, string>> }
-      if (!isObject(hooks.mods)) throw new Error(`Session ${session} runs a cmod plugin from before 24.2.0, which lists no mods. cmod sessions reload-plugins ${session} loads the installed one.`)
+      if (!isObject(hooks.mods)) throw new Error(`Session ${session} runs a cmod plugin from before 24.2.0, which lists no mods. cmod sessions reload ${session} loads the installed one.`)
       const lines = (name: string, times: HookTimes) => Object.entries(times).map(([event, time]) => ({ name, event, ...time }))
       const rows = [...lines('cmod', hooks.cmod), ...Object.entries(hooks.mods).flatMap(([name, times]) => lines(name, times))].sort((left, right) => right.ownMs + right.chainMs - left.ownMs - left.chainMs)
       for (const [name, message] of Object.entries(hooks.unanswered)) process.stderr.write(`cmod sessions: ${name} gave no hook times: ${message}\n`)
@@ -754,11 +752,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Session ${session} compacts once its turn ends.\n`)
     return 0
   }
-  const devCommand = devCommands.get(command)
-  if (devCommand !== undefined) {
+  if (command === 'reload' || command === 'restart') {
     const session = await named(command)
-    const { runs } = (await act(session, devCommand, null)) as { readonly runs: 'now' | 'afterTurn' | 'atWake' }
-    process.stdout.write(runs === 'now' ? `Session ${session} runs /${command} now.\n` : runs === 'afterTurn' ? `Session ${session} runs /${command} once its turn ends.\n` : `Session ${session} is asleep and loads the current plugins and skills when it wakes, so /${command} runs nothing now.\n`)
+    const { runs } = (await act(session, command, null)) as { readonly runs: 'now' | 'afterTurn' | 'atWake' }
+    const does = command === 'reload' ? 'reloads its plugins and skills' : 'runs /restart'
+    process.stdout.write(runs === 'now' ? `Session ${session} ${does} now.\n` : runs === 'afterTurn' ? `Session ${session} ${does} once its turn ends.\n` : `Session ${session} is asleep and loads the current plugins and skills when it wakes, so ${command === 'reload' ? 'a reload' : '/restart'} runs nothing now.\n`)
     return 0
   }
   if (command === 'delete') {
@@ -768,7 +766,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Deleted session ${session}.\n`)
     return 0
   }
-  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|subagents|usage|state|mail|metadata|surfaces> [<session>], send <session> <text>, start <prompt>, update [<session>], call-tool <session> <tool> <json>, visit <session>, harnesses, stop, end, wait, compact, reload-plugins, reload-skills, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
+  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|subagents|usage|state|mail|metadata|surfaces> [<session>], send <session> <text>, start <prompt>, update [<session>], call-tool <session> <tool> <json>, visit <session>, harnesses, stop, end, wait, compact, reload, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
 }
 
 function readTranscripts(command: string, rest: readonly string[], values: Values, project: string, print: (value: unknown, lines: () => string) => void): number {

@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- `cmod sessions reload [<session>]` reloads a session's plugins and skills. It replaces `cmod sessions reload-plugins` and `cmod sessions reload-skills`.
+- A mod calls a session's `reload()` instead of `reloadPlugins()` and `reloadSkills()`.
+- Reload on the `Plugins changed` toast reloads the session's skills with its plugins.
+
 ## [31.0.6] - 2026-12-21
 
 ### Fixed

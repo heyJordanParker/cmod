@@ -76,7 +76,7 @@ export function pickedColor(args: string): string | undefined {
   return resetColors.includes(picked) ? undefined : picked
 }
 
-const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reloadPlugins', 'reloadSkills', 'restart', 'rename', 'forkSession', 'update', 'open', 'release', 'move', 'draft', 'hooks', 'askMail', 'askMails', 'askSend', 'tellMail'] as const
+const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reload', 'restart', 'rename', 'forkSession', 'update', 'open', 'release', 'move', 'draft', 'hooks', 'askMail', 'askMails', 'askSend', 'tellMail'] as const
 
 export type Act = (typeof acts)[number]
 
@@ -604,8 +604,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
         await act(id(), 'compact', options)
         return { runs: isTurning ? 'afterTurn' : 'now' }
       },
-      reloadPlugins: () => act<CommandRunsAt>(id(), 'reloadPlugins', null),
-      reloadSkills: () => act<CommandRunsAt>(id(), 'reloadSkills', null),
+      reload: () => act<CommandRunsAt>(id(), 'reload', null),
       restart: () => act<CommandRunsAt>(id(), 'restart', null),
       callTool: async (toolCall: ToolCallArgs): Promise<ToolResult> => (await withFiles(await act<ToolResult>(id(), 'callTool', toolCall))) as ToolResult,
     }) as unknown as Sessions['current']

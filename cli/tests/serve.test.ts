@@ -433,13 +433,13 @@ test("cmod serve runs a woken session as the child of cmod sessions run, so the 
 test('cmod serve notes a reload of a released session with the running session whose command asked, and leaves it released', async () => {
   const { home, waitForOutput, printed, stop } = await servedHome()
 
-  const reloaded = await cmod(home, 'sessions', 'reload-plugins', 'ended')
-  await waitForOutput('reloadPlugins of session ended')
+  const reloaded = await cmod(home, 'sessions', 'reload', 'ended')
+  await waitForOutput('reload of session ended')
   const noted = printed()
   stop()
 
-  expect([reloaded.exitCode, reloaded.stdout]).toEqual([0, 'Session ended is asleep and loads the current plugins and skills when it wakes, so /reload-plugins runs nothing now.\n'])
-  expect(noted).toMatch(/reloadPlugins of session ended, which sleeps, asked by session older \(process \d+\)/)
+  expect([reloaded.exitCode, reloaded.stdout]).toEqual([0, 'Session ended is asleep and loads the current plugins and skills when it wakes, so a reload runs nothing now.\n'])
+  expect(noted).toMatch(/reload of session ended, which sleeps, asked by session older \(process \d+\)/)
   expect(existsSync(join(home, 'hc-args'))).toBe(false)
 })
 
@@ -889,7 +889,7 @@ test.concurrent('cmod serve refuses an action on a session no transcript names, 
   const older = await act('send', 'older', { type: 'prompt', text: 'Go on' })
   const running = await act('delete', 'older').catch((error: unknown) => (error as Error).message)
   const ended = await act('abort', 'ended').catch((error: unknown) => (error as Error).message)
-  const asleep = [await act('reloadPlugins', 'ended'), await act('reloadSkills', 'ended'), await act('restart', 'ended')]
+  const asleep = [await act('reload', 'ended'), await act('restart', 'ended')]
   const elsewhere = await act('visit', 'gone', '2026-11-19T11:00:00.000Z').catch((error: unknown) => (error as Error).message)
   stop()
 
@@ -897,7 +897,7 @@ test.concurrent('cmod serve refuses an action on a session no transcript names, 
   expect(older).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
   expect(running).toBe('session older runs, so it stays. End it first.')
   expect(ended).toBe('session ended has ended, so it takes no abort. Message it to resume it.')
-  expect(asleep).toEqual([{ runs: 'atWake' }, { runs: 'atWake' }, { runs: 'atWake' }])
+  expect(asleep).toEqual([{ runs: 'atWake' }, { runs: 'atWake' }])
   expect(elsewhere).toBe('No session gone on this computer.')
 })
 

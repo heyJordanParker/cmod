@@ -22,7 +22,7 @@ Each command takes a mod's name:
 - `cmod remove <name>` uninstalls it and runs its uninstall step
 
 ### Reload the sessions that should use the change
-A running session keeps the plugins it loaded and offers Reload. Tell the person a reload is waiting, or run `/reload-plugins` in this session.
+A running session keeps the plugins it loaded and offers Reload. Tell the person a reload is waiting, or run `cmod sessions reload` in this session.
 
 ## 3. Configure
 

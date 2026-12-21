@@ -2023,10 +2023,10 @@ test('cmod serve notes a reload or restart of a session with the session whose p
   const { app } = appOn(fetch)
   await app.request('$/initialize', { processId: 4242, clientInfo: { name: 'cmod sessions', version: '1' } })
 
-  await app.request(methodName(sessionsInterface, 'reloadPlugins'), ['sleeper', null, { caller: 'sessions' }])
+  await app.request(methodName(sessionsInterface, 'reload'), ['sleeper', null, { caller: 'sessions' }])
   await app.request(methodName(sessionsInterface, 'restart'), ['sleeper', null, { caller: 'sessions' }])
 
-  expect(noted).toEqual(['reloadPlugins of session sleeper, which sleeps, asked by session planner (process 4242)', 'restart of session sleeper, which sleeps, asked by session planner (process 4242)'])
+  expect(noted).toEqual(['reload of session sleeper, which sleeps, asked by session planner (process 4242)', 'restart of session sleeper, which sleeps, asked by session planner (process 4242)'])
   await app.close()
   serve.close()
 })

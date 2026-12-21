@@ -27,7 +27,7 @@ export type Engine = {
   readonly onServeUnreached: (listener: () => void) => void
   readonly onStoreChange: (listener: (part: StorePart | undefined) => void) => void
   readonly storeChanged: (part: StorePart) => void
-  readonly onReloadPlugins: (reload: () => Promise<void>) => void
+  readonly onReload: (reload: () => Promise<void>) => void
   readonly holdMailUntil: (started: (deciders: ReadonlySet<string>) => Promise<void>) => void
 }
 

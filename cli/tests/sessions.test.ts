@@ -149,22 +149,22 @@ test.concurrent('cmod sessions current prints the id of the session it runs in, 
   expect(none).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: cmod sessions current prints the session that runs it, and this command runs in none. Run it inside a session.\n' })
 })
 
-test.concurrent('cmod sessions reload-plugins, reload-skills, and restart reach the cmod plugin that holds the session as their actions, and say whether the command runs now or once the turn ends', async () => {
-  const { home, acted, stop } = await servedSessions({ idle: { reloadSkills: () => ({ runs: 'now' }) }, working: { reloadPlugins: () => ({ runs: 'afterTurn' }), restart: () => ({ runs: 'afterTurn' }) } })
+test.concurrent('cmod sessions reload and restart reach the cmod plugin that holds the session as their actions, and say whether the command runs now or once the turn ends', async () => {
+  const { home, acted, stop } = await servedSessions({ idle: { reload: () => ({ runs: 'now' }) }, working: { reload: () => ({ runs: 'afterTurn' }), restart: () => ({ runs: 'afterTurn' }) } })
 
-  const skills = await cmodWith(home, outside, 'sessions', 'reload-skills', 'idle')
-  const plugins = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'working' }, 'sessions', 'reload-plugins')
+  const idle = await cmodWith(home, outside, 'sessions', 'reload', 'idle')
+  const working = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'working' }, 'sessions', 'reload')
   const restarted = await cmodWith(home, outside, 'sessions', 'restart', 'working')
   stop()
 
-  expect([skills, plugins, restarted]).toEqual([
-    { exitCode: 0, stdout: 'Session idle runs /reload-skills now.\n', stderr: '' },
-    { exitCode: 0, stdout: 'Session working runs /reload-plugins once its turn ends.\n', stderr: '' },
+  expect([idle, working, restarted]).toEqual([
+    { exitCode: 0, stdout: 'Session idle reloads its plugins and skills now.\n', stderr: '' },
+    { exitCode: 0, stdout: 'Session working reloads its plugins and skills once its turn ends.\n', stderr: '' },
     { exitCode: 0, stdout: 'Session working runs /restart once its turn ends.\n', stderr: '' },
   ])
   expect(acted).toEqual([
-    ['idle', 'reloadSkills', null],
-    ['working', 'reloadPlugins', null],
+    ['idle', 'reload', null],
+    ['working', 'reload', null],
     ['working', 'restart', null],
   ])
 })

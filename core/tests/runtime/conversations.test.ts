@@ -215,27 +215,20 @@ test("a compaction a mod's beforeContextEnd refused sends no prompt that the con
   expect(plugin.reported).toEqual(['Could not compact the conversation: totalrecall: its program is unreachable'])
 })
 
-test('a session asked to reload its plugins while idle answers without waiting for the reload, because the reload restarts the cmod plugin that answers and its call never returns', async () => {
+test('a session asked to reload while idle answers at once, then reloads its skills before its plugins, because the plugin reload restarts the cmod plugin that runs it and nothing after it runs', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const ran: string[] = []
-  tested.fakes.command.run = ({ command }) => (ran.push(command), new Promise(() => undefined))
+  tested.fakes.command.run = async ({ command }) => {
+    ran.push(command)
+    if (command === 'reload-plugins') await new Promise(() => undefined)
+    return {}
+  }
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
 
-  const answer = await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reloadPlugins', input: null }, caller: 'cmod' } as never)
+  const answer = await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reload', input: null }, caller: 'cmod' } as never)
   await tested.settle()
 
-  expect([answer, ran]).toEqual([{ value: { runs: 'now' } }, ['reload-plugins']])
-})
-
-test('a session asked to reload its skills while idle runs /reload-skills at once and prompts nothing', async () => {
-  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
-  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
-  const ran = () => tested.calls.filter((call) => call.call === 'command.run' || call.call === 'prompt.submit').map((call) => [call.call, call.args[0]])
-
-  expect(await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reloadSkills', input: null }, caller: 'cmod' } as never)).toEqual({ value: { runs: 'now' } })
-  await tested.settle()
-
-  expect(ran()).toEqual([['command.run', { command: 'reload-skills' }]])
+  expect([answer, ran]).toEqual([{ value: { runs: 'now' } }, ['reload-skills', 'reload-plugins']])
 })
 
 test("a session asked to restart during its turn asks cmod serve to restart it once the turn ends, and types nothing, because cmod serve resumes it with its record's launch settings", async () => {
@@ -333,7 +326,7 @@ test("a restart cmod serve refuses fails into the Log with its reason, and the d
   expect([...kept.keys()]).toEqual([])
 })
 
-test("a session asked to reload its plugins during its turn reloads once, and submits no prompt, when the reload left the cmod plugin running because its code did not change", async () => {
+test("a session asked to reload during its turn reloads its skills and its plugins once after it, and submits no prompt, when the reload left the cmod plugin running because its code did not change", async () => {
   const kept = new Map<string, unknown>()
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   Object.assign(fake.claude.store, { get: async (key: string) => kept.get(key), set: async (key: string, value: unknown) => void kept.set(key, value), delete: async (key: string) => void kept.delete(key) })
@@ -345,12 +338,13 @@ test("a session asked to reload its plugins during its turn reloads once, and su
   await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'resume' } as never, async () => ({}))
   await fake.settle()
   await router.dispatch('turn.start', { text: 'Edit the plugin', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
-  await served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reloadPlugins', input: null }, caller: 'cmod' })
+  await served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reload', input: null }, caller: 'cmod' })
 
   await router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Edited.' } as never, async () => ({}))
   await fake.settle()
 
   expect(fake.calls.filter((call) => call.call === 'command.run' || call.call === 'prompt.submit').map((call) => [call.call, call.args[0]])).toEqual([
+    ['command.run', { command: 'reload-skills' }],
     ['command.run', { command: 'reload-plugins' }],
   ])
   expect([...kept.keys()]).toEqual([])

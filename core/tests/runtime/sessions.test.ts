@@ -45,13 +45,13 @@ test('the name Claude Code gives a session is its title', async () => {
   expect(seen[0]?.current).toBe('Login fix')
 })
 
-test("a mod's Session has effort, contextPercent, reloadPlugins, and reloadSkills, and no transcriptPath or settings", async () => {
+test("a mod's Session has effort, contextPercent, and reload, and no transcriptPath or settings", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [{ id: 'worker', effort: 'high', contextPercent: 40 }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
 
   const worker = await sessions.get(SessionId.parse('worker'))
 
-  expect({ effort: worker.effort, contextPercent: worker.contextPercent, reloadPlugins: typeof worker.reloadPlugins, reloadSkills: typeof worker.reloadSkills, keys: Object.keys(worker).filter((key) => key === 'transcriptPath'), settings: typeof worker.settings }).toEqual({ effort: 'high', contextPercent: 40, reloadPlugins: 'function', reloadSkills: 'function', keys: [], settings: 'function' })
+  expect({ effort: worker.effort, contextPercent: worker.contextPercent, reload: typeof worker.reload, keys: Object.keys(worker).filter((key) => key === 'transcriptPath'), settings: typeof worker.settings }).toEqual({ effort: 'high', contextPercent: 40, reload: 'function', keys: [], settings: 'function' })
 })
 
 function colors(isListing: boolean) {

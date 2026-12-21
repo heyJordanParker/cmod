@@ -325,7 +325,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
         changed(session.data.id, 'running')
         return null
       }
-      if (action === 'reloadPlugins' || action === 'reloadSkills' || action === 'restart') return { runs: 'now' }
+      if (action === 'reload' || action === 'restart') return { runs: 'now' }
       if (action === 'send') {
         const author = isObject(input['from']) ? SessionId.parse(input['from']['session']) : input['as'] === Session ? current : undefined
         sent.push({ session: session.data.id, ...(task === undefined ? {} : { task }), type: String(input['type']), text: String(input['text']), ...(input['as'] === Person ? { as: Person } : {}), ...(author === undefined ? {} : { from: author }) })

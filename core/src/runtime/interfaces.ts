@@ -768,7 +768,7 @@ export type TaskScope = { readonly parent: SessionId } | { readonly child: Sessi
 
 export const settledTasks: readonly TaskState[] = ['answered', 'failed', 'stopped', 'ended', 'lost']
 
-const loggedActions: readonly string[] = ['reloadPlugins', 'reloadSkills', 'restart']
+const loggedActions: readonly string[] = ['reload', 'restart']
 
 const pidActions: readonly string[] = ['open', 'send', ...loggedActions]
 
@@ -804,7 +804,7 @@ export type SessionRouting = {
   close(): void
 }
 
-export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update', 'open', 'release', 'draft', 'hooks', 'move'] as const
+export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reload', 'restart', 'forkSession', 'update', 'open', 'release', 'draft', 'hooks', 'move'] as const
 
 export const showLeaseMs = 16_000
 

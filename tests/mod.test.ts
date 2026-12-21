@@ -1580,7 +1580,7 @@ test('a reload that takes out a mod with widgets asks it for no widgets, so noth
   await pressInBand(tested, 'Reload')
   await tick()
 
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   expect(tested.shown.debug.filter((line) => line.includes('did not list'))).toEqual([])
 })
 
@@ -1596,7 +1596,7 @@ test('cmod.call rejects a call to a mod removed after it told cmod its parts wit
   await pressInBand(tested, 'Reload')
   await tick()
 
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   await expect(call({ to: 'other', method: 'search', input: {} })).rejects.toThrow('other is not installed. Install it in Plugins.')
 })
 
@@ -2346,7 +2346,7 @@ test('a plugin change in an idle session shows the Reload offer and sends no /re
   await pressInBand(tested, 'Reload')
   await tick()
 
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   expect(tested.shown.toasts).toEqual([ready])
   expect(shownToasts(tested)).toEqual([])
 })
@@ -2391,7 +2391,7 @@ test("a plugin update while the prompt holds typed text does not reload when a t
 
   expect(held).toEqual([])
   expect(offer).toMatchObject({ message: 'Plugins changed' })
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
 })
 
 test('Reload pressed while cmod serve cannot say whether the session is busy reloads at once, because the person asked for it', async () => {
@@ -2406,7 +2406,7 @@ test('Reload pressed while cmod serve cannot say whether the session is busy rel
   await tick()
   await tick()
 
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
 })
 
 test('Reload pressed while Claude works says the session reloads when the turn ends, and runs /reload-plugins only then', async () => {
@@ -2422,7 +2422,7 @@ test('Reload pressed while Claude works says the session reloads when the turn e
 
   await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
   await tick()
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   expect(offerOf(tested)).toBeUndefined()
 })
 
@@ -2439,7 +2439,7 @@ test("Reload pressed in a session whose cmod plugin started during the running t
 
   await claudeCodeOf(tested).fire('turn.complete', { answer: 'Done.', durationMs: 900, isAborted: false, reason: 'answered', turnId: 'turn-before-the-start' } as never)
   await tick()
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
 })
 
 test('a linked checkout that builds offers Reload in the session working inside it too, and reloads no session by itself, even for the mark an older cmod watch writes with the checkout', async () => {
@@ -2491,7 +2491,7 @@ test('a linked mod that has not started again 35 seconds after its change offers
 
   await pressInBand(tested, 'Reload')
   await advance(2500)
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   expect(offerOf(tested)).toBeUndefined()
 
   await writeStoreFile(tested, `${store}/build-failures.json`, '{}')
@@ -2568,7 +2568,7 @@ test('Reload pressed during a turn the person stops with Esc reloads after the n
   expect(reloads).toEqual([])
   await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
   await tick()
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   expect(tested.shown.toasts.filter((toast) => toast.type === 'error')).toEqual([])
   expect(await sessionLogs(tested)).toEqual([])
 })
@@ -2589,7 +2589,7 @@ test('a message typed during a turn leaves a Reload pressed in that turn waiting
 
   await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
   await tick()
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
 })
 
 const installedJson = (versions: Readonly<Record<string, string>>) => JSON.stringify({ version: 2, plugins: Object.fromEntries(Object.entries(versions).map(([id, version]) => [id, [{ scope: 'user', installPath: `/test/home/.claude/plugins/cache/${id}`, version }]])) })
@@ -2701,7 +2701,7 @@ test('an update of five plugins, which rewrites installed_plugins.json once per 
   await pressInBand(tested, 'Reload')
   await tick()
 
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   expect(offerOf(tested)).toBeUndefined()
   expect(shownToasts(tested)).toEqual([])
 })
@@ -2814,7 +2814,7 @@ test('two changes cmod marks in its store update one offer in place, and the mar
 
 const reloadEcho = '<command-name>/reload-plugins</command-name>\n<command-message>reload-plugins</command-message>\n<command-args></command-args>'
 const reloadOutput = '<local-command-stdout>Reloaded: 5 plugins</local-command-stdout>'
-const hiddenReload = [{ type: 'text', text: '<local-command-caveat>cmod reloaded the plugins.</local-command-caveat>' }]
+const hiddenReload = [{ type: 'text', text: '<local-command-caveat>cmod reloaded the plugins and skills.</local-command-caveat>' }]
 
 const appendedRow = async (tested: ReturnType<typeof testMod>, uuid: string, origin: object, type: 'user' | 'system', text: string) => {
   const row = { uuid, door: 'command', origin, message: { type, ...(type === 'system' ? { name: 'local_command' } : {}), role: 'user', content: [{ type: 'text', text }] } }
@@ -2831,10 +2831,24 @@ async function reloadedByPress() {
   return session
 }
 
-test("the reload cmod runs leaves no row in the conversation, and a person's own /reload-plugins still shows", async () => {
-  const { tested, reloads } = await reloadedByPress()
+test("the reload cmod runs leaves no row in the conversation for its skills or its plugins, and a person's own /reload-plugins still shows", async () => {
+  const { tested } = await idleSession()
+  const reloads: string[] = []
+  const skillRows: unknown[] = []
+  tested.fakes.command.run = async ({ command }) => {
+    reloads.push(command)
+    if (command === 'reload-skills') {
+      skillRows.push(await appendedRow(tested, 'skills-echo', { kind: 'plugin', name: 'cmod' }, 'user', '<command-name>/reload-skills</command-name>'))
+      skillRows.push(await appendedRow(tested, 'skills-output', { kind: 'engine' }, 'system', '<local-command-stdout>Reloaded 12 skills</local-command-stdout>'))
+    }
+    return {}
+  }
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reload', input: null }, caller: 'cmod' } as never)
+  await tested.settle()
 
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(skillRows).toEqual([hiddenReload, hiddenReload])
+
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   expect(await appendedRow(tested, 'echo-1', { kind: 'plugin', name: 'cmod' }, 'user', reloadEcho)).toEqual(hiddenReload)
   expect(await appendedRow(tested, 'output-1', { kind: 'engine' }, 'system', reloadOutput)).toEqual(hiddenReload)
   expect(await appendedRow(tested, 'echo-2', { kind: 'composer' }, 'user', reloadEcho)).toEqual([{ type: 'text', text: reloadEcho }])
@@ -2843,7 +2857,7 @@ test("the reload cmod runs leaves no row in the conversation, and a person's own
 
 test("an agent's reload asked during the session's turn runs through cmod's own reload after the turn, hides its rows, and submits no prompt", async () => {
   const { tested, reloads, tick } = await idleSession()
-  const reloadAct = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reloadPlugins', input: null }, caller: 'cmod' } as never)
+  const reloadAct = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reload', input: null }, caller: 'cmod' } as never)
   await prompt(tested, 'Rename the parser')
 
   expect(await reloadAct()).toEqual({ value: { runs: 'afterTurn' } })
@@ -2852,7 +2866,7 @@ test("an agent's reload asked during the session's turn runs through cmod's own 
   await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
   await tick()
 
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   expect(await appendedRow(tested, 'echo-1', { kind: 'plugin', name: 'cmod' }, 'user', reloadEcho)).toEqual(hiddenReload)
   expect(tested.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
 })
@@ -2860,7 +2874,7 @@ test("an agent's reload asked during the session's turn runs through cmod's own 
 test("cmod's reload hides its output row even when Claude Code restarted the cmod plugin before the echo row reached it", async () => {
   const { tested, reloads } = await reloadedByPress()
 
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   expect(await appendedRow(tested, 'output-1', { kind: 'engine' }, 'system', reloadOutput)).toEqual(hiddenReload)
   expect(await appendedRow(tested, 'echo-4', { kind: 'composer' }, 'user', '<command-name>/model</command-name>')).toEqual([{ type: 'text', text: '<command-name>/model</command-name>' }])
 })
@@ -2908,7 +2922,7 @@ test("a change cmod marks while cmod's reload runs is offered again after it", a
   let finish = () => {}
   tested.fakes.command.run = async ({ command }) => {
     reloads.push(command)
-    if (reloads.length === 1) {
+    if (command === 'reload-plugins') {
       await writeStoreFile(tested, changed, '2 200\n')
       await new Promise<void>((resolve) => (finish = resolve))
     }
@@ -2922,12 +2936,12 @@ test("a change cmod marks while cmod's reload runs is offered again after it", a
 
   await pressInBand(tested, 'Reload')
   await tick()
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
 
   finish()
   await tick()
 
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   expect(offerOf(tested)).toEqual(changedOffer)
 })
 
@@ -2937,7 +2951,7 @@ test('a reload the session refuses for a reason the person did not cause shows w
   let refusals = 1
   tested.fakes.command.run = async ({ command }) => {
     reloads.push(command)
-    if (refusals > 0) {
+    if (command === 'reload-plugins' && refusals > 0) {
       refusals -= 1
       throw new Error('no command /reload-plugins')
     }
@@ -2951,12 +2965,12 @@ test('a reload the session refuses for a reason the person did not cause shows w
 
   await pressInBand(tested, 'Reload')
   await tick()
-  expect(reloads).toEqual(['reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins'])
   expect(tested.shown.toasts.slice(1)).toEqual([{ type: 'error', message: 'Could not reload the plugins', description: 'no command /reload-plugins' }])
 
   await pressInBand(tested, 'Retry')
   await tick()
-  expect(reloads).toEqual(['reload-plugins', 'reload-plugins'])
+  expect(reloads).toEqual(['reload-skills', 'reload-plugins', 'reload-skills', 'reload-plugins'])
   expect(tested.shown.toasts.slice(1)).toEqual([])
 })
 const gitWidgets = {

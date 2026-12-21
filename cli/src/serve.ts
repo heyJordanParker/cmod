@@ -722,7 +722,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         if (named !== undefined) return startOn(named, input as SessionStart & { readonly startedBy?: SessionId }, (input as SessionStart).cwd ?? projectOf(session, context, registeredSession), session)
         if (action === 'end' && (await stopped(session, sessionEnd('end', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined, isObject(input) && typeof input['message'] === 'string' && input['message'] !== '' ? input['message'] : undefined)))) return { ends: 'now' }
         const harness = newestRunning(session)?.native.harness
-        if ((action === 'reloadPlugins' || action === 'reloadSkills') && harness !== undefined && harness !== claudeCodeHarness) throw new Error(`The ${harness} harness cannot ${action === 'reloadPlugins' ? 'reload plugins' : 'reload skills'}.`)
+        if (action === 'reload' && harness !== undefined && harness !== claudeCodeHarness) throw new Error(`The ${harness} harness cannot reload a running session.`)
         if (runs(session) && action === 'restart') {
           await restart(session, context, registeredSession)
           return { runs: 'now' }
@@ -733,7 +733,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         if (action === 'usage') return readUsage({ session, project, ...taskOf(context) })
         if (action === 'surfaces') return []
         if (action === 'end') return null
-        if (action === 'reloadPlugins' || action === 'reloadSkills' || action === 'restart') return { runs: 'atWake' }
+        if (action === 'reload' || action === 'restart') return { runs: 'atWake' }
         if (action === 'send') {
           process.stderr.write(workLine(new Date(), `resume of session ${session} for mail from ${await resumedBy(this, context)}`))
           return resume(session, project, input)
