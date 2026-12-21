@@ -563,6 +563,19 @@ test("a running session hears each post in a thread it follows, and an ended one
   ])
 })
 
+test('a mention in the thread of a completed task resumes the ended session it names, and other posts there wake no one', async () => {
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix the typing lag', for: worker })
+  const claim = (await board.tasksClaim(worker, task.id)) as BoardClaim
+  await board.tasksComplete(worker, task.id, { epoch: claim.epoch, token: claim.token }, 'shipped')
+  wakes.length = 0
+
+  await board.reply(lead, task.id, 'a note after the release')
+  await board.reply(lead, task.id, '@11111111 typing in the web chat still fails')
+
+  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([[worker, "@11111111 typing in the web chat still fails"]])
+})
+
 test("the person's answer on a task blocked on them resumes the task's ended assignee, which finds the task ready", async () => {
   const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
   const { task } = await board.tasksCreate(lead, 'work', { text: 'ship the release', for: worker })
