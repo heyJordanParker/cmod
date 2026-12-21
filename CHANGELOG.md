@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [31.0.5] - 2026-12-21
+
+### Fixed
+
+- A session's pane never relaunches it from a launch cmod serve sent while the session still ran. Once the session exits, the pane opens it again as it is then, so a retired model or an old setting from days before no longer comes back.
+- `cmod/Sessions`' `Change` event types its status's `activity`, which cmod serve already sent.
+
 ## [31.0.4] - 2026-12-21
 
 ### Fixed
