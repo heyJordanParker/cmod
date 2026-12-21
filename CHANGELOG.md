@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [31.0.6] - 2026-12-21
+
+### Fixed
+
+- `cmod check` passes a types file that names a session by its id. Its provider signature check asked for an import of `Session` from `@cmodjs/core`, which Claude Code's validator refuses in a types file, so no types file could pass both.
+
 ## [31.0.5] - 2026-12-21
 
 ### Fixed
