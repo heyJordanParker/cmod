@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [31.0.3] - 2026-12-21
+
+### Fixed
+
+- The person's answer on a task blocked on them resumes the task's assignee. The answer lifted the block, but the assignee of a task with no `needs` never heard the task was ready again, so an ended assignee stayed ended.
+
 ## [31.0.2] - 2026-12-21
 
 ### Fixed
