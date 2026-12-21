@@ -230,12 +230,13 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
       if (target !== null && canon(target) !== canon(entry.payload.by.actor)) add(target, { type: 'item.arrived', thread: entry.payload.id, message: null, reasons: ['task'], task: 'assigned', at })
       return out
     }
-    if (entry.type === 'task.ready') {
+    if (entry.type === 'task.ready' || entry.type === 'task.unblocked') {
       const root = log.messages.get(entry.payload.id)
-      if (root === undefined) return out
-      for (const actor of new Set([...readers.keys(), ...(entry.payload.for === null ? [] : [entry.payload.for])])) {
+      if (root?.task === undefined || (entry.type === 'task.unblocked' && root.task.needs.length > 0)) return out
+      const target = root.task.for
+      for (const actor of new Set([...readers.keys(), ...(target === null ? [] : [target])])) {
         const reader = readerOf(actor)
-        const reasons: Reason[] = [...(entry.payload.for !== null && canon(entry.payload.for) === actor ? (['task'] as const) : []), ...(follows(reader, root) && !mutes(reader, root.channel) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) && !mutes(reader, root.channel) ? (['channel'] as const) : [])]
+        const reasons: Reason[] = [...(target !== null && canon(target) === actor ? (['task'] as const) : []), ...(follows(reader, root) && !mutes(reader, root.channel) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) && !mutes(reader, root.channel) ? (['channel'] as const) : [])]
         if (reasons.length > 0) add(actor, { type: 'item.arrived', thread: root.id, message: null, reasons, task: 'ready', at })
       }
     }

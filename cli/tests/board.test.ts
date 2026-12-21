@@ -563,6 +563,18 @@ test("a running session hears each post in a thread it follows, and an ended one
   ])
 })
 
+test("the person's answer on a task blocked on them resumes the task's ended assignee, which finds the task ready", async () => {
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'ship the release', for: worker })
+  await board.tasksBlock(lead, task.id, 'which npm scope to publish under', { kind: 'jordan' })
+  wakes.length = 0
+
+  await board.reply(null, task.id, 'publish under @cmodjs')
+
+  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).type])).toEqual([[worker, 'task.unblocked']])
+  expect((await board.inboxItems(worker, {})).items).toMatchObject([{ thread: task.id, reasons: ['task'], unreadTask: 'ready' }])
+})
+
 test('a thread a session started wakes it at each reply while it runs, and resumes it no more once it ended', async () => {
   let isWorkerRunning = true
   const { board, wakes } = await boardOn({ sessions: { runs: async (session) => session === worker && isWorkerRunning } })
