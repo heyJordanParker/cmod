@@ -306,7 +306,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const copies = runningOfSession(session)
     if (copies.length === 0) mail.endLaunch(session)
     const terminals = end.message === undefined ? [] : await Promise.all(copies.filter((each) => !each.isHosted).map((each) => terminalOf(each.pid)))
-    const { isStopped } = await (await harnessNamed(localHarnesses, copies[0]?.native.harness ?? claudeCodeHarness)).stop(NativeId.parse(session))
+    const data = await routing.read(session)
+    const { isEnded } = data === undefined ? { isEnded: false } : await (await harnessNamed(localHarnesses, copies[0]?.native.harness ?? claudeCodeHarness)).end(data)
     let signal: NodeJS.Signals | undefined
     for (const copy of copies.filter((each) => !each.isHosted)) {
       if (!(await stopTerminal(copy.pid, end.reason === 'release' || end.reason === 'idle'))) signal = (await stopCopy(copy.pid, await startTime(copy.pid))) ?? signal
@@ -317,8 +318,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       const written = [...new Set(terminals)].flatMap((terminal) => (terminal === undefined ? [] : [writeToTerminal(terminal, `\r\n${end.message}\r\n`)]))
       messageShown.set(session, written.includes(true))
     }
-    if (!isStopped && copies.length === 0) report(`found no process of session ${session} to stop`, new Error(`no harness listed a process of it${listFailure === undefined ? '' : `, and the last harness list that failed, at ${listFailure.at}, said: ${listFailure.message}`}`), 'warning')
-    return isStopped || copies.some((each) => !each.isHosted)
+    if (!isEnded && copies.length === 0) report(`found no process of session ${session} to stop`, new Error(`no harness listed a process of it${listFailure === undefined ? '' : `, and the last harness list that failed, at ${listFailure.at}, said: ${listFailure.message}`}`), 'warning')
+    return isEnded || copies.some((each) => !each.isHosted)
   }
 
   const messageShown = new Map<SessionId, boolean>()

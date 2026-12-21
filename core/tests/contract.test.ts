@@ -99,6 +99,32 @@ test('a sessions provider and a harness provider typed by the published contract
   expect(provider.startTask('orchestrator', { prompt: 'Port it.', title: 'Port the parser', harness: 'claude-code', effort: 'low', metadata: { anyhost: { effort: 'low' } } })).toMatchObject({ isBackground: true })
 })
 
+test('a harness provider typed by the published contract ends, prompts, compacts, reloads, and calls a tool in a session it takes whole, lists its models, and names a request in GenAI terms', () => {
+  type Provided = CmodInterfaces['cmod/Harness']['methods']
+  const asked: string[] = []
+  const harness: Pick<Provided, 'end' | 'prompt' | 'abort' | 'compact' | 'reload' | 'callTool' | 'models' | 'translate'> = {
+    end: (session) => (asked.push(`end ${session.id}`), { isEnded: session.isRunning }),
+    prompt: (mail) => void asked.push(`prompt ${mail.to} ${mail.text}`),
+    abort: (session) => void asked.push(`abort ${session.id}`),
+    compact: (session, options) => void asked.push(`compact ${session.id} ${options?.keep ?? ''}`),
+    reload: (session) => void asked.push(`reload ${session.id}`),
+    callTool: (session, tool, input) => `${session.id} ${tool.name} ${JSON.stringify(input)}`,
+    models: () => [{ name: 'gpt-5' }],
+    translate: (record) => (record['event.name'] === 'request' ? { model: String(record['slug']), kind: 'turn', input: 1200, output: 80, cacheRead: 900, cacheCreation: 0, costUsd: 0.02, durationMs: 1400 } : null),
+  }
+  const worker = { id: 'worker', title: 'Port the parser', project: '/work/app', cwd: '/work/app', model: 'gpt-5', startedAt: '2026-12-05T10:00:00.000Z', lastAt: '2026-12-05T10:05:00.000Z', harness: 'codex', isHeadless: false, metadata: {}, isRunning: true }
+
+  harness.compact(worker, { keep: 'the parser plan' })
+  harness.reload(worker)
+
+  expect(harness.end(worker)).toEqual({ isEnded: true })
+  expect(asked).toEqual(['compact worker the parser plan', 'reload worker', 'end worker'])
+  expect(harness.callTool(worker, { name: 'Read' }, { path: 'a.ts' })).toBe('worker Read {"path":"a.ts"}')
+  expect(harness.models()).toEqual([{ name: 'gpt-5' }])
+  expect(harness.translate({ 'event.name': 'request', slug: 'gpt-5' })).toEqual({ model: 'gpt-5', kind: 'turn', input: 1200, output: 80, cacheRead: 900, cacheCreation: 0, costUsd: 0.02, durationMs: 1400 })
+  expect(harness.translate({ 'event.name': 'heartbeat' })).toBeNull()
+})
+
 test("a mod answers cmod:hookTimes with the milliseconds its own handlers ran, which cmod sessions read hooks asks of every mod", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()

@@ -1,4 +1,4 @@
-import { provide } from '@cmodjs/core/src/mod.js'
+import { provide, type SessionWire } from '@cmodjs/core/src/mod.js'
 import { connect } from '@cmodjs/core/src/rpc.js'
 import { cancellable, harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
@@ -29,7 +29,7 @@ export type Adapter = {
   readonly capabilities: () => HarnessCapabilities
   readonly launch: (intent: LaunchIntent) => Promise<LaunchSpec>
   readonly fork: (source: string, options?: { readonly at?: string }) => Promise<string> | Promise<never>
-  readonly stop: (native: string) => Promise<{ readonly isStopped: boolean }>
+  readonly end: (session: Pick<SessionWire, 'id'>) => Promise<{ readonly isEnded: boolean }>
   readonly list: () => HarnessRunning[]
   readonly exportSession: (native: string, to: { readonly path: string; readonly since?: string; readonly isAll?: boolean }, signal?: AbortSignal) => Promise<{ readonly cursor: string }> | { readonly cursor: string }
   readonly importSession: (from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }) => Promise<{ readonly native: string }> | { readonly native: string }
@@ -42,7 +42,7 @@ const adapters: Readonly<Record<string, Adapter>> = {
     capabilities: () => fake.capabilities,
     launch: async (intent) => fake.launch(intent),
     fork: () => fake.fork(),
-    stop: (native) => fake.stop(NativeId.parse(native)),
+    end: ({ id }) => fake.end(NativeId.parse(id)),
     list: fake.list,
     exportSession: (native, to, signal) => fake.exportSession(NativeId.parse(native), to, signal),
     importSession: (from) => fake.importSession(from),
@@ -77,7 +77,7 @@ export async function provideHarness(name: string, adapter: Adapter): Promise<ne
       return { ...spec, args: [...spec.args], env: { ...spec.env } }
     },
     fork: (source, options) => adapter.fork(source, options),
-    stop: adapter.stop,
+    end: adapter.end,
     list: adapter.list,
     exportSession: cancellable(adapter.exportSession),
     importSession: adapter.importSession,

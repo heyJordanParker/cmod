@@ -2,7 +2,9 @@ import type { CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeIn
 import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, SessionWire } from '../mod.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { Device } from '../session/context/turn/device.js'
-import type { Job as SessionJob, SessionStart, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus } from '../session/session.js'
+import type { Job as SessionJob, SessionStart, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, Mail, Model, ProcessStatus } from '../session/session.js'
+import type { Attributes, Request } from '../telemetry.js'
+import type { Tool } from '../jobs/tool.js'
 
 declare module 'claude-code' {
   interface CmodInterfaces {
@@ -91,7 +93,14 @@ declare module 'claude-code' {
     'cmod/Harness': {
       methods: {
         capabilities(): { harness: string; canFork: boolean; canResume: boolean }
-        stop(native: string): { isStopped: boolean }
+        end(session: SessionWire): { isEnded: boolean }
+        prompt(mail: Mail): void
+        abort(session: SessionWire): void
+        compact(session: SessionWire, options?: { keep?: string }): void
+        reload(session: SessionWire): void
+        callTool(session: SessionWire, tool: Pick<Tool, 'name'>, input: JsonValue): JsonValue
+        models(): Model[]
+        translate(record: Attributes): Request | null
         list(): HarnessRunning[]
         launch(intent: LaunchIntent): { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
         fork(source: string, options?: { at?: string; native?: string }): string

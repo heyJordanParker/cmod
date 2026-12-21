@@ -99,16 +99,16 @@ export async function fork(): Promise<NativeId> {
   throw new Error('The fake harness does not fork.')
 }
 
-export async function stop(native: NativeId): Promise<{ readonly isStopped: boolean }> {
+export async function end(native: NativeId): Promise<{ readonly isEnded: boolean }> {
   const session = readSession(fakePath(native))
-  if (session === undefined) return { isStopped: false }
+  if (session === undefined) return { isEnded: false }
   if (session.pid === undefined) {
     rmSync(fakePath(native), { force: true })
-    return { isStopped: true }
+    return { isEnded: true }
   }
-  if (!isAlive(session.pid)) return { isStopped: false }
+  if (!isAlive(session.pid)) return { isEnded: false }
   process.kill(session.pid, 'SIGTERM')
-  return { isStopped: true }
+  return { isEnded: true }
 }
 
 type Header = { readonly format: string; readonly version: number; readonly harness: string; readonly session: NativeId; readonly cwd: string }

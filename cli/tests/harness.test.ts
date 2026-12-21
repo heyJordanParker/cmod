@@ -460,29 +460,29 @@ test('a fake harness launch runs cmod harness fake run in the folder it names, t
     const running = spawned([cmodBinary, ...spec.args.slice(-4)], { cwd: spec.cwd, env: environment(home), stdout: 'ignore', stderr: 'inherit' })
     await following.heard('discovered')
     const listed = await inFakeStore(home, () => fake.list())
-    const stopped = await inFakeStore(home, () => fake.stop(native))
+    const stopped = await inFakeStore(home, () => fake.end(native))
     await following.heard('ended')
     await running.exited
 
     expect([spec.cwd, spec.args.slice(-4)]).toEqual([join(home, 'work'), ['harness', 'fake', 'run', 'launched']])
     expect(listed.map(({ native: each, status, pid, cwd }) => ({ id: String(each.id), status, pid, cwd }))).toEqual([{ id: 'launched', status: 'ready', pid: running.pid, cwd: join(home, 'work') }])
-    expect([stopped, running.signalCode, existsSync(file)]).toEqual([{ isStopped: true }, null, false])
+    expect([stopped, running.signalCode, existsSync(file)]).toEqual([{ isEnded: true }, null, false])
     expect(following.told()).toEqual(['launched discovered', 'launched ended'])
   } finally {
     following.close()
   }
 })
 
-test('the fake harness stops a session with SIGTERM to its pid, or by deleting its file when it names no pid, and answers that it stopped nothing for one it does not hold', async () => {
+test('the fake harness ends a session with SIGTERM to its pid, or by deleting its file when it names no pid, and answers that it ended nothing for one it does not hold', async () => {
   const home = await temporaryHome()
   const worker = spawned(['sleep', '60'])
   await fakeSession(home, 'with-pid', { pid: worker.pid })
   await fakeSession(home, 'no-pid')
 
-  const [withPid, noPid, unknown] = await inFakeStore(home, () => Promise.all([fake.stop(NativeId.parse('with-pid')), fake.stop(NativeId.parse('no-pid')), fake.stop(NativeId.parse('unknown'))]))
+  const [withPid, noPid, unknown] = await inFakeStore(home, () => Promise.all([fake.end(NativeId.parse('with-pid')), fake.end(NativeId.parse('no-pid')), fake.end(NativeId.parse('unknown'))]))
   await worker.exited
 
-  expect([withPid, noPid, unknown, worker.signalCode]).toEqual([{ isStopped: true }, { isStopped: true }, { isStopped: false }, 'SIGTERM'])
+  expect([withPid, noPid, unknown, worker.signalCode]).toEqual([{ isEnded: true }, { isEnded: true }, { isEnded: false }, 'SIGTERM'])
   expect(existsSync(join(home, '.local/share/cmod/harness-fake/no-pid.json'))).toBe(false)
 })
 

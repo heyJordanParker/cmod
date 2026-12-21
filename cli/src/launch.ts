@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { developmentPath, isObject, storeFolder, type JsonValue } from '@cmodjs/core/src/records.js'
 import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
+import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { readJson, writeAtomically } from './files.js'
@@ -24,7 +24,7 @@ export type Harness = {
   capabilities(): Promise<{ readonly harness: string }>
   launch(intent: LaunchIntent): Promise<LaunchSpec>
   fork(source: NativeId, options: { readonly at?: string; readonly native?: string }): Promise<string>
-  stop(native: NativeId): Promise<{ readonly isStopped: boolean }>
+  end(session: SessionData): Promise<{ readonly isEnded: boolean }>
   list(): Promise<readonly HarnessRunning[]>
   exportSession(native: NativeId, to: { readonly path: string; readonly since?: string; readonly isAll?: boolean }, signal?: AbortSignal): Promise<{ readonly cursor: string }>
   importSession(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }): Promise<{ readonly native: string }>
@@ -46,7 +46,7 @@ export async function harnessOfExport(path: string): Promise<string> {
 
 export type PidOf = (session: string) => Promise<number | undefined> | number | undefined
 
-export async function runningOn(harness: Harness): Promise<readonly HarnessRunning[]> {
+export async function runningOn(harness: Pick<Harness, 'list'>): Promise<readonly HarnessRunning[]> {
   try {
     return await harness.list()
   } catch (error) {
@@ -87,7 +87,7 @@ export function harnessThrough(call: (method: string, args: readonly unknown[], 
     capabilities: () => call('capabilities', []) as Promise<{ readonly harness: string }>,
     launch: (intent) => call('launch', [intent]) as Promise<LaunchSpec>,
     fork: (source, options) => call('fork', [source, options]) as Promise<string>,
-    stop: (native) => call('stop', [native]) as Promise<{ readonly isStopped: boolean }>,
+    end: (session) => call('end', [session]) as Promise<{ readonly isEnded: boolean }>,
     list: () => call('list', []) as Promise<readonly HarnessRunning[]>,
     exportSession: (native, to, signal) => call('exportSession', [native, to], signal) as Promise<{ readonly cursor: string }>,
     importSession: (from) => call('importSession', [from]) as Promise<{ readonly native: string }>,

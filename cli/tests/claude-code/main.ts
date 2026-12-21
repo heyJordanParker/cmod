@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { NativeId } from '@cmodjs/core/src/ids.js'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { provideHarness } from '../../src/harness/command.js'
-import { capabilities, detach, exportSession, followClaudeCode, fork, importIndexed, launch, list, openFromLastCompaction, readExports, stop, trustFolder } from './adapter.js'
+import { capabilities, detach, exportSession, followClaudeCode, fork, importIndexed, launch, list, openFromLastCompaction, readExports, trustFolder, end } from './adapter.js'
 
 const [verb, ...rest] = Bun.argv.slice(2)
 
@@ -21,7 +21,7 @@ await provideHarness(claudeCodeHarness, {
     return spec
   },
   fork: (source, options) => fork(NativeId.parse(source), options ?? {}),
-  stop: (native) => stop(NativeId.parse(native)),
+  end: ({ id }) => end(NativeId.parse(id)),
   list: (...asked: Parameters<typeof list>) => (appendFileSync(join(process.env['HOME'] ?? '', 'list-calls'), 'x'), list(...asked)),
   exportSession: (native, to, signal) => exportSession(NativeId.parse(native), to, undefined, signal),
   importSession: importIndexed,

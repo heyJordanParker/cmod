@@ -4,11 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A `cmod/Harness` provider answers `prompt`, `abort`, `compact`, `reload`, `callTool`, `models`, and `translate`, typed by `Mail`, `Model`, `Attributes`, and `Request` from `@cmodjs/core`.
+
 ### Changed
 
 - `cmod sessions reload [<session>]` reloads a session's plugins and skills. It replaces `cmod sessions reload-plugins` and `cmod sessions reload-skills`.
 - A mod calls a session's `reload()` instead of `reloadPlugins()` and `reloadSkills()`.
 - Reload on the `Plugins changed` toast reloads the session's skills with its plugins.
+- A `cmod/Harness` provider answers `end(session)` with `{ isEnded }` instead of `stop(native)` with `{ isStopped }`, and takes the whole session.
 
 ## [31.0.6] - 2026-12-21
 

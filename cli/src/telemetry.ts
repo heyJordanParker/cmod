@@ -2,6 +2,7 @@ import { Database as Sqlite } from 'bun:sqlite'
 import { randomBytes } from 'node:crypto'
 import { isObject, type JsonValue } from '@cmodjs/core/src/records.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
+import type { Attributes } from '@cmodjs/core/src/telemetry.js'
 import type { Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
 
@@ -14,8 +15,6 @@ export type TelemetryPage = { readonly spans: readonly DeviceSpan[]; readonly un
 export const telemetryPort = (): number => Number(process.env['CMOD_TELEMETRY_PORT'] ?? 4318)
 
 export const telemetryEndpoint = (): string => `http://127.0.0.1:${telemetryPort()}`
-
-export type Attributes = Readonly<Record<string, JsonValue>>
 
 export type Span = {
   readonly trace: string

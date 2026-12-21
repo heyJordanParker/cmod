@@ -1006,9 +1006,9 @@ provide('cmod/Harness', {
   capabilities: () => fake.capabilities,
   launch: async (intent) => fake.launch(intent),
   fork: () => fake.fork(),
-  stop: (native) => {
-    appendFileSync(\`\${process.env.HOME}/mod-calls\`, \`stop \${native}\\n\`)
-    return fake.stop(native)
+  end: ({ id: native }) => {
+    appendFileSync(\`\${process.env.HOME}/mod-calls\`, \`end \${native}\\n\`)
+    return fake.end(native)
   },
   list: () => fake.list(),
   exportSession: (native, to) => fake.exportSession(native, to),
@@ -1039,7 +1039,7 @@ await new Promise(() => undefined)
   serving.child.kill()
 
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string }[]).map(({ id }) => id).filter((id) => id === 'before' || id === 'after').sort()).toEqual(['after', 'before'])
-  expect([endedThroughMod.exitCode, endedThroughCmod.exitCode, readFileSync(join(home, 'mod-calls'), 'utf8')]).toEqual([0, 0, 'stop before\n'])
+  expect([endedThroughMod.exitCode, endedThroughCmod.exitCode, readFileSync(join(home, 'mod-calls'), 'utf8')]).toEqual([0, 0, 'end before\n'])
   expect([await before.exited, await after.exited, before.signalCode, after.signalCode]).toEqual([143, 143, 'SIGTERM', 'SIGTERM'])
 })
 
@@ -1056,7 +1056,7 @@ provide('cmod/Harness', {
   capabilities: () => fake.capabilities,
   launch: async (intent) => fake.launch(intent),
   fork: () => fake.fork(),
-  stop: (native) => fake.stop(native),
+  end: (session) => fake.end(session.id),
   list: () => fake.list(),
   exportSession: (native, to) => fake.exportSession(native, to),
   importSession: (from) => fake.importSession(from),
@@ -1160,10 +1160,10 @@ const stopped = '${home}/scripted-stopped'
 const provided = provide('cmod/Harness', {
   capabilities: () => ({ harness: 'scripted', canFork: false, canResume: false }),
   launch: (intent) => ({ program: '/bin/true', args: [], env: {}, cwd: intent.cwd }),
-  stop: (native) => {
-    writeFileSync(stopped, native)
-    provided.tell('Change', { harness: 'scripted', native, part: 'ended' })
-    return { isStopped: true }
+  end: (session) => {
+    writeFileSync(stopped, session.id + ' ' + session.title)
+    provided.tell('Change', { harness: 'scripted', native: session.id, part: 'ended' })
+    return { isEnded: true }
   },
   list: () => existsSync(stopped) ? [] : [{ native: { harness: 'scripted', id: 'scripted-1' }, pid: ${running.pid}, startedAt: '2026-12-09T10:00:00.000Z', status: 'waiting', hasBackgroundWork: false, waitingFor: { dialog: 'permission prompt' }, cwd: '${home}/work/app', title: 'Scripted', isHosted: ${running.isHosted} }],
 })
@@ -1212,7 +1212,7 @@ test.concurrent("cmod sessions end of a session whose listed process the harness
   stop()
 
   expect([ended.exitCode, ended.stderr, ended.stdout]).toEqual([0, '', 'Session scripted-1 ended.\n'])
-  expect(readFileSync(join(home, 'scripted-stopped'), 'utf8')).toBe('scripted-1')
+  expect(readFileSync(join(home, 'scripted-stopped'), 'utf8')).toBe('scripted-1 Scripted')
   expect(isAlive).toBe(true)
 })
 
