@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [31.0.2] - 2026-12-21
+
+### Fixed
+
+- `model.complete` takes system and prompt blocks as `{ text, cache? }`, the shape Claude Code accepts, so a cached system block type-checks. The type said `{ type, text }`, which Claude Code refuses. `ModelTextBlock` is exported.
+
 ## [31.0.1] - 2026-12-20
 
 ### Fixed
