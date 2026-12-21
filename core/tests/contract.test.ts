@@ -107,3 +107,10 @@ test("a mod answers cmod:hookTimes with the milliseconds its own handlers ran, w
 
   expect(answer).toEqual({ value: expect.any(Object) })
 })
+
+test("cmod/Sessions' Change types a status with every field cmod serve sends in it, activity included", () => {
+  type Status = NonNullable<CmodInterfaces['cmod/Sessions']['events']['Change']['status']>
+  const status: Status = { activity: 'Running the suite', contextPercent: 40 }
+
+  expect(status.activity).toBe('Running the suite')
+})
