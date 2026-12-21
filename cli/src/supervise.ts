@@ -67,17 +67,37 @@ export async function wakeSupervisor(session: string, spec: Spec): Promise<strin
   return answer === undefined || answer === '' ? undefined : (JSON.parse(answer) as { readonly terminal: string }).terminal
 }
 
+export function paneWakes(isRunning: () => boolean): { readonly arrive: (spec: Spec) => void; readonly next: () => Wake | undefined } {
+  const queued: Spec[] = []
+  let isAskedWhileRunning = false
+  return {
+    arrive: (spec) => {
+      if (isRunning()) isAskedWhileRunning = true
+      else queued.push(spec)
+    },
+    next: () => {
+      if (isAskedWhileRunning) {
+        isAskedWhileRunning = false
+        return { isKey: true, keys: '' }
+      }
+      const spec = queued.shift()
+      return spec === undefined ? undefined : { spec }
+    },
+  }
+}
+
 export async function runPane(session: string, first: Spec | undefined, reopen: () => Promise<void>, card?: () => Promise<string>): Promise<void> {
   const path = supervisorSocket(session)
   await mkdir(dirname(path), { recursive: true })
   await rm(path, { force: true })
-  const queued: Spec[] = []
+  let child: ReturnType<typeof Bun.spawn> | undefined
+  const wakes = paneWakes(() => child !== undefined)
   let wakeUp: (() => void) | undefined
   const listener = Bun.listen({
     unix: path,
     socket: {
       data(socket, data) {
-        queued.push(JSON.parse(String(data)) as Spec)
+        wakes.arrive(JSON.parse(String(data)) as Spec)
         socket.write(`${JSON.stringify({ terminal: process.env['HC_TERMINAL_ID'] ?? '' })}\n`)
         wakeUp?.()
       },
@@ -85,7 +105,6 @@ export async function runPane(session: string, first: Spec | undefined, reopen: 
   })
   const token = process.env['OSC7577_TOKEN']
   if (token !== undefined) process.stdout.write(resumeReport({ argv: [...cmodArgv(), 'sessions', 'run', session, '--waiting'], cwd: process.cwd(), pid: process.pid, time: Math.floor(Date.now() / 1000), token }))
-  let child: ReturnType<typeof Bun.spawn> | undefined
   const stop = () => {
     child?.kill()
     listener.stop(true)
@@ -95,8 +114,8 @@ export async function runPane(session: string, first: Spec | undefined, reopen: 
   process.on('SIGTERM', stop)
   process.on('SIGHUP', stop)
   const nextWake = async (): Promise<Wake> => {
-    const queuedFirst = queued.shift()
-    if (queuedFirst !== undefined) return { spec: queuedFirst }
+    const waiting = wakes.next()
+    if (waiting !== undefined) return waiting
     const key = Promise.withResolvers<Wake>()
     const heard = (chunk: Buffer | string) => {
       for (const typed of String(chunk)) {
@@ -104,7 +123,10 @@ export async function runPane(session: string, first: Spec | undefined, reopen: 
         if (typed === '\r' || typed === '\n') return key.resolve({ isKey: true, keys: '' })
       }
     }
-    wakeUp = () => key.resolve({ spec: queued.shift() as Spec })
+    wakeUp = () => {
+      const woke = wakes.next()
+      if (woke !== undefined) key.resolve(woke)
+    }
     if (process.stdin.isTTY) process.stdin.setRawMode(true)
     process.stdin.on('data', heard)
     process.stdin.resume()

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { resumeReport, supervise, type Spec, type Wake } from '../src/supervise.js'
+import { paneWakes, resumeReport, supervise, type Spec, type Wake } from '../src/supervise.js'
 
 const specOf = (name: string): Spec => ({ argv: ['claude', name], cwd: '/work', env: {} })
 
@@ -107,4 +107,16 @@ test("a pane draws its card once Claude Code exits, before it waits for a key", 
 
   await expect(stopped).rejects.toThrow('done')
   expect(events).toEqual(['run', 'card', 'wait'])
+})
+
+test('a spec serve sends while the pane\'s program still runs never runs: once the program exits, the pane asks serve to open the session again', () => {
+  let isRunning = true
+  const wakes = paneWakes(() => isRunning)
+  wakes.arrive(specOf('sent on 12-19, with a retired model'))
+  isRunning = false
+
+  expect(wakes.next()).toEqual({ isKey: true, keys: '' })
+  wakes.arrive(specOf('fresh'))
+  expect(wakes.next()).toEqual({ spec: specOf('fresh') })
+  expect(wakes.next()).toBeUndefined()
 })
