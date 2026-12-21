@@ -105,12 +105,14 @@ export type PromptFillResult = { isFilled: boolean; refusal?: 'no_composer' | 'd
 
 export type ModelUsage = Readonly<Record<string, unknown>>
 
+export type ModelTextBlock = { readonly text: string; readonly cache?: true }
+
 export type ModelCompleteRequest = {
   model: string
-  prompt: string | readonly { readonly type: string; readonly text: string }[] | readonly { readonly role: string; readonly content: unknown }[]
+  prompt: string | readonly ModelTextBlock[] | readonly { readonly role: string; readonly content: unknown }[]
   tools?: readonly Readonly<Record<string, unknown>>[]
   from?: { agentId?: string; upTo?: string }
-  system?: string | readonly { readonly type: string; readonly text: string }[]
+  system?: string | readonly ModelTextBlock[]
   maxTokens?: number
   effort?: string | number
   schema?: Record<string, unknown>

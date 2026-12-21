@@ -1,4 +1,4 @@
-import type { CmodDependencies, CmodInterfaces, ConfigRow as ClaudeConfigRow, FsStatOptions, HookStream, HttpInit, HttpResponse, ModelCompleteOptions, ModelCompleteRequest, ModelCompleteResult, ProcessRunInit, ProcessRunResult, ProcessSpawnChunk, ProcessSpawnRequest, ProcessSpawnResult, Settings } from './harness.js'
+import type { CmodDependencies, CmodInterfaces, ConfigRow as ClaudeConfigRow, FsStatOptions, HookStream, HttpInit, HttpResponse, ModelCompleteOptions, ModelCompleteRequest, ModelCompleteResult, ModelTextBlock, ProcessRunInit, ProcessRunResult, ProcessSpawnChunk, ProcessSpawnRequest, ProcessSpawnResult, Settings } from './harness.js'
 import type { AskOptions } from './ui/types.js'
 export type {} from './claude-code/types.js'
 import { checkHotkeys, type Hotkey, type HotkeyInit, type Hotkeys } from './hotkeys.js'
@@ -19,7 +19,7 @@ import type { Subscription } from './utils/subscription.js'
 
 export type { Subscription }
 
-export type { AskOptions, HttpResponse, ModelCompleteOptions, ModelCompleteRequest, ModelCompleteResult, ProcessRunResult, Settings }
+export type { AskOptions, HttpResponse, ModelCompleteOptions, ModelCompleteRequest, ModelCompleteResult, ModelTextBlock, ProcessRunResult, Settings }
 
 export type ProcessRunOptions = ProcessRunInit
 

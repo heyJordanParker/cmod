@@ -139,6 +139,22 @@ test("model.complete passes the request and options to Claude Code's model call"
   expect(tested.calls.find(({ call }) => call === 'model.complete')?.args[0]).toEqual({ model: 'haiku', prompt: 'Is this reply a waste of time?', timeoutMs: 8000 })
 })
 
+test("model.complete takes system and prompt blocks in the shape Claude Code's model call accepts, a cached block included", async () => {
+  const request = { model: 'haiku', system: [{ text: 'You fold transcripts.', cache: true }], prompt: [{ text: 'Fold this.' }] } as const
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup: () => void sessions.current.onTurnEnd(async () => void (await model.complete(request))),
+    }),
+  )
+  tested.fakes.model.complete = async () => ({ isAnswered: true, text: 'folded' }) as never
+
+  await tested.add({ type: Prompt, text: 'Rename it' })
+  await tested.endTurn({ answer: 'Done.' })
+
+  expect(tested.calls.find(({ call }) => call === 'model.complete')?.args[0]).toEqual(request)
+})
+
 test('a before listener past its timeoutMs answers as if it were absent and shows the timeout', async () => {
   const tested = testMod(defineMod({ name: 'demo', setup: () => void sessions.current.beforeSessionStart(() => new Promise(() => undefined), { timeoutMs: 20 }) }))
 
