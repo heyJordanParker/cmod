@@ -70,7 +70,6 @@ const checks: Check[] = [
   { heading: 'Loading the checkout', run: checkCheckoutLoads },
   { heading: "Compiling against Claude Code's API", run: checkCompiles },
   { heading: 'Linting', run: checkLint },
-  { heading: 'Checking provider signatures', run: checkPrimitives },
   { heading: 'Running tests', run: checkTests },
   { heading: "Running tests in Claude Code's test kit", run: checkPluginTests },
   { heading: 'Checking the plugin name', run: checkNameConflict },
@@ -398,15 +397,6 @@ async function checkLint(plugin: Plugin): Promise<Result> {
   const result = await runTool(tool, [...config, '--ignore-pattern', 'cli/**', '--ignore-pattern', 'node_modules/**', '.'], plugin.root)
   if (result.exitCode !== 0) return { status: 'fail', text: `oxlint ${oxlint.version} found problems:\n${indent(result.output)}`, fix: 'Fix each problem, or change the rule in .oxlintrc.json, then run cmod check again.' }
   return { status: 'pass', text: `oxlint ${oxlint.version} found no problems${config.length > 0 ? ' with the mod\'s .oxlintrc.json' : ''}` }
-}
-
-async function checkPrimitives(plugin: Plugin): Promise<Result> {
-  const manifest = JSON.parse((await readText(join(plugin.root, '.claude-plugin', 'plugin.json'))) ?? '{}') as { readonly types?: unknown }
-  if (typeof manifest.types !== 'string') return { status: 'skip', text: 'The mod types no methods other mods call' }
-  const text = (await readText(join(plugin.root, manifest.types))) ?? ''
-  const found = [...text.matchAll(/\b(session|device)\??\s*:\s*(string|SessionId|DeviceId)\b/g)].map((match) => `${match[1] ?? ''}: ${match[2] ?? ''}`)
-  if (found.length > 0) return { status: 'fail', text: `${manifest.types} types ${found.join(', ')}, an id where cmod passes the primitive`, fix: 'Type a session as Session and a device as Device from @cmodjs/core. cmod hands a provider the Session itself and a program its id.' }
-  return { status: 'pass', text: `${manifest.types} types each session and device as the primitive` }
 }
 
 async function checkTests(plugin: Plugin): Promise<Result> {
