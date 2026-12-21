@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [31.0.4] - 2026-12-21
+
+### Fixed
+
+- A mention in the thread of a completed, failed, or canceled task wakes the session it names, and resumes it once it ended. Every post in such a thread woke no one, so a report posted there went unheard.
+
 ## [31.0.3] - 2026-12-21
 
 ### Fixed
