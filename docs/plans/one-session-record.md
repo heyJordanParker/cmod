@@ -95,8 +95,9 @@ a refused change while the owner is offline -> a refused change while the home i
 restoring a guest from its backup, when its node is down -> cmod sessions move --from-backup
 ```
 
-- Deviation: a restored session leaves its old home by itself when that computer returns, where Proxmox
-  asks an administrator to be sure the node is off <- Jordan: it acts "the same way any moved session" does
+- As in Proxmox, a person confirms that the old home is off before a restore from its backup.
+- Deviation: the old copy ends by itself when that computer returns, where Proxmox leaves it to the
+  administrator <- Jordan: it acts "the same way any moved session" does
 
 `cli/Module.md` will say that VS Code is the Precedent of the `cmod` command and of how mods are served,
 and that `cli/src/harness` is its own Module and copies Docker Engine. No other part claims sessions.
@@ -224,13 +225,18 @@ the next `cmod serve` does it.
 
 | Status | `start` | `started` | `stop` | `restart` | `exit` |
 | --- | --- | --- | --- | --- | --- |
-| `created`: its first start is owed | no change | `running` | `wasStopped` true | no change | the start failed |
-| `running` | no change, or `restarting` after a `stop` | no change | `wasStopped` true | `restarting` | see the operation Exit |
-| `restarting`: a start is owed, once the old process is gone | no change | `running` | `wasStopped` true | no change | the old process is gone, or the start failed |
+| `created`: its first start is owed | no change | `running` | `wasStopped` true | no change | the start failed: `restarting`, or `exited` |
+| `running` | no change, or `restarting` after a `stop` | no change | `wasStopped` true | `restarting` | `restarting`, or `exited` |
+| `restarting`, old process named: a start is owed once it is gone | no change | no change | `wasStopped` true | no change | `restarting`, old process cleared |
+| `restarting`, no process named: a start is owed now | no change | `running` | `wasStopped` true | no change | the start failed: `restarting`, or `exited` |
 | `exited` | `restarting` | `running` | no change | `restarting` | no change |
 
 `start` and `restart` set `wasStopped` to false in every row, and empty `crashStarts` when they come from
 `exited`. `delete` is refused in every row but `exited`.
+
+**Where a cell names two states, one rule picks:** `exited` when `wasStopped` is true, when the person quit
+it, or at the third crash in 5 minutes. Otherwise `restarting`. The operation Exit lists each case, and a
+start that fails is a crash there.
 
 ### Each operation, step by step
 
@@ -308,8 +314,15 @@ decides, and a move needs the two computers and nothing in Cloudflare.
 | 2 | this computer as home, with its folder, `moves` one higher, `move` cleared, `restarting` | new home | the start is made |
 | 3 | `running` | new home | nothing to do |
 
-It runs only when a person or an agent asks with `--from-backup`. It is refused while the home answers,
-because then a move works.
+**A computer that does not answer may still be running.** So three checks come before step 1:
+
+- It is refused while the home answers, because then a move works.
+- It is refused while Tailscale lists the home as online. That is a computer that stalls, and it is on.
+- A person confirms that the computer is off: `Is Jordans-M2-MBP off? Its session would run twice.` An
+  agent's call is refused and names the command for the person.
+
+A computer that slept or was off starts no turn and takes no prompt from cmod until it has heard the other
+computers' records, or found that it has no network.
 
 This is the one case where two computers can write one record: the old home may have written while it was
 cut off. **The version with the higher `moves` wins**, whatever CouchDB's own rule picks. Each `cmod serve`
@@ -377,7 +390,8 @@ home, and every other computer sends its change there and gets an error while th
 | agent, model, effort, title, parent, fork source, metadata, folder | create, update, the plugin's report |
 | status, `wasStopped`, `crashStarts`, `restartOnceIdle`, when it last started, end, process, terminal | `next` |
 | `move`, its target and step | the operation Move |
-| turn. A cut turn continues on each start, so `crashStarts` limits that too | the plugin's report, and the transcript at an exit |
+| turn. A cut turn continues on each start, so `crashStarts` limits that too | the plugin's report |
+| `readTo`, how far into the transcript the record has taken its rows | the plugin's report, and an exit |
 | last used, which decides when it sleeps | a prompt, an open, a visit |
 | pinned, resting | update. They move here from the `agents` table |
 | terminal labels, from the Map `carriedLabels` | the terminal's own label change |
@@ -412,8 +426,12 @@ Nothing depends on an event that was missed, because each side states what is tr
 1. The plugin connects again and sends its whole current state: turn, model, effort, title. A `/model`
    typed meanwhile and a turn that ended meanwhile reach the record this way.
 2. `cmod serve` settles each record against herdr-core, by the table above.
-3. Before that session starts again, its transcript's last rows correct the turn, model, and effort.
-   A turn that has its end row is `idle`, so it never runs twice.
+3. **The transcript is a log of what happened, and the record is the state.** At an exit, `cmod serve` applies
+   only the rows after `readTo`, which no plugin reported, and then moves `readTo` to the end. A turn whose
+   end row is among them is `idle`, so it never runs twice. A row before `readTo` is never read again.
+   - So a model set on a stopped session stays: its record is newer than every row, and each start passes
+     the record's model, effort, and agent to Claude Code.
+   - This settling comes before `cmod serve` answers any update, so no update can come before it.
 
 ### What a session's pane does while cmod serve is down
 
@@ -466,6 +484,7 @@ the gate. The three failures already traced ship first, in 33.5.2.
 1. `core/tests/session/record.test.ts`: every status with every event gives the table's answer.
 2. `cli/tests/serve.test.ts`: for every row of every operation, SIGKILL `cmod serve` after that write and
    start it. The session reaches the state the last column names, and an ended turn does not run again.
+   A model set on a stopped session is the model it starts with.
 3. On three test computers:
    - **Move:** with the relay refused, kill either `cmod serve` at each step. One process runs, on one computer, at every moment.
    - **Backup:** stop the home, move its session with `--from-backup`, and start the home again. Its copy
