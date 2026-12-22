@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.12.2] - 2026-12-22
+
+### Fixed
+
+- A person's reply with no tag, in a thread whose task is finished, wakes the agent the task is for, or else the thread's writer. The Board dropped it without a word, so 8 of 156 posts in one day reached nobody.
+- `timeLabel` works where the runtime has no `Intl`, as in Herdr's QuickJS. It reads the reader's zone through `Date`'s local getters, so every label stays the same.
+
 ## [33.12.1] - 2026-12-22
 
 ### Fixed
