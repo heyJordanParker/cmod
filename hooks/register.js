@@ -564,7 +564,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.2.0";
+var coreVersion = "33.3.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5316,6 +5316,7 @@ var rpcCodes = {
   notProvided: -32097,
   unreached: -32096,
   conflict: -32095,
+  refused: -32094,
   cancelled: -32800
 };
 
@@ -11069,6 +11070,14 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       throw new Error(`Claude Code dropped the prompt: ${entered.drop}`);
   };
   const promptWith = (message) => whileEntering(() => enter(message)).catch(undelivered);
+  const commandIn = async (text) => {
+    const [, command, args = ""] = /^\s*\/(\S*)\s*([\s\S]*)$/.exec(text) ?? [];
+    if (command === undefined)
+      return;
+    if (!(await claude.command.list()).some(({ name }) => name === command))
+      throw new RpcError(rpcCodes.refused, `session ${session} has no command /${command}, and a prompt that opens with / runs one.`);
+    return { command, args };
+  };
   const reportedJobs = new Map;
   const heldJobs = new Map;
   const jobOf = (summary) => ({
@@ -12233,7 +12242,10 @@ ${target}`;
         return null;
       }
       const entering = { type, text, ...as === Person ? { as } : {} };
-      if (as === Person)
+      const typed = as === Person ? await commandIn(text) : undefined;
+      if (typed !== undefined)
+        whileEntering(() => claude.command.run(typed)).catch(undelivered);
+      else if (as === Person)
         promptWith(entering);
       else if (engineTurns.has(""))
         intoTurn.push(entering);
@@ -13402,7 +13414,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NbdWHY/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-GTvlke/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13837,7 +13849,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NbdWHY/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-GTvlke/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14027,7 +14039,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NbdWHY/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-GTvlke/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14376,7 +14388,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NbdWHY/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-GTvlke/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15040,7 +15052,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-NbdWHY/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-GTvlke/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

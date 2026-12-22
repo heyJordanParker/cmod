@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.3.0] - 2026-12-22
+
+### Added
+
+- `SkillDefinition` takes `isAgentInvocable`, which is `false` for a Skill only a person may call.
+
+### Fixed
+
+- A prompt sent to a running session as the person that opens with `/`, such as `/rank` from the web app, runs that command or Skill. It never arrived, and its message read as delivered. One whose command the session lacks reads as failed with the reason.
+
 ## [33.2.0] - 2026-12-22
 
 ### Added
