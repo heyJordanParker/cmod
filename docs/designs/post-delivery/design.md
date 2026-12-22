@@ -9,7 +9,8 @@ wrote 156 posts. I followed each one from the Board to the conversation of its a
 sent to no agent at all         8 posts        "QUOTE ME.", "what the F*CK is the question", "Get them going", "K"
 sent, then given up            23 deliveries   to copies of jarvis that did not start
 sent, and in the conversation 150 of the newest 150 marked delivered
-how long the others took        3 s for half, 55 s for the slowest tenth, 156 s for the slowest hundredth
+marked delivered after          3 s for half, 55 s for the slowest tenth. That mark is set before the session has it
+in a new copy's conversation    100 to 200 s, six posts of 12-22 22:19Z to 22:28Z, each to a new copy of an agent
 ```
 
 > I don’t want stupid notifications. I want my posts to reliably fucking reach agents. Not coping and hacks around
@@ -62,7 +63,7 @@ visibility timeout, and a receiver that dies lets it show again. So it arrives a
 SendMessage                     -> the Board puts a post in the queue
 ReceiveMessage                  -> cmod serve gives it to a session, and it is hidden from other tries
 visibility timeout              -> 30 s, the limit cmod already has for a session to take a message
-ChangeMessageVisibility         -> a session that has it, or still starts, renews those 30 s. No renewal, and it is tried again
+ChangeMessageVisibility         -> the session that has it renews those 30 s, and cmod serve does while a session starts
 DeleteMessage                   -> the session says it is in the conversation
 FIFO queue, MessageGroupId      -> the thread and the agent together: an agent reads a thread in order, and waits on
                                    no other thread and on no other agent
@@ -82,7 +83,7 @@ Vercel Board stays the Precedent of the Board itself.
 ```diff
   the state of a mail, in `sessions read mail`
 -   queued, delivered, failed
-+   queued, sent, held, taken, withdrawn
++   queued, sent, starting, held, taken, withdrawn
 ```
 
 `failed` stays for a message that was wrong when it was written, such as a command the session does not have. Its writer reads
@@ -133,8 +134,10 @@ state      it means                         written by, alone                 wh
 ---------  -------------------------------  --------------------------------  ----------------------------------------
 queued     nobody has it                    the Board's reader, or cmod       a try
                                             serve when a try ended
-sent       a session was asked, or started  cmod serve                        the session holds it, or 30 s without a
+sent       a running session was asked      cmod serve                        the session holds it, or 30 s without a
                                                                               word, or its program is gone
+starting   a session was started for it     cmod serve                        the session holds it, or its program is
+                                                                              gone, or runs 10 minutes without a word
 held       a session has it, and it enters  the session, through cmod serve,  it entered the conversation, or 30 s
            at its next chance               again every 30 s                  without the session's word that it has it
 taken      it is in the conversation        the session, through cmod serve   nothing, it is the end
@@ -147,14 +150,17 @@ withdrawn  its writer took it back          its writer                        no
   session looks in its own conversation and its own waiting list, and answers `taken`, `held`, or `not here` for each. `not here`, or
   no answer, puts the post back to `queued`, and the same session is tried first. It refuses an id it has, so nothing enters twice.
   This is a question that comes again, so one lost report costs 30 seconds and never the row.
+- **A session that starts is no failed try.** `cmod serve` started it and knows its process, so `starting` lasts while that process
+  runs, however slow the start is. The post goes to no other session meanwhile, so two never answer one post. A start fails when its
+  process ends, or at 10 minutes, and then `cmod serve` ends the process before it tries another session.
 - **`withdrawn` is for a message an agent wrote, and a task's own wake.** Nothing withdraws a post of a person. A post that waits while
   its task is completed still arrives.
 - **Each try is on the row too:** its number, the session, whether a mod chose that session, and when the next one is due.
   `cmod serve` alone writes them.
 - **A post for an agent of another computer** is queued by the computer he wrote it on. It goes to the other computer's queue under the
   same key, and leaves this one only once that one answered that it is stored. A second copy adds nothing there.
-- **A post that nobody can take is found by us.** After 5 minutes with no session's word that it has the post, in `queued` and `sent`
-  together and over every try, `cmod serve` files one task with cmod's orchestrator that names the agent and what each try ended with. Jordan sees nothing.
+- **A post that nobody can take is found by us.** After 5 minutes with no session's word that it has the post, in `queued`, `sent`, and
+  `starting` together and over every try, `cmod serve` files one task with cmod's orchestrator that names the agent and what each try ended with. Jordan sees nothing.
 - **One row, one state.** Every step is a write to the
   database first, so a restart goes on from there. `handing`, `unstarted`, and `checkWoken` are deleted.
 - **Only the session ends it.** A session reports the ids of the messages that entered its conversation, for a start and a running
@@ -165,7 +171,7 @@ withdrawn  its writer took it back          its writer                        no
   tasks. In the new states the sender puts the message's id into that text, and the receiver answers by id. Matching by text goes.
   A person's post never takes that path: `cmod serve` gives it to the session itself, with its id.
 - **A post is for an agent.** Each try picks the session: the one a mod chose, else the one that runs, else the agent's own. A
-  session that did not start twice is passed over, and the try goes to the agent's own session. If that one does not start
+  session whose start failed twice is passed over, and the try goes to the agent's own session. If that one does not start
   either, the post stays queued, is tried again after 1, 2, 4, and then every 5 minutes, and at once when any session of the agent runs.
 - **The Board and the queue can't disagree.** `cmod serve` keeps the number of the last post it queued. At its start, and after an
   error, it goes on from that number. The post and the agent are the row's key, so doing one twice adds nothing.
@@ -192,6 +198,7 @@ Each check stops the real program at one arrow of the picture, in `cli/tests/del
 - An untagged reply of a person in a completed thread reaches the agent the task is for. A new thread with no tag, and a reply that
   three sessions follow, reach the same ones as today.
 - A post to a session inside a 5 minute command is `held` for all of it and enters once, with a copy of the agent running beside it.
+- A session that takes 3 minutes to start. The post waits for it, enters once, and no other session of the agent has it.
 - One copy of an agent that never starts holds up no post of another thread.
 - One post to three agents, the first inside a 5 minute command. The other two have it within 0.25 seconds.
 - A session drops its report on purpose, for a post and for an agent's message, and keeps running. The row is `taken` within 30 seconds,
@@ -215,3 +222,4 @@ Each check stops the real program at one arrow of the picture, in `cli/tests/del
 9. A session at work holds a post, a thread is the unit of order, tries and other computers are in the table, and an alarm files a task.
 10. A new thread keeps today's readers, with no rule of its own.
 11. `held` lasts only while the session says so every 30 seconds, the order is per thread and agent, and the cause of the lost report.
+12. A session that starts keeps the post while its process runs, and the waits are measured to the conversation.
