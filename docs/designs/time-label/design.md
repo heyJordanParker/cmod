@@ -8,10 +8,13 @@ show the date 3. time display should, in default, be relative".
 
 Today each app formats a time itself:
 
-- The web app's `clock` in `cli/src/app/lib/time.ts` uses the computer's locale, so his Mac can show 12-hour times.
-  `usage.tsx` does the same twice. `ago` answers "5m", with no "ago", and knows no time to come.
-- Claude Code's `timeLabel` in `src/replies/references.ts` answers "today 14:30", and never a relative time.
-- cmod's library defines the `time` reference in `core/src/references.ts` and formats nothing.
+| What he reads | Web app | Claude Code | Herdr |
+| --- | --- | --- | --- |
+| a time chip in a text | "today 14:30" (`timeChip`) | "today 14:30" (`timeLabel`) | "today 14:30" (`localTimeOf`) |
+| a post's own time | 14:30 or 2:30 PM, by the computer (`clock`) | none | "5m" (`ago`) |
+| a row's age | "5m", with "ago" added in some places (`ago`) | "5m" (`ago`) | "5m" (`ago`, twice) |
+
+`cmod board` prints "5m" too. The library defines the `time` reference in `core/src/references.ts` and formats nothing.
 
 Thread: #th_pcwab7em4btr.
 
@@ -28,7 +31,10 @@ Thread: #th_pcwab7em4btr.
 **GitHub's `<relative-time>` element**, whole. It takes a time and answers "5 minutes ago" or "in 2 hours", changes to
 the date after 30 days, and holds the full time for a pointer. Its `format="micro"` style gives the short units.
 
-Deviation: "5m ago" and "in 2h" use the short units with "ago" and "in", because a label sits inside a sentence.
+Two deviations:
+
+- "5m ago" and "in 2h" keep "ago" and "in" with the short units, because a label sits inside a sentence.
+- A place that is drawn once and never again shows the clock time, because a relative label there turns false.
 
 ### API changes
 
@@ -68,49 +74,67 @@ GitHub's `<relative-time>`, as above.
 
 ### API changes
 
-none. Each deletes its own formatter: `clock` and `ago`, the two calls in `usage.tsx`, and `timeLabel` in
-`src/replies/references.ts`.
+none. Each app deletes its own functions in the table above: `timeChip`, `fromNow`, `clock`, and both `ago` in the web
+app, `timeLabel` and `ago` in Claude Code, and `localTimeOf`, both `ago`, and `since` in Herdr. `cmod board` deletes its
+`ago`.
 
 ### Depends on
 
-- `timeLabel` of the mod library.
+- `timeLabel` of the mod library. Herdr runs only its own files, so cmod-herdr-ui keeps the library's built file in
+  `herdr/`, and its test fails when the two differ.
 
 ## Overlaps
 
-- **How a time reads** is claimed by three apps. The mod library owns it.
+- **How a time reads** is claimed by the three apps and by `cmod board`. The mod library owns it.
 
 ## UX changes
 
-```diff
-- 2:30 PM, today 14:30, or 5m, by app
-+ 5m ago, in every app
-```
+| Place | Today | Once this ships |
+| --- | --- | --- |
+| a time chip, web app and Herdr | today 14:30 | 5m ago, or in 2h |
+| a time chip in Claude Code | today 14:30 | 14:30, and "yesterday 14:30" as today |
+| a post's own time, web app | 14:30 or 2:30 PM | 5m ago |
+| a post's own time, Herdr | 5m | 5m ago |
+| a row's age, every app and `cmod board` | 5m | 5m ago |
+| a clock time in Usage | 2:30 PM, by the computer | 14:30 |
 
-Pointing at a time shows `clock` with the date. Claude Code's terminal has no pointer, so it shows the relative label
-alone. A label is worked out again when its message is drawn, and the web app draws the ones on screen again each
-minute, as it does for `ago` today.
+- **The clock time stays one press away.** Each relative label in the web app and Herdr opens the card the time chip has
+  today: the full date and time, the time in UTC, and how long ago. A pointer opens it, and a press does on a phone.
+  A post's own time gets that card too.
+- **Claude Code shows the clock time.** Its terminal draws a message once, so "in 2h" would still say so three hours
+  later. A chip there loses only the word "today".
+- **What stays as it is:** the day lines between posts, the days under a chart, when a snoozed row comes back, and how
+  long until a usage limit resets. None of them is the time of a thing: they are headings, a choice, and a length.
 
 ## Architecture
 
 1. **One Precedent:** GitHub's `<relative-time>`.
 2. **The library's Precedent holds:** it already owns the `time` reference, so its label belongs beside it.
 3. **From first principles** the work needs the time and now. The label is worked out from both and stored nowhere.
-4. **Today's Architecture does not support it,** because three apps own one rule. The rule moves, and they delete theirs.
+4. **Today's Architecture does not support it,** because three apps and one command each own the rule. The rule
+   moves, and they delete theirs.
 
-One pure function in `core/src/references.ts`. The library ships first, then each app on it.
+One pure function in `core/src/references.ts`. The library ships first, then each app on it. The web app and Herdr draw
+the labels on screen again each minute, as the web app does for `ago` today.
 
 ## Verification
 
 1. `core/tests/references.test.ts`, red first: each row of the table, in `Europe/Helsinki` and in `UTC`, with a time on
    each side of midnight and of a daylight saving change.
-2. `rg "toLocaleTimeString|toLocaleDateString"` finds none in the three apps' code.
-3. Live on Jordan's Mac: one post's time in the web app, Claude Code, and Herdr at the same moment, one picture of each.
+2. `rg "timeChip|localTimeOf|function ago|const ago|fromNow|toLocaleTimeString"` finds none in the three apps' code, and
+   none in `cli/src/commands/board.ts`.
+3. Live on Jordan's Mac: one post's time and one chip in the web app and Herdr in the same minute, and the chip in
+   Claude Code, one picture of each. The same post at phone size, its time pressed.
 
 ## Done when
 
-- One post shows the same time label in the web app, Claude Code, and Herdr on Jordan's Mac.
-- No app holds a time formatter of its own.
+- One post and one chip show the same label in the web app and Herdr on Jordan's Mac, and the chip shows its clock time
+  in Claude Code.
+- No time from today shows its date, and no clock time shows AM or PM.
+- A press on a time shows its full date and clock time, on the Mac and on the phone.
 
 ## Revisions
 
 1. The first.
+2. Every place that shows a time is listed, with what stays. Claude Code shows the clock time, because it draws once. The
+   card with the full time stays, and a post's own time gets it.
