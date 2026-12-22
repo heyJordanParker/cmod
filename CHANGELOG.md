@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [32.0.0] - 2026-12-22
+
 ### Added
 
 - `session.commands()` lists the slash commands and Skills a running session takes, on any device, with each one's description and source. `cmod sessions read commands [<session>]` prints them.
