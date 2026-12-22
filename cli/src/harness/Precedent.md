@@ -8,9 +8,12 @@ cmod's sessions and their harnesses copy Docker Engine and its OCI runtimes: htt
 - A session's `process` is a container's `State`, and its `end` is the `State` a stopped container keeps.
 - A transcript rotates as a `json-file` log does: at a compaction, once the process ended or before a resume, the whole file moves to `<session>/summarized/<n>.jsonl`, and the active file keeps only what the last compaction kept, which is what Claude Code loads. A read joins the rotated files and the active one.
 - A process's exit reaches `cmod serve` as a container's exit event reaches `dockerd`: the harness checks each recorded process every second and tells `ended` once it is gone, and `end` returns once the stop finished, as `docker stop` does.
+- A session's program runs in a herdr-core terminal, never under a cmod program, as a container runs under `containerd-shim` and outlives `dockerd`. herdr-core keeps each ended program's exit code, and `cmod serve` reads it, also for a program that ended while `cmod serve` was down.
+- A session has the restart policy `unless-stopped`: one that crashed starts again and continues its cut turn, and one the person quit, ended, or released stays asleep.
 - `open` returns once the harness's terminal runs Claude Code, with the status `starting`, as `docker start` returns once the runtime started the process.
 - `start -- <arguments>` passes them to the harness's program, as `docker run IMAGE [ARG...]` does.
 
+- Deviation: a session gives up after 3 crashes in 5 minutes, where Docker retries for good <- each start costs model requests
 - Deviation: `process.status` names the agent's turn, `starting`, `ready`, `running`, `waiting`, `stopped`, or `error`, because an agent waits on the person where a container only runs <- an app shows who needs the person
 - Deviation: `wait --condition` takes any of those statuses, with `--held` and `--timeout`, where `docker wait` waits only for an exit <- an app moves a session once it settles idle
 - Deviation: `export --since` writes only what changed after a cursor <- anyhost keeps every running session in R2

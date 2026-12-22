@@ -60,12 +60,25 @@ export function serveUnreached(name: string, reason: string): Error {
   return new Error(`cmod ${name} reaches no cmod serve at ${serveSocketPath(storeFolder(process.env))}: ${reason}. A Claude Code session with the cmod plugin starts it.`)
 }
 
-export async function reachServe(name: string): Promise<void> {
-  const socket = serveSocketPath(storeFolder(process.env))
-  const refused = await fetch('http://localhost/', { unix: socket }).then(
+const refusalOf = (socket: string): Promise<string | undefined> =>
+  fetch('http://localhost/', { unix: socket }).then(
     () => undefined,
     (error: Error & { readonly code?: string }) => error.code ?? error.message,
   )
+
+const stopped = new Set(['ENOENT', 'ECONNREFUSED', 'FailedToOpenSocket', 'ConnectionRefused'])
+
+export async function waitForServe(retryMs: number, onWait: () => void): Promise<void> {
+  const socket = serveSocketPath(storeFolder(process.env))
+  for (let tries = 0; stopped.has((await refusalOf(socket)) ?? ''); tries += 1) {
+    if (tries === 0) onWait()
+    await new Promise((resolve) => setTimeout(resolve, retryMs))
+  }
+}
+
+export async function reachServe(name: string): Promise<void> {
+  const socket = serveSocketPath(storeFolder(process.env))
+  const refused = await refusalOf(socket)
   if (refused === 'EPERM' || refused === 'EACCES') {
     throw new Error(`cmod ${name} may not open cmod serve's socket ${socket} (${refused}). In Claude Code's sandbox, list the socket in sandbox.network.allowUnixSockets on macOS, turn on sandbox.network.allowAllUnixSockets on Linux, or list cmod in sandbox.excludedCommands.`)
   }

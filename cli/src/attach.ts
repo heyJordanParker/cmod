@@ -6,6 +6,7 @@ import { storeFolder } from '@cmodjs/core/src/records.js'
 import { readFile } from 'node:fs/promises'
 import { attachTerminal, herdrMachines, labelTerminal, machineOfDevice, terminalIsLive } from './herdr.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
+import { isConnectionGone } from '@cmodjs/core/src/runtime/rpc.js'
 import { capture } from './process.js'
 
 const clearScreen = '\x1b[2J\x1b[H'
@@ -115,23 +116,43 @@ export async function sessionWithProcess(sessions: Sessions, id: SessionId): Pro
   }
 }
 
+export const serveRetryMs = 500
+
+export const sayWaiting = (): void => void process.stdout.write('\r\nWaiting for cmod\r\n')
+
+async function readSession(sessions: Sessions, id: SessionId): Promise<Session> {
+  let isWaiting = false
+  for (;;) {
+    try {
+      return await sessions.get(id)
+    } catch (error) {
+      if (!isConnectionGone(error)) throw error
+      if (!isWaiting) sayWaiting()
+      isWaiting = true
+      await new Promise((resolve) => setTimeout(resolve, serveRetryMs))
+    }
+  }
+}
+
 async function attached(sessions: Sessions, id: SessionId): Promise<number> {
   let endedProcess: string | undefined
-  const first = await sessions.get(id)
+  const first = await readSession(sessions, id)
   let opened = false
   if (first.process === undefined) {
     await first.open()
     opened = true
   }
   for (;;) {
-    const session = opened ? await sessionWithProcess(sessions, id) : await sessions.get(id)
+    const session = opened ? await sessionWithProcess(sessions, id) : await readSession(sessions, id)
     opened = false
     const target = await terminalTarget(session, endedProcess)
     if (target === undefined) {
       const followed = await follow(sessions, session, endedProcess).catch(async (error: unknown) => {
-        await sessions.get(id).catch((unread: unknown) => {
-          throw new Error(messageOf(error), { cause: unread })
-        })
+        if (!isConnectionGone(error)) {
+          await sessions.get(id).catch((unread: unknown) => {
+            throw new Error(messageOf(error), { cause: unread })
+          })
+        }
         return 'restarted' as const
       })
       if (followed === 'quit') return 0
@@ -139,7 +160,7 @@ async function attached(sessions: Sessions, id: SessionId): Promise<number> {
       continue
     }
     const exitCode = await attachTerminal(target)
-    const after = await sessions.get(id)
+    const after = await readSession(sessions, id)
     const isLive = await terminalIsLive(target)
     if (after.process !== undefined && isLive) {
       if (exitCode !== 0) throw new Error(`hc attach ${target} exited ${exitCode}.`)

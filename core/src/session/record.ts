@@ -1,6 +1,6 @@
 export type RecordStatus = 'created' | 'running' | 'restarting' | 'exited'
 
-export type RecordProcess = { readonly pid?: number; readonly terminal?: string }
+export type RecordProcess = { readonly pid?: number; readonly terminal?: string; readonly isExitKept?: true }
 
 export type RecordStop = { readonly reason: 'end' | 'idle' | 'release'; readonly by?: string; readonly message?: string }
 
@@ -21,7 +21,7 @@ export type RecordEvent = { readonly at: number } & (
   | { readonly type: 'started'; readonly process: RecordProcess }
   | ({ readonly type: 'stop' } & RecordStop)
   | { readonly type: 'restart' }
-  | { readonly type: 'exit'; readonly code?: number; readonly isClosedByPerson?: true }
+  | { readonly type: 'exit'; readonly code?: number; readonly isClosedByPerson?: true; readonly isUnstarted?: true }
 )
 
 export const maxCrashStarts = 3
@@ -45,8 +45,9 @@ const crashed = (record: RecordState, at: number, exitCode: number | undefined):
   return crashStarts.length >= maxCrashStarts ? { ...ended(record, { reason: 'lost', at, ...(exitCode === undefined ? {} : { exitCode }) }), crashStarts } : { ...owed(record), crashStarts }
 }
 
-const exited = (record: RecordState, { at, code, isClosedByPerson }: Extract<RecordEvent, { readonly type: 'exit' }>): RecordState => {
+const exited = (record: RecordState, { at, code, isClosedByPerson, isUnstarted }: Extract<RecordEvent, { readonly type: 'exit' }>): RecordState => {
   if (record.stop !== undefined) return ended(record, { ...record.stop, at, ...(code === undefined ? {} : { exitCode: code }) })
+  if (isUnstarted === true) return ended(record, { reason: 'lost', at, ...(code === undefined ? {} : { exitCode: code }) })
   if (record.status === 'restarting' && record.process !== undefined) return owed(record)
   if (record.status !== 'running') return crashed(record, at, code)
   if (code === 0 || isClosedByPerson === true) return ended(record, { reason: 'quit', at, ...(code === undefined ? {} : { exitCode: code }) })
