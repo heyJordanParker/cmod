@@ -324,6 +324,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
   const readListSessions = sharing(readList)
   const listSessions: Asked<IndexReads>['listSessions'] = (given) => readListSessions(scoped(given))
   const readTitles = read('titlesOf', reads)
+  const readIndexedOpenings = read('readOpenings', reads, fresh)
   const readGetSession = sharing(read('getSession', reads))
   const readIndexedSession = sharing(async (request: Parameters<typeof readGetSession>[0]) => {
     const found = await readGetSession(request)
@@ -369,7 +370,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     readMessages: read('readMessages', reads, fresh),
     readTurns: read('readTurns', reads, fresh),
     readContexts: read('readContexts', reads, fresh),
-    readOpenings: read('readOpenings', reads, fresh),
+    readOpenings: async (request) => (hasTranscript(request.session, request.project) ? readIndexedOpenings(request) : []),
     readTasks: read('readTasks', reads, fresh),
     readGoal: read('readGoal', reads, fresh),
     readState: read('readState', reads),

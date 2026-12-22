@@ -664,6 +664,20 @@ test("a tested mod's code that awaits past another tested mod's timer still read
   expect(seen).toEqual(['waiting'])
 })
 
+test("a test's own call reaches the mod it started, past a timer an earlier test's mod left running", async () => {
+  const fires: (() => void)[] = []
+  const earlier = testMod(defineMod({ name: 'earlier', setup: (mod) => void mod.after(30, () => undefined) }), { files: { '/test/data.txt': 'earlier' } })
+  earlier.fakes.clock.after = (_ms, fire) => (fires.push(fire), { cancel: () => undefined })
+  await earlier.start()
+  const later = testMod(defineMod({ name: 'later', setup: () => undefined }), { files: { '/test/data.txt': 'later' } })
+  await later.start()
+
+  for (const fire of fires) fire()
+  await earlier.settle()
+
+  expect(await fs.read('/test/data.txt')).toBe('later')
+})
+
 test('fs.list in testMod lists the files given', async () => {
   const tested = testMod(journal, { files: { '/work/journal.md': '', '/work/src/a.ts': 'a', '/work/src/lib/b.ts': 'b' } })
 

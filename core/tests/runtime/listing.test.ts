@@ -174,6 +174,16 @@ test('skills.register lists a Skill the harness holds in no folder, and refuses 
   expect(skills.register([{ name: 'pdf', description: 'Reads a PDF' } as never])).rejects.toThrow('The Skill pdf has folder left out, and folder takes { path } as a whole path, or null for a Skill the harness holds in no folder.')
 })
 
+test('a Skill only the agent may call lists with isUserInvocable false, so an app leaves it out of what a person types', async () => {
+  await started({ projectRoot: '/work/app' })
+  const design = { name: 'design', description: 'Designs a page', folder: { path: '/work/app/.claude/skills/design' } }
+
+  await skills.register([design, { ...design, name: 'principles', isUserInvocable: false }])
+
+  expect(await skills.list()).toEqual([{ ...design, project: null }, { ...design, name: 'principles', isUserInvocable: false, project: null }])
+  expect(skills.register([{ ...design, isUserInvocable: 'no' as never }])).rejects.toThrow('The Skill design has isUserInvocable "no", and isUserInvocable takes true or false.')
+})
+
 test('hooks.register lists the hooks a person set in a harness, and refuses an event no session tells', async () => {
   await started({ projectRoot: '/work/app' })
   const guard = { event: 'beforeToolCall', tools: [{ name: 'Bash', pattern: null }], run: { line: 'guard.sh' }, definedIn: { path: '/test/home/.claude/settings.json' } } as const

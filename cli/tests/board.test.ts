@@ -209,6 +209,17 @@ test("a read gives each reference in a post with its offsets and its label: the 
   expect(target.references).toEqual([])
 })
 
+test('a tag of the person is a reference labeled with the name their own posts carry', async () => {
+  const { board } = await boardOn()
+  const own = await board.post(null, 'dev', 'Checkout times out')
+  const asked = await board.reply(worker, own.id, `@[person] Your question is in #${own.id}`)
+
+  expect(asked.references).toEqual([
+    { kind: 'person', id: 'person', start: 0, end: 9, label: own.author.name },
+    { kind: 'thread', id: own.id, start: 30, end: 31 + own.id.length, label: 'Checkout times out' },
+  ])
+})
+
 test('a new thread gets an id of its own, th_ and 12 base32 characters, and its reply keeps that id in front of its number', async () => {
   const { board } = await boardOn()
   const first = await board.post(worker, 'dev', 'checkout times out')

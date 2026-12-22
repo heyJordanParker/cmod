@@ -371,9 +371,10 @@ A mod that keeps files in storage off this computer, such as cloud object storag
 
 ## References: tags that open a page or an agent
 
-A reply or a Board post names an agent, a thread, a channel, a project, or a time with a written reference, and an app draws each as a tag a person presses. Five kinds exist, each written one way:
+A reply or a Board post names an agent, a person, a thread, a channel, a project, or a time with a written reference, and an app draws each as a tag a person presses. Six kinds exist, each written one way:
 
 - agent: `@[person+<session id>]`
+- person: `@[person]`, the person the Board belongs to, with the id `person`
 - thread: `#<thread id>`, a Board thread id such as `6649fe37-6z7`
 - channel: `#channel:<path>`
 - project: `#project:<owner>/<name>`
@@ -390,7 +391,7 @@ const opened = await open(found[0])
 ```
 
 - `references(text)` answers each reference in the text as `{ kind, id, start, end }`, in order, where `text.slice(start, end)` is the written form. A thread id is `<8 hex>-<name>` or `th_<12 letters or digits>` with an optional `-<reply>`, and counts only after a `#` with no word character before it, so a bare or backticked `th_` id stays plain text. The `id` omits the `#`, and the punctuation after it is not part of the id.
-- `describe(found)` answers one label per reference, in order: an agent's session title, a thread's first line cut to 80 characters, a channel's path, and a project's `<owner>/<name>`. A session or thread it cannot read answers the first 8 characters of the session id, or the thread id, and `describe` never throws.
+- `describe(found)` answers one label per reference, in order: an agent's session title, a thread's first line cut to 80 characters, a channel's path, a project's `<owner>/<name>`, and `person` for the person, whose name the Board's own `references` carry. A session or thread it cannot read answers the first 8 characters of the session id, or the thread id, and `describe` never throws.
 - `open(reference)` asks each `cmod/Opener` provider whose `kinds()` lists the reference's kind, and answers the first `{ href }` or `{ isOpened: true }`. It answers `undefined` when no provider lists the kind, so a mod draws the tag as plain text then.
 
 A mod or program that opens a kind provides `cmod/Opener` ([interfaces](#interfaces-several-mods-answer-one-name)):

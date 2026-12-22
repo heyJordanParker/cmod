@@ -445,14 +445,14 @@ hooks.register(hooks: readonly Hook[]): Promise<void>
 instructions.list(): Promise<readonly File[]>
 instructions.register(files: readonly File[]): Promise<void>
 
-type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder | null }
+type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder | null; readonly isUserInvocable?: boolean }
 type Hook = { readonly event: HookEvent; readonly tools: readonly Tool[] | null; readonly run: HookCommand; readonly definedIn: File }
 type HookCommand = { readonly line: string }
 ```
 
 Each has `onChange(listener)` too. A harness's mod registers what its harness reads, such as cmod-claude-code for Claude Code, and any mod lists it. `list` answers for the project the mod runs in, and an item whose `project` is `null` lists in every project. Each `register` adds to every project and replaces what this mod registered before, so an empty list removes it, and cmod keeps it across restarts.
 
-- `skills` lists every Skill the harness reads. `folder` is the folder that holds its `SKILL.md`, or `null` for a Skill the harness holds in no folder, such as one built into its program. A project's Skill comes before one of the same name for every project.
+- `skills` lists every Skill the harness reads. `folder` is the folder that holds its `SKILL.md`, or `null` for a Skill the harness holds in no folder, such as one built into its program. `isUserInvocable` is `false` for a Skill only the agent may call, so an app leaves it out of what a person types, and a Skill without it takes both. A project's Skill comes before one of the same name for every project.
 - `hooks` lists the hooks a person or a project set in the harness's own settings. They keep running there. `event` is a method of `sessions.current` that hears the same event, such as `beforeToolCall`, `tools` the tools the hook matches, or `null` for every one, and `definedIn` the settings file.
 - `instructions` lists the files a session's instructions come from. cmod reads `~/.agents/AGENTS.md`, then the `AGENTS.md` of each folder from the outermost down to the project. A harness adds its own files, such as `CLAUDE.md`.
 

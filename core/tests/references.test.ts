@@ -19,6 +19,14 @@ test('references finds an agent, a thread, a channel, and a project in one reply
   expect(found.map((each) => text.slice(each.start, each.end))).toEqual(['@[person+af4cf5be-c629-4eb3-87ce-995ba7497689]', '#6649fe37-6z7', '#channel:cmod/dev', '#project:jordan/cmod'])
 })
 
+test('references finds a tag of the person, and describe answers person where nothing names them', async () => {
+  testMod(defineMod({ name: 'test-mod', setup: () => undefined }))
+  const text = '@[person] Your question is in #6649fe37-6z7'
+
+  expect(references(text)).toEqual([{ kind: 'person', id: 'person', start: 0, end: 9 }, { kind: 'thread', id: '6649fe37-6z7', start: 30, end: 43 }])
+  expect(await describe([{ kind: 'person', id: 'person' }])).toEqual(['person'])
+})
+
 test('references leaves out the punctuation after a thread id, a thread id with a word before its #, and a bare #channel', () => {
   expect(references('Done in #af4cf5be-c629-4eb3-87ce-995ba7497689-g0.')).toEqual([{ kind: 'thread', id: 'af4cf5be-c629-4eb3-87ce-995ba7497689-g0', start: 8, end: 48 }])
   expect(references('abc#6649fe37-6z7 and a bare #channel and #channel: here')).toEqual([])

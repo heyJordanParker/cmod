@@ -27,10 +27,11 @@ const definitionFields: Readonly<Record<keyof AgentDefinition, Field>> = {
   settings: { isValid: isObject, takes: 'an object' },
 }
 
-const skillFields: Readonly<Record<keyof SkillDefinition, Field>> = {
+const skillFields: Readonly<Record<keyof Required<SkillDefinition>, Field>> = {
   name: { isValid: (value) => typeof value === 'string' && /^\S+$/.test(value), takes: 'a name with no spaces' },
   description: { isValid: (value) => typeof value === 'string', takes: 'a string' },
   folder: { isValid: (value) => value === null || isPlaced(value), takes: '{ path } as a whole path, or null for a Skill the harness holds in no folder' },
+  isUserInvocable: { isValid: (value) => value === undefined || typeof value === 'boolean', takes: 'true or false' },
 }
 
 const hookEvents: ReadonlySet<unknown> = new Set([
@@ -51,7 +52,7 @@ function checked<Item>(noun: string, fields: Readonly<Record<keyof Item & string
   const named = typeof given['name'] === 'string' ? `The ${noun.replace(/^an? /, '')} ${given['name']}` : `${noun[0]?.toUpperCase()}${noun.slice(1)}`
   if ('project' in given) throw new RpcError(rpcCodes.invalidParams, `${named} names a project, and it takes none. Register what every project has, and answer beforeList of cmod/Agents with what one project has.`)
   for (const [field, { isValid, takes }] of Object.entries<Field>(fields)) if (!isValid(given[field])) throw new RpcError(rpcCodes.invalidParams, `${named} has ${field} ${field in given ? JSON.stringify(given[field]) : 'left out'}, and ${field} takes ${takes}.`)
-  return Object.fromEntries(Object.keys(fields).map((field) => [field, given[field]])) as Item
+  return Object.fromEntries(Object.keys(fields).flatMap((field) => (given[field] === undefined ? [] : [[field, given[field]]]))) as Item
 }
 
 export const definitionOf = (given: unknown): AgentDefinition => checked<AgentDefinition>('an agent', definitionFields, given)

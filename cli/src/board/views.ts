@@ -3,6 +3,7 @@ import { aliasOfRoot } from './aliases.js'
 import { fallbackOf, references, threadLabel } from '@cmodjs/core/src/references.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { keyOf, viewOf } from './blockers.js'
+import { person } from './identity.js'
 import type { BoardEntry, Log, Message } from './record.js'
 
 export type Author = { readonly kind: string; readonly handle: string; readonly name: string; readonly avatar: string | null }
@@ -57,7 +58,7 @@ export function titlesIn(logs: () => Iterable<Log>): Titles {
 
 function referencesOf(text: string, authorOf: (actor: string) => Author, titleOf: Titles): BoardReference[] {
   return references(text).map((found) => {
-    const known = found.kind === 'agent' ? authorOf(`person+${found.id}`).name : found.kind === 'thread' ? titleOf(found.id) : found.id
+    const known = found.kind === 'agent' ? authorOf(`person+${found.id}`).name : found.kind === 'person' ? authorOf(person).name : found.kind === 'thread' ? titleOf(found.id) : found.id
     return { ...found, label: known === undefined || known === '' ? fallbackOf(found) : known }
   })
 }

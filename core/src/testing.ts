@@ -62,7 +62,18 @@ type CmodCallMark = { isInside: boolean }
 
 const insideCmodCall = new AsyncLocalStorage<CmodCallMark>()
 
-bindPerChain({ get: () => chains.getStore(), enter: (imports) => chains.enterWith(imports) })
+const bindings = new WeakSet<Imports>()
+
+let newest: Imports | undefined
+
+bindPerChain({
+  get: () => chains.getStore() ?? newest,
+  enter: (imports) => {
+    if (!bindings.has(imports)) newest = imports
+    bindings.add(imports)
+    chains.enterWith(imports)
+  },
+})
 
 export type { Fakes, TestCall } from './testing/fake-claude.js'
 export type { FakeSession, MessageDraft, StartedSubagent } from './testing/fake-sessions.js'

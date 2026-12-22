@@ -150,7 +150,7 @@ const requestsOf = (session: string, requests: readonly { readonly at: string; r
   resourceLogs: [{ scopeLogs: [{ logRecords: requests.map(({ at, costUsd }) => ({ timeUnixNano: nanos(at), attributes: Object.entries({ 'event.name': 'api_request', 'session.id': session, model: 'claude-opus-5-6', query_source: 'repl_main_thread' }).map(([key, value]) => ({ key, value: text(value) })).concat([{ key: 'cost_usd', value: { doubleValue: costUsd } as never }, { key: 'duration_ms', value: { intValue: '1000' } as never }]) })) }] }],
 })
 
-test('cmod telemetry sum counts each request to the thread its turn works on, a background report to the turn that started the work, and a commit to the turns before it on its task', async () => {
+test('cmod telemetry sum counts each request to the thread its turn works on, a background report to the turn that started the work, a commit to the turns before it on its task, and one of a session that keeps no transcript to none', async () => {
   const port = freePort()
   const [checkout, search] = ['th_aaaabbbbcccc', 'th_ddddeeeeffff']
   const transcript = (home: string) => {
@@ -184,13 +184,14 @@ test('cmod telemetry sum counts each request to the thread its turn works on, a 
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', (home) => ({ 'work/.keep': '', [`.claude/projects/${join(home, 'work').replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: transcript(home) }), { CMOD_TELEMETRY_PORT: port })
   await cmodWith(mac.home, {}, 'sessions', 'index')
   await exported(port, '/v1/logs', requestsOf('worker', [{ at: '2026-12-20T10:00:05Z', costUsd: 1 }, { at: '2026-12-20T10:01:05Z', costUsd: 2 }, { at: '2026-12-20T10:02:05Z', costUsd: 4 }, { at: '2026-12-20T10:03:05Z', costUsd: 8 }, { at: '2026-12-20T10:04:05Z', costUsd: 16 }]))
+  await exported(port, '/v1/logs', requestsOf('unsaved', [{ at: '2026-12-20T10:05:05Z', costUsd: 32 }]))
   const commit = (id: string, at: string, sha: string) => ({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: id, spanId: id, name: 'commit', startTimeUnixNano: nanos(at), endTimeUnixNano: nanos(at), attributes: [{ key: 'session.id', value: text('worker') }, { key: 'vcs.ref.head.revision', value: text(sha) }] }] }] }] })
   await exported(port, '/v1/traces', commit('c1', '2026-12-20T10:02:05.500Z', 'a11ce'))
   await exported(port, '/v1/traces', commit('c2', '2026-12-20T10:03:06Z', 'b0b'))
   const summed = async (...args: string[]) => (JSON.parse((await cmod(mac.home, 'telemetry', 'sum', '--json', ...args)).stdout) as { readonly rows: readonly { readonly group: object; readonly costUsd: number; readonly requests: number; readonly activeMs: number }[] }).rows.map(({ group, costUsd, requests, activeMs }) => [group, costUsd, requests, activeMs])
 
-  expect(await summed('--by', 'task')).toEqual([[{ task: checkout }, 26, 3, 3000], [{ task: search }, 4, 1, 1000], [{ task: 'none' }, 1, 1, 1000]])
-  expect(await summed('--by', 'commit')).toEqual([[{ commit: 'none' }, 17, 2, 2000], [{ commit: 'b0b' }, 10, 2, 2000], [{ commit: 'a11ce' }, 4, 1, 1000]])
+  expect(await summed('--by', 'task')).toEqual([[{ task: 'none' }, 33, 2, 2000], [{ task: checkout }, 26, 3, 3000], [{ task: search }, 4, 1, 1000]])
+  expect(await summed('--by', 'commit')).toEqual([[{ commit: 'none' }, 49, 3, 3000], [{ commit: 'b0b' }, 10, 2, 2000], [{ commit: 'a11ce' }, 4, 1, 1000]])
   expect(await summed('--task', checkout, '--by', 'project,model')).toEqual([[{ project: 'work', model: 'claude-opus-5-6' }, 26, 3, 3000]])
   expect(await summed('--commit', 'a11')).toEqual([[{}, 4, 1, 1000]])
 })

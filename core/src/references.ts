@@ -1,7 +1,7 @@
 import { bound } from './runtime/bound.js'
 import { firstLine } from './utils/text.js'
 
-export type ReferenceKind = 'agent' | 'thread' | 'channel' | 'project' | 'time'
+export type ReferenceKind = 'agent' | 'person' | 'thread' | 'channel' | 'project' | 'time'
 
 export type Reference = { readonly kind: ReferenceKind; readonly id: string }
 
@@ -9,7 +9,7 @@ export type FoundReference = Reference & { readonly start: number; readonly end:
 
 export type Opened = { readonly href: string } | { readonly isOpened: true }
 
-const written = /@\[person\+([^\]\s]+)\]|(?<!\w)#(?:channel:(\w[\w-]*(?:\/\w[\w-]*)*)|project:(\w[\w-]*(?:\.\w[\w-]*)*\/\w[\w-]*(?:\.\w[\w-]*)*)|([0-9a-f]{8}(?:-[0-9a-z]+)+)|(th_[0-9a-z]{12}(?:-[0-9a-z]+)?)(?!\w)|time:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z)(?!\w))/g
+const written = /@\[person(?:\+([^\]\s]+))?\]|(?<!\w)#(?:channel:(\w[\w-]*(?:\/\w[\w-]*)*)|project:(\w[\w-]*(?:\.\w[\w-]*)*\/\w[\w-]*(?:\.\w[\w-]*)*)|([0-9a-f]{8}(?:-[0-9a-z]+)+)|(th_[0-9a-z]{12}(?:-[0-9a-z]+)?)(?!\w)|time:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z)(?!\w))/g
 
 const labelLength = 80
 
@@ -29,7 +29,8 @@ export function references(text: string): FoundReference[] {
     if (channel !== undefined) return [{ kind: 'channel', id: channel, start, end }]
     if (project !== undefined) return [{ kind: 'project', id: project, start, end }]
     if (time !== undefined) return isTime(time) ? [{ kind: 'time', id: time, start, end }] : []
-    return [{ kind: 'thread', id: thread ?? board ?? '', start, end }]
+    const post = thread ?? board
+    return [post === undefined ? { kind: 'person', id: 'person', start, end } : { kind: 'thread', id: post, start, end }]
   })
 }
 
