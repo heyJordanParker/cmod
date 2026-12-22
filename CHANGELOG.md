@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.11.0] - 2026-12-22
+
 ### Added
 
 - `cmod board read <thread>` prints each reply under the post it answers, and every post it prints is then read.
