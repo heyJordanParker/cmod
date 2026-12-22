@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.5.2] - 2026-12-22
+
+### Fixed
+
+- A session whose turn a restart cut goes on with that turn when its pane reopens it. Only a session `cmod serve` itself brought back went on before, so most agents came back idle.
+- A session whose first process ended before it wrote down its parent and its mods' metadata keeps both when it runs again.
+- `cmod sessions start` and a message to a session no longer fail with "database is locked" while another program reads or writes cmod's databases.
+
 ## [33.5.1] - 2026-12-22
 
 ### Fixed
