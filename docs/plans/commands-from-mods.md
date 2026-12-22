@@ -94,8 +94,16 @@ terminal's own input and output, and exits with its code. `--help` goes to the p
 - `core/docs/install-steps.md` documents the key.
 
 A mod that is off has no command, as in VS Code. The harness knows which mods are on, so `cmod`
-asks `plugins` of `cmod/Harness` for a name in the records, and for `--help` when a record has a
-command. `cmod remove` deletes the record, and the command with it.
+asks `plugins` of `cmod/Harness`, through `cmod serve`, for a name in the records and for `--help`
+when a record has a command. Its type is on `main` since 33.5.0. cmod-claude-code answers it in step 2
+of #th_tjel3u2ojqvt, so this ships after that step.
+
+- `cmod serve` not running: `cmod import-chats` starts it, as every command does after step 1 of
+  #th_tjel3u2ojqvt. `cmod --help` starts nothing. It prints cmod's own commands, then
+  `Your mods' commands show once cmod serve runs.`
+- No adapter answers: `cmod import-chats` says no harness is set up here, as every command will.
+
+`cmod remove` deletes the record, and the command with it.
 
 totalrecall's orchestrator adds the declaration above in its own release, so the first real
 command ships with this (#th_g2ol5jqyen4b).
@@ -109,8 +117,9 @@ command ships with this (#th_g2ol5jqyen4b).
   first mod, and `cmod check` refuses `check` as a command.
 - The same file: with the mod off, `cmod --help` has no `demo`, and `cmod demo` names the mod and
   how to turn it on.
-- `cmod --help` takes 0.02 s today. It stays there with no mod command, and takes at most 0.25 s
-  with one. `cmod --version` and `cmod board --help` do not change, by `cli test:speed`.
+- `cmod --help` takes 0.02 s today, and stays there with no mod command. With one it takes at most
+  0.25 s. A call through `cmod serve` to cmod-claude-code takes 0.06 to 0.09 s on this Mac, by
+  `cmod sessions harnesses`, and 0.33 s the first time. `cmod --version` and `cmod board --help` do not change, by `cli test:speed`.
 
 ## Done when
 
