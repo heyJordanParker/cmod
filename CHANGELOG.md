@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.12.0] - 2026-12-22
+
 ### Added
 
 - `timeLabel(at, { now, format })`, imported from `@cmodjs/core/mod.js`, turns a time into the label every app of cmod shows: `5m ago`, `in 2h`, and a date from 30 days away, or with `format: 'clock'` a 24-hour clock time that never shows the date of a time from today, such as `14:30` or `yesterday 18:30`.
