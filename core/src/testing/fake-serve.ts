@@ -354,6 +354,7 @@ export function fakeServe(
       },
       ask: (project) => routing.ask(agentsInterface, 'List', { project }, timers.after),
       changed: () => routing.interfaces.emit(agentsInterface, 'Change', {}),
+      now: () => Date.now(),
       report,
     }).implementation,
     programs: {

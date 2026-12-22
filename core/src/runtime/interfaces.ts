@@ -135,6 +135,10 @@ export const storeInterface = 'cmod/Store'
 
 export const databaseInterface = 'cmod/Database'
 
+export const workspaceInterface = 'cmod/Workspace'
+
+export const archiveInterface = 'cmod/Archive'
+
 export const moveInterface = 'cmod/Move'
 
 export const telemetryInterface = 'cmod/Telemetry'
@@ -855,6 +859,7 @@ export function routeSessions({
   files,
   database,
   board,
+  workspace,
   telemetry,
   agents,
   onProvidersChange = () => undefined,
@@ -877,6 +882,7 @@ export function routeSessions({
   readonly files?: Implementation
   readonly board?: Implementation
   readonly database?: Implementation
+  readonly workspace?: Implementation
   readonly telemetry?: Implementation
   readonly agents?: Implementation
   readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
@@ -1156,7 +1162,7 @@ export function routeSessions({
     }
   }
 
-  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface) || (database !== undefined && name === databaseInterface) || (telemetry !== undefined && name === telemetryInterface) || (agents !== undefined && name === agentsInterface)
+  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface) || (database !== undefined && name === databaseInterface) || (workspace !== undefined && name === workspaceInterface) || (telemetry !== undefined && name === telemetryInterface) || (agents !== undefined && name === agentsInterface)
 
   const endOf = (reason: EndReason, by?: string, message?: string): SessionEnd => sessionEnd(reason, now(), by, message)
 
@@ -2546,7 +2552,7 @@ export function routeSessions({
     },
     initialOf: async (listening) =>
       names.includes(listening.interface) && listening.event === 'Change' ? (await Promise.all(await listSessions(listening.initial))).map((data) => ({ args: [data.id], payload: { session: data.id, part: 'running', sequence: latestOf(data.id), data } satisfies SequencedChange })) : [],
-    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(database === undefined ? {} : { [databaseInterface]: database }), ...(telemetry === undefined ? {} : { [telemetryInterface]: telemetry }), ...(agents === undefined ? {} : { [agentsInterface]: agents }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
+    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(database === undefined ? {} : { [databaseInterface]: database }), ...(workspace === undefined ? {} : { [workspaceInterface]: workspace }), ...(telemetry === undefined ? {} : { [telemetryInterface]: telemetry }), ...(agents === undefined ? {} : { [agentsInterface]: agents }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
     onHeld: (listening) => (listening.interface === filesInterface ? onFilesWatched() : undefined),
     onListen: (_connection, listening) => {
       if (listening.interface === uiInterface) {
@@ -2721,7 +2727,7 @@ export function routeSessions({
       for (const identity of listed) interfaces.emit(uiInterface, 'Change', { session: `${computerPlace}${identity.mod}`, part: 'views' }, [`${computerPlace}${identity.mod}`])
     }))
 
-  const toldNames = new Set<string>()
+  const toldNames = new Set<string>(workspace === undefined ? [] : [workspaceInterface])
   const providersChanged: ChangedProviders = (name, from) =>
     (async () => {
       const at = from ?? (await device())

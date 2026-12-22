@@ -106,16 +106,20 @@ function answeredOf(answer: unknown, project: Project): Registered[] {
   ]
 }
 
+const askAgainMs = 30_000
+
 export type AgentsSources = {
   readonly catalog: (project: string) => Catalog | Promise<Catalog>
   readonly keep: (registered: Registered) => boolean
   readonly ask: (project: Project) => Promise<readonly unknown[]>
   readonly changed: () => void
+  readonly now: () => number
   readonly report: (error: unknown) => void
 }
 
-export function serveAgents({ catalog, keep, ask, changed, report }: AgentsSources): { readonly implementation: Implementation; askFor(project: string): Promise<void> } {
+export function serveAgents({ catalog, keep, ask, changed, now, report }: AgentsSources): { readonly implementation: Implementation; askFor(project: string): Promise<void> } {
   const asking = new Map<string, Promise<void>>()
+  let askedAt = new Map<string, number>()
   const askOnce = async (path: string) => {
     const project = { path }
     let isChanged = false
@@ -130,11 +134,22 @@ export function serveAgents({ catalog, keep, ask, changed, report }: AgentsSourc
   }
   const askFor = (project: string): Promise<void> => {
     if (project === '') return Promise.resolve()
-    const asked = asking.get(project) ?? askOnce(project).finally(() => asking.delete(project))
+    const asks = askedAt
+    const lastAt = asks.get(project)
+    if (lastAt !== undefined && now() - lastAt < askAgainMs) return Promise.resolve()
+    const asked =
+      asking.get(project) ??
+      askOnce(project).finally(() => {
+        asking.delete(project)
+        asks.set(project, now())
+      })
     asking.set(project, asked)
-    return asked
+    if (lastAt === undefined) return asked
+    void asked.catch(report)
+    return Promise.resolve()
   }
   const register = (registered: Registered) => {
+    askedAt = new Map()
     if (keep(registered)) changed()
     return null
   }
@@ -149,6 +164,7 @@ export function serveAgents({ catalog, keep, ask, changed, report }: AgentsSourc
     registerHooks: (mod: string, hooks: unknown) => register({ mod, project: null, kind: 'hooks', items: hooksOf(hooks) }),
     registerInstructions: (mod: string, files: unknown) => register({ mod, project: null, kind: 'instructions', items: instructionsOf(files) }),
     changed() {
+      askedAt = new Map()
       changed()
       return null
     },

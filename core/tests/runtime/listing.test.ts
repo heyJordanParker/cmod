@@ -123,9 +123,10 @@ test('a project lists as its default the agent a harness runs there when a start
   expect((await agents.get('cto', { path: '/work/shop' }))?.isDefault).toBe(false)
 })
 
-test("a mod's new answer for a project replaces its last one, and the same answer again tells no change", async () => {
+test("a mod is asked for a project once, and again once it tells that its files changed, when its new answer replaces its last one", async () => {
   let answered = ['explorer']
-  const tested = await answering(() => ({ agents: answered.map((name) => ({ ...explorer, name })) }))
+  let asks = 0
+  const tested = await answering(() => ((asks += 1), { agents: answered.map((name) => ({ ...explorer, name })) }))
   await agents.list()
   let changes = 0
   agents.onChange(() => void (changes += 1))
@@ -133,12 +134,14 @@ test("a mod's new answer for a project replaces its last one, and the same answe
 
   await agents.list()
   await tested.settle()
-  const unchanged = changes
+  const before = [asks, changes]
   answered = ['mapper']
+  const [catalog] = await providers('cmod/Agents')
+  await catalog?.changed('demo')
   const listed = await agents.list()
   await tested.settle()
 
-  expect([unchanged, changes, listed.map((agent) => agent.name)]).toEqual([0, 1, ['mapper']])
+  expect([before, asks, changes > 0, listed.map((agent) => agent.name)]).toEqual([[1, 0], 2, true, ['mapper']])
 })
 
 test("a mod that answers nothing for a project keeps its last answer there", async () => {
@@ -146,6 +149,8 @@ test("a mod that answers nothing for a project keeps its last answer there", asy
   await answering(() => (isAnswering ? { agents: [explorer] } : undefined))
   await agents.list()
   isAnswering = false
+  const [catalog] = await providers('cmod/Agents')
+  await catalog?.changed('demo')
 
   expect((await agents.list()).map((agent) => agent.name)).toEqual(['explorer'])
 })

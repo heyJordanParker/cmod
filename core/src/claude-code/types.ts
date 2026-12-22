@@ -6,6 +6,7 @@ import type { BoundKey, LinkedRules, Plugin, PluginChange, SettingChange, TextFi
 import type { Device } from '../session/context/turn/device.js'
 import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus, Refusal } from '../session/session.js'
 import type { Attributes, Request } from '../telemetry.js'
+import type { Workspace, WorkspaceAnswer, WorkspaceChange, WorkspaceChanged } from '../workspace.js'
 
 declare module 'claude-code' {
   interface AgentSettings {}
@@ -157,6 +158,21 @@ declare module 'claude-code' {
       methods: {
         move(session: string, to: { id: string; name: string }): null
       }
+    }
+    'cmod/Workspace': {
+      methods: {
+        get(): Workspace
+        change(change: WorkspaceChange): WorkspaceAnswer
+      }
+      events: { Change: WorkspaceChanged }
+    }
+    'cmod/Archive': {
+      methods: {
+        archive(session: string): null
+        unarchive(session: string): null
+        archived(): string[]
+      }
+      events: { Change: { readonly session: string; readonly isArchived: boolean } }
     }
     'cmod/Database': {
       methods: {

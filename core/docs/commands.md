@@ -292,6 +292,15 @@ cmod terminal show <session> [focus|peek|tab|right|down|hide]
 
 Reaches the terminal that runs a session through each program that provides `cmod/Terminal`, such as Herdr. `screen` prints it as the person sees it, `press` types keys into it, such as `"1\\r"` to answer a dialog's first choice, where `\\r` is Enter and `\\e` is Esc, and `show` shows it in a pane of the app, focused unless a place is given. A session `claude --bg` started has no terminal.
 
+### cmod workspace
+
+```text
+cmod workspace [--json]
+cmod workspace close <pane>...
+```
+
+Prints the spaces, tabs, and splits every app draws, one layout for all of your computers, with each pane's id and the title of the session it shows ([dependencies.md](dependencies.md#cmod-workspace-the-layout-every-app-draws)). `close` removes panes, and archives each session no other pane shows.
+
 ### cmod ui
 
 ```text

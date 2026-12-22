@@ -20,6 +20,10 @@ export function isUnder(path: string, root: string): boolean {
   return path === root || path.startsWith(root === '/' ? '/' : `${root}/`)
 }
 
+export function isWatchedUnder(path: string, root: string): boolean {
+  return isUnder(path, root) && !path.slice(root.length).split('/').some((part) => skippedFolders.includes(part))
+}
+
 export function changesByRoot(changed: Stamped, roots: readonly string[]): FilesChange[] {
   return [...changed].flatMap(([path, stamp]) => roots.filter((root) => isUnder(path, root)).map((root): FilesChange => ({ root, path, type: stamp === undefined ? 'unlink' : stamp.isNew ? 'add' : 'change' })))
 }

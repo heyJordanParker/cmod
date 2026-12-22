@@ -1,6 +1,6 @@
 import { existsSync, watch, type FSWatcher } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { ifMissing } from './files.js'
 
 export type Stamp = { readonly modifiedMs: number; readonly size: number }
@@ -24,11 +24,12 @@ export type Observing = {
   readonly isRecursive: boolean
   readonly shallowFolders?: () => readonly string[]
   readonly list: () => Promise<readonly string[]>
+  readonly mayList?: (path: string) => boolean
   readonly onChange: (changed: Observed) => void
   readonly report: (error: unknown) => void
 }
 
-export function observe({ folders, isRecursive, shallowFolders = () => [], list, onChange, report }: Observing): Observer {
+export function observe({ folders, isRecursive, shallowFolders = () => [], list, mayList = () => true, onChange, report }: Observing): Observer {
   const watchers = new Map<string, FSWatcher>()
   let stamps: ReadonlyMap<string, Stamp> | undefined
   let listedPaths: readonly string[] = []
@@ -66,7 +67,7 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
         report(error)
       }
     }
-    isWatchingAll = [...wanted.keys()].every((key) => watchers.has(key))
+    isWatchingAll = wanted.size > 0 && [...wanted.keys()].every((key) => watchers.has(key))
   }
 
   const scan = async () => {
@@ -78,15 +79,25 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
     if (isSettling) liveAt = undefined
     named.clear()
     looks += 1
-    const arrivals = known === undefined ? [] : hinted.filter((path) => !known.has(path))
-    const isFull = wasFullDue || known === undefined || !isWatchingAll || Date.now() - fullAt >= quietScanMs || (await Promise.all(arrivals.map(async (path) => (await stat(path).catch(ifMissing(undefined))) !== undefined))).some(Boolean)
+    const isKnownFolder = (path: string) => listedPaths.some((each) => each.startsWith(`${path}${sep}`))
+    const arrivals = known === undefined ? [] : hinted.filter((path) => !known.has(path) && mayList(path))
+    const isGone = async (path: string) => (await stat(path).catch(ifMissing(undefined))) === undefined
+    const isFull = wasFullDue || known === undefined || !isWatchingAll || Date.now() - fullAt >= quietScanMs || (await Promise.all(arrivals.map(async (path) => (await isGone(path)) === isKnownFolder(path)))).some(Boolean)
     if (isFull) {
       hint()
       fullAt = Date.now()
       lists += 1
       listedPaths = await list()
     }
-    const found = new Map((await Promise.all(listedPaths.map(async (path) => [path, await stat(path).catch(ifMissing(undefined))] as const))).flatMap(([path, info]) => (info === undefined ? [] : [[path, { modifiedMs: Math.trunc(info.mtimeMs), size: info.size }] as const])))
+    const looked = isFull ? listedPaths : hinted.filter((path) => listedPaths.includes(path))
+    const found = new Map(isFull ? [] : known)
+    await Promise.all(
+      looked.map(async (path) => {
+        const info = await stat(path).catch(ifMissing(undefined))
+        if (info === undefined) found.delete(path)
+        else found.set(path, { modifiedMs: Math.trunc(info.mtimeMs), size: info.size })
+      }),
+    )
     const before = stamps
     stamps = found
     if (before === undefined) return
@@ -104,7 +115,7 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
   const next = () => {
     clearTimeout(timer)
     if (isClosed) return
-    const scanMs = Date.now() - changedAt < quietAfterMs ? busyScanMs : quietScanMs
+    const scanMs = !isWatchingAll && Date.now() - changedAt < quietAfterMs ? busyScanMs : quietScanMs
     timer = setTimeout(() => void look(null), liveAt === undefined ? scanMs : Math.min(scanMs, Math.max(liveAt - Date.now(), 0)))
   }
 

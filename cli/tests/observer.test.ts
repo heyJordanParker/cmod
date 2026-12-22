@@ -1,5 +1,5 @@
 import { expect, jest, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, truncate, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ifMissing } from '../src/files.js'
@@ -209,3 +209,37 @@ test('a file written just after a watch was set is reported within 8 s, though t
 
   expect(heardBy.filter((isHeard) => !isHeard).length).toBe(0)
 }, 20_000)
+
+test('a watched folder whose files stay the same is looked at only for its sweep, so 500 watched files cost nothing between sweeps', async () => {
+  const { roots, files } = await watchedRoots(5, 100)
+  const observer = observe({ folders: () => roots, isRecursive: true, list: async () => files, onChange: () => undefined, report: (error) => { throw error } })
+  await observer.look()
+  await Bun.sleep(watchLiveMs + 2 * busyScanMs)
+  await writeFile(files[7] ?? '', 'second')
+  await Bun.sleep(busyScanMs)
+  observer.work()
+
+  await Bun.sleep(3 * busyScanMs)
+  const { looks } = observer.work()
+  observer.close()
+
+  expect(looks).toBe(0)
+})
+
+test('a new file the watcher may not list, and a change of a folder it already lists, list no folder again', async () => {
+  const { roots, files } = await watchedRoots(2, 3)
+  const root = roots[0] ?? ''
+  let lists = 0
+  const observer = observe({ folders: () => roots, isRecursive: true, mayList: (path) => !path.includes('.git'), list: async () => { lists += 1; return files }, onChange: () => undefined, report: (error) => { throw error } })
+  await observer.look()
+  await Bun.sleep(watchLiveMs + 2 * busyScanMs)
+  const listedBefore = lists
+
+  await mkdir(join(root, '.git'))
+  await writeFile(join(root, '.git', 'index'), 'x')
+  await utimes(root, new Date(), new Date())
+  await Bun.sleep(3 * busyScanMs)
+  observer.close()
+
+  expect(lists - listedBefore).toBe(0)
+})

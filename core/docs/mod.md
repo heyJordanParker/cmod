@@ -459,7 +459,7 @@ Each has `onChange(listener)` too. A harness's mod registers what its harness re
 
 ### beforeList: what one project has
 
-A project's agents, Skills, hooks, and instruction files are read when someone asks for that project, as VS Code asks a provider. cmod asks before `agents.list()`, `agents.get()`, and each other `list()`, and before a session starts or resumes there, so a folder no session ran in has its own agents too.
+A project's agents, Skills, hooks, and instruction files are read when someone asks for that project, as VS Code asks a provider. cmod asks at the first `agents.list()`, `agents.get()`, or other `list()` of a project, or before the first session starts there, so a folder no session ran in has its own agents too. It keeps the answer, and every later list answers from it at once. It asks again when a mod tells `changed`, and in the background when the answer is over 30 s old.
 
 ```ts
 import { providers } from '@cmodjs/core'

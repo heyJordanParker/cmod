@@ -6,12 +6,12 @@ import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, parseDuration, devicePath, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, settingsRow, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
-import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
+import { changesByRoot, filesUnder, isUnder, isWatchedUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
 import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, MessageId, mintAgentId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
 import { definitionOf, serveAgents } from '@cmodjs/core/src/runtime/serve-agents.js'
 import type { AgentDefinition } from '@cmodjs/core/src/agent.js'
-import { agentsInterface, boardInterface, databaseInterface, telemetryInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { agentsInterface, boardInterface, archiveInterface, databaseInterface, workspaceInterface, telemetryInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -43,6 +43,8 @@ import { hasExited, programsFolder, stopCopy } from './program.js'
 import { startTime } from './store.js'
 import { count, foldersIn, hasTranscript, readUsage, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
 import { cachedRepository, checkoutRootOf, isGuarded, lookupRepository, repositoryOf, type Repository } from './repository.js'
+import { serveWorkspace } from './workspace/serve.js'
+import { openWorkspace, workspaceDatabase, type Answered } from './workspace/workspace.js'
 import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
@@ -470,6 +472,50 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
   })
   const boardMods = async () => boardModsOf(await routing.providers.list(boardInterface), (await device).device?.id ?? noDevice)
   const boardPeers = async (): Promise<BoardPeer[]> => (await boardMods()).map((provider) => boardPeerOf(provider, (method, args, signal) => routing.providers.call({ interface: boardInterface, method, args, ...provider }, signal)))
+  const here = device.then((measured) => ({ id: measured.device?.id ?? noDevice, name: measured.device?.name ?? '' }))
+  const workspace = openWorkspace({
+    database: store.create({ name: workspaceDatabase, isReplicated: true }),
+    here,
+    linkTo: async (computer) => {
+      const provider = (await routing.providers.list(workspaceInterface)).find((each) => each.mod === cmodPluginName && each.device?.id === computer)
+      return provider === undefined ? undefined : (change, sent) => routing.providers.call({ interface: workspaceInterface, method: 'change', args: [change, sent], ...provider }) as Promise<Answered>
+    },
+    archive: async (session) => {
+      const [archive] = await archives()
+      if (archive !== undefined) await routing.providers.call({ interface: archiveInterface, method: 'archive', args: [session], ...archive })
+      else if (SessionId.is(session) && runs(session)) await routing.call(session, 'end', null)
+    },
+    now: () => Date.now(),
+    after: timers,
+    changed: (change) => routing.interfaces.emit(workspaceInterface, 'Change', change),
+    report: (error) => report('kept the Workspace as it was, because a change of it failed', error),
+  })
+  const archives = async () => {
+    const { id } = await here
+    return (await routing.providers.list(archiveInterface)).filter((provider) => provider.device === undefined || provider.device.id === id)
+  }
+  const leaveArchived = async (sessions: readonly string[]) => {
+    await workspace.leave(sessions)
+    for (const session of sessions) if (SessionId.is(session) && runs(session)) await routing.call(session, 'end', null)
+  }
+  let archiveHeard: Subscription | undefined
+  let hearingArchive = Promise.resolve()
+  const hearArchive = () =>
+    (hearingArchive = hearingArchive
+      .then(async () => {
+        const [archive] = await archives()
+        const replaced = archiveHeard
+        archiveHeard = undefined
+        if (archive !== undefined) {
+          archiveHeard = await routing.providers.hear(listeningOf(archiveInterface, 'on', 'Change', [], undefined), archive, (change) => {
+            if (isObject(change) && change['isArchived'] === true && typeof change['session'] === 'string') void leaveArchived([change['session']]).catch((error: unknown) => report('left an archived session in its pane', error))
+          })
+          const archived = await routing.providers.call({ interface: archiveInterface, method: 'archived', args: [], ...archive })
+          if (Array.isArray(archived)) await leaveArchived(archived.map(String))
+        }
+        replaced?.remove()
+      })
+      .catch((error: unknown) => report('missed which sessions are archived, so their panes stay', error, 'warning')))
   let boardsHeard: readonly Subscription[] = []
   let hearingBoards = Promise.resolve()
   const hearBoards = () =>
@@ -617,6 +663,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
     keep: (registered) => mail.register(registered),
     ask: (project) => routing.ask(agentsInterface, 'List', { project }, timers),
     changed: () => routing.interfaces.emit(agentsInterface, 'Change', {}),
+    now: () => Date.now(),
     report: (error) => report('kept the last answer of a mod for the agents of a project', error, 'warning'),
   })
   const withAgent: WithAgent = async (intent, session) => {
@@ -645,6 +692,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
       if (name === harnessInterface) void hearHarnesses()
       if (name === sessionsInterface) void hearBoards()
       if (name === boardInterface) await hearBoards()
+      if (name === archiveInterface) void hearArchive()
+      if (name === workspaceInterface) workspace.linksChanged()
     },
     device: async () => (await device).device ?? { id: noDevice, name: '' },
     now: () => Date.now(),
@@ -655,6 +704,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
     terminalRecords: (session) => words.get(session),
     files: serveFiles({ fs: nodeFiles, yaml: bunYaml, warn: (message) => report('skipped a file while it found files for a mod', new Error(message), 'warning') }),
     database: serveDatabase(store),
+    workspace: serveWorkspace(workspace),
     agents: agents.implementation,
     telemetry: serveTelemetry(telemetry, {
       here: async () => (await device).device ?? { id: noDevice, name: '' },
@@ -1200,6 +1250,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
       listedRoots = roots
       return [...new Set(under.flatMap(({ files }) => files))]
     },
+    mayList: (path) => rootsWatched().some((root) => isUnder(root, path) || isWatchedUnder(path, root)),
     onChange: (changed) => {
       for (const change of changesByRoot(changed, baselinedRoots)) routing.interfaces.emit(filesInterface, 'Change', change)
     },

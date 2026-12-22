@@ -106,6 +106,8 @@ An interface is named `<mod>/<Name>`, after the mod that defines it, such as `de
 - `cmod/HarnessSession` stops, compacts, and reloads one running session, and calls a tool in it. The harness's mod provides it from session code, so it answers for the session it runs in ([session.md](session.md#harnesses)).
 - `cmod/Store` tells a `Change { part }` each time a cmod command or session writes a file of the cmod store a session reads, where `part` is `plugins`, `widgets`, `buildFailures`, `preferences`, or `links`, and when Claude Code's `installed_plugins.json` changes. Its `changed(part)` is how a writer tells it. `cmod serve` provides it, so a reader reads the file again on each `Change` and each time it connects, and watches no file.
 - `cmod/Database` keeps named databases of documents on this device, each with its revision history, as CouchDB does, and gives a replicator the tools to copy them between devices. `cmod serve` provides it ([cmod/Database](#cmod-database-documents-on-this-device)).
+- `cmod/Workspace` holds the spaces, tabs, and splits every app draws, one layout for all of a person's computers, as a tmux server holds its windows and panes. `cmod serve` provides it ([cmod/Workspace](#cmod-workspace-the-layout-every-app-draws)).
+- `cmod/Archive` archives and unarchives a session, and lists the archived ones. A mod provides it. `cmod serve` calls `archive` when the last pane that shows a session closes, and on each `Change { session, isArchived }` with `isArchived` true it takes that session out of every pane and ends it.
 - `cmod/Programs` tells a `Change { mod, program }` each time the holder of a `singleInstance` or `isService` program writes or deletes `instances/<mod>/<program>.json`, so a session reads that file again at once. `cmod serve` provides it.
 - `cmod/Devices` says where the `cmod serve` of each of your other devices listens, or carries its messages, so `cmod serve` reaches the providers there ([cmod/Devices](#cmod-devices-providers-on-your-other-devices)).
 - `cmod/Repository` keeps whole files in storage off this computer, so cmod moves weeks of its conversation index there and reads them back when a search reaches them, as an Elasticsearch snapshot repository does ([cmod/Repository](#cmod-repository-files-kept-off-this-computer)).
@@ -312,6 +314,28 @@ relay.onPeersChange((device) => devices.tell('Change', { device }))
 - A call whose message `send` fails rejects with `<mod>'s <program> program carried no message to <device>: <its error>`.
 - `cmod serve` carries each call and listener on another device's provider to that device's `cmod serve`. Each `cmod serve` offers another device only its own computer's providers, never ones it carries, so a call takes one hop even when two devices list each other.
 - A session's own providers stay in that session, as a VS Code window's do.
+
+### cmod/Workspace: the layout every app draws
+
+A space holds tabs, and a tab holds a tree of splits and panes. A pane shows a session, a shell, or a mod's page, and names no terminal, so it keeps its place when the session ends, starts again, or moves to another computer.
+
+```ts
+'cmod/Workspace': {
+  methods: {
+    get(): { spaces: Space[]; tabs: Tab[] }
+    change(change: { id: string; app: string; operations: Operation[] }): { revisions: Record<string, Revision>; skipped: number[] }
+  }
+  events: { Change: { spaces: Space[]; tabs: Tab[]; removed: { id: string; revision: Revision }[] } }
+}
+```
+
+- An app draws what `get` answers when it starts, and sends what the person did as operations: `addSpace`, `addTab`, `split`, `move`, `resize`, `update`, and `close`. Each applies to the newest layout, so two apps that change it at once both count. The types are in `@cmodjs/core/src/workspace.js`.
+- The app makes every id, a UUID, before it sends. It names itself in `app`, and sends one change at a time. The same `id` sent twice applies once, so an app that heard no answer sends it again.
+- An operation on a pane, tab, or space that is gone is skipped, and `skipped` holds its place in the list.
+- Only `close` removes a pane. It archives each session that no other pane shows, through `cmod/Archive`, before the pane leaves. When that fails, the pane stays and the call fails. With no provider it ends the session.
+- One `cmod serve` writes the Workspace, and the others send it their changes. When it has been out of reach for 10 s, the one with the change writes from then on.
+- Two versions of one tab, changed while two computers were cut off from each other, both stay: one is a tab beside the other, named `<name> (from <computer>)`.
+- Focus, zoom, and scroll are each app's own.
 
 ### cmod/Database: documents on this device
 

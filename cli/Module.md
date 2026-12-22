@@ -8,6 +8,7 @@ Neighbors: anyhost keeps every Claude Code session of every machine in Cloudflar
 
 # Deviations
 
+- `cli/src/workspace` follows tmux, whose server holds the layout that each terminal shows, where VS Code keeps each window's layout in that window. It stores the layout, where tmux loses it with its server, and another computer takes the writing over, because one Workspace serves all of a person's computers.
 - `cmod serve` reads and acts on every session of the computer, and of each device it reaches, where VS Code's shared process reaches no other window.
 - cmod reaches another device through the address or message channel a `cmod/Devices` provider gives and carries whole JSON-RPC messages over it, where a VS Code `RemoteAuthorityResolver` answers an address or a channel that carries bytes.
 - `cmod secrets` keeps every mod's secrets as plain values in `secrets.json`, mode 600, where VS Code's `SecretStorage` seals them with a keychain key.

@@ -27,6 +27,7 @@
 - An app can wait until a session's process reaches a status, or ends, without polling (`cmod sessions wait`).
 - An agent can follow every message, turn, context, task, and goal change of this computer's sessions live (`cmod sessions follow`).
 - A pane can keep one session on screen through every release and reopening of its Claude Code, attached to its terminal while it runs, and a Herdr dock on that terminal shows the session's views (`cmod sessions attach`).
+- An app or an agent can read the spaces, tabs, and splits of all of a person's computers, hear them change, and change them, and they survive a quit of cmod, of the app, and of the computer (`cmod workspace`).
 - An agent can read a session's screen, press keys in it, and show its terminal, through the app that runs it (`cmod terminal`).
 - An agent or an app can list, draw, open, and press each session's widgets, views, and pages (`cmod ui`).
 - An agent can run a TypeScript script that reads and drives this computer's sessions (`cmod run`).
