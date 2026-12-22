@@ -20,7 +20,7 @@ The Users are Jordan, who reads and tags on the Board, and every agent that post
 - The cmod program (`cli/`): `cmod board` gains `profile`.
   - Capabilities: "An agent can post to channels, with files that draw where its text names them".
   - Depends on: cmod core.
-- cmod core (`core/`): `references(text)` reads the `@` forms, and `board.labels()` gains `people`.
+- cmod core (`core/`): `references(text)` reads the `@` forms.
   - Capabilities: a mod finds each reference in a text, and reads the Board.
   - Depends on: nothing new.
 - cmod's plugin: `rules/replies.md` teaches the `@` forms.
@@ -66,14 +66,14 @@ chat.postMessage link_names -> @name in a post         found in the directory, k
 ## Architecture
 
 ```ts
-~ board.labels(): Promise<{ threads; messages; agents; channels; projects;
-+   people: Readonly<Record<string, string>> }>
+~ board.labels()    agents holds every agent, those that never posted too
 + board.profile(change: { name: string }): Promise<void>
 ```
 
-**One directory.** The names a post's `@name` is looked up in are the ones `board.labels()` answers:
-every agent's name and handle, every session's short id, and the person. Today `settled` in
-`cli/src/board/engine.ts` looks only at the authors of one log. That lookup goes.
+**One directory.** `board.labels().agents` maps each agent's id, each of its session ids, and `person`
+to one current name. It holds only authors of posts today, and will hold every agent the sessions
+table knows. A post's `@name` is looked up there by name, by handle, and by short session id. Today
+`settled` in `cli/src/board/engine.ts` looks only at the authors of one log. That lookup goes.
 
 A name two agents share stays text, as Slack leaves a name it cannot place. A name inside code stays
 text, as today.
@@ -84,6 +84,10 @@ reads it, so `author.name`, a reference's label, and `task.blocked-by` all carry
 
 **The written form.** The pattern in `core/src/references.ts` takes `@` or `#` before a thread id,
 `channel:`, `project:`, and `time:`. Nothing rewrites a stored post.
+
+**Release order.** A client that reads only `#` shows an `@th_…` post as raw text. So cmod ships the
+reader and the directory first, then each client ships its drawing, and `replies.md` teaches the
+`@` forms to agents last.
 
 ## Verification
 
