@@ -564,7 +564,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.12.0";
+var coreVersion = "33.12.1";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -11471,7 +11471,8 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     return typeof record["procStart"] !== "string" || record["procStart"].replace(/\s+/g, " ") === processes.get(pid)?.startedAt ? record["sessionId"] : undefined;
   };
   const carrierOf = async (pid) => {
-    const environ = await claude.fs.read(`/proc/${pid}/environ`).catch(ifMissing(undefined));
+    const listed = await claude.process.run(["/bin/cat", `/proc/${pid}/environ`]);
+    const environ = listed.exitCode === 0 ? listed.stdout : undefined;
     const shown = environ === undefined ? await claude.process.run(["/bin/ps", "-E", "-ww", "-o", "command=", "-p", String(pid)]) : undefined;
     if (shown !== undefined && shown.exitCode !== 0) {
       claude.ui.warn("parent:env", `cmod reads no environment of session ${session}, because ps exited ${shown.exitCode}: ${shown.stderr.trim()}`);
@@ -11992,7 +11993,7 @@ ${target}`;
     const started = startedMetadata(env, !isInteractive);
     const isUnwritten = !isStateUnread && conversation.state.metadata === undefined && (started.parent !== undefined || Object.keys(started.metadata).length > 0);
     if (isNew || isUnwritten || started.forkedFrom !== undefined && (await heldMetadata()).forkedFrom !== started.forkedFrom) {
-      const parent = started.parent ?? await parentOf(id);
+      const parent = started.parent ?? await parentOf(id).catch((error) => (report("metadata", `Could not find which session started session ${id}`, error), undefined));
       if (session === id)
         await describe(() => ({ ...started, ...parent === undefined ? {} : { parent } }));
       const color = startedColor(env);
@@ -13447,7 +13448,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zME0RX/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-P2Y7FA/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13882,7 +13883,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zME0RX/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-P2Y7FA/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14072,7 +14073,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zME0RX/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-P2Y7FA/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14421,7 +14422,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zME0RX/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-P2Y7FA/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15108,7 +15109,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-zME0RX/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-P2Y7FA/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
