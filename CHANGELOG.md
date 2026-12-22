@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.4.1] - 2026-12-22
+
+### Fixed
+
+- `cmod telemetry sum` over all history leaves cmod serve answering. With no `--since`, a sum by task or commit stopped the Board and every sessions command for minutes. The first such sum reads each session once, which takes minutes on a device with a long history, and each later one answers in seconds.
+- A message handed to a session that restarts before it reads it reaches the restarted session. It was lost.
+- Several messages a busy session reads at once all read as delivered. Only the first did.
+
 ## [33.4.0] - 2026-12-22
 
 ### Added
