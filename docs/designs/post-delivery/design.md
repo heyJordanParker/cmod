@@ -115,7 +115,7 @@ J  Jordan  15:12
 
 ```diff
 + ## Post to an agent
-+ Sees: "Delivered to" and the agent's name in grey under the post, once the agent has it, until someone replies
++ Sees: "Delivered to" and the agent's name in grey under the post, once the agent has it, until that agent replies
 + Goes to: stays
 +
 + ## Post to an agent that can not be reached
