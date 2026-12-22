@@ -92,11 +92,9 @@ Every field of today stays. `inbox.changed` goes only to its reader's own sessio
 ## UX changes
 
 The web app 1.44.0 already draws what Jordan approved, on its own reading of today's Board, and every row keeps its place
-and the post it opens at. Three things change for him:
+and the post it opens at. Two things change for him:
 
 - A question asked with a tag waits on him with the web app closed too, and no agent claims its task before he answers.
-- A reaction leaves a question asked with a tag in Unread, as it already leaves one asked with a block. Today it takes the
-  first kind out, and the agent goes on waiting.
 - A channel he follows by command puts no row in his inbox. None of his is set to `all` today.
 
 ## Architecture
@@ -124,32 +122,42 @@ and the post it opens at. Three things change for him:
 | a block on the person | opens one, from the block's time, at the post below |
 | the author takes the tag or the label out, or the post is deleted | closes it |
 | any other edit | changes nothing. An answered question never opens again |
-| the person replies to that post | closes that question |
-| the person posts in the thread to no post | closes every question in it |
+| the person posts anywhere in the thread, under any post or none | closes every question in it |
+| the person reacts to the post that asks, or to a later post | closes every question asked with a tag up to that post. A question asked with a block stays, as today |
 | the block is lifted | closes the question it opened |
 | the thread is completed or canceled | closes every question, and moves the item to Done |
 
-**A block's question opens at the post that holds it,** by the web app's rule of 1.44.0:
+**A block's question opens at the post that holds it.** The Board takes the web app's whole rule, `askedIn` and
+`questionIn`, with their tests, and the web app deletes both. The first that answers:
 
-1. The post of this thread that the block's reason, or the agent's tag after it, links.
-2. Else the newest agent post labeled `proposal`, `question`, or `options` that was written or edited since the person's
-   last reply. A Proposal written into a thread's first post is found here.
-3. Else the agent's last post before the block.
+1. The post of this thread that the block's reason, or the agent's tag after the block, links.
+2. The newest agent post labeled `proposal`, `question`, or `options` that was written or edited since the person's last
+   reply.
+3. The thread's first post, when an agent wrote it, the agent that blocked wrote it or it was edited since, and it was
+   last written after the person's last reply before the block. An unlabeled Proposal is found here.
+4. The last post before the block by the agent that blocked, that does not open with the tag of another agent.
+5. That agent's last post before the block.
 
 Its label is that post's, or `question`.
 
-**A question and its task:** a question asked with a tag blocks the thread's task on the person, as
-`cmod board tasks block <id> --by jordan` does, so the task is `waiting` and no agent claims it. Each question holds its
-own block. Closing the question lifts that block, and the task is `ready` once none is left.
+**One rule ends a question and a block:** any post of the person in the thread, as /board tells every agent today. A
+thread with two open questions loses the second one to an answer to the first, as it does today. 332 of his 333 replies
+named no post, so a rule by post would leave an agent waiting on an answer he gave.
 
-- **The answer wakes the author of the question,** which is the agent that asked, once.
+**A tagged question makes its task wait, and nothing writes that.** The task's state is worked out from the log, as the
+question is: a task with an open question is `waiting`, blocked by the person, in `board.tasks`, in a claim, and in
+`task.blocked-by=jordan`. So a kill of `cmod serve` after the post leaves the question and the wait together, and a kill
+after his answer leaves neither.
+
+- **The answer wakes the author of the question,** which is the agent that asked, once. Today a kill between a post and
+  its wake loses the wake. Each message in `mail.sqlite` already names its post, so at its start `cmod serve` wakes the
+  author of each question the person answered in the last day whose answer no message names.
 - **An assignee that is another agent** hears that the task is ready, as after any block today.
 - **One post of the person that closes the questions of two agents** wakes both.
-- **A thread with no task** gets no block. Its question still opens, and the answer still wakes the author.
+- **A thread with no task** has nothing to wait. Its question still opens, and the answer still wakes the author.
 
 **An item:** it is in Unread while it has an open question, or while a tag or a reply in a thread followed by hand is
-newer than the person's last Done, reply, or reaction in that thread. A reaction leaves an open question open, because it
-does not say what the agent may do. The Unread act, the web app's `U`, puts an item back until the next Done, reply, or
+newer than the person's last Done, reply, or reaction in that thread. The Unread act, the web app's `U`, puts an item back until the next Done, reply, or
 reaction. Reading takes nothing out: for a person, `cmod board inbox mark` reads the thread's posts and leaves the item.
 
 `done` with an open question is refused with
@@ -170,11 +178,14 @@ lost. Jordan's past Done and Snoozed lines are read as they are.
    item, a question's task, and a follow by hand.
 2. The same file: `#question` with a tag sets the label and opens the question with no web app connected, and Jordan's
    answer wakes the agent once.
-3. The same file: SIGKILL right after a post that tags Jordan. The next start shows the item.
+3. The same file: SIGKILL right after a post that asks Jordan with a tag, and again right after his answer. After the
+   first, the item is there and a claim of the task is refused. After the second, the task is ready and its agent is
+   woken once.
 4. The same file, two computers: an item marked done on the first is done on the second, and each tells `inbox.changed`.
 5. On a copy of today's Board: Jordan's Unread holds the same threads as `activity.ts` of the web app gives, except the
    ones a named row of the table changes, each listed. Each question opens at the same post as in the web app, with no
-   exception, #th_5sj4mji65dsg and #th_2o3k6zspskxu among them. `board.inbox.items` answers in 100 ms.
+   exception, on #th_5sj4mji65dsg, #th_2o3k6zspskxu, #th_fgeahro6fen6, #th_pq3kysbiql57, and #th_xur5n73scnpq. Each opens at its
+   Proposal. `board.inbox.items` answers in 100 ms.
 
 ## Done when
 
@@ -190,3 +201,5 @@ lost. Jordan's past Done and Snoozed lines are read as they are.
 2. A block's question opens at the Proposal itself. A question asked by an edit counts from that edit. A reaction and the
    Unread act have their rows. A tag that asks blocks the task. The item carries its post and whether it is unread.
 3. A saved thread that never reached him has no `why`. The change to a reaction on a tagged question is listed.
+4. The Board takes the web app's whole rule for the post of a question. A reaction answers a tagged question, as Jordan
+   asked. Any post of his ends every question in the thread. A tagged question's wait is worked out, never written.
