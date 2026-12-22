@@ -61,23 +61,36 @@ type Space = { id: string; name: string; order: number; folder: string; computer
 
 ```diff
 + cmod/Workspace  get(): { spaces, tabs }, each with its revision
-+                 put({ spaces?, tabs?, removed? }), each with the revision it was drawn from
-+                 close(pane)
-+                 events: Change { spaces, tabs, removed }
++                 put({ spaces?, tabs? }), each with the revision it was drawn from: the new revisions
++                 close(panes)
++                 events: Change { spaces, tabs, removed }, each with its revision
++ cmod/Archive    archive(session), unarchive(session), archived(): sessions
++                 events: Change { session, isArchived }
 + cmod workspace [--json]
-+ cmod workspace close <pane>
++ cmod workspace close <pane>...
   cmod/Terminal.show(session, place)
 -   tab, right, down: Herdr places it on one Mac
 +   tab, right, down: a change of the Workspace. focus, peek, and hide stay the app's
 ```
 
-`put` is all or nothing. It refuses a tab or space whose revision is not the newest, and answers the newest.
+- **`put` is all or nothing.** It refuses a tab or space whose revision is not the newest, and answers the
+  newest.
+- **`put` never loses a pane.** It refuses a change after which a pane is in no tab. Only `close` removes one.
+- **The app makes each id**, a UUID, at the split and before `put`. So a `put` sent twice adds nothing.
+- **An app skips its own echo.** It holds a `Change` of a tab while its own `put` of that tab is unanswered.
+  Then it drops the `Change` when the revision is the one `put` answered.
+- **Closing a tab is one `close` with all its panes**, and closing a space is one with all of its tabs'.
+  A tab or space left empty goes in the same write.
+- **anyhost provides `cmod/Archive`**, because the archive is its own. With no provider, `close` ends the
+  session and archives nothing.
 
 ### Depends on
 
 - cmod's Database, which keeps and copies it.
 - #th_d6ejx74gt74p, for a session's record and its home.
-- anyhost, which archives a session.
+- anyhost's `cmod/Archive`.
+- #th_fjiho3janvzr, which moves the archive from R2 into a replicated database. Until it ships, `close`
+  fails while Cloudflare refuses the relay, and the pane stays. So the Workspace ships after it.
 
 ## cmod-herdr-ui
 
@@ -91,10 +104,13 @@ Depends on `cmod/Workspace`.
 
 ## anyhost
 
-It deletes `windows/<device>.json`, `placeTerminal`, `closeEndedTabs`, `archiveClosed`, and the labels
-`herdr.space` and `herdr.tab`. It keeps the archive, which only `close` and the inbox call.
+It provides `cmod/Archive`. It deletes `windows/<device>.json`, `placeTerminal`, `closeEndedTabs`,
+`archiveClosed`, `attachInPlace`, and the labels `herdr.space` and `herdr.tab`.
 
-Depends on `cmod/Workspace`.
+Depends on `cmod/Workspace`, and on the Herdr release that no longer reads the file and the labels.
+
+**Release order:** anyhost's `cmod/Archive`, cmod, cmod-herdr-ui with its first `put` on each Mac, and then
+anyhost's deletions.
 
 ## Overlaps
 
@@ -109,12 +125,16 @@ Which computer a session lives on is the session record's. A pane never holds it
   A session with no process
 -   its pane closes
 +   its pane stays: the title, Released, the last reply, and enter to open it
+  A person quits Claude Code in a pane, with /exit
+-   the session is archived, and its tab closes
++   the session is not archived, and its pane stays: Released, and enter to open it
   Herdr on a second Mac
 -   shows that Mac's own spaces
 +   shows the same Workspace
 ```
 
-Closing a pane still archives its session. Jordan confirmed the first two on 12-22.
+Closing a pane still archives its session. Jordan confirmed the first two on 12-22. The third follows from
+the second, and he has not seen it yet.
 
 ## Architecture
 
@@ -155,8 +175,11 @@ nothing about that is stored in the pane:
 
 | Step | Written | Killed here |
 | --- | --- | --- |
-| 1 | the session is archived, when no other pane shows it | step 2 runs when `cmod serve` starts |
-| 2 | its panes leave their tabs. An empty tab goes too | nothing to do |
+| 1 | each session is archived, when no other pane shows it | step 2 runs for each archived one when `cmod serve` starts. The person closes the rest again |
+| 2 | the panes leave their tabs, in one write. An empty tab goes too | step 3 runs when the home reads the archive |
+| 3 | the home of each archived session ends it, by the operation End | it is asked again |
+
+Opening an archived session unarchives it first, as today.
 
 A pane of a shell or a page has only step 2. Archiving or deleting a session anywhere else is step 1, so
 its panes go the same way.
@@ -172,8 +195,8 @@ back under the same name. After a wipe the pane opens a new shell in its folder.
 
 | Step | Written | Killed here |
 | --- | --- | --- |
-| 1 | the app keeps the change in its `docs.json`, with the revision it was drawn from | it is still there |
-| 2 | `put`, when `cmod serve` answers again | sent again, and the same revision is refused as already done |
+| 1 | the app keeps the change, a close too, in its `docs.json`, with the revision it was drawn from | it is still there |
+| 2 | `put` or `close`, when `cmod serve` answers again | sent again, and the same revision is refused as already done |
 
 **Two Macs change one tab while cut off from each other**
 
@@ -186,7 +209,7 @@ back under the same name. After a wipe the pane opens a new shell in its folder.
 
 | Step | Written | Killed here |
 | --- | --- | --- |
-| 1 | the database `workspace` is empty, so Herdr turns its `docs.json` into spaces and tabs, naming each pane's session, and sends them in one `put` | the database is still empty, so it runs again |
+| 1 | the database `workspace` is empty, so Herdr turns its `docs.json` into spaces and tabs, naming each pane's session, with each tab's tiling from anyhost's `windows/<device>.json`, and sends them in one `put` | the database is still empty, so it runs again |
 
 The first Mac to do so sets the Workspace. A second one adds only the spaces it alone has.
 
@@ -196,10 +219,11 @@ The first Mac to do so sets the Workspace. A second one adds only the spaces it 
    start it. The Workspace is what the last column says.
 2. In a test Herdr with two splits of different sizes: force quit cmod, then Herdr, then both, and end and
    start a session. A shot after each equals the shot before.
-3. Two test computers: change two tabs at once, then one tab while cut off. No session is missing.
-4. Live: kill every cmod process and Herdr on Jordan's Mac. `cmod workspace --json` and a shot are the same
+3. With the relay refused, close a tab of two sessions. Both are archived and ended, and the tab is gone.
+4. Two test computers: change two tabs at once, then one tab while cut off. No session is missing.
+5. Live: kill every cmod process and Herdr on Jordan's Mac. `cmod workspace --json` and a shot are the same
    before and after.
 
 ## Done when
 
-Check 4 shows no difference, and check 3 shows the same Workspace on both computers.
+Check 5 shows no difference, and check 4 shows the same Workspace on both computers.
