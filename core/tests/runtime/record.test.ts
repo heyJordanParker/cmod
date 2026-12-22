@@ -877,6 +877,18 @@ test('surfaces() names the Claude apps showing the session, and an ended session
   expect((await older!.usage()).model).toBe('test-model')
 })
 
+test('commands() lists the slash commands and Skills a running session takes, and a session that has ended refuses', async () => {
+  const deploy = { name: 'deploy', description: 'Ship the app', source: 'user' as const }
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [{ id: 'older', lastAt: '2026-10-10T09:00:00.000Z', messages: [{ type: Prompt, text: 'Older work' }] }] })
+  tested.fakes.command.list = async () => [deploy]
+  await tested.start()
+  await tested.add({ type: Prompt, text: 'Now' })
+  const older = (await sessions.list()).find((session) => session.id === 'older')
+
+  expect(await sessions.current.commands()).toEqual([deploy])
+  expect(older!.commands()).rejects.toThrow('session older has ended')
+})
+
 test("usage() names each rate limit of the account's plan, how much of it is used, and when it resets", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   tested.fakes.session.usage = async () => ({ startedAt: 0, context: { window: 200000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 23.5, resetsAt: '2026-10-22T20:00:00.000Z' }, { kind: 'seven_day', percentUsed: 7 }] })

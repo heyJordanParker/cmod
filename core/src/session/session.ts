@@ -1,4 +1,5 @@
 import type { Agent, AgentDefinition } from '../agent.js'
+import type { CommandInfo } from '../mod.js'
 import type { Subscription } from '../utils/subscription.js'
 import type { Matcher } from '../utils/matcher.js'
 import type { Sender } from './context/turn/message/sender.js'
@@ -360,6 +361,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   callTool(call: ToolCallArgs): Promise<ToolResult>
   usage(): Promise<Usage>
   surfaces(): Promise<Surface[]>
+  commands(): Promise<CommandInfo[]>
   end(request?: SessionEndRequest): Promise<void>
   wait(options?: WaitOptions): Promise<Session>
   visit(at?: string): Promise<void>
@@ -372,7 +374,7 @@ export type Session = SessionCore & { readonly native: HarnessRef }
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' | 'atWake' }
 
-export type SubagentOwner = Omit<Session, 'callTool' | 'delete' | 'reload' | 'restart' | 'subagent' | 'compact' | 'open' | 'release' | 'move' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
+export type SubagentOwner = Omit<Session, 'callTool' | 'commands' | 'delete' | 'reload' | 'restart' | 'subagent' | 'compact' | 'open' | 'release' | 'move' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 

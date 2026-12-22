@@ -1,3 +1,4 @@
+import type { CommandInfo } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
 import { AgentId, nativeOf, noSession, Sequence, SessionId, unsavedMessage, unsavedTask, type MailId, type MessageId, type SubagentId } from '../ids.js'
 import { heldFor } from './holds.js'
@@ -76,7 +77,7 @@ export function pickedColor(args: string): string | undefined {
   return resetColors.includes(picked) ? undefined : picked
 }
 
-const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reload', 'restart', 'rename', 'forkSession', 'update', 'open', 'release', 'move', 'draft', 'hooks', 'askMail', 'askMails', 'askSend', 'tellMail'] as const
+const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'commands', 'abort', 'end', 'visit', 'delete', 'compact', 'reload', 'restart', 'rename', 'forkSession', 'update', 'open', 'release', 'move', 'draft', 'hooks', 'askMail', 'askMails', 'askSend', 'tellMail'] as const
 
 export type Act = (typeof acts)[number]
 
@@ -102,6 +103,10 @@ export type SessionsClient = {
 type Listening = { scope: Scope; readonly event: RecordEvent; readonly method: string; readonly matcher: unknown; readonly listener: (payload: never, time: ListenTime) => unknown; readonly options: ListenOptions }
 
 type Owned = { readonly session: SessionId; readonly task: SubagentId }
+
+export async function commandsOf(claude: Pick<ModSession, 'command'>): Promise<CommandInfo[]> {
+  return (await claude.command.list()).map(({ name, description, source, plugin }) => ({ name, description, source, ...(plugin === undefined ? {} : { plugin }) }))
+}
 
 export async function usageOf(claude: Pick<ModSession, 'session'>): Promise<Usage> {
   const [model, usage] = await Promise.all([claude.session.model(), claude.session.usage()])
@@ -531,6 +536,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       },
       usage: async (): Promise<Usage> => (isHere() ? usageOf(claude) : act<Usage>(id(), 'usage', null, owned)),
       surfaces: async (): Promise<Surface[]> => (isHere() ? surfacesHere() : act<Surface[]>(id(), 'surfaces', null, owned)),
+      commands: async (): Promise<CommandInfo[]> => (isHere() ? commandsOf(claude) : act<CommandInfo[]>(id(), 'commands', null, owned)),
       async send(message: SessionSend): Promise<SendReceipt> {
         if (message.text.trim() === '') throw new Error(`${name}: send needs text.`)
         if (message.as === Session && isHere()) throw new Error(`${name}: session ${id()} cannot send as itself to itself.`)

@@ -97,6 +97,7 @@ declare module 'claude-code' {
         callTool(session: string, call: { name: string; input: Record<string, unknown> }, context?: { project?: string; caller?: string }): unknown
         usage(session: string, input: null, context?: { project?: string; caller?: string; task?: string }): { model: string; contextWindow: { tokenCount?: number; size?: number; percent?: number } }
         surfaces(session: string, input: null, context?: { project?: string; caller?: string; task?: string }): ('terminal' | 'desktop' | 'mobile' | 'vscode')[]
+        commands(session: string, input: null, context?: { project?: string; caller?: string }): { name: string; description: string; source: 'builtin' | 'plugin' | 'user' | 'mcp'; plugin?: string }[]
         visit(session: string, at?: string): void
         repository(folder: string): { repository?: string; repositoryUrl?: string; root?: string; isGuarded?: true } | null
         delete(session: string, input?: null, context?: { project?: string; caller?: string }): void

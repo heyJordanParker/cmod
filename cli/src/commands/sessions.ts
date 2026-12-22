@@ -14,6 +14,7 @@ import { Skill } from '@cmodjs/core/src/session/context/turn/message/skill.js'
 import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-call.js'
 import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from '@cmodjs/core/src/session/conversation.js'
+import type { CommandInfo } from '@cmodjs/core/src/mod.js'
 import type { ProcessStatus, SendReceipt, SessionProcess, Usage, WaitCondition } from '@cmodjs/core/src/session/session.js'
 import { isObject, updateOf, withMetadataEntry } from '@cmodjs/core/src/records.js'
 import { deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
@@ -49,6 +50,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read mail [<session>] [--last <n>] [--json]
        cmod sessions read metadata [<session>] [--json]
        cmod sessions read surfaces [<session>] [--json]
+       cmod sessions read commands [<session>] [--json]
        cmod sessions read hooks [<session>] [--json]
        cmod sessions read <part> <session> --transcripts <folder> [--json]
        cmod sessions read <part> <session> --exports <file>... [the read flags] [--json]
@@ -550,6 +552,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
       print(surfaces, () => surfaces.map((surface) => `${surface}\n`).join(''))
       return 0
     }
+    if (part === 'commands') {
+      const commands = (await act(session, 'commands', null)) as readonly CommandInfo[]
+      print(commands, () => commands.map((command) => `/${command.name}  ${command.description}\n`).join(''))
+      return 0
+    }
     if (part === 'hooks') {
       const mods = [...new Set((await listRows()).map((row) => row.name.split('@')[0] ?? row.name))].filter((name) => name !== 'cmod')
       const hooks = (await act(session, 'hooks', { mods })) as { readonly cmod: HookTimes; readonly mods: Readonly<Record<string, HookTimes>>; readonly unanswered: Readonly<Record<string, string>> }
@@ -768,7 +775,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Deleted session ${session}.\n`)
     return 0
   }
-  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|subagents|usage|state|mail|metadata|surfaces> [<session>], send <session> <text>, start <prompt>, update [<session>], call-tool <session> <tool> <json>, visit <session>, harnesses, stop, end, wait, compact, reload, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
+  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|subagents|usage|state|mail|metadata|surfaces|commands> [<session>], send <session> <text>, start <prompt>, update [<session>], call-tool <session> <tool> <json>, visit <session>, harnesses, stop, end, wait, compact, reload, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
 }
 
 function readTranscripts(command: string, rest: readonly string[], values: Values, project: string, print: (value: unknown, lines: () => string) => void): number {

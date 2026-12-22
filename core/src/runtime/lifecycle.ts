@@ -28,7 +28,7 @@ import { fitsOption } from '../options.js'
 import { createInstaller, type Installer } from './installer.js'
 import { createOptions, MissingOptions } from './options.js'
 import { createRouter, unaborted, type Router, type RouterNext } from './router.js'
-import { conversationMethods, createSessionsClient, type SessionColor, type SessionsClient, type ToldMetadata } from './sessions.js'
+import { commandsOf, conversationMethods, createSessionsClient, type SessionColor, type SessionsClient, type ToldMetadata } from './sessions.js'
 import type { SessionChange, SessionData, TurnData } from '../session/conversation.js'
 import type { BeforeEvent } from '../session/session.js'
 import { matches } from '../utils/matcher.js'
@@ -1020,7 +1020,7 @@ async function createMod<State extends object, Declared extends Options>(definit
   const imports: Imports = {
     sessions: client.sessions,
     commands: {
-      list: async () => (await claude.command.list()).map(({ name, description, source, plugin }) => ({ name, description, source, ...(plugin === undefined ? {} : { plugin }) })),
+      list: () => commandsOf(claude),
       run: async (command, args) => {
         const { text, context } = await claude.command.run({ command, ...(args === undefined ? {} : { args }) })
         return { ...(text === undefined ? {} : { text }), ...(context === undefined || context.length === 0 ? {} : { note: context.join('\n') }) }

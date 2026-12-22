@@ -187,6 +187,7 @@ type SessionCore = {
   callTool(call: { name: string; input: Record<string, unknown> }): Promise<ToolResult>
   usage(): Promise<Usage>
   surfaces(): Promise<Surface[]>
+  commands(): Promise<CommandInfo[]>
   end(request?: { message?: string }): Promise<void>
   wait(options?: { condition?: WaitCondition[]; heldMs?: number; timeoutMs?: number }): Promise<Session>
   visit(at?: string): Promise<void>
@@ -520,8 +521,9 @@ await sessions.start({ title: 'Upgrade dependencies', prompt, task: thread.id })
 - `callTool` runs a tool in the session, such as `{ name: 'Bash', input: { command: 'bun test' } }`, and resolves its `ToolResult`. It runs as the main agent's own call does: the session's permission rules and every mod's tool listeners meet it, and the tool's own calls to cmod are answered.
 - `usage` answers the session's model, its context window's fill, its rate limits, and its cost so far, as the status line shows them: `{ model, contextWindow: { tokenCount?, size?, percent? }, rateLimits?: { type, percent, resetsAt? }[], cost?: { usd } }`. Each rate limit is one window of the account's plan: its `type`, such as `five_hour`, `seven_day`, or a Claude gateway's `spend_limit`, how much of it is used, 0 to 100, and when it resets, as an ISO 8601 time. For an ended session and a subagent's owner it answers the model and the tokens of its last reply, from its transcript, with no rate limits.
 - `surfaces` answers the Claude apps showing the session now: `'terminal'`, `'desktop'`, `'mobile'`, and `'vscode'`. An ended session shows in none.
+- `commands` answers every slash command and Skill the session takes, as `commands.list()` answers inside it: `{ name, description, source, plugin? }`, so an app suggests `/deploy` for a session on any device. A session that has ended refuses it.
 
-A subagent's owner is a `SubagentOwner`, a session without `callTool` and `delete`, because Claude Code gives a subagent no way to run a tool from outside. It takes `send`, `usage`, and `surfaces`, and a background task's owner also `end` and `visit`. An action other than `send`, `usage`, `surfaces`, `visit`, and `delete` on a session that has ended rejects with `session <id> has ended, so it takes no <action>. Message it to resume it.`
+A subagent's owner is a `SubagentOwner`, a session without `callTool`, `commands`, and `delete`, because Claude Code gives a subagent no way to run a tool from outside. It takes `send`, `usage`, and `surfaces`, and a background task's owner also `end` and `visit`. An action other than `send`, `usage`, `surfaces`, `visit`, and `delete` on a session that has ended rejects with `session <id> has ended, so it takes no <action>. Message it to resume it.`
 
 A prompt that comes on a clock, such as every 10 minutes, belongs in a `schedule` job instead, which Claude Code shows as one `Running scheduled task` row ([jobs.md](jobs.md#schedule)).
 

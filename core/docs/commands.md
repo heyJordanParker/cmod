@@ -217,6 +217,7 @@ cmod sessions read state [<session>] [--json]
 cmod sessions read mail [<session>] [--last <n>] [--json]
 cmod sessions read metadata [<session>] [--json]
 cmod sessions read surfaces [<session>] [--json]
+cmod sessions read commands [<session>] [--json]
 cmod sessions read hooks [<session>] [--json]
 cmod sessions read <part> <session> --transcripts <folder> [--json]
 cmod sessions read <part> <session> --exports <file>... [the read flags] [--json]
@@ -268,6 +269,7 @@ Reads every conversation Claude Code saved, as the sessions, contexts, turns, su
 - `call-tool` runs a tool in the session, as a mod's `Session.callTool` does, with its input as a JSON object, and prints the result as JSON.
 - `visit` marks the session's reply read now, or at `--at`, which moves its `visitedAt`.
 - `read surfaces` prints each app that shows the session, one a line.
+- `read commands` prints each slash command and Skill the running session takes, with its description, one a line.
 - `read hooks` prints, for the cmod plugin and for each mod that answers `cmod:hookTimes`, each Claude Code event it handled since it loaded: its calls, the milliseconds its own handler ran, and the milliseconds the plugins after it ran, longest first. It names which plugin holds a busy hooks thread. A mod built on an older `@cmodjs/core` does not answer.
 - `current` prints the id of the session that runs the command, which Claude Code names in `CLAUDE_CODE_SESSION_ID`, and with `--json` that session's data as `list --json` prints it. Outside a session it fails with `cmod sessions current prints the session that runs it, and this command runs in none. Run it inside a session.`
 - `harnesses` prints each harness a session can start in, one for each `cmod/Harness` provider on this computer: `claude-code`, and each one a mod's program provides.

@@ -2056,9 +2056,13 @@ test("the cmod plugin tells a mod's cmod/Providers listener of its own session w
 test("a mod's action on another running session reaches that session through cmod serve, and the session's answer resolves it", async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const here = await connected(serve, 'here')
-  await connected(serve, 'other', { configure: (fake) => void (fake.fakes.session.surfaces = async () => ['mobile']) })
+  await connected(serve, 'other', { configure: (fake) => {
+    fake.fakes.session.surfaces = async () => ['mobile']
+    fake.fakes.command.list = async () => [{ name: 'deploy', description: 'Ship the app', source: 'user' }]
+  } })
 
   expect(await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'surfaces', input: null }, caller: 'demo' })).toEqual({ value: ['mobile'] })
+  expect(await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'commands', input: null }, caller: 'demo' })).toEqual({ value: [{ name: 'deploy', description: 'Ship the app', source: 'user' }] })
 })
 
 test("a mod's prompt to another running session reaches it as Claude Code's own message from this session, through session.send, and never as a prompt there", async () => {

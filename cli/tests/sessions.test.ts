@@ -261,7 +261,7 @@ test.concurrent('cmod sessions start hands --harness, each --metadata entry, and
 
 test.concurrent('cmod sessions update sets and removes a metadata entry as that mod and changes the color through the cmod plugin that holds the session, refuses a name no mod could have, and fork hands its model, effort, and metadata to the fork', async () => {
   const task = (id: string) => (input: unknown) => ({ id, title: (input as { readonly title: string }).title, owner: 'planner', openedBy: 'planner', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true })
-  const { home, acted, callers, stop } = await servedSessions({ planner: { forkSession: task('bg-2') }, worker: { callTool: () => ({ content: 'ok' }), surfaces: () => ['terminal', 'browser'] } })
+  const { home, acted, callers, stop } = await servedSessions({ planner: { forkSession: task('bg-2') }, worker: { callTool: () => ({ content: 'ok' }), surfaces: () => ['terminal', 'browser'], commands: () => [{ name: 'deploy', description: 'Ship the app', source: 'user' }, { name: 'handoff', description: 'Hand the session off', source: 'plugin', plugin: 'relay' }] } })
 
   const set = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--metadata', 'anyhost={"effort":"xhigh"}')
   const removed = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--metadata', 'oneclaude=null')
@@ -269,6 +269,7 @@ test.concurrent('cmod sessions update sets and removes a metadata entry as that 
   const settings = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--color', 'blue')
   const called = await cmodWith(home, outside, 'sessions', 'call-tool', 'worker', 'Read', '{"file_path":"/work/app/a.ts"}')
   const surfaces = await cmodWith(home, outside, 'sessions', 'read', 'surfaces', 'worker')
+  const commands = await cmodWith(home, outside, 'sessions', 'read', 'commands', 'worker')
   const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Try the other parser.', '--title', 'Other parser', '--fork', 'worker', '--model', 'opus', '--effort', 'low', '--metadata', 'anyhost={"effort":"low"}')
   stop()
 
@@ -278,6 +279,7 @@ test.concurrent('cmod sessions update sets and removes a metadata entry as that 
   expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: "Any Host" is not a mod name: use lowercase letters, digits, and "-", starting with a letter.\n'])
   expect(called).toEqual({ exitCode: 0, stdout: '{"content":"ok"}\n', stderr: '' })
   expect(surfaces).toEqual({ exitCode: 0, stdout: 'terminal\nbrowser\n', stderr: '' })
+  expect(commands).toEqual({ exitCode: 0, stdout: '/deploy  Ship the app\n/handoff  Hand the session off\n', stderr: '' })
   expect(forked).toEqual({ exitCode: 0, stdout: 'bg-2  Other parser\n', stderr: '' })
   expect(acted).toEqual([
     ['worker', 'update', { metadata: { effort: 'xhigh' } }],
@@ -285,6 +287,7 @@ test.concurrent('cmod sessions update sets and removes a metadata entry as that 
     ['worker', 'update', { color: 'blue' }],
     ['worker', 'callTool', { name: 'Read', input: { file_path: '/work/app/a.ts' } }],
     ['worker', 'surfaces', null],
+    ['worker', 'commands', null],
     ['planner', 'forkSession', { prompt: 'Try the other parser.', title: 'Other parser', isBackground: true, model: 'opus', effort: 'low', metadata: { anyhost: { effort: 'low' } }, source: 'worker' }],
   ])
   expect(callers.slice(0, 2)).toEqual(['anyhost', 'oneclaude'])

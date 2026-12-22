@@ -293,6 +293,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       const isLive = task === undefined ? session.data.isRunning : session.data.isRunning && taskOf(session, task).closedAt === undefined
       if (action === 'usage') return { model: task === undefined ? session.data.model : (taskOf(session, task).model ?? session.data.model), contextWindow: {} }
       if (action === 'surfaces') return isLive ? ['terminal'] : []
+      if (action === 'commands' && isLive) return []
       if (action === 'update') {
         const { metadata, pinned, resting, ...settings } = updateOf(input)
         const running = runningSettings.filter((setting) => settings[setting] !== undefined)

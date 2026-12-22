@@ -27,7 +27,7 @@ import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
-import { conversationMethods, everySession, isAct, isHeardBy, isInScope, pickedColor, resultOf, spawnTask, usageOf, type Act, type Listened, type SessionColor, type ToldMetadata } from './sessions.js'
+import { commandsOf, conversationMethods, everySession, isAct, isHeardBy, isInScope, pickedColor, resultOf, spawnTask, usageOf, type Act, type Listened, type SessionColor, type ToldMetadata } from './sessions.js'
 
 type Request = Readonly<Record<string, unknown>>
 
@@ -1335,6 +1335,7 @@ export function serveConversations({
     if (action === 'hooks') return hooksOf(input)
     if (action === 'draft') return { isHeld: (await claude.prompt.read()).text.trim() !== '' }
     if (action === 'surfaces') return [...(await claude.session.surfaces())] satisfies Surface[]
+    if (action === 'commands') return commandsOf(claude)
     if (action === 'update') return update(caller, input)
     if (action === 'end') {
       endMessage = isObject(input) && typeof input['message'] === 'string' ? input['message'] : undefined
