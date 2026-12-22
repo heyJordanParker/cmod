@@ -41,7 +41,7 @@ split-window, move-pane, resize-pane, kill-pane -> the operations below
 ```
 
 - Deviation: the layout is stored, where tmux loses it with its server <- "my workspace setup is persistent"
-- Deviation: another computer takes the writing over when the writer does not answer, where tmux stops with
+- Deviation: another computer takes the writing over when the writer is gone, where tmux stops with
   its server <- "my workspace setup is persistent"
 - Deviation: panes show sessions of several computers <- "WHERE the session happens to live is irrelevant"
 - Deviation: focus and zoom stay in each app, where tmux shares them <- two Macs open at once would take
@@ -217,26 +217,29 @@ the pane's id. The pane never names a terminal, so it cannot point at nothing.
 
 **The app starts:** it reads `get()` and draws it. **It quits:** nothing is written.
 
-**The writer does not answer**
+**The writer is gone**
 
 | Step | Written | Killed here |
 | --- | --- | --- |
-| 1 | after 10 s, today's `deviceWaitMs`, the computer with the change writes itself as `writer`, `term` one higher | it is the writer when it starts |
+| 1 | the computer with the change has had no link to the writer for 10 s, today's `deviceWaitMs`. It writes itself as `writer`, `term` one higher | it is the writer when it starts |
 | 2 | it applies the change | sent again, and applied once |
 
-The app drew the change at once, so the person waits for nothing. The old writer reads the new `writer` when
+**A writer that stalls is not gone.** Its link is up, so nobody takes over, and changes wait in each app's
+`docs.json` until it answers. The app drew each change at once, so the person waits for nothing. A writer reads
+`writer` before each write, and with a lower `term` than another it writes nothing and passes the change on.
+The old writer reads the new `writer` when
 it connects, and sends its changes there from then on. Two that took over at once have equal terms, and
 CouchDB's rule picks one. So no computer that is retired, or that comes back under a new id, stops the
 Workspace.
 
-**Two computers changed one tab while cut off from each other**
+**Two versions of one tab exist**, as after two computers changed it while cut off from each other
 
 | Step | Written | Killed here |
 | --- | --- | --- |
 | 1 | CouchDB's rule picks the same version on both | picked again |
-| 2 | the other version becomes a tab beside it, named `<name> (from <computer>)`, with its splits and sizes. Its id comes from the revision, so it is added once | added again under the same id |
+| 2 | the other version, when its splits, sizes, or panes differ, becomes a tab beside it, named `<name> (from <computer>)`, with its splits and sizes. Its id comes from the revision, so it is added once | added again under the same id |
 
-This is Dropbox's conflicted copy. Nothing a person arranged is lost, and closing the extra tab archives no
+This is the one rule for every cause of two versions. It is Dropbox's conflicted copy. Nothing a person arranged is lost, and closing the extra tab archives no
 session the first one shows.
 
 **The first start after the release**
@@ -250,9 +253,9 @@ session the first one shows.
 - a space's from its name and folder
 - a tab's from its space and the sessions in it
 
-So a second Mac's space with the same name and folder is the same space. It adds each tab that shows a session
-no tab shows yet, and skips the rest. Two Macs that start before either heard the other write the same ids.
-CouchDB's rule picks one version of each, and the other is dropped, because it shows the same sessions.
+So a second Mac's space with the same name and folder is the same space, and its other tabs join it. A tab with
+the same sessions is a second version of that tab, whether the Macs start one after the other or before either
+heard the other. The rule above keeps both arrangements, or one when they are equal.
 
 ## Verification
 
@@ -264,7 +267,9 @@ CouchDB's rule picks one version of each, and the other is dropped, because it s
 4. Two test computers: change two tabs at once, then one tab at once, 20 times. Every operation is in the
    result. Then change that tab on both while cut off. Both arrangements are there. Then retire
    the writer, and change a tab: the other computer is the writer.
-   First start: two Macs that share one space start while cut off. After they meet, that space is there once.
+   First start: two Macs that share one space start while cut off. After they meet, that space is there
+   once, with both arrangements of a tab they arranged differently. Stall the writer with SIGSTOP and change a
+   tab on the other computer: nobody takes over, and the change is there after SIGCONT.
 5. Live: kill every cmod process and Herdr on Jordan's Mac. `cmod workspace --json` and a shot are the same
    before and after.
 
