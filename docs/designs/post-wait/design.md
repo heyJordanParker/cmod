@@ -32,8 +32,21 @@ takes 2 s, sent 10 posts at once at a load of 89 to 178, got them after 12, 46, 
 **Load alone does not make a listener take 30 s.** At a load of 56 to 89 on 12 cores, a listener that reads from
 `cmod serve` twice took 15 to 400 ms. At 85, 20 ms of CPU work took 25 ms at the median and 162 ms at most.
 
-**Not explained.** The busiest session's two `beforeMail` hooks average 1.0 and 1.1 s. Which single calls were
-slow, and why several sessions slow down together, nothing records.
+**One cause of a lone slow post, reproduced: a long conversation redrawing.** In a copy of a conversation of 11,345
+messages, at loads of 61 to 81, each post sent alone:
+
+| What the session did | Posts waited |
+| --- | --- |
+| At rest | 0.05 to 0.16 s |
+| Wrote a state key that rows read, 10 times a second | 2.9, 3.1, 3.6, 4.1, and 8.6 s |
+| At rest again | 0.07 and 0.08 s |
+
+A conversation of 2 rows with the same writes stayed at 0.06 to 0.13 s. A write to a key that no row reads redraws
+nothing. Claude Code draws on the thread that also answers every mod's calls, so a listener waits while it draws.
+A frequent writer is cmod-claude-code's thread titles and links, filed as #th_sfherl6apuci.
+
+**Not explained.** This is not yet shown in the busiest session itself, whose two `beforeMail` hooks average 1.0 and
+1.1 s. Why several sessions slow down in the same minute, nothing records.
 
 This design does not start a new copy sooner: that is #th_f5aziemhgbtm. Source: #th_3knsmjd2x6br.
 
@@ -141,6 +154,14 @@ answers, and each call has its own 30 s.
 A post then waits for the slowest listeners among it and the posts ahead of it, never for their sum. A session
 still on an older plugin can take two posts of a burst out of order until it reloads.
 
+### 4. Redraws, `core/docs/ui.md`
+
+A write to a state key that any of a mod's styles read calls `$.ui.invalidate('ui.render')`, which redraws every row
+the mod styles. Claude Code's call takes no row, so the library cannot redraw only the rows that changed. The
+library keeps redrawing at once, because a slower redraw would delay what every mod shows. `core/docs/ui.md` says
+under Styles that such a write costs a redraw of the whole conversation, so a mod writes it once for values that
+arrive together. cmod-claude-code's writer is its own work, in #th_sfherl6apuci.
+
 ## Verification
 
 1. **The Board.** `cli/tests/board.test.ts`, red first: a second computer's older reply, label, and reaction arrive
@@ -157,9 +178,11 @@ still on an older plugin can take two posts of a burst out of order until it rel
 - A burst of posts to one session is delivered in the time of its slowest listeners, not their sum.
 - `cmod sessions read mail <session> --json` shows each message's wait in `cmod serve`, and each listener's time.
 
-The thread's 0.25 s is not met for a session whose own listeners take longer. `beforeMail` names them.
+The thread's 0.25 s is not met while a session's listeners take longer, or while a long conversation redraws.
+`beforeMail` names the slow listener.
 
 ## Revisions
 
 1. The first.
 2. Times each listener by itself. Adds the reproduced cause of a burst and its fix, one call for each post.
+3. Adds the reproduced cause of a lone slow post, redraws of a long conversation, and where each part of it goes.
