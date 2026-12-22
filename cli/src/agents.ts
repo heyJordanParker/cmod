@@ -81,6 +81,8 @@ function declaredSettings(): DeclaredSettings[] {
     })
 }
 
+export type WithAgent = (intent: LaunchIntent, session: SessionId) => Promise<LaunchIntent>
+
 export type AgentCatalogs = {
   catalogFor(folder: string | undefined): Catalog
   withRoles<Data extends Pick<SessionData, 'id' | 'agentType' | 'project' | 'cwd'>>(sessions: readonly Data[]): (Data & Pick<SessionData, 'roles' | 'roleSettings'>)[]

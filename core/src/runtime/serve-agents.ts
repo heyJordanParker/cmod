@@ -1,4 +1,4 @@
-import type { AgentDefinition, Hook, Project, SkillDefinition } from '../agent.js'
+import type { AgentDefinition, File, Hook, Project, SkillDefinition } from '../agent.js'
 import { isObject } from '../records.js'
 import { beforeEvents, processEvents, sessionEvents } from '../session/session.js'
 import type { Catalog, Registered } from './agents.js'
@@ -15,8 +15,6 @@ const isToolList = (value: unknown): boolean => value === null || (Array.isArray
 
 const toolsField: Field = { isValid: isToolList, takes: 'a list of { name, pattern }, or null for every tool' }
 
-const projectField: Field = { isValid: (value) => value === null || isPlaced(value), takes: '{ path } as a whole path, or null for every project' }
-
 const definitionFields: Readonly<Record<keyof AgentDefinition, Field>> = {
   name: { isValid: (value) => typeof value === 'string' && /^\S+$/.test(value), takes: 'a name with no spaces' },
   description: { isValid: (value) => typeof value === 'string', takes: 'a string' },
@@ -26,7 +24,6 @@ const definitionFields: Readonly<Record<keyof AgentDefinition, Field>> = {
   effort: { isValid: isNamed, takes: '{ name } or null' },
   color: { isValid: isNamed, takes: '{ name } or null' },
   tools: toolsField,
-  project: projectField,
   settings: { isValid: isObject, takes: 'an object' },
 }
 
@@ -34,7 +31,6 @@ const skillFields: Readonly<Record<keyof SkillDefinition, Field>> = {
   name: { isValid: (value) => typeof value === 'string' && /^\S+$/.test(value), takes: 'a name with no spaces' },
   description: { isValid: (value) => typeof value === 'string', takes: 'a string' },
   folder: { isValid: isPlaced, takes: '{ path } as a whole path' },
-  project: projectField,
 }
 
 const hookEvents: ReadonlySet<unknown> = new Set([
@@ -48,12 +44,12 @@ const hookFields: Readonly<Record<keyof Hook, Field>> = {
   tools: toolsField,
   run: { isValid: (value) => isObject(value) && typeof value['line'] === 'string' && value['line'] !== '', takes: '{ line } with the command it runs' },
   definedIn: { isValid: isPlaced, takes: '{ path } as a whole path' },
-  project: projectField,
 }
 
 function checked<Item>(noun: string, fields: Readonly<Record<keyof Item & string, Field>>, given: unknown): Item {
   if (!isObject(given)) throw new RpcError(rpcCodes.invalidParams, `${noun[0]?.toUpperCase()}${noun.slice(1)} is defined by an object, { ${Object.keys(fields).join(', ')} }.`)
   const named = typeof given['name'] === 'string' ? `The ${noun.replace(/^an? /, '')} ${given['name']}` : `${noun[0]?.toUpperCase()}${noun.slice(1)}`
+  if ('project' in given) throw new RpcError(rpcCodes.invalidParams, `${named} names a project, and it takes none. Register what every project has, and answer beforeList of cmod/Agents with what one project has.`)
   for (const [field, { isValid, takes }] of Object.entries<Field>(fields)) if (!isValid(given[field])) throw new RpcError(rpcCodes.invalidParams, `${named} has ${field} ${field in given ? JSON.stringify(given[field]) : 'left out'}, and ${field} takes ${takes}.`)
   return Object.fromEntries(Object.keys(fields).map((field) => [field, given[field]])) as Item
 }
@@ -65,41 +61,89 @@ function listed(value: unknown, noun: string): readonly unknown[] {
   return value
 }
 
-function namedOnce(noun: string, items: readonly { readonly name: string; readonly project: Project | null }[]) {
-  const places = items.map(({ name, project }) => `${name} in ${project?.path ?? 'every project'}`)
-  const twice = places.find((place, at) => places.indexOf(place) !== at)
+function namedOnce(noun: string, items: readonly { readonly name: string }[]) {
+  const names = items.map(({ name }) => name)
+  const twice = names.find((name, at) => names.indexOf(name) !== at)
   if (twice !== undefined) throw new RpcError(rpcCodes.invalidParams, `register names the ${noun} ${twice} twice. Name each once.`)
 }
 
-export function serveAgents({ catalog, keep, changed }: { readonly catalog: (project: string) => Catalog | Promise<Catalog>; readonly keep: (registered: Registered) => void; readonly changed: () => void }): Implementation {
+const agentsOf = (agents: unknown): readonly AgentDefinition[] => {
+  const definitions = listed(agents, 'agent').map(definitionOf)
+  namedOnce('agent', definitions)
+  return definitions
+}
+
+const skillsOf = (skills: unknown): readonly SkillDefinition[] => {
+  const definitions = listed(skills, 'Skill').map((skill) => checked<SkillDefinition>('a Skill', skillFields, skill))
+  namedOnce('Skill', definitions)
+  return definitions
+}
+
+const hooksOf = (hooks: unknown): readonly Hook[] => listed(hooks, 'hook').map((hook) => checked<Hook>('a hook', hookFields, hook))
+
+const instructionsOf = (files: unknown): readonly File[] =>
+  listed(files, 'instruction file').map((file) => {
+    if (!isPlaced(file)) throw new RpcError(rpcCodes.invalidParams, `register got the file ${JSON.stringify(file)}, and a file is { path } as a whole path.`)
+    return { path: (file as File).path }
+  })
+
+function answeredOf(answer: unknown, project: Project): Registered[] {
+  if (!isObject(answer) || typeof answer['mod'] !== 'string' || answer['mod'] === '') throw new Error(`A beforeList listener of cmod/Agents answers { mod, agents, skills, hooks, instructions } with its own mod's name, and one answered ${JSON.stringify(answer)}.`)
+  const { mod, agents = [], skills = [], hooks = [], instructions = [] } = answer
+  return [
+    { mod, project, kind: 'agents', items: agentsOf(agents) },
+    { mod, project, kind: 'skills', items: skillsOf(skills) },
+    { mod, project, kind: 'hooks', items: hooksOf(hooks) },
+    { mod, project, kind: 'instructions', items: instructionsOf(instructions) },
+  ]
+}
+
+export type AgentsSources = {
+  readonly catalog: (project: string) => Catalog | Promise<Catalog>
+  readonly keep: (registered: Registered) => boolean
+  readonly ask: (project: Project) => Promise<readonly unknown[]>
+  readonly changed: () => void
+  readonly report: (error: unknown) => void
+}
+
+export function serveAgents({ catalog, keep, ask, changed, report }: AgentsSources): { readonly implementation: Implementation; askFor(project: string): Promise<void> } {
+  const asking = new Map<string, Promise<void>>()
+  const askOnce = async (path: string) => {
+    const project = { path }
+    let isChanged = false
+    for (const answer of await ask(project)) {
+      try {
+        for (const each of answeredOf(answer, project)) isChanged = keep(each) || isChanged
+      } catch (error) {
+        report(error)
+      }
+    }
+    if (isChanged) changed()
+  }
+  const askFor = (project: string): Promise<void> => {
+    if (project === '') return Promise.resolve()
+    const asked = asking.get(project) ?? askOnce(project).finally(() => asking.delete(project))
+    asking.set(project, asked)
+    return asked
+  }
   const register = (registered: Registered) => {
-    keep(registered)
-    changed()
+    if (keep(registered)) changed()
     return null
   }
-  return {
+  const implementation: Implementation = {
     async list(project: string) {
+      await askFor(project)
       const { declared: _declared, ...read } = await catalog(project)
       return read
     },
-    register(mod: string, agents: unknown) {
-      const definitions = listed(agents, 'agent').map(definitionOf)
-      namedOnce('agent', definitions)
-      return register({ mod, kind: 'agents', items: definitions })
-    },
-    registerSkills(mod: string, skills: unknown) {
-      const checkedSkills = listed(skills, 'Skill').map((skill) => checked<SkillDefinition>('a Skill', skillFields, skill))
-      namedOnce('Skill', checkedSkills)
-      return register({ mod, kind: 'skills', items: checkedSkills })
-    },
-    registerHooks: (mod: string, hooks: unknown) => register({ mod, kind: 'hooks', items: listed(hooks, 'hook').map((hook) => checked<Hook>('a hook', hookFields, hook)) }),
-    registerInstructions(mod: string, project: unknown, files: unknown) {
-      if (!projectField.isValid(project)) throw new RpcError(rpcCodes.invalidParams, `register takes ${projectField.takes}, and then the files.`)
-      const paths = listed(files, 'instruction file').map((file) => {
-        if (!isPlaced(file)) throw new RpcError(rpcCodes.invalidParams, `register got the file ${JSON.stringify(file)}, and a file is { path } as a whole path.`)
-        return { path: (file as { readonly path: string }).path }
-      })
-      return register({ mod, kind: 'instructions', project: project as Project | null, items: paths })
+    register: (mod: string, agents: unknown) => register({ mod, project: null, kind: 'agents', items: agentsOf(agents) }),
+    registerSkills: (mod: string, skills: unknown) => register({ mod, project: null, kind: 'skills', items: skillsOf(skills) }),
+    registerHooks: (mod: string, hooks: unknown) => register({ mod, project: null, kind: 'hooks', items: hooksOf(hooks) }),
+    registerInstructions: (mod: string, files: unknown) => register({ mod, project: null, kind: 'instructions', items: instructionsOf(files) }),
+    changed() {
+      changed()
+      return null
     },
   }
+  return { implementation, askFor }
 }

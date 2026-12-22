@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, realpath, rm, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { captured, cmodWith, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
+import { captured, cmodWith, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, procStartOf, serveChanges, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -278,6 +278,27 @@ esac
 
   expect(started.map((each) => [each.exitCode, each.stderr])).toEqual([[0, ''], [0, '']])
   expect(Object.keys(projects).toSorted()).toEqual([parent, await realpath(join(repository, 'src'))].toSorted())
+})
+
+test("a session started in a folder no session ran in runs as the agent a mod answers for that folder", async () => {
+  const home = await backgroundHome()
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '%s\\n' "$@" > "$HOME/ran"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  get) echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const work = await realpath(join(home, 'work'))
+  await serveChanges(home).answer('cmod/Agents', 'List', (asked) => ((asked as { readonly project: { readonly path: string } }).project.path === work ? { mod: 'adapter', agents: [{ name: 'explorer', description: 'Maps the code', roles: [], instructions: 'Read, never write.', model: null, effort: null, color: null, tools: null, settings: {} }] } : null))
+
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Map it.', '--agent-type', 'explorer', '--cwd', work, '--json')
+
+  expect([started.exitCode, started.stderr]).toEqual([0, ''])
+  expect(await readFile(join(home, 'ran'), 'utf8')).toContain('Read, never write.')
 })
 
 test('a session cmod sessions start just launched is found at once, before Claude Code records it', async () => {

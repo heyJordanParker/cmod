@@ -802,7 +802,7 @@ export type SessionRouting = {
   ownerHolds(session: SessionId): Promise<boolean | 'unknown' | undefined>
   call<Result>(session: SessionId, action: string, input: unknown, context?: SessionContext): Promise<Result>
   changed(change: SessionsChange): void
-  askSession(name: string, event: string, payload: unknown, session: SessionId, after: ModSession['clock']['after']): Promise<unknown[]>
+  ask(name: string, event: string, payload: unknown, after: ModSession['clock']['after'], session?: SessionId): Promise<unknown[]>
   resolvedSession(id: SessionId): SessionId
   actingAs(session: SessionId): SessionId
   agentOf(id: SessionId): string
@@ -2506,6 +2506,7 @@ export function routeSessions({
         if (!boardEvents.includes(listening.event)) throw new RpcError(rpcCodes.methodNotFound, `${boardInterface} tells only ${listed(boardEvents)}.`)
         return
       }
+      if (listening.interface === agentsInterface && listening.event === 'List' && listening.kind === 'before') return
       if (listening.event !== 'Change') throw new RpcError(rpcCodes.methodNotFound, listening.interface === providersInterface || isServed(listening.interface) ? `${listening.interface} tells only Change.` : `${listening.interface} tells only Change, because a mod hears only the session it runs in.`)
     },
     extraMethod: async (connection, method, params) => {
@@ -2720,7 +2721,7 @@ export function routeSessions({
     resolvedSession,
     actingAs,
     agentOf: (id) => (agentIdPattern.test(id) ? id : computer.agentOf(id)),
-    askSession: (name, event, payload, session, timers) =>
+    ask: (name, event, payload, timers, session) =>
       askListeners(
         {
           listeners: (asked, heard) =>
@@ -2728,7 +2729,7 @@ export function routeSessions({
               .listeners(asked, heard)
               .filter((listening) => {
                 const owner = registrations.get(listening.connection)?.session
-                return owner === undefined || owner === session
+                return session === undefined || owner === undefined || owner === session
               })
               .map((listening) => {
                 const owner = registrations.get(listening.connection)?.session
@@ -3885,7 +3886,7 @@ export function serveProviders({
       const call = asked as Partial<ProvidedCall>
       if (method !== interfaceMethods.provided || call.program === undefined || call.mod === undefined) return undefined
       if (call.interface === programsInterface && call.method !== 'changed' && caller !== undefined && caller !== cmodPluginName && Array.isArray(call.args) && call.args[0] !== caller) return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} reaches only its own programs, so it cannot reach ${String(call.args[0])}'s.`))
-      if (call.interface === agentsInterface && call.method?.startsWith('register') === true && caller !== undefined && Array.isArray(call.args) && call.args[0] !== caller) return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} registers only what it adds itself, so it cannot register for ${String(call.args[0])}.`))
+      if (call.interface === agentsInterface && (call.method === 'changed' || call.method?.startsWith('register') === true) && caller !== undefined && Array.isArray(call.args) && call.args[0] !== caller) return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} registers only what it adds itself, so it cannot register for ${String(call.args[0])}.`))
       return beforeDeadline({ after }, callDeadline, methodName(String(call.interface), String(call.method)), (signal) => serve.request(providerActs.call, call, signal))
     },
     provide(name, methods) {

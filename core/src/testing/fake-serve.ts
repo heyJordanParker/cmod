@@ -1,4 +1,4 @@
-import { catalogOf, catalogPatterns, registeredProject, type CatalogFile, type Registered } from '../runtime/agents.js'
+import { catalogOf, catalogPatterns, type CatalogFile, type Registered } from '../runtime/agents.js'
 import { serveAgents } from '../runtime/serve-agents.js'
 import { agentIdOfName, MailId, mintAgentId, type SessionId } from '../ids.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
@@ -344,9 +344,16 @@ export function fakeServe(
         const find = servedFiles?.['find'] as ((patterns: string[]) => Promise<CatalogFile[]>) | undefined
         return catalogOf({ found: (await find?.(catalogPatterns(fakeHome, project))) ?? [], home: fakeHome, root: project, registered: [...registered.values()] })
       },
-      keep: (each) => void registered.set(JSON.stringify([each.mod, each.kind, registeredProject(each)]), each),
+      keep(each) {
+        const place = JSON.stringify([each.mod, each.kind, each.project])
+        const isChanged = JSON.stringify(registered.get(place)?.items ?? []) !== JSON.stringify(each.items)
+        registered.set(place, each)
+        return isChanged
+      },
+      ask: (project) => routing.ask(agentsInterface, 'List', { project }, timers.after),
       changed: () => routing.interfaces.emit(agentsInterface, 'Change', {}),
-    }),
+      report,
+    }).implementation,
     programs: {
       store,
       files: { list: programs?.files?.list ?? (async () => []), read: instanceOf },

@@ -38,18 +38,19 @@ export type AgentDefinition = {
   readonly effort: Effort | null
   readonly color: Color | null
   readonly tools: readonly Tool[] | null
-  readonly project: Project | null
   readonly settings: AgentSettings
 }
 
-export type Agent = Omit<AgentDefinition, 'instructions'> & {
+export type Listed<Item> = Item & { readonly project: Project | null }
+
+export type Agent = Listed<Omit<AgentDefinition, 'instructions'>> & {
   readonly instructions: Instructions
   readonly definedBy: AgentFile | AgentFolder | AgentMod
 }
 
-export type AgentRecord = AgentDefinition & Pick<Agent, 'definedBy'>
+export type AgentRecord = Listed<AgentDefinition> & Pick<Agent, 'definedBy'>
 
-export type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder; readonly project: Project | null }
+export type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder }
 
 export type HookCommand = { readonly line: string }
 
@@ -60,5 +61,13 @@ export type Hook = {
   readonly tools: readonly Tool[] | null
   readonly run: HookCommand
   readonly definedIn: File
-  readonly project: Project | null
 }
+
+export type CatalogItems = {
+  readonly agents?: readonly AgentDefinition[]
+  readonly skills?: readonly SkillDefinition[]
+  readonly hooks?: readonly Hook[]
+  readonly instructions?: readonly File[]
+}
+
+export type CatalogAnswer = CatalogItems & { readonly mod: string }

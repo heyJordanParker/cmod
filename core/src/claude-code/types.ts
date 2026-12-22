@@ -1,5 +1,5 @@
 import type { AgentSettings as ClaudeAgentSettings, CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
-import type { AgentDefinition, AgentRecord, File, Hook as HarnessHook, Project, SkillDefinition, Tool } from '../agent.js'
+import type { AgentDefinition, AgentRecord, File, Hook as HarnessHook, Listed, Project, SkillDefinition, Tool } from '../agent.js'
 import type { BoardAttachment, BoardBlockedBy, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { Device } from '../session/context/turn/device.js'
@@ -11,13 +11,14 @@ declare module 'claude-code' {
   interface CmodInterfaces {
     'cmod/Agents': {
       methods: {
-        list(project: string): { agents: AgentRecord[]; roles: Role[]; skills: SkillDefinition[]; hooks: HarnessHook[]; instructions: File[]; errors: string[] }
+        list(project: string): { agents: AgentRecord[]; roles: Role[]; skills: Listed<SkillDefinition>[]; hooks: Listed<HarnessHook>[]; instructions: File[]; errors: string[] }
         register(mod: string, agents: AgentDefinition[]): null
         registerSkills(mod: string, skills: SkillDefinition[]): null
         registerHooks(mod: string, hooks: HarnessHook[]): null
-        registerInstructions(mod: string, project: Project | null, files: File[]): null
+        registerInstructions(mod: string, files: File[]): null
+        changed(mod: string): null
       }
-      events: { Change: Record<never, never> }
+      events: { Change: Record<never, never>; List: { readonly project: Project } }
     }
     'cmod/Board': {
       methods: {

@@ -266,7 +266,7 @@ test("a Board post asks only the beforePost listeners of the session that posts,
   await plugin('s2', () => new Promise(() => undefined))
   await plugin('s1', async () => ({ text: 'deployed [checked]' }))
 
-  const answers = await serve.askSession(boardInterface, 'Post', { session: 's1', action: 'post', target: 'dev', text: 'deployed' }, SessionId.parse('s1'), clock.after)
+  const answers = await serve.ask(boardInterface, 'Post', { session: 's1', action: 'post', target: 'dev', text: 'deployed' }, clock.after, SessionId.parse('s1'))
 
   expect(answers).toEqual([{ text: 'deployed [checked]' }])
 })
@@ -277,7 +277,7 @@ test("a beforePost listener that passes its time is named in the Log with the se
   await client.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
   await client.request(listenMethod, { id: '1', interface: boardInterface, event: 'Post', kind: 'before' })
 
-  const asking = serve.askSession(boardInterface, 'Post', { session: 's1', action: 'post', target: 'dev', text: 'deployed' }, SessionId.parse('s1'), clock.after)
+  const asking = serve.ask(boardInterface, 'Post', { session: 's1', action: 'post', target: 'dev', text: 'deployed' }, clock.after, SessionId.parse('s1'))
   clock.pass(listenerMs)
   await asking
 
@@ -289,7 +289,7 @@ test("a beforePost listener that did not answer its last ask is skipped for list
   const client = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async (method) => (method === '$/before' ? new Promise(() => undefined) : null), clock: retriesAtOnce })
   await client.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
   await client.request(listenMethod, { id: '1', interface: boardInterface, event: 'Post', kind: 'before' })
-  const post = () => serve.askSession(boardInterface, 'Post', { session: 's1', action: 'post', target: 'dev', text: 'deployed' }, SessionId.parse('s1'), clock.after)
+  const post = () => serve.ask(boardInterface, 'Post', { session: 's1', action: 'post', target: 'dev', text: 'deployed' }, clock.after, SessionId.parse('s1'))
 
   const first = post()
   clock.pass(listenerMs)

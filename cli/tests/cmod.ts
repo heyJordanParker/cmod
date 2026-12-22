@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { readSteps, scriptsSha256, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
-import { listenMethod, methodName, onMethod, type Heard } from '@cmodjs/core/src/runtime/interfaces.js'
+import { beforeMethod, listenMethod, methodName, onMethod, type Heard } from '@cmodjs/core/src/runtime/interfaces.js'
 import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { ifMissing, listFiles, readText, writeAtomically } from '../src/files.js'
 import { capture, type Captured, type RunOptions } from '../src/process.js'
@@ -335,10 +335,11 @@ export async function servedChanges(home: string) {
 }
 
 export function serveChanges(home: string) {
-  const heard = new Map<string, (payload: unknown) => void>()
+  const heard = new Map<string, (payload: unknown) => unknown>()
   const client = connectRpc({
     call: addressCall(bunFetch, `unix:${serveSocketPath(storeFolder({ HOME: home }))}`),
     handle: async (method, params) => {
+      if (method === beforeMethod) return heard.get((params as Heard).id)?.((params as Heard).payload) ?? null
       if (method !== onMethod) throw new Error(`The test answers no ${method}.`)
       heard.get((params as Heard).id)?.((params as Heard).payload)
       return null
@@ -350,6 +351,11 @@ export function serveChanges(home: string) {
   return {
     tell: (name: string, method: string, args: readonly unknown[]) => client.request(methodName(name, method), args),
     request: (method: string, params: unknown) => client.request(method, params),
+    async answer(name: string, event: string, answer: (payload: unknown) => unknown): Promise<void> {
+      const id = String((next += 1))
+      heard.set(id, answer)
+      await client.request(listenMethod, { id, interface: name, event, kind: 'before' })
+    },
     async listen(name: string, matcher?: Readonly<Record<string, unknown>>): Promise<() => Promise<unknown>> {
       const id = String((next += 1))
       const told: unknown[] = []

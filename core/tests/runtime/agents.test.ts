@@ -20,7 +20,7 @@ const catalog = catalogOf({
 })
 
 const settings = {} as const
-const plain = { roles: [], model: null, effort: null, color: null, tools: null, project: null, settings }
+const plain = { roles: [], model: null, effort: null, color: null, tools: null, settings }
 
 test("an agent's settings layer the default role, then each of its roles in order, then the agent's own keys under the mod that declares each, and the last value wins", () => {
   const resolved = resolve(catalog, 'lead')
@@ -48,14 +48,14 @@ test('a setting two mods declare goes to the first, and the catalog names both m
   expect([resolve(read, 'lead').settings, read.errors]).toEqual([{ totalrecall: { memory: 'project' } }, ['totalrecall and notes both declare the agent setting memory, so only totalrecall reads it. Rename it in one of their package.json files, under cmod.agentSettings.']])
 })
 
-test("an agent is read from the project's own files, then the agents mods register for the project, then the person's own files, then the agents mods register everywhere", () => {
+test("an agent is read from the project's own files, then the agents mods answer for the project, then the person's own files, then the agents mods register everywhere", () => {
   const found = [roleFile('/work/app/.agents/agents/one.md', { description: 'project file' }, ''), roleFile('/home/.agents/agents/one.md', { description: 'user file' }, ''), roleFile('/home/.agents/agents/two.md', { description: 'user file' }, ''), roleFile('/home/.agents/agents/three.md', { description: 'user file' }, '')]
   const everywhere = ['one', 'two', 'three', 'four'].map((name) => ({ ...plain, name, description: 'registered', instructions: '' }))
-  const inProject = ['one', 'two'].map((name) => ({ ...plain, name, description: 'registered for the project', instructions: '', project: { path: '/work/app' } }))
+  const inProject = ['one', 'two'].map((name) => ({ ...plain, name, description: 'answered for the project', instructions: '' }))
 
-  const listed = (root: string) => catalogOf({ found, home: '/home', root, registered: [{ mod: 'adapter', kind: 'agents', items: [...everywhere, ...inProject] }] }).agents.map((agent) => [agent.name, agent.description])
+  const listed = (root: string) => catalogOf({ found, home: '/home', root, registered: [{ mod: 'adapter', project: null, kind: 'agents', items: everywhere }, { mod: 'adapter', project: { path: '/work/app' }, kind: 'agents', items: inProject }] }).agents.map((agent) => [agent.name, agent.description])
 
-  expect(listed('/work/app')).toEqual([['four', 'registered'], ['one', 'project file'], ['three', 'user file'], ['two', 'registered for the project']])
+  expect(listed('/work/app')).toEqual([['four', 'registered'], ['one', 'project file'], ['three', 'user file'], ['two', 'answered for the project']])
   expect(listed('/work/other')).toEqual([['four', 'registered'], ['one', 'user file'], ['three', 'user file'], ['two', 'user file']])
 })
 

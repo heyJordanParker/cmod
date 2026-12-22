@@ -405,10 +405,10 @@ type AgentDefinition = {
   readonly effort: Effort | null
   readonly color: Color | null
   readonly tools: readonly Tool[] | null
-  readonly project: Project | null
   readonly settings: AgentSettings
 }
-type Agent = Omit<AgentDefinition, 'instructions'> & { readonly instructions: Instructions; readonly definedBy: AgentFile | AgentFolder | AgentMod }
+type Listed<Item> = Item & { readonly project: Project | null }
+type Agent = Listed<Omit<AgentDefinition, 'instructions'>> & { readonly instructions: Instructions; readonly definedBy: AgentFile | AgentFolder | AgentMod }
 type Instructions = { readonly files: readonly File[]; read(): Promise<string>; onChange(listener: () => unknown): Subscription }
 type Tool = { readonly name: string; readonly pattern: string | null }
 type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly metadata: Metadata }
@@ -428,8 +428,8 @@ Roles copy Ansible's roles: an agent lists its roles in order, as a playbook doe
   ```
 
   When two mods declare one key, the first by name reads it, and the Log names both. A mod types its keys by adding to `AgentSettings` in `'claude-code'` in its own types file.
-- `register` replaces every agent this mod registered before, so `register([])` removes them. An agent with a `project` lists only there, and one whose `project` is `null` lists in every project.
-- One name is one agent. The project's own files come first, then agents registered for the project, then the person's own files, then agents registered for every project.
+- `register` adds agents to every project, and replaces every agent this mod registered before, so `register([])` removes them. A mod whose agents differ by project answers `beforeList`, below. A listed agent's `project` is the project it belongs to, or `null` when every project has it.
+- One name is one agent. The project's own files come first, then the agents mods answer for the project, then the person's own files, then agents registered for every project.
 - `instructions.read()` reads the files again at each call, so an edit shows with no new `list`.
 - A role an agent lists that no file holds is skipped, and the Log names it.
 - `onChange` runs when a role file or an agent changes, is added, or goes.
@@ -438,23 +438,40 @@ Roles copy Ansible's roles: an agent lists its roles in order, as a playbook doe
 ## skills, hooks, and instructions: what a harness reads
 
 ```ts
-skills.list(): Promise<readonly SkillDefinition[]>
+skills.list(): Promise<readonly Listed<SkillDefinition>[]>
 skills.register(skills: readonly SkillDefinition[]): Promise<void>
-hooks.list(): Promise<readonly Hook[]>
+hooks.list(): Promise<readonly Listed<Hook>[]>
 hooks.register(hooks: readonly Hook[]): Promise<void>
 instructions.list(): Promise<readonly File[]>
-instructions.register(project: Project | null, files: readonly File[]): Promise<void>
+instructions.register(files: readonly File[]): Promise<void>
 
-type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder; readonly project: Project | null }
-type Hook = { readonly event: HookEvent; readonly tools: readonly Tool[] | null; readonly run: HookCommand; readonly definedIn: File; readonly project: Project | null }
+type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder }
+type Hook = { readonly event: HookEvent; readonly tools: readonly Tool[] | null; readonly run: HookCommand; readonly definedIn: File }
 type HookCommand = { readonly line: string }
 ```
 
-Each has `onChange(listener)` too. A harness's mod registers what its harness reads, such as cmod-claude-code for Claude Code, and any mod lists it. `list` answers for the project the mod runs in, and an item whose `project` is `null` lists in every project. Each `register` replaces what this mod registered before, so an empty list removes it, and cmod keeps it across restarts.
+Each has `onChange(listener)` too. A harness's mod registers what its harness reads, such as cmod-claude-code for Claude Code, and any mod lists it. `list` answers for the project the mod runs in, and an item whose `project` is `null` lists in every project. Each `register` adds to every project and replaces what this mod registered before, so an empty list removes it, and cmod keeps it across restarts.
 
 - `skills` lists every Skill the harness reads. `folder` is the folder that holds its `SKILL.md`. A project's Skill comes before one of the same name for every project.
 - `hooks` lists the hooks a person or a project set in the harness's own settings. They keep running there. `event` is a method of `sessions.current` that hears the same event, such as `beforeToolCall`, `tools` the tools the hook matches, or `null` for every one, and `definedIn` the settings file.
-- `instructions` lists the files a session's instructions come from. cmod reads `~/.agents/AGENTS.md`, then the `AGENTS.md` of each folder from the outermost down to the project. A harness adds its own files, such as `CLAUDE.md`, and `register` replaces them for the one project it names.
+- `instructions` lists the files a session's instructions come from. cmod reads `~/.agents/AGENTS.md`, then the `AGENTS.md` of each folder from the outermost down to the project. A harness adds its own files, such as `CLAUDE.md`.
+
+### beforeList: what one project has
+
+A project's agents, Skills, hooks, and instruction files are read when someone asks for that project, as VS Code asks a provider. cmod asks before `agents.list()`, `agents.get()`, and each other `list()`, and before a session starts or resumes there, so a folder no session ran in has its own agents too.
+
+```ts
+import { providers } from '@cmodjs/core'
+
+const [catalog] = await providers('cmod/Agents')
+catalog?.beforeList(async ({ project }) => ({ mod: 'my-harness', agents: await agentsOf(project), skills: await skillsOf(project) }))
+```
+
+- The answer is a `CatalogAnswer`, `{ mod, agents?, skills?, hooks?, instructions? }`, with the mod's own name. It replaces the mod's last answer for that project.
+- A listener that answers nothing, fails, or passes its `timeoutMs` leaves its last answer in place.
+- `onChange` runs only when an answer differs from the last one. A mod that sees its files change calls `catalog.changed('<its name>')`, and each reader lists again.
+- A list of sessions asks nothing. It reads the answers cmod holds.
+- One mod answers from one place, its program or one session, because every listener is asked.
 
 ## settings: Claude Code's settings files
 

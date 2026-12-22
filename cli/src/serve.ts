@@ -44,11 +44,11 @@ import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
 import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, type TelemetryFilter, type TelemetryPage } from './telemetry.js'
-import { agentCatalogs } from './agents.js'
+import { agentCatalogs, projectRootOf, type WithAgent } from './agents.js'
 import { openStore, serveDatabase } from './database.js'
 import { boardDatabase } from './board/stream.js'
 import { sessionRecords, sessionsDatabase } from './session-records.js'
-import { resolve as resolveAgent, registeredProject, type Registered } from '@cmodjs/core/src/runtime/agents.js'
+import { resolve as resolveAgent, type Registered } from '@cmodjs/core/src/runtime/agents.js'
 
 export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
 
@@ -109,7 +109,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   const records = sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }))
   const telemetry = openTelemetry(join(storeFolder(process.env), 'telemetry.sqlite'))
 
-  const { catalogFor, withRoles, withAgent } = agentCatalogs({ registered: () => mail.registered(), definedFor: (session) => mail.definedAgent(session) })
+  const { catalogFor, withRoles, withAgent: withKnownAgent } = agentCatalogs({ registered: () => mail.registered(), definedFor: (session) => mail.definedAgent(session) })
 
   const checkoutsOf = async (found: IndexedSession | undefined) => (found?.repository === undefined ? [] : await index.checkoutsOf(found.repository))
 
@@ -417,6 +417,10 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     if (!titles.has(session) && named !== undefined && named !== '') titles.set(session, named)
     return titles.get(session)
   }
+  const timers = (ms: number, run: () => void) => {
+    const timer = setTimeout(run, ms).unref()
+    return { cancel: () => clearTimeout(timer) }
+  }
   const board = openBoard({
     store: storeFolder(process.env),
     database: store.create({ name: boardDatabase, isReplicated: true }),
@@ -450,11 +454,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     peers: () => boardPeers(),
     changed: (change) => routing.interfaces.emit(boardInterface, 'Change', change),
     told: (event) => routing.interfaces.emit(boardInterface, 'Event', event),
-    ask: (write) =>
-      routing.askSession(boardInterface, 'Post', write, SessionId.parse(write.session), (ms, run) => {
-        const timer = setTimeout(run, ms).unref()
-        return { cancel: () => clearTimeout(timer) }
-      }),
+    ask: (write) => routing.ask(boardInterface, 'Post', write, timers, SessionId.parse(write.session)),
   })
   const boardMods = async () => boardModsOf(await routing.providers.list(boardInterface), (await device).device?.id ?? noDevice)
   const boardPeers = async (): Promise<BoardPeer[]> => (await boardMods()).map((provider) => boardPeerOf(provider, (method, args, signal) => routing.providers.call({ interface: boardInterface, method, args, ...provider }, signal)))
@@ -598,6 +598,17 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   }
 
   const words = new Map<string, TerminalWord>()
+  const agents = serveAgents({
+    catalog: catalogFor,
+    keep: (registered) => mail.register(registered),
+    ask: (project) => routing.ask(agentsInterface, 'List', { project }, timers),
+    changed: () => routing.interfaces.emit(agentsInterface, 'Change', {}),
+    report: (error) => report('kept the last answer of a mod for the agents of a project', error, 'warning'),
+  })
+  const withAgent: WithAgent = async (intent, session) => {
+    await agents.askFor(projectRootOf(intent.cwd))
+    return withKnownAgent(intent, session)
+  }
   const routing = routeSessions({
     note: (text) => process.stderr.write(workLine(new Date(), text)),
     cursors: {
@@ -629,7 +640,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     terminalRecords: (session) => words.get(session),
     files: serveFiles({ fs: nodeFiles, yaml: bunYaml, warn: (message) => report('skipped a file while it found files for a mod', new Error(message), 'warning') }),
     database: serveDatabase(store),
-    agents: serveAgents({ catalog: catalogFor, keep: (registered) => mail.register(registered), changed: () => routing.interfaces.emit(agentsInterface, 'Change', {}) }),
+    agents: agents.implementation,
     telemetry: serveTelemetry(telemetry, {
       here: async () => (await device).device ?? { id: noDevice, name: '' },
       rolesOf: async (session) => (await placedRoles(session))?.roles?.map((role) => role.name) ?? [],
@@ -1727,7 +1738,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'keepStartedBy' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly startedBy: ReadonlyMap<SessionId, SessionId>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; keepChoice(session: SessionId, chosen: ChosenSettings): void; choiceOf(session: SessionId): ChosenSettings | undefined; choices(): readonly (readonly [SessionId, ChosenSettings])[]; forgetChoice(session: SessionId): void; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; moveLaunch(from: SessionId, to: SessionId): void; register(registered: Registered): void; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'keepStartedBy' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly startedBy: ReadonlyMap<SessionId, SessionId>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; keepChoice(session: SessionId, chosen: ChosenSettings): void; choiceOf(session: SessionId): ChosenSettings | undefined; choices(): readonly (readonly [SessionId, ChosenSettings])[]; forgetChoice(session: SessionId): void; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; moveLaunch(from: SessionId, to: SessionId): void; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -2039,11 +2050,15 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
         db.query('delete from defined_agents where session = ?').run(session)
       })(),
     register: (registered) => {
-      const place = [registered.mod, registered.kind, registeredProject(registered)] as const
+      const place = [registered.mod, registered.kind, registered.project?.path ?? ''] as const
+      const items = JSON.stringify(registered.items)
+      const kept = db.query<{ items: string }, [string, string, string]>('select items from registered where mod = ? and kind = ? and project = ?').get(...place)?.items ?? '[]'
+      if (kept === items) return false
       if (registered.items.length === 0) db.query('delete from registered where mod = ? and kind = ? and project = ?').run(...place)
-      else db.query('insert into registered (mod, kind, project, items) values (?1, ?2, ?3, ?4) on conflict (mod, kind, project) do update set items = ?4').run(...place, JSON.stringify(registered.items))
+      else db.query('insert into registered (mod, kind, project, items) values (?1, ?2, ?3, ?4) on conflict (mod, kind, project) do update set items = ?4').run(...place, items)
+      return true
     },
-    registered: () => db.query<{ mod: string; kind: string; project: string; items: string }, []>('select mod, kind, project, items from registered order by mod, kind, project').all().map(({ project, items, ...row }) => ({ ...row, ...(row.kind === 'instructions' ? { project: project === '' ? null : { path: project } } : {}), items: JSON.parse(items) }) as Registered),
+    registered: () => db.query<{ mod: string; kind: string; project: string; items: string }, []>('select mod, kind, project, items from registered order by mod, kind, project').all().map(({ project, items, ...row }) => ({ ...row, project: project === '' ? null : { path: project }, items: JSON.parse(items) }) as Registered),
     defineAgent: (session, agent) => void db.query('insert into defined_agents (session, agent) values (?1, ?2) on conflict (session) do update set agent = ?2').run(session, JSON.stringify(agent)),
     definedAgent: (session) => {
       const row = db.query<{ agent: string }, [string]>('select agent from defined_agents where session = ?').get(session)

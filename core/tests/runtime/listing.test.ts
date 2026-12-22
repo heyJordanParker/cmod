@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { agents, defineMod, fs, hooks, instructions, Mod, roles, skills, tools } from '../../src/mod.js'
+import { agents, type CatalogAnswer, defineMod, fs, hooks, instructions, Mod, providers, roles, skills, tools } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
 
 const file = (name: string, description: string) => ['---', `name: ${name}`, `description: ${description}`, '---', 'Body.', ''].join('\n')
@@ -7,6 +7,18 @@ const file = (name: string, description: string) => ['---', `name: ${name}`, `de
 function immediately(ms: number, run: () => void): { cancel(): void } {
   if (ms === 0) run()
   return { cancel: () => undefined }
+}
+
+async function answering(answers: () => Omit<CatalogAnswer, 'mod'> | undefined, files: Readonly<Record<string, string>> = {}) {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { projectRoot: '/work/app', files })
+  await tested.start()
+  const [catalog] = await providers('cmod/Agents')
+  catalog?.beforeList(({ project }) => {
+    const answer = project.path === '/work/app' ? answers() : undefined
+    return answer === undefined ? undefined : { mod: 'demo', ...answer }
+  })
+  await tested.settle()
+  return tested
 }
 
 async function started(options: Parameters<typeof testMod>[1]) {
@@ -62,15 +74,15 @@ test("an agent's instructions are read from its files each time, so an edit show
   expect(await lead?.instructions.read()).toBe('Lead the shop.')
 })
 
-test('agents.register adds a mod\'s agents, each in its own project or in every one, and a later call replaces them', async () => {
+test('agents.register adds a mod\'s agents to every project, and a later call replaces them', async () => {
   await started({ projectRoot: '/work/app' })
-  const explorer = { name: 'explorer', description: 'Maps the code', roles: [], instructions: 'Read, never write.', model: { name: 'haiku' }, effort: null, color: null, tools: [{ name: 'Read', pattern: null }], project: null, settings: {} }
+  const explorer = { name: 'explorer', description: 'Maps the code', roles: [], instructions: 'Read, never write.', model: { name: 'haiku' }, effort: null, color: null, tools: [{ name: 'Read', pattern: null }], settings: {} }
 
-  await agents.register([explorer, { ...explorer, name: 'shop', project: { path: '/work/shop' } }])
+  await agents.register([explorer])
 
   const [listed, ...others] = await agents.list()
   expect<unknown>([others, listed?.name, listed?.model, listed?.definedBy, await listed?.instructions.read()]).toEqual([[], 'explorer', { name: 'haiku' }, { type: Mod, name: 'demo' }, 'Read, never write.'])
-  expect((await agents.get('shop', { path: '/work/shop' }))?.name).toBe('shop')
+  expect((await agents.get('explorer', { path: '/work/shop' }))?.name).toBe('explorer')
   await agents.register([])
   expect(await agents.list()).toEqual([])
 })
@@ -78,7 +90,7 @@ test('agents.register adds a mod\'s agents, each in its own project or in every 
 test('agents.register refuses an agent it cannot keep and names the field', async () => {
   await started({})
 
-  expect(agents.register([{ name: 'explorer', description: 'Maps the code', roles: [], instructions: [{ path: 'relative.md' }], model: null, effort: null, color: null, tools: null, project: null, settings: {} }])).rejects.toThrow('The agent explorer has instructions [{"path":"relative.md"}], and instructions takes the text, or a list of files, each { path } as a whole path.')
+  expect(agents.register([{ name: 'explorer', description: 'Maps the code', roles: [], instructions: [{ path: 'relative.md' }], model: null, effort: null, color: null, tools: null, settings: {} }])).rejects.toThrow('The agent explorer has instructions [{"path":"relative.md"}], and instructions takes the text, or a list of files, each { path } as a whole path.')
 })
 
 test("a project's role replaces the user role of the same name, and an agent listing a missing role keeps the rest", async () => {
@@ -95,35 +107,76 @@ test("a project's role replaces the user role of the same name, and an agent lis
   expect(builder?.roles.map((each) => each.instructions)).toEqual(['Project engineer.'])
 })
 
-const deploy = { name: 'deploy', description: 'Ships the app', folder: { path: '/work/app/.claude/skills/deploy' }, project: { path: '/work/app' } }
-const commit = { name: 'commit', description: 'Commits work', folder: { path: '/test/home/.claude/skills/commit' }, project: null }
+const explorer = { name: 'explorer', description: 'Maps the code', roles: [], instructions: 'Read, never write.', model: null, effort: null, color: null, tools: null, settings: {} }
 
-test('skills.register lists the Skills a harness reads, a project one only in its project, and a later call replaces them', async () => {
-  await started({ projectRoot: '/work/app' })
-  await skills.register([deploy, commit, { ...commit, name: 'stock', project: { path: '/work/shop' } }, { ...commit, project: { path: '/work/app' } }])
+test('an agent a mod answers for a project lists in that project alone, the first time anyone asks', async () => {
+  await answering(() => ({ agents: [explorer] }))
+
+  expect((await agents.list()).map(({ name, project, definedBy }) => ({ name, project, definedBy }))).toEqual([{ name: 'explorer', project: { path: '/work/app' }, definedBy: { type: Mod, name: 'demo' } }])
+  expect(await agents.get('explorer', { path: '/work/shop' })).toBeNull()
+})
+
+test("a mod's new answer for a project replaces its last one, and the same answer again tells no change", async () => {
+  let answered = ['explorer']
+  const tested = await answering(() => ({ agents: answered.map((name) => ({ ...explorer, name })) }))
+  await agents.list()
+  let changes = 0
+  agents.onChange(() => void (changes += 1))
+  await tested.settle()
+
+  await agents.list()
+  await tested.settle()
+  const unchanged = changes
+  answered = ['mapper']
+  const listed = await agents.list()
+  await tested.settle()
+
+  expect([unchanged, changes, listed.map((agent) => agent.name)]).toEqual([0, 1, ['mapper']])
+})
+
+test("a mod that answers nothing for a project keeps its last answer there", async () => {
+  let isAnswering = true
+  await answering(() => (isAnswering ? { agents: [explorer] } : undefined))
+  await agents.list()
+  isAnswering = false
+
+  expect((await agents.list()).map((agent) => agent.name)).toEqual(['explorer'])
+})
+
+test('agents.register refuses an agent that names a project, and says what lists one project', async () => {
+  await started({})
+
+  expect(agents.register([{ ...explorer, project: { path: '/work/app' } } as never])).rejects.toThrow('The agent explorer names a project, and it takes none. Register what every project has, and answer beforeList of cmod/Agents with what one project has.')
+})
+
+const deploy = { name: 'deploy', description: 'Ships the app', folder: { path: '/work/app/.claude/skills/deploy' } }
+const commit = { name: 'commit', description: 'Commits work', folder: { path: '/test/home/.claude/skills/commit' } }
+
+test("skills.list answers a project's Skill before a registered one of the same name, and a later register replaces the registered ones", async () => {
+  await answering(() => ({ skills: [deploy, { ...commit, description: 'Commits the app' }] }))
+  await skills.register([commit, { ...commit, name: 'stock' }])
 
   const listed = await skills.list()
   await skills.register([])
 
-  expect(listed).toEqual([{ ...commit, project: { path: '/work/app' } }, deploy])
-  expect(await skills.list()).toEqual([])
+  const project = { path: '/work/app' }
+  expect(listed).toEqual([{ ...commit, description: 'Commits the app', project }, { ...deploy, project }, { ...commit, name: 'stock', project: null }])
+  expect((await skills.list()).map((skill) => skill.name)).toEqual(['commit', 'deploy'])
 })
 
 test('hooks.register lists the hooks a person set in a harness, and refuses an event no session tells', async () => {
   await started({ projectRoot: '/work/app' })
-  const guard = { event: 'beforeToolCall', tools: [{ name: 'Bash', pattern: null }], run: { line: 'guard.sh' }, definedIn: { path: '/test/home/.claude/settings.json' }, project: null } as const
+  const guard = { event: 'beforeToolCall', tools: [{ name: 'Bash', pattern: null }], run: { line: 'guard.sh' }, definedIn: { path: '/test/home/.claude/settings.json' } } as const
 
   await hooks.register([guard])
 
-  expect(await hooks.list()).toEqual([guard])
+  expect(await hooks.list()).toEqual([{ ...guard, project: null }])
   expect(hooks.register([{ ...guard, event: 'PreToolUse' as never }])).rejects.toThrow("A hook has event \"PreToolUse\", and event takes a method of sessions.current that hears an event, such as 'beforeToolCall'.")
 })
 
 test("instructions.list answers the person's AGENTS.md, then each one from the outer folder in, then the files a harness adds", async () => {
-  await started({ projectRoot: '/work/app', files: { '/work/app/AGENTS.md': 'The app.', '/work/AGENTS.md': 'All work.', '/test/home/.agents/AGENTS.md': 'Me.', '/work/shop/AGENTS.md': 'The shop.' } })
-  await instructions.register({ path: '/work/app' }, [{ path: '/work/app/CLAUDE.md' }])
-  await instructions.register(null, [{ path: '/test/home/.claude/CLAUDE.md' }])
-  await instructions.register({ path: '/work/shop' }, [{ path: '/work/shop/CLAUDE.md' }])
+  await answering(() => ({ instructions: [{ path: '/work/app/CLAUDE.md' }] }), { '/work/app/AGENTS.md': 'The app.', '/work/AGENTS.md': 'All work.', '/test/home/.agents/AGENTS.md': 'Me.', '/work/shop/AGENTS.md': 'The shop.' })
+  await instructions.register([{ path: '/test/home/.claude/CLAUDE.md' }])
 
   expect((await instructions.list()).map((file) => file.path)).toEqual(['/test/home/.agents/AGENTS.md', '/work/AGENTS.md', '/work/app/AGENTS.md', '/test/home/.claude/CLAUDE.md', '/work/app/CLAUDE.md'])
 })

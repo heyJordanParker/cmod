@@ -145,8 +145,8 @@ export function createListing({
     },
     instructions: {
       list: async () => (await catalog()).instructions,
-      async register(project, written) {
-        await agents().registerInstructions(claude.plugin.name, project, [...written])
+      async register(written) {
+        await agents().registerInstructions(claude.plugin.name, [...written])
       },
       onChange: (listener) => subscribe('instructions', listener),
     },
