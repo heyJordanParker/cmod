@@ -24,13 +24,15 @@ telemetry.keep under cmod in its roles' metadata, such as 14d, and for good
 without one.
 
 sum adds up what model requests cost: dollars, tokens by kind, requests, the
-replies telemetry missed, with their tokens and no dollars, and active time, one line for each group of --by, most dollars first. --by takes
+replies telemetry missed, with their tokens and no dollars, and active time, one
+line for each group of --by, most dollars first. --by takes
 ${costKeys.join(', ')},
 once for each key to group by. A request counts to the Board task of the prompt
 that started its turn: the --task it was sent with, else the one thread the
 prompt names. A prompt that names several counts to several, and one that names
-none, or that a person typed, counts to none. A commit's cost holds every turn
-on its task since the session's commit before it. A cost with a ~ before it holds
+none, or that a person typed, counts to none. The prompt an agent starts a
+session with counts to the thread it names. A commit's cost holds every turn on
+its task since the session's commit before it. A cost with a ~ before it holds
 requests priced from their tokens, because their session sent no price.
 
 query prints each span and event, oldest first, with its device, session, name

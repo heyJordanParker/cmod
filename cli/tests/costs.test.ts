@@ -52,6 +52,13 @@ test('a session started on a task counts its first turn to it, and a session ano
   expect(await byTask([request(lead, '01', 1), request(lead, '11', 2), request(reviewer, '01', 4)], from)).toEqual([['none', 6], [checkout, 1]])
 })
 
+test('the prompt an agent starts a session with counts to the thread it names, and one a person types counts to none', async () => {
+  const typed = (session: string) => [opening(session, '00', `Implement #${checkout}`, true)].map((each) => ({ ...each, prompts: each.prompts.map(({ prompt, isFirst }) => ({ isFirst, prompt: { ...prompt, from: { type: 'person' } as const } })) }))
+  const from = sources({ [lead]: typed(lead), [reviewer]: typed(reviewer) }, { [reviewer]: { startedBy: lead } })
+
+  expect(await byTask([request(lead, '01', 1), request(reviewer, '01', 2)], from)).toEqual([[checkout, 2], ['none', 1]])
+})
+
 test('a prompt that names two threads counts to several, and never to either', async () => {
   const from = sources({ [lead]: [opening(lead, '00', `Compare #${checkout} and #${search}`)] }, {})
 

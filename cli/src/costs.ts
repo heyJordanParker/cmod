@@ -28,7 +28,7 @@ export type Commit = { readonly session: string; readonly at: string; readonly s
 export type CostSources = {
   openings(session: string, since: string): Promise<readonly Opening[]>
   tasksOfMail(id: number): readonly string[] | undefined
-  startOf(session: string): { readonly task?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }
+  startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }
   placeOf(session: string): Promise<{ readonly agent?: string; readonly project?: string }>
   commits(since: string): readonly Commit[]
   replies(within: { readonly since: string; readonly until: string }): Promise<readonly ReplyUsage[]>
@@ -65,10 +65,10 @@ function createTurns(sources: CostSources, since: string) {
   }
   const turnIn = (turns: readonly Turn[], at: string) => turns.findLast((turn) => turn.at <= at)
   const tasksOf = ({ prompt, isFirst }: Opening['prompts'][number], session: string, earlier: readonly Turn[]): readonly string[] => {
-    const started = isFirst ? sources.startOf(session).task : undefined
-    if (started !== undefined) return [started]
+    const start = isFirst ? sources.startOf(session) : {}
+    if (start.task !== undefined) return [start.task]
     const mails = [...prompt.text.matchAll(mailTag)]
-    if (mails.length === 0) return prompt.from.type === Person ? [] : contextOf(prompt.text).tasks
+    if (mails.length === 0) return prompt.from.type === Person && start.startedBy === undefined ? [] : contextOf(prompt.text).tasks
     return mails.flatMap(([, id, from, text = '']) => {
       const named = (id === undefined ? undefined : sources.tasksOfMail(Number(id))) ?? contextOf(text.trim()).tasks
       const child = from === undefined ? undefined : subagentOf(from)

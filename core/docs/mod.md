@@ -728,7 +728,7 @@ const { rows } = await telemetry.sum({ agent: 'ag_x4p1vq7mzk2t', since: '2026-12
 Each request counts to one Board task, or to `none` or `several`:
 
 1. The prompt that started its turn decides. A message sent with `task` counts to that task, and any other counts to the one thread it names, as `mail.context.tasks` says. One that names several threads counts to `several`.
-2. A prompt a person typed, or one that names no thread, counts to `none`.
+2. A prompt a person typed, or one that names no thread, counts to `none`. The prompt another session starts a session with counts to the thread it names.
 3. A turn that a background command's or a subagent's report started counts to the task of the turn that started that work.
 4. A subagent's requests count to its parent's turn that started it, with that parent's agent and project, when its harness passed `openedBy` to `sessions.start`.
 
