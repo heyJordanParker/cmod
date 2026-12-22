@@ -33,7 +33,7 @@ Thread: #th_p6ordy5ykyao.
 
 ```diff
   - A mod can reach every other session through `cmod serve`, which the plugin keeps running as a service (`program` with `isService` in `mod.ts`).
-+ - A person's running session is told, at its next prompt, each rule of the cmod plugin and of each mod turned on that changed since the session loaded it (`followRules` in `mod.ts`).
++ - A person's running session is told, at its next prompt, each rule of the cmod plugin and of each mod turned on that changed since the session loaded it (`followRules` in `mod.ts`), and a reload of the plugin tells it nothing again.
 ```
 
 ### Precedent
@@ -93,20 +93,29 @@ costs what it costs today: one note at the end, as long as the rules that change
 rule of 5,284 characters, that is about 1,300 tokens once per session, and a session whose rules did not change gets
 nothing.
 
-**What the hook does.** At each `prompt.context` it keeps the instruction files whose path is under a rules folder
-that `cmod rules sync` linked (`<config>/rules/<mod>`, or the `rules` folder of a plugin copy in
-`~/.claude/plugins/cache`), as `applied`: the baseline. `applied` starts from them. A later change on disk is told as
-a note against them, as `rulesNotes` does today. When the engine lists none (`instructionFiles` undefined, because
-another hook rewrote the text), `applied` is unknown, and the next note holds every rule of the mod in full.
+**What the baseline is, and where it lives.** The baseline is the text of each rule the session holds, by mod and rule
+name. It lives in `state.session.rules` of the cmod plugin, which cmod saves with the conversation. It survives every
+reload of the plugin, a `--resume`, and a fork, and starts over on `/clear`, as `docs/state.md` says. The module's own
+memory (`applied` in `src/mod.ts`) goes.
 
-**How the sessions open today get it.** A running session runs the plugin it started with, so none of this is in it
-until it reloads. The release's installer runs `cmod sessions reload <session>` for each running orchestrator session,
-the Reload the plugin already offers a person after an update. The reloaded module has no baseline, so its first
-prompt carries the rules of each mod in full, once, at the end: about 5 KB (1,300 tokens) per session, a cost paid
-once for the release and never again. A compaction then makes a baseline from what the engine loaded.
+**What the hook does.** At each `prompt.context` it writes the instruction files under a rules folder that `cmod rules
+sync` linked (`<config>/rules/<mod>`, or the `rules` folder of a plugin copy in `~/.claude/plugins/cache`) into
+`state.session.rules`: the engine has just read them for the first message, so they are what the session holds. The note
+a prompt carries is the rules whose text on disk differs from `state.session.rules`, as `rulesNotes` makes it today, and
+the prompt then writes the disk text into `state.session.rules`. When the engine lists none (`instructionFiles`
+undefined, because another hook rewrote the text) and `state.session.rules` is empty, the note holds every rule of
+each mod in full, once, and writes them.
 
-Deleted from `src/mod.ts`: the line that starts `applied` from the rules on disk when the module starts. Tests in
-`tests/mod.test.ts` change to start `applied` from `instructionFiles`.
+**How the sessions open today get it.** A running session runs the plugin it started with, whose memory is the
+defect, and it has no `state.session.rules`. After the release is installed, the orchestrator runs `cmod sessions
+reload <session>` for each running orchestrator session, the Reload the plugin already offers a person after an
+update. The reloaded plugin finds `state.session.rules` empty, so its next prompt carries the rules in full once, at
+the end: about 5 KB (1,300 tokens) per session, once in the life of the conversation. It writes them to
+`state.session.rules`, so each later reload finds them and sends nothing. A compaction rewrites the baseline from
+what the engine loaded.
+
+Deleted from `src/mod.ts`: `applied`, and the line that starts it from the rules on disk when the module starts. Tests
+in `tests/mod.test.ts` change to start from `instructionFiles` and `state.session.rules`.
 
 ## Verification
 
@@ -119,8 +128,10 @@ Deleted from `src/mod.ts`: the line that starts `applied` from the rules on disk
    change a rule file of a mod linked for it, send one prompt, and read what the next request cost. Command:
    `cmod sessions read usage <probe>`. Expected: input tokens that were cached stay cached, and the new tokens are
    about the note's length.
-4. Live: `cmod sessions reload <probe>` on a probe that started on the older plugin copy. Expected: its next prompt
-   carries the rules in full once, and the one after carries none.
+4. Live: `cmod sessions reload <probe>` on a probe that started on the older plugin copy, then a prompt, then a second
+   `cmod sessions reload <probe>` and a prompt. Expected: the first prompt carries the rules in full, and the second
+   carries none. Command: `cmod sessions search "adds these rules" --session <probe>` finds one note.
+5. `tests/mod.test.ts`: a reload of the plugin with `state.session.rules` set sends no note. Expected: no note.
 
 ## Done when
 
@@ -135,3 +146,5 @@ Deleted from `src/mod.ts`: the line that starts `applied` from the rules on disk
 2. Round 1 of #th_p6ordy5ykyao-3a0qpj: the hook only reads, the note stays at the end so no head is rewritten and
    the cost is stated, and open sessions get the new plugin through `cmod sessions reload`, which sends the rules in
    full once.
+3. Round 2 of #th_p6ordy5ykyao-3b05pj: the baseline lives in `state.session.rules`, which a reload keeps, so the rules
+   are sent in full once in a conversation's life and never again by a reload.
