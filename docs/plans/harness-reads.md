@@ -99,8 +99,10 @@ The other methods of `cmod/Harness` stay: `capabilities`, `launch`, `fork`, `end
 it beside the message and hands it back to `messages`. It orders messages by their arrival within a
 session, where it orders by a file's offset today. So the index keeps no file name.
 
-**`isRestart` drops the whole session.** The page that carries it starts the session again from its
-first change. Today a rewritten file also makes the index read its whole session again.
+**`isRestart` replaces the whole session, once the new one is whole.** The page that carries it starts
+the session again from its first change. The index keeps the old rows in the list and the search until
+the page with `isLast`, as it does today when a new parser or a rewritten file makes it read a session
+again. A harness with a new reader gives each session a new `revision`.
 
 **One answer per fact.** The index asks for no file. `sessions()` says which sessions changed,
 through `revision`, so a sweep makes one call for 3,808 sessions, not one each. `exportSession` keeps
@@ -118,7 +120,9 @@ today, once. A stored message's place is then its file number, offset, length, a
 no index is read again from the start.
 
 **A batch commits with its cursor.** The index worker asks for a page, then writes its changes and
-its cursor in one transaction, when the stored cursor is still the one it asked after.
+its cursor in one transaction, when the stored cursor is still the one it asked after. After a
+stop between the answer and the write, it asks after the same cursor again. So a harness answers the
+last cursor asked and the one it answered, and any older one starts the session again.
 
 **Usage comes with a reply.** A `changes` entry of a model reply carries its `Request`, the type
 `translate` answers. #th_gd2mg6oo5hsq counts missed requests and past days from it.
