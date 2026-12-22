@@ -61,7 +61,7 @@ Docker Engine and its OCI runtimes, the Module's recorded Precedent (`cli/src/ha
 - The launcher replaces the file only when it is missing or older than the pin.
 - cmod-claude-code's setup replaces it only when it is older than its own version, so an older plugin never puts an older program back.
 - A replaced file stops the running copy, and `cmod serve` starts the new one, as `cmod setup` does for every mod's program today.
-- A checkout linked with `cmod link` keeps its own build there, as today.
+- At one version, the build of a checkout linked with `cmod link` wins over the release. A newer release replaces it.
 
 **The methods `cmod/Harness` gains.** Plugins:
 
