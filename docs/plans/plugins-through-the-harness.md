@@ -10,7 +10,7 @@ It hurts the developer of cmod and cmod-claude-code, who fixes each Claude Code 
 
 - The cmod program (`cli/Module.md`): `cmod/Harness` gains the plugin methods, and the program depends on the harness's program for every command.
   - Capabilities: install, update, remove, list, turn off and on, try, options, hotkeys, new, link, watch, check, publish. None is added or lost.
-  - Depends on: `@cmodjs/core`, and the program of one harness mod, which it fetches when the computer has none.
+  - Depends on: `@cmodjs/core`, and the program of one harness mod, which cmod's own install brings.
 - cmod-claude-code (`Module.md`, in its own repository): its program answers the same methods for Claude Code.
   - Capabilities: one line is added there, "cmod installs, links, checks, and publishes mods for Claude Code through this mod's program".
   - Depends on: cmod, as today.
@@ -30,14 +30,24 @@ The words change and the acts do not. Every command keeps its arguments, its out
 
 ## UX changes
 
-none
+Installing cmod downloads one program more, on a computer whose cmod-claude-code is missing or older than this cmod needs:
+
+```diff
+  $ cmod list          <- the first command after an install or an update
+  Downloading cmod 34.0.0
++ Downloading cmod-claude-code 0.2.0
+```
+
+- Today that first command downloads cmod, 98 to 118 MB. It will download the harness's program with it, 93 to 113 MB more.
+- Every later command works offline, as today. A computer that is offline during the install gets neither program, as it gets no cmod today.
+- A mod author's CI that installs `@cmodjs/cli` downloads both, once per run, where it downloads cmod once per run today.
 
 ## Precedent
 
 Docker Engine and its OCI runtimes, the Module's recorded Precedent (`cli/src/harness/Precedent.md`):
 
 - `runc` is a program that `docker` runs. `cmod-claude-code` is the program `cmod` runs.
-- Docker's packages bring a pinned `runc`, so a new computer runs a container at once. A cmod release pins one cmod-claude-code release, and fetches its program when the computer has none that new.
+- Docker's packages install a pinned `runc` with `docker`, and no `docker` command fetches one. A cmod release pins one cmod-claude-code release, and cmod's launcher, `cli/bin/cmod`, installs its program in the step that installs cmod. No command fetches one.
 - `docker info` names the default runtime once. cmod names its default harness in one constant.
 
 - Deviation: one program answers a command over its standard input and output, and `cmod serve` over the socket, where `runc` takes arguments <- `cmod publish` runs in CI, where no `cmod serve` runs, and one typed interface serves both
@@ -45,6 +55,13 @@ Docker Engine and its OCI runtimes, the Module's recorded Precedent (`cli/src/ha
 ## Architecture
 
 **How a command reaches the harness.** `withHarness` in `cli/src/harness/command.ts` starts `cmod-claude-code serve --stdio` and calls `cmod/Harness` on it. This is the only way a command reaches the harness, with or without `cmod serve`. `cmod serve` keeps the connection it has.
+
+**One program per computer.** The harness's program is one file, `programs/cmod-claude-code` in the cmod store, the file cmod-claude-code's own setup writes today. `cmod serve` and every command run that file, so one version writes Claude Code's files.
+
+- The launcher replaces the file only when it is missing or older than the pin.
+- cmod-claude-code's setup replaces it only when it is older than its own version, so an older plugin never puts an older program back.
+- A replaced file stops the running copy, and `cmod serve` starts the new one, as `cmod setup` does for every mod's program today.
+- A checkout linked with `cmod link` keeps its own build there, as today.
 
 **The methods `cmod/Harness` gains.** Plugins:
 
@@ -85,8 +102,9 @@ configRoot(): Folder
 **Files.**
 
 ```text
+cli/bin/cmod             ~ installs the pinned harness program with cmod
 cli/src/
-├── harness/command.ts   + withHarness, and the fetch of the pinned program
+├── harness/command.ts   + withHarness
 ├── harness/fake.ts      ~ answers the new methods from a folder, for cmod's tests
 ├── arguments.ts         + jsonOf, pairOf, and the metadata flags, moved from claude.ts
 ├── claude.ts            - deleted, 540 lines
@@ -102,7 +120,7 @@ cli/src/
 2. cmod-claude-code releases a program that answers them, with cmod's newest code in place of its copy. Its tests take over cmod's tests that run a fake `claude`.
 3. cmod pins that release, switches each command, deletes its own code, and makes the methods required. This is a major version, because another harness mod must answer them.
 
-An install never fails in the swap: until step 3 cmod runs its own code, and from step 3 it fetches the pinned program before the first command needs it. The program is 93 to 113 MB, downloaded once with its SHA-256 checked, with the progress bar `cmod setup` draws.
+An install never fails in the swap: until step 3 cmod runs its own code, and from step 3 the harness's program is on the computer before the first command runs. The launcher checks its SHA-256 as it checks cmod's. The release workflow, which runs cmod from source, installs the pinned program in a step of its own.
 
 **Not in this Plan.** `history.ts` still reads Claude Code's transcripts, which #th_cq26fexajiyo owns. The variables `CLAUDE_CODE_SESSION_ID` and `CLAUDE_CONFIG_DIR` stay until #th_5fu66teqz4ly, which owns the session's host. A choice between two harnesses waits for a second one.
 
@@ -110,7 +128,8 @@ An install never fails in the swap: until step 3 cmod runs its own code, and fro
 
 - The commands: `bun test` in `cli/` passes with every plugin command run on the fake harness, and no test starts `claude`.
 - The adapter: in cmod-claude-code, the moved tests pass on the program, `install`, `link`, `check`, `options`, `hotkeys`, `rules`, `try`, and `publish` each.
-- The fetch: on a new home with only the cmod plugin, `cmod install heyJordanParker/roles` prints the download, then installs, and `cmod list` shows roles.
+- The install: on a new home with only the cmod plugin, `cmod install heyJordanParker/roles` downloads both programs, then installs, and `cmod list` with the network off shows roles.
+- One program: on a home whose cmod-claude-code is older than the pin, the install replaces its program, and `cmod sessions harnesses` and `cmod list` answer from the same version.
 - No `cmod serve`: `cmod publish --dry-run` passes in the release workflow.
 - The same result: `cmod list --json` prints the same bytes before and after step 3 on this Mac.
 
