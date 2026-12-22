@@ -49,7 +49,7 @@ UnusedWorkspaceStorageDataCleaner,      -> cmod serve, once per computer, delete
 
 ### API changes
 
-none for a mod author. Behind it, `HarnessSession.fs` gains `remove`.
+none for a mod author. Behind it, `HarnessSession.fs` gains `rename`.
 
 ### Depends on
 
@@ -105,33 +105,50 @@ none
 - **`cmod serve`** reads each file 30 seconds after its start and then daily. It deletes one whose transcript is gone and
   whose file has not changed for a day.
 
-**The values of today move, and none is lost:**
+**The values of today are read where they are, and never moved in bulk.** The file always wins. The old keys are only a
+fallback, and the new version never writes one.
 
-- A session that finds its own keys in `$.store` moves them into its file and deletes them. A key there always wins over the
-  file, because only a session on an older version wrote it.
-- Each start also moves at most 25 other sessions: it writes the file if the transcript exists, and deletes the keys. It
-  leaves a session whose transcript changed in the last day, because that one may still run on an older version.
-  At 340 starts a day, cmod's 3,060 are moved in a day.
+```text
+who writes      the file:      its own session, alone. cmod serve deletes it once the transcript is gone.
+                the old keys:  a session still on an older version, its own alone, and only while it has no file.
+who reads       the file:      its own session, a fork of it, and the search for a tip.
+                the old keys:  the same three, only when that session has no file.
+```
 
-**Deleted:** `forgetEndedSessions`, the `$transcripts` keys, the `cmod.tips.<tip>.sessions.<id>` keys, and the wait
-for the store's lock on every session value.
+- **A session with no file** reads its old keys, writes its file, and then deletes those keys. A stop before the file leaves the
+  old keys in use. A stop after it leaves keys that nobody reads, because the file wins.
+- **A fork, and a `/branch`, of a session on an older version** finds the parent by its old tip key and copies its old values.
+- **The old keys of ended sessions** go oldest first. Each start looks at the oldest one and deletes its keys if its transcript
+  is gone or its session has a file. It goes on until it meets a live one or has deleted ten sessions.
+- **A store at 4 MiB** still answers reads and deletes, so a session that starts on the new version keeps its values and makes
+  the store smaller. Nothing the new version keeps for a session can be refused there.
+
+**Each mod gets this with its own release, because each carries its own copy of the library.** On the day of the cmod release,
+I file one task for each mod with a store over 200 KB: cmod-claude-code, totalrecall, oneclaude, claude-modes, and claude-roles.
+cmod-claude-code comes first, because its file is the largest.
+
+**Deleted:** `forgetEndedSessions`, every write of a `$transcripts` and a `cmod.tips.<tip>.sessions.<id>` key, and the wait
+for the store's lock on every session value. The 386 `cmod:task-answered:<id>` keys stay: 22 KB that no code writes or reads.
 
 ## Verification
 
 - `bun test core/tests/runtime/lifecycle.test.ts core/tests/mod.test.ts`: a start with 3,000 kept sessions makes the same
   number of store and file calls as a start with 3. It fails today.
-- The same files: a value of an older version is read, moved, and deleted. A crash between the two writes keeps the old value.
-  A fork gets its parent's values, and a write in one session changes no other file.
+- The same files: a session with old keys and no file keeps its values. With both, the file wins, also after a stop between the
+  file and the deletes. A fork of a parent with only old keys gets its values. A write in one session changes no other file.
+- The same files, with a store that refuses every `set`: a session's value is kept.
 - `bun test cli/tests/serve.test.ts`: the file of a session whose transcript is gone is deleted, and one that changed today stays.
 - The probe of #th_qjjiuezhzal2 on the installed release, five starts with the full store.
 
 ## Done when
 
-- A start with cmod installed uses under 5 seconds of processor time in each of five runs, on Jordan's Mac with its real store.
+- A start with cmod alone uses under 5 seconds of processor time in each of five runs, on Jordan's Mac with its real store.
+- A start with every mod on does the same, once the mods above are released. #th_qjjiuezhzal2 stays open until then.
 - No other session's values are read or written by a start or by a set value.
-- cmod's file under `~/.claude/plugins/store` is under 200 KB one day after the release.
+- A session on the new version writes no session value to `~/.claude/plugins/store`.
 - A session open before the update still has its values after its reload.
 
 ## Revisions
 
 1. The first version.
+2. No bulk move: the file wins, old keys are read only without one, and each mod's own release is named.
