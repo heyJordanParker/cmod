@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.5.3] - 2026-12-22
+
+### Fixed
+
+- A `beforePost` listener hears the posts, replies, and edits of a session that has an agent id, so it can change or refuse them again. Since 21.9.1 it heard none of them.
+
 ## [33.5.2] - 2026-12-22
 
 ### Fixed
