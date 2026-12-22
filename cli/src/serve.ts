@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
+import { uptime } from 'node:os'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, parseDuration, devicePath, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, settingsRow, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
@@ -31,7 +32,8 @@ import { dropClaim, keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
-import { herdrTerminals, killTerminal, outputOfTerminal, watchTerminalWords, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
+import { herdrTerminals, killTerminal, outputOfTerminal, watchTerminals, exitOfTerminal, removeTerminal, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
+import { hasOldPane } from './old-panes.js'
 import { sharedPass, waitAtMost } from './passes.js'
 import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSession, type Harness, type StartedAs } from './launch.js'
 import { lockWaitMs, switchToWal } from './shards.js'
@@ -55,8 +57,8 @@ import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, type CostPage,
 import { agentCatalogs, projectRootOf, type WithAgent } from './agents.js'
 import { openStore, serveDatabase } from './database.js'
 import { boardDatabase } from './board/stream.js'
-import { created } from '@cmodjs/core/src/session/record.js'
-import { sessionRecords, sessionsDatabase, type Launch, type SessionRecord, type SessionRecords } from './session-records.js'
+import { crashWindowMs, created, maxCrashStarts } from '@cmodjs/core/src/session/record.js'
+import { sessionRecords, sessionsDatabase, type Launch, type ProgramExit, type SessionRecord, type SessionRecords } from './session-records.js'
 import { resolve as resolveAgent, type Registered } from '@cmodjs/core/src/runtime/agents.js'
 
 export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
@@ -252,9 +254,9 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     try {
       const terminal = await start()
       const pid = terminal === undefined ? undefined : await pidOfTerminal(terminal).catch((error: unknown) => (report('launched a session but read no process of its herdr-core terminal, so it waits for Claude Code to record one', error, 'warning'), undefined))
-      records.launched(session, { ...(pid === undefined ? {} : { pid }), ...(terminal === undefined ? {} : { terminal }) })
+      records.launched(session, { ...(pid === undefined ? {} : { pid }), ...(terminal === undefined ? {} : { terminal, isExitKept: true as const }) })
     } catch (error) {
-      records.endLaunch(session)
+      records.endLaunch(session, { isUnstarted: true })
       throw error
     }
     await timedStep('process list', refreshRunning)
@@ -325,6 +327,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
 
   const stopOnce = async (session: SessionId, end: SessionEnd): Promise<boolean> => {
     await mail.computer.endSession(session, end)
+    records.stopAsked(session, { reason: end.reason === 'idle' || end.reason === 'release' ? end.reason : 'end', ...(end.by === undefined ? {} : { by: end.by }), ...(end.message === undefined ? {} : { message: end.message }) })
     await refreshRunning()
     const copies = runningOfSession(session)
     const starting = copies.length === 0 ? records.launchOf(session) : undefined
@@ -332,6 +335,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     const isStarting = startingIn !== undefined && (await terminalIsLive(startingIn))
     if (isStarting) await killTerminal(startingIn)
     if (copies.length === 0) records.endLaunch(session)
+    if (isStarting && starting?.isExitKept === true) await removeTerminal(startingIn).catch((error: unknown) => report('kept the ended terminal of a session', error, 'warning'))
     const terminals = end.message === undefined ? [] : await Promise.all(copies.filter((each) => !each.isHosted).map((each) => terminalOf(each.pid)))
     const isHarnessEnding = copies.length === 0 || copies.some((each) => each.isHosted)
     const data = isHarnessEnding ? await routing.read(session) : undefined
@@ -639,8 +643,6 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         return terminal
       }, started)
       if (!runs(session)) {
-        const launched = liveLaunch(session)
-        if (typeof context['callerPid'] === 'number' && launched?.terminal !== undefined && (await terminalsOfPids([context['callerPid']])).get(context['callerPid']) === launched.terminal) return startingProcess(launched.terminal)
         await timedStep('process wait', () => recorded(session))
       }
     }
@@ -654,9 +656,9 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       () => timedStep('open', () => openSteps(session, context, registeredSession, prompt)),
     )
 
-  const startAgain = async (session: SessionId, cwd: string | undefined, title: string | undefined) => {
+  const startAgain = async (session: SessionId, cwd: string | undefined, title: string | undefined, kept: Partial<Pick<SessionData, 'metadata' | 'harness'>> = {}) => {
     const labels = carriedLabels.get(session)
-    await startOn(device.device ?? { name: 'this computer' }, { ...chosenFor(session), ...(title === undefined || title === '' ? {} : { title }) }, cwd, mail.parentOf(session), session)
+    await startOn(device.device ?? { name: 'this computer' }, { ...chosenFor(session), ...(title === undefined || title === '' ? {} : { title }), ...kept }, cwd, mail.parentOf(session), session)
     await timedStep('process wait', () => recorded(session))
     const terminal = await terminalOfPid(newestRunning(session)?.pid)
     if (terminal !== undefined && labels !== undefined) await labelTerminal(terminal, labels)
@@ -675,7 +677,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       if (hasTranscript(session, project)) await open(session, context, registeredSession)
       else await startAgain(session, entry?.cwd, data?.title)
       const newTerminal = await terminalOfPid(newestRunning(session)?.pid)
-      if (oldTerminal !== undefined && newTerminal !== undefined && newTerminal !== oldTerminal) await killTerminal(oldTerminal)
+      if (oldTerminal !== undefined && newTerminal !== undefined && newTerminal !== oldTerminal && !hasOldPane(session)) await killTerminal(oldTerminal)
     } finally {
       carriedLabels.delete(session)
     }
@@ -899,7 +901,6 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       },
       stop: stopped,
       restart,
-      unstarted: (session) => unstarted(session),
       start: async (task) => {
         if (task.id !== undefined && (runs(task.id) || hasTranscript(task.id, ''))) return { id: task.id, title: task.title ?? '', openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
         const started = await startOn(device.device ?? { name: 'this computer' }, task, task.cwd, task.parent, task.id)
@@ -1146,24 +1147,44 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
     for (const wake of readWaiters.splice(0)) wake()
   }
-  const unstarted: SessionComputer['unstarted'] = async (session) => {
-    await refreshRunning()
-    const launch = records.launchOf(session)
-    if (launch === undefined || launch.listedAt !== undefined || launch.pid !== undefined) return undefined
-    const startedBy = mail.keptFor([session]).startedBy.get(session)
-    records.endLaunch(session, { openedAt: launch.openedAt })
-    await refreshRunning()
-    return startedBy === undefined ? {} : { startedBy }
+  const bootedAt = Date.now() - uptime() * 1000
+  const hasGone = async (each: Launch): Promise<boolean> => {
+    if (each.pid === undefined) return each.listedAt === undefined && each.terminal !== undefined && !(await terminalIsLive(each.terminal))
+    return Date.parse(each.openedAt) < bootedAt || !isAlive(each.pid)
+  }
+  const exitOf = async (each: Launch): Promise<ProgramExit | undefined> => {
+    if (each.terminal === undefined || each.isExitKept !== true) return { isClosedByPerson: true }
+    const exit = await exitOfTerminal(each.terminal)
+    return exit === 'live' ? undefined : exit
   }
   const endGoneLaunches = async () => {
     for (const each of records.launches()) {
-      if (each.listedAt !== undefined || (each.pid === undefined && each.terminal === undefined)) continue
-      if (each.pid === undefined ? await terminalIsLive(each.terminal ?? '') : isAlive(each.pid)) continue
-      records.endLaunch(each.session, { openedAt: each.openedAt })
-      await mail.computer.endSession(each.session, sessionEnd('lost', Date.now()))
+      if (!(await hasGone(each))) continue
+      const exit = await exitOf(each).catch((error: unknown) => (report(`did not read how the program of session ${each.session} ended, and reads it again`, error, 'warning'), undefined))
+      if (exit === undefined) continue
+      const isUnstarted = each.listedAt === undefined
+      const output = isUnstarted && each.terminal !== undefined ? await outputOfTerminal(each.terminal).catch((error: unknown) => (report('did not read what a program printed before it ended', error, 'warning'), '')) : ''
+      const state = records.endLaunch(each.session, { openedAt: each.openedAt, ...exit, ...(isUnstarted ? { isUnstarted: true as const } : {}) })
+      if (each.isExitKept === true && each.terminal !== undefined) await removeTerminal(each.terminal).catch((error: unknown) => report('kept the ended terminal of a session', error, 'warning'))
+      const reason = state?.end?.reason
+      if (!isUnstarted && (reason === 'quit' || reason === 'lost')) await mail.computer.endSession(each.session, { ...sessionEnd(reason, Date.now()), ...(exit.code === undefined ? {} : { exitCode: exit.code }) })
+      if (isUnstarted && reason === 'lost') void routing.didNotStart(each.session, output).catch((error: unknown) => report('told no session that the one it started did not start', error))
+      if (!isUnstarted && reason === 'lost') report(`leaves session ${each.session} ended, because its program crashed ${maxCrashStarts} times in ${crashWindowMs / 60_000} minutes`, new Error(`its last exit code was ${exit.code ?? 'not kept'}`))
       routing.changed({ session: each.session, part: 'running' })
     }
   }
+  const restartOwed = sharedPass(async () => {
+    for (const session of records.restartsOwed()) {
+      if (runningOfSession(session).some((each) => isAlive(each.pid))) records.dropRestart(session)
+      else {
+        const started = hasTranscript(session, '') ? undefined : records.startedOf(session)
+        await (started === undefined ? routing.restoreSession(session) : startAgain(session, started.cwd, started.title, { metadata: started.metadata, harness: started.harness })).catch((error: unknown) => {
+          records.dropRestart(session)
+          report(`did not start session ${session} again after its program ended`, error)
+        })
+      }
+    }
+  })
   let listFailure: { readonly at: string; readonly message: string } | undefined
   const refreshRunning = sharedPass(async () => {
     await endGoneLaunches()
@@ -1178,6 +1199,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     })))
     const heard = runningOf(listed.flat())
     readRunning(keptWhenListFailed(heard, running, hasFailed), heard)
+    if (!isBaseline) void restartOwed()
   })
   const refreshForRead = waitAtMost(readWaitMs, refreshRunning)
   let batching: Timer | undefined
@@ -1193,12 +1215,12 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       void seeded.then(() => discover(session)).catch((error: unknown) => report('read the repository of a folder', error))
     }
   })
-  const watchingWords = watchTerminalWords((session, word) => {
+  const watchingWords = watchTerminals({ onFinished: () => refreshSoon(), onWord: (session, word) => {
     if (!SessionId.is(session)) return
     if (word === undefined) words.delete(session)
     else words.set(session, word)
     routing.changed({ session, part: 'status' })
-  }, (error) => report('missed a word of a session terminal', error, 'warning'))
+  } }, (error) => report('missed a word of a session terminal', error, 'warning'))
   const indexing = indexTranscripts({ index, afterPass: settleChoices, report: (error) => report('kept the conversation index as it was', error) })
   const harnessChanged = (payload: unknown) => {
     if (!isObject(payload) || !HarnessId.is(payload['harness']) || !NativeId.is(payload['native'])) return
@@ -1213,7 +1235,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const harnessesStarted = new Promise<void>((resolve) => {
     started = resolve
   })
-  void harnessesStarted.then(() => routing.restore()).catch((error: unknown) => report('restores no session it had open before it started', error))
+  void harnessesStarted.then(() => routing.restore()).catch((error: unknown) => report('restores no session it had open before it started', error)).then(restartOwed)
   let hearing = Promise.resolve()
   const hearHarnesses = () =>
     (hearing = hearing
@@ -1349,10 +1371,6 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       if (!isRead) await refreshRunning()
     }
   }
-  const startingProcess = (terminal: string): SessionProcess => {
-    const startedAt = new Date().toISOString()
-    return { id: ProcessId.of(0, startedAt), pid: 0, startedAt, status: 'starting', jobs: [], hasBackgroundWork: false, runner: { kind: 'terminal', terminal }, isOwned: true }
-  }
   const openedProcess = async (session: SessionId): Promise<SessionProcess | undefined> => {
     await readOwners(true)
     const data = await routing.read(session)
@@ -1383,7 +1401,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     releaseIdle({
       now: () => Date.now(),
       launches: () => records.launches(),
-      forget: (launch) => records.endLaunch(launch.session, { openedAt: launch.openedAt }),
+      forget: () => refreshSoon(),
       entries: () => running,
       isAlive,
       agentOf: (session) => mail.computer.knownAgentOf(session),
@@ -1900,7 +1918,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-function openMail(path: string, tasksFolder: string, records: SessionRecords): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'keepStartedBy' | 'keepStart' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; contextOfMail(id: number): MailContext | undefined; handedMails: CostSources['handedMails']; startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly startedBy: ReadonlyMap<SessionId, SessionId>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
+function openMail(path: string, tasksFolder: string, records: SessionRecords): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'startedBy' | 'keepStartedBy' | 'keepStart' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; contextOfMail(id: number): MailContext | undefined; handedMails: CostSources['handedMails']; startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly startedBy: ReadonlyMap<SessionId, SessionId>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   db.exec(`pragma busy_timeout = ${lockWaitMs}`)
@@ -2083,6 +2101,7 @@ function openMail(path: string, tasksFolder: string, records: SessionRecords): {
       agentRecordsSince,
       queue: async (sent) => queue(sent),
       amend: async (id, { session, via, text, type }) => void db.query('update queue set session = coalesce(?, session), via = coalesce(?, via), text = coalesce(?, text), type = coalesce(?, type) where id = ?').run(session ?? null, via === undefined ? null : JSON.stringify(via), text ?? null, type ?? null, id),
+      startedBy: async (session) => records.startOf(session).by,
       keepStartedBy: async (session, by) => records.keepStart(session, { by }),
       keepStart: async (session, started) => records.keepStart(session, started),
       keepTask: async (task) =>

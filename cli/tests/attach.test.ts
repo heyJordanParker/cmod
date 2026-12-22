@@ -114,6 +114,22 @@ test('hc attach returning while the process still runs makes attach exit 0 and a
   expect(await attached(home)).toEqual(['t7'])
 })
 
+test('attach started while cmod serve is down waits for it, then shows its session', async () => {
+  const home = await releasedInTerminal()
+  servings.get(home)?.child.kill()
+  await servings.get(home)?.done
+
+  const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
+  await attaching.waitForOutput('Waiting for cmod')
+  await startCmod(home, 'serve').waitForOutput('unix:')
+  await attaching.waitForOutput('enter: open')
+  void attaching.child.stdin.write('q')
+  await attaching.child.stdin.flush()
+  const finished = await attaching.done
+
+  expect([finished.exitCode, finished.stderr]).toEqual([0, ''])
+})
+
 test('after the process ends, attach draws the session title and last reply, and enter opens it and runs hc attach on the new terminal', async () => {
   const home = await releasedInTerminal()
   const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
@@ -130,28 +146,6 @@ test('after the process ends, attach draws the session title and last reply, and
   expect(finished.exitCode).toBe(0)
   expect(await attached(home)).toEqual(['t7', 't9'])
   expect(await readFile(join(home, 'hc-args'), 'utf8')).toContain('--resume\nowned')
-})
-
-test('cmod sessions run --waiting draws the card attach draws for a released session, opens it on enter only, and exits on q', async () => {
-  const home = await releasedInTerminal()
-  const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
-  await attaching.waitForOutput('enter: open')
-  void attaching.child.stdin.write('q')
-  await attaching.child.stdin.flush()
-  const attachCard = (await attaching.done).stdout
-  const running = startCmodTyping(home, outside, 'sessions', 'run', 'owned', '--waiting')
-  await running.waitForOutput('enter: open')
-
-  void running.child.stdin.write('x')
-  await running.child.stdin.flush()
-  void running.child.stdin.write('q')
-  await running.child.stdin.flush()
-  const finished = await running.done
-
-  const escapes = new RegExp(`${String.fromCharCode(27)}\\[2J${String.fromCharCode(27)}\\[H|${String.fromCharCode(27)}\\]7577;[^${String.fromCharCode(27)}]*${String.fromCharCode(27)}\\\\`, 'g')
-  expect(finished.stdout.replace(escapes, '')).toBe(attachCard.replace(escapes, ''))
-  expect(finished.exitCode).toBe(0)
-  expect(await attached(home)).toEqual(['t7'])
 })
 
 test('attach on a session with no process opens it and attaches to its new terminal with no key pressed, as a click on a sleeping session does', async () => {

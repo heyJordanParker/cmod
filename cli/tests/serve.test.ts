@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { appendFile, chmod, mkdir, rename, stat, utimes } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, rename, rm, stat, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
 import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
@@ -412,14 +412,14 @@ test.concurrent('cmod serve wakes an ended session on a message in a herdr-core 
   stop()
 
   expect(resumed).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
-  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--rm', '--no-parent', '--label', 'cmod.session=ended', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
+  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--no-parent', '--label', 'cmod.session=ended', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
   expect(visited).toEqual({ ended: '2026-11-19T11:00:00.000Z' })
   expect([existsSync(join(home, folder, 'ended.jsonl')), existsSync(join(home, '.local/share/cmod/data/cmod/goals/ended.txt'))]).toEqual([false, false])
   expect(JSON.parse(readFileSync(join(home, '.local/share/cmod/visited.json'), 'utf8'))).toEqual({})
 })
 
-test("cmod serve runs a woken session as the child of cmod sessions run, so the herdr-core terminal a pane shows is the one Claude Code runs in", async () => {
+test('cmod serve runs a woken session straight in its herdr-core terminal, so no cmod program stands between them that a force quit could end', async () => {
   const { home, act, mailChanges, stop } = await servedHome()
   const nextMailChange = await mailChanges('ended')
 
@@ -428,10 +428,114 @@ test("cmod serve runs a woken session as the child of cmod sessions run, so the 
   await nextMailChange()
   stop()
   const args = readFileSync(join(home, 'hc-args'), 'utf8').trimEnd().split('\n')
-  const supervisor = args.indexOf('sessions')
 
-  expect(args.slice(supervisor, supervisor + 4)).toEqual(['sessions', 'run', 'ended', '--'])
-  expect(args.indexOf('--resume')).toBeGreaterThan(supervisor)
+  expect(args).toContain('--resume')
+  expect(args).not.toContain('sessions')
+})
+
+const runningProgram = (session: string) => `rm -f "$HOME/hc-finished-t9"
+sleep 300 >/dev/null 2>&1 &
+printf '%s\n' "$!" >> "$HOME/program-pids"
+printf '{"pid":%s,"sessionId":"${session}","cwd":"/work","kind":"interactive","status":"idle","startedAt":%s}' "$!" "$(date +%s)000" > "$HOME/.claude/sessions/4.json"
+`
+
+const programPids = (home: string) => (existsSync(join(home, 'program-pids')) ? readFileSync(join(home, 'program-pids'), 'utf8').trim().split('\n').map(Number) : [])
+
+async function programServedHome(session = 'ended') {
+  const home = await servedFiles(await temporaryHome())
+  await writeFiles(home, { 'hc-run-effect': runningProgram(session), 'hc-events': '' })
+  const end = async (exit: string) => {
+    process.kill(programPids(home).at(-1) as number, 'SIGKILL')
+    await writeFiles(home, { 'hc-finished-t9': exit })
+    await appendFile(join(home, 'hc-events'), '{"jsonrpc":"2.0","method":"event","params":{"terminal":"t9","type":"finished","data":{}}}\n')
+  }
+  const endPrograms = () => capture(['/bin/kill', '-9', ...programPids(home).map(String)])
+  return { home, end, endPrograms }
+}
+
+test('cmod serve starts a session again by itself after its program crashed, and leaves one the person quit asleep', async () => {
+  const { home, end, endPrograms } = await programServedHome()
+  const { act, stop } = await servedHome({}, home)
+  await act('open', 'ended')
+  const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  database.query("insert into sessions (session, isTurnOpen, at) values ('ended', 1, ?1) on conflict (session) do update set isKept = 1, isTurnOpen = 1, endedAt = null, endReason = null").run(new Date().toISOString())
+  await rm(join(home, 'hc-args'))
+
+  await end(',"reason":"exited","exit_code":null,"signal":9')
+  await until(() => programPids(home).length === 2)
+  await until(() => existsSync(join(home, 'hc-removed')))
+  const afterCrash = programPids(home).length
+  const resumedWith = readFileSync(join(home, 'hc-args'), 'utf8')
+  await rm(join(home, 'hc-removed'))
+  const again = (await act('open', 'ended')) as { readonly pid: number }
+  await end(',"reason":"exited","exit_code":0,"signal":null')
+  await until(() => existsSync(join(home, 'hc-removed')))
+  const slept = await act('session', 'ended')
+  const lastEnd = database.query("select endReason from sessions where session = 'ended'").get()
+  database.close()
+  stop()
+  await endPrograms()
+
+  expect(afterCrash).toBe(2)
+  expect(resumedWith).toMatch(/\n--\n[^\n]*(cut|interrupted|continue)/i)
+  expect(lastEnd).toEqual({ endReason: 'quit' })
+  expect(again.pid).toBe(programPids(home)[1] as number)
+  expect(programPids(home).length).toBe(2)
+  expect(slept).not.toHaveProperty('process')
+})
+
+test('a session that crashed before its first prompt starts again as it was started, with its title and metadata', async () => {
+  const id = '7d8e9f00-0000-4000-8000-000000000011'
+  const { home, end, endPrograms } = await programServedHome(id)
+  const { client, act, stop } = await servedHome({}, home)
+  await client.request('cmod/Sessions.start', [{ id, cwd: project(home), title: 'Fix the login', metadata: { board: { thread: 'th_1' } } }])
+  await act('open', id)
+  const startedWith = readFileSync(join(home, 'hc-args'), 'utf8')
+  await rm(join(home, 'hc-args'))
+
+  await end(',"reason":"exited","exit_code":1,"signal":null')
+  await until(() => programPids(home).length === 2)
+  const startedAgainWith = readFileSync(join(home, 'hc-args'), 'utf8')
+  stop()
+  await endPrograms()
+
+  expect(startedWith).toContain('Fix the login')
+  expect(startedWith).toContain('th_1')
+  const withoutTimes = (text: string) => text.replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'at')
+  expect(withoutTimes(startedAgainWith)).toBe(withoutTimes(startedWith))
+})
+
+test('a session whose program crashed while cmod serve was down starts again once cmod serve runs', async () => {
+  const { home, end, endPrograms } = await programServedHome()
+  const first = await servedHome({}, home)
+  await first.act('open', 'ended')
+  first.stop()
+
+  await end(',"reason":"exited","exit_code":1,"signal":null')
+  const second = await servedHome({}, home)
+  await until(() => programPids(home).length === 2)
+  second.stop()
+  await endPrograms()
+
+  expect(programPids(home).length).toBe(2)
+})
+
+test('a pane an older cmod opened shows its session through attach once the session wakes, so it keeps its place', async () => {
+  const { home, act, mailChanges, stop } = await servedHome()
+  const socket = join(home, '.local/share/cmod/supervisors/ended.sock')
+  await mkdir(dirname(socket), { recursive: true })
+  const woke: string[] = []
+  const listener = Bun.listen({ unix: socket, socket: { data: (answering, data) => (woke.push(String(data)), void answering.write('{"terminal":"t8"}\n')) } })
+  const nextMailChange = await mailChanges('ended')
+
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  stop()
+  listener.stop(true)
+
+  expect(woke.map((each) => (JSON.parse(each) as { readonly argv: readonly string[] }).argv.slice(-3))).toEqual([['sessions', 'attach', 'ended']])
+  expect(readFileSync(join(home, 'hc-args'), 'utf8')).toContain('--resume')
 })
 
 test('cmod serve notes a reload of a released session with the running session whose command asked, and leaves it released', async () => {
@@ -524,49 +628,6 @@ test("cmod serve started again still holds a running copy's Board call for its a
   expect(JSON.parse(printed.stdout)).toMatchObject({ unread: 7 })
 })
 
-test("cmod serve wakes a branch in the cmod sessions run pane that waits for it, and starts no terminal of its own", async () => {
-  const { home, act, mailChanges, stop } = await servedHome()
-  const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))
-  database.query("insert into agents (id, createdAt) values ('ag_branchagent1', '2026-11-19T10:00:00.000Z')").run()
-  database.query("insert into agent_sessions (session, agent, at, isBranch) values ('ended', 'ag_branchagent1', '2026-11-19T10:00:00.000Z', 1)").run()
-  database.close()
-  const socket = join(home, '.local/share/cmod/supervisors/ended.sock')
-  await mkdir(dirname(socket), { recursive: true })
-  const woke: string[] = []
-  const listener = Bun.listen({ unix: socket, socket: { data: (answering, data) => (woke.push(String(data)), void answering.write('{"terminal":"t9"}\n')) } })
-  const nextMailChange = await mailChanges('ended')
-
-  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
-  await nextMailChange()
-  await nextMailChange()
-  stop()
-  listener.stop(true)
-
-  const [shell, script] = (JSON.parse(woke[0] ?? '{}') as { argv: string[] }).argv
-  expect([woke.length, shell]).toEqual([1, '/bin/sh'])
-  expect(await Bun.file(String(script)).text()).toContain("'--resume'")
-  expect(existsSync(join(home, 'hc-args'))).toBe(false)
-})
-
-test.concurrent("cmod serve answers at once an open that its session's own supervisor makes, because only that supervisor starts the process the open would wait for", async () => {
-  const home = await temporaryHome()
-  await writeFiles(home, {
-    'hc-terminals.json': `{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t9","pid":${process.ppid},"argv":["cmod","sessions","run","idle","--"]}]}}`,
-  })
-  const supervisorSocket = join(home, '.local/share/cmod/supervisors/idle.sock')
-  await mkdir(dirname(supervisorSocket), { recursive: true })
-  const listener = Bun.listen({ unix: supervisorSocket, socket: { data: (socket) => void socket.write('{"terminal":"t9"}\n') } })
-  await writeFiles(await servedFiles(home), { [`${projectFolder(home)}/idle.jsonl`]: transcript('idle', project(home)) })
-  const { act, client, stop } = await servedHome({}, home)
-  await client.request('$/initialize', { processId: process.ppid, clientInfo: { name: 'cmod sessions run', version: '23.7.1' } })
-
-  const opened = await Promise.race([act('open', 'idle'), Bun.sleep(8000).then(() => 'waited for a process')])
-  stop()
-  listener.stop(true)
-
-  expect(opened).toMatchObject({ status: 'starting', runner: { kind: 'terminal', terminal: 't9' } })
-})
-
 test.concurrent("cmod serve wakes an ended task on a message as a sub-agent of its owner's herdr-core terminal", async () => {
   const home = await temporaryHome()
   await writeFiles(home, {
@@ -588,7 +649,7 @@ esac
   await nextMailChange()
   stop()
 
-  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--rm', '--parent', 't7', '--no-notify', '--outlive-parent', '--label', 'cmod.session=ended', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
+  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--label', 'cmod.session=ended', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
 })
 
 test.concurrent('cmod serve restarts a running session no cmod plugin reaches, as docker restart does: it ends the process and opens the session again in a terminal that carries every label of the old one', async () => {
