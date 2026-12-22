@@ -1541,14 +1541,14 @@ test('an end asked while a prompt enters, before its turn starts, waits for that
   await router.dispatch('prompt.submit', prompt as never, async () => {
     entering = await end()
     await router.dispatch('turn.start', { text: 'Review the Plan', turnId: 'turn-1' }, async () => ({}) as never)
-    return { text: 'Review the Plan' } as never
+    return { text: 'Review the Plan' }
   })
   await fake.settle()
   const duringTurn = [...stops]
   await router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Accepted.' } as never, async () => ({}))
   await fake.settle()
   const afterTurn = [...stops]
-  await router.dispatch('prompt.submit', prompt as never, async () => ({ drop: 'Refused.' }) as never)
+  await router.dispatch('prompt.submit', prompt as never, async () => ({ drop: 'Refused.' }))
   const dropped = await end()
 
   expect(entering).toEqual({ value: { ends: 'afterTurn' } })
