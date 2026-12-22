@@ -4,6 +4,25 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.8.0] - 2026-12-22
+
+### Added
+
+- `board.beforeCall` lets a mod that runs one agent in several sessions decide every Board call of those sessions in the agent's own session. It answers, changes, or refuses the call, and a call waits up to 10 s while that session restarts.
+
+### Changed
+
+- A picture posted to the Board becomes two WebP files at once: a full version of at most 2,576 px on the computer that posted it, and a small copy of at most 1,000 px in R2 through `cmod/Repository`. Another computer opens the full version from the computer that posted it, and the small copy when that computer does not answer within 1 s. The daily upkeep deletes a full version a month after its post, and makes the same two files of each picture older cmod versions stored in the Board's database. A file that is no picture stays as it was.
+
+### Fixed
+
+- A running session is told a changed rule of a mod, such as a new line in cmod's reply rules, even when it started on an older copy of the rules. The cmod plugin took the rules on disk when it started for the rules the session holds. It now takes them from what Claude Code loaded, and saves them with the conversation, so a reload of the plugin sends nothing twice. A session with no record of its rules is told every rule of a mod once.
+- A reaction to a post settles the thread's row in your Activity, as a reply does. The row stayed unread.
+- A pane that shows a sleeping session stays open when cmod updates, and the session opens in it. The pane ended with `The connection closed`.
+- `cmod board reply` works on every reply the Board lists. In a thread older than `th_` ids it answered `message not found` for a reply another computer or session wrote.
+- A thread's title is its first line of words. It held tag code and Markdown marks, such as `@[person+ag_b6jsagi5gben] **A prototype`.
+- Your reply in a thread reads its first post too. The first post stayed counted as unread.
+
 ## [33.7.0] - 2026-12-22
 
 ### Changed

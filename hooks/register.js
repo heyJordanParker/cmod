@@ -125,7 +125,7 @@ function replyPreview(text) {
   return plain.find((line) => line !== "") ?? "";
 }
 function plainLine(line) {
-  return line.replace(/^\s*(?:>\s*)*/, "").replace(/^\[![A-Za-z]+\]\s*/, "").replace(/^#{1,6}\s+/, "").replace(/^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__)(.+?)\1/g, "$2").replace(/(\*|_)(?=\S)(.+?)(?<=\S)\1/g, "$2").replace(/`([^`]*)`/g, "$1").replace(/\s*\|\s*/g, " ").replace(/\s+/g, " ").trim();
+  return line.replace(/^\s*(?:>\s*)*/, "").replace(/^\[![A-Za-z]+\]\s*/, "").replace(/^#{1,6}\s+/, "").replace(/^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__)(.+?)\1/g, "$2").replace(/(?<!\w)(\*|_)(?=\S)(.+?)(?<=\S)\1(?!\w)/g, "$2").replace(/`([^`]*)`/g, "$1").replace(/\s*\|\s*/g, " ").replace(/\s+/g, " ").trim();
 }
 var summaryChars = 200;
 function questionOf(input) {
@@ -564,7 +564,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.7.0";
+var coreVersion = "33.8.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2886,12 +2886,18 @@ function createListing({ claude, agents, files, places, watches, run, report }) 
 
 // node_modules/@cmodjs/core/runtime/board.js
 function createModBoard({ served, session, isPersonActing }) {
-  const writer = async () => isPersonActing() ? null : await session();
+  let deciding = 0;
+  const asCaller = async () => {
+    if (deciding === 0)
+      return session();
+    return { session: await session(), isDeciding: true };
+  };
+  const writer = async () => isPersonActing() ? null : await asCaller();
   const proof = ({ epoch, token }) => ({ epoch, token });
   return {
-    upload: async ({ data, name, type }) => served().upload(await session(), { data: base64Of(data), name, ...type === undefined ? {} : { type } }),
+    upload: async ({ data, name, type }) => served().upload(await asCaller(), { data: base64Of(data), name, ...type === undefined ? {} : { type } }),
     download: async (id) => {
-      const { data, ...file } = await served().download(await session(), id);
+      const { data, ...file } = await served().download(await asCaller(), id);
       return { ...file, data: bytesOf(data) };
     },
     post: async (channel, input) => served().post(await writer(), channel, input),
@@ -2902,57 +2908,65 @@ function createModBoard({ served, session, isPersonActing }) {
     move: async (id, channel) => served().move(await writer(), id, channel),
     label: async (id, change) => served().label(await writer(), id, change),
     react: async (id, emoji, options) => served().react(await writer(), id, emoji, options),
-    schedule: async (target, input) => served().schedule(await session(), target, input),
-    schedules: async (query) => served().schedules(await session(), query),
-    cancelSchedule: async (id) => served().cancelSchedule(await session(), id),
-    pauseSchedule: async (id) => served().pauseSchedule(await session(), id),
-    resumeSchedule: async (id) => served().resumeSchedule(await session(), id),
-    editSchedule: async (id, changes) => served().editSchedule(await session(), id, changes),
-    thread: async (id, range) => served().thread(await session(), id, range),
-    threads: async (query) => served().threads(await session(), query),
+    schedule: async (target, input) => served().schedule(await asCaller(), target, input),
+    schedules: async (query) => served().schedules(await asCaller(), query),
+    cancelSchedule: async (id) => served().cancelSchedule(await asCaller(), id),
+    pauseSchedule: async (id) => served().pauseSchedule(await asCaller(), id),
+    resumeSchedule: async (id) => served().resumeSchedule(await asCaller(), id),
+    editSchedule: async (id, changes) => served().editSchedule(await asCaller(), id, changes),
+    thread: async (id, range) => served().thread(await asCaller(), id, range),
+    threads: async (query) => served().threads(await asCaller(), query),
     typing: async (thread) => served().typing(await writer(), thread),
-    channels: async (query) => served().channels(await session(), query),
+    channels: async (query) => served().channels(await asCaller(), query),
     createChannel: async (path, options) => served().createChannel(await writer(), path, options),
     renameChannel: async (path, to) => served().renameChannel(await writer(), path, to),
     archiveChannel: async (path) => served().archiveChannel(await writer(), path),
     unarchiveChannel: async (path) => served().unarchiveChannel(await writer(), path),
     deleteChannel: async (path) => served().deleteChannel(await writer(), path),
     tasks: {
-      create: async (target, input) => served().tasksCreate(await session(), target, input),
-      list: async (query) => served().tasksList(await session(), query),
-      claim: async (target, options) => served().tasksClaim(await session(), target, options),
-      renew: async (claim, lease) => served().tasksRenew(await session(), claim.task.id, proof(claim), lease),
-      release: async (claim) => served().tasksRelease(await session(), claim.task.id, proof(claim)),
-      complete: async (claim, result) => served().tasksComplete(await session(), claim.task.id, proof(claim), result),
-      fail: async (claim, reason) => served().tasksFail(await session(), claim.task.id, proof(claim), reason),
+      create: async (target, input) => served().tasksCreate(await asCaller(), target, input),
+      list: async (query) => served().tasksList(await asCaller(), query),
+      claim: async (target, options) => served().tasksClaim(await asCaller(), target, options),
+      renew: async (claim, lease) => served().tasksRenew(await asCaller(), claim.task.id, proof(claim), lease),
+      release: async (claim) => served().tasksRelease(await asCaller(), claim.task.id, proof(claim)),
+      complete: async (claim, result) => served().tasksComplete(await asCaller(), claim.task.id, proof(claim), result),
+      fail: async (claim, reason) => served().tasksFail(await asCaller(), claim.task.id, proof(claim), reason),
       block: async (target, given, options) => {
         const id = typeof target === "string" ? target : target.task.id;
         const held = typeof target === "string" ? {} : { proof: proof(target) };
-        return typeof given === "string" ? served().tasksBlock(await session(), id, given, { ...options, ...held }) : served().tasksBlockedBy(await session(), id, { by: given.by, ...held });
+        return typeof given === "string" ? served().tasksBlock(await asCaller(), id, given, { ...options, ...held }) : served().tasksBlockedBy(await asCaller(), id, { by: given.by, ...held });
       },
-      unblock: async (id, options) => served().tasksUnblock(await session(), id, options),
-      cancel: async (id, reason) => served().tasksCancel(await session(), id, reason),
-      reopen: async (id, reason) => served().tasksReopen(await session(), id, reason),
-      assign: async (id, actor) => served().tasksAssign(await session(), id, actor)
+      unblock: async (id, options) => served().tasksUnblock(await asCaller(), id, options),
+      cancel: async (id, reason) => served().tasksCancel(await asCaller(), id, reason),
+      reopen: async (id, reason) => served().tasksReopen(await asCaller(), id, reason),
+      assign: async (id, actor) => served().tasksAssign(await asCaller(), id, actor)
     },
     inbox: {
-      items: async (query) => served().inboxItems(await session(), query),
-      mark: async (id, options) => served().inboxMark(await session(), id, options),
-      markAll: async () => served().inboxMarkAll(await session()),
-      catchUp: async (options) => served().inboxCatchUp(await session(), options),
-      pause: async (until) => served().inboxPause(await session(), until),
-      level: async (channel, level) => served().inboxLevel(await session(), channel, level),
-      snooze: async (id, until) => served().inboxSnooze(await session(), id, until),
-      done: async (id) => served().inboxDone(await session(), id),
-      save: async (id) => served().inboxSave(await session(), id),
-      unsave: async (id) => served().inboxUnsave(await session(), id),
-      settings: async () => served().inboxSettings(await session()),
-      follow: async (target) => served().inboxFollow(await session(), target),
-      unfollow: async (id) => served().inboxUnfollow(await session(), id)
+      items: async (query) => served().inboxItems(await asCaller(), query),
+      mark: async (id, options) => served().inboxMark(await asCaller(), id, options),
+      markAll: async () => served().inboxMarkAll(await asCaller()),
+      catchUp: async (options) => served().inboxCatchUp(await asCaller(), options),
+      pause: async (until) => served().inboxPause(await asCaller(), until),
+      level: async (channel, level) => served().inboxLevel(await asCaller(), channel, level),
+      snooze: async (id, until) => served().inboxSnooze(await asCaller(), id, until),
+      done: async (id) => served().inboxDone(await asCaller(), id),
+      save: async (id) => served().inboxSave(await asCaller(), id),
+      unsave: async (id) => served().inboxUnsave(await asCaller(), id),
+      settings: async () => served().inboxSettings(await asCaller()),
+      follow: async (target) => served().inboxFollow(await asCaller(), target),
+      unfollow: async (id) => served().inboxUnfollow(await asCaller(), id)
     },
-    labels: async () => served().labels(await session()),
-    poll: async (query) => served().poll(await session(), query),
+    labels: async () => served().labels(await asCaller()),
+    poll: async (query) => served().poll(await asCaller(), query),
     onEvent: (...args) => served().onEvent(...args),
+    beforeCall: (matcher, listener, options) => served().beforeCall(matcher, async (call, signal) => {
+      deciding += 1;
+      try {
+        return await listener(call, signal);
+      } finally {
+        deciding -= 1;
+      }
+    }, options),
     beforePost: (...args) => {
       const hasMatcher = typeof args[1] === "function";
       const listener = hasMatcher ? args[1] : args[0];
@@ -6319,7 +6333,7 @@ function serveProviders({ serve, listeners, provider, tell, sessionCode, device,
       throw new Error("cmod hears no caller for this listener.");
     const key = `${caller}
 ${id}`;
-    const listening = { interface: named, kind, event, ...matcher === undefined ? {} : { matcher }, ...timeoutMs === undefined ? {} : { timeoutMs }, ...onFailure === undefined ? {} : { onFailure }, provider: { mod, ...program === undefined ? {} : { program }, ...providerSession === undefined ? {} : { session: providerSession }, ...providerDevice === undefined ? {} : { device: providerDevice } } };
+    const listening = { interface: named, kind, event, ...kind === "before" ? { caller } : {}, ...matcher === undefined ? {} : { matcher }, ...timeoutMs === undefined ? {} : { timeoutMs }, ...onFailure === undefined ? {} : { onFailure }, provider: { mod, ...program === undefined ? {} : { program }, ...providerSession === undefined ? {} : { session: providerSession }, ...providerDevice === undefined ? {} : { device: providerDevice } } };
     const sent = JSON.stringify(listening);
     const known = held.get(key);
     if (known?.sent === sent)
@@ -13431,7 +13445,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NIMT9E/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-GLehZT/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13866,7 +13880,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NIMT9E/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-GLehZT/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14056,7 +14070,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NIMT9E/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-GLehZT/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14405,9 +14419,9 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-NIMT9E/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-GLehZT/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
-var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
+var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
 function versionsByName(versions) {
   const named = new Map;
@@ -14953,9 +14967,13 @@ var cmodPlugin = defineMod({
     };
     sessions.current.onSessionStart(watchRemovals);
     sessions.current.onPrompt(watchRemovals);
-    let applied;
     let following = Promise.resolve();
     let synced;
+    let fresh;
+    router.add("classic.SessionStart", (e, next) => {
+      fresh = e.source === "startup" || e.source === "clear" || e.source === "compact" ? e.source : undefined;
+      return next(e);
+    });
     const changedAt = async (paths) => Promise.all(paths.map(async (path) => (await claude.fs.stat(path).catch(ifMissing(undefined)))?.mtimeMs ?? 0));
     const followRules = async () => {
       const project = await claude.session.root();
@@ -14969,8 +14987,12 @@ var cmodPlugin = defineMod({
     };
     const rulesNotes = (result) => {
       const now = new Map(result.linked.map(({ mod: name, rules }) => [name, new Map(rules.filter((rule) => rule.isGlobal).map((rule) => [rule.name, rule.text]))]));
+      const isLoadedNow = fresh !== undefined;
+      fresh = undefined;
+      const held = mod.state.session.rules;
       const notes = [...now].flatMap(([name, globals]) => {
-        const before = applied === undefined ? result.placed.includes(name) ? undefined : globals : applied.get(name);
+        const heldOf = held?.[name];
+        const before = isLoadedNow ? result.placed.includes(name) ? undefined : globals : heldOf === undefined ? undefined : new Map(Object.entries(heldOf));
         const changed = [...globals].filter(([rule, text]) => before?.get(rule) !== text).map(([, text]) => text);
         const withdrawn = [...before ?? []].filter(([rule]) => !globals.has(rule)).map(([, text]) => text);
         return [
@@ -14982,10 +15004,25 @@ var cmodPlugin = defineMod({
 `)]
         ];
       });
-      const gone = applied === undefined ? result.removed : [...applied.keys()].filter((name) => !now.has(name));
-      applied = now;
+      const gone = isLoadedNow || held === null ? result.removed : Object.keys(held).filter((name) => !now.has(name));
+      mod.state.session.rules = Object.fromEntries([...now].map(([name, globals]) => [name, Object.fromEntries(globals)]));
       return [...notes, ...gone.map((name) => `The ${name} mod's rules no longer apply.`)];
     };
+    router.add("prompt.context", async (e, next) => {
+      const below = await next(e);
+      const files = (below.instructionFiles ?? e.instructionFiles ?? []).flatMap((file) => {
+        const found = /\/(?:rules\/([^/]+)|plugins\/cache\/[^/]+\/([^/]+)\/[^/]+\/rules)\/([^/]+)\.md$/.exec(file.path);
+        const name = found?.[1] ?? found?.[2];
+        return found === null || name === undefined || found[3] === undefined ? [] : [{ mod: name, rule: found[3], text: file.content.trim() }];
+      });
+      if (files.length === 0)
+        return below;
+      const held = {};
+      for (const { mod: name, rule, text } of files)
+        (held[name] ??= {})[rule] = text;
+      mod.state.session.rules = held;
+      return below;
+    });
     const keepRules = async () => {
       let notes = [];
       following = following.then(async () => void (notes = await followRules())).catch((error) => report({ id: "rules", message: "Could not link the mods' rules", error }));
@@ -15069,7 +15106,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-NIMT9E/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-GLehZT/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

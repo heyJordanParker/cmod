@@ -23,14 +23,14 @@ import { sidebar, sidebarSession, type SidebarState } from './sidebar.js'
 
 export type CmodPluginState = {
   readonly global: { installedPlugins: readonly string[] | null; boundHotkeys: readonly string[] }
-  readonly session: { tip: string | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session']
+  readonly session: { tip: string | null; rules: Readonly<Record<string, Readonly<Record<string, string>>>> | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session']
   readonly memory: SettingsState['memory'] & HistoryState['memory']
 }
 
 const cmodGlobal: CmodPluginState['global'] = { installedPlugins: null, boundHotkeys: [] }
 
 
-const cmodSession: CmodPluginState['session'] = { tip: null, ...sidebarSession, ...settingsSession, ...historySession }
+const cmodSession: CmodPluginState['session'] = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession }
 
 type InstalledCopy = { readonly version: string; readonly installPath: string; readonly projectPath?: string }
 
@@ -594,9 +594,13 @@ export const cmodPlugin = defineMod({
     sessions.current.onSessionStart(watchRemovals)
     sessions.current.onPrompt(watchRemovals)
 
-    let applied: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined
     let following = Promise.resolve()
     let synced: { readonly project: string; readonly watched: readonly string[]; readonly stamp: string } | undefined
+    let fresh: 'startup' | 'clear' | 'compact' | undefined
+    router.add('classic.SessionStart', (e, next) => {
+      fresh = e.source === 'startup' || e.source === 'clear' || e.source === 'compact' ? e.source : undefined
+      return next(e)
+    })
     const changedAt = async (paths: readonly string[]) => Promise.all(paths.map(async (path) => (await claude.fs.stat(path).catch(ifMissing(undefined)))?.mtimeMs ?? 0))
     const followRules = async (): Promise<string[]> => {
       const project = await claude.session.root()
@@ -609,8 +613,12 @@ export const cmodPlugin = defineMod({
     }
     const rulesNotes = (result: SyncedRules): string[] => {
       const now = new Map(result.linked.map(({ mod: name, rules }) => [name, new Map(rules.filter((rule) => rule.isGlobal).map((rule) => [rule.name, rule.text]))]))
+      const isLoadedNow = fresh !== undefined
+      fresh = undefined
+      const held = mod.state.session.rules
       const notes = [...now].flatMap(([name, globals]) => {
-        const before = applied === undefined ? (result.placed.includes(name) ? undefined : globals) : applied.get(name)
+        const heldOf = held?.[name]
+        const before = isLoadedNow ? (result.placed.includes(name) ? undefined : globals) : heldOf === undefined ? undefined : new Map(Object.entries(heldOf))
         const changed = [...globals].filter(([rule, text]) => before?.get(rule) !== text).map(([, text]) => text)
         const withdrawn = [...(before ?? [])].filter(([rule]) => !globals.has(rule)).map(([, text]) => text)
         return [
@@ -618,10 +626,23 @@ export const cmodPlugin = defineMod({
           ...(withdrawn.length === 0 ? [] : [[`These rules of the ${name} mod no longer apply:`, ...withdrawn].join('\n\n')]),
         ]
       })
-      const gone = applied === undefined ? result.removed : [...applied.keys()].filter((name) => !now.has(name))
-      applied = now
+      const gone = isLoadedNow || held === null ? result.removed : Object.keys(held).filter((name) => !now.has(name))
+      mod.state.session.rules = Object.fromEntries([...now].map(([name, globals]) => [name, Object.fromEntries(globals)]))
       return [...notes, ...gone.map((name) => `The ${name} mod's rules no longer apply.`)]
     }
+    router.add('prompt.context', async (e, next) => {
+      const below = await next(e)
+      const files = (below.instructionFiles ?? e.instructionFiles ?? []).flatMap((file) => {
+        const found = /\/(?:rules\/([^/]+)|plugins\/cache\/[^/]+\/([^/]+)\/[^/]+\/rules)\/([^/]+)\.md$/.exec(file.path)
+        const name = found?.[1] ?? found?.[2]
+        return found === null || name === undefined || found[3] === undefined ? [] : [{ mod: name, rule: found[3], text: file.content.trim() }]
+      })
+      if (files.length === 0) return below
+      const held: Record<string, Record<string, string>> = {}
+      for (const { mod: name, rule, text } of files) (held[name] ??= {})[rule] = text
+      mod.state.session.rules = held
+      return below
+    })
     const keepRules = async (): Promise<readonly string[]> => {
       let notes: readonly string[] = []
       following = following.then(async () => void (notes = await followRules())).catch((error: unknown) => report({ id: 'rules', message: "Could not link the mods' rules", error }))
