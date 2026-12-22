@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.13.0] - 2026-12-22
+
 ### Added
 
 - A post that tags the person with `#proposal`, `#question`, or `#options` asks them: its task waits, a claim is refused, and their answer in the thread wakes the agent that asked. A hashtag in a post now sets that label with no other app running.
