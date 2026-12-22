@@ -28,7 +28,6 @@ export type FakeProgram = { readonly name: string; readonly mod: string; readonl
 export type FakeServe = {
   readonly routing: SessionRouting
   readonly requests: number
-  readonly adapters: Map<string, SessionComputer['askHarness']>
   fetch(url: string, init?: HttpInit): Promise<HttpResponse>
   connect(connection: ServeConnection): ServedProviders
   provide(programs: readonly FakeProgram[], connection: Pick<ServeConnection, 'after' | 'report'>): Promise<Provided[]>
@@ -254,7 +253,6 @@ const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   remove: async () => undefined,
   stop: async () => false,
   restart: (session) => Promise.reject(notHere(session)),
-  askHarness: (session) => Promise.reject(notHere(session)),
   open: (session) => Promise.reject(notHere(session)),
   release: (session) => Promise.reject(notHere(session)),
   keepMarks: (session) => Promise.reject(notHere(session)),
@@ -293,7 +291,6 @@ export function fakeServe(
     },
   }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly filesEvery?: ModSession['clock']['every']; readonly board?: Implementation; readonly report?: (error: unknown) => void },
 ): FakeServe {
-  const adapters: FakeServe['adapters'] = new Map()
   const registered = new Map<string, Registered>()
   const servedFiles = files === undefined ? undefined : serveFiles({ fs: files, yaml: bunYaml, warn: () => undefined })
   const kept: SessionComputer = { ...unfaked, ...memoryMail() }
@@ -391,7 +388,6 @@ export function fakeServe(
       remove: (...args) => answer('remove')(...args),
       stop: (...args) => answer('stop')(...args),
       restart: (...args) => answer('restart')(...args),
-      askHarness: (session, act, args) => (fakes().askHarness ?? adapters.get(session) ?? unfaked.askHarness)(session, act, args),
       open: (...args) => answer('open')(...args),
       release: (...args) => answer('release')(...args),
       start: (...args) => answer('start')(...args),
@@ -456,7 +452,6 @@ export function fakeServe(
   }
   const serve: FakeServe = {
     routing,
-    adapters,
     get requests() {
       return requests + [...linked.values()].reduce((sum, each) => sum + each.requests, 0)
     },

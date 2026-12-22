@@ -13,7 +13,7 @@ import { elements } from './fake-elements.js'
 import { fakeFiles } from '../../testing/fake-files.js'
 import type { FileSystem } from '../../runtime/files.js'
 import { fakeHome, fakeServe, programSockets, type FakeServe } from '../../testing/fake-serve.js'
-import type { Implementation, SessionComputer } from '../../runtime/interfaces.js'
+import { harnessSessionInterface, type HarnessAct, type Implementation, type SessionComputer } from '../../runtime/interfaces.js'
 import { abortedWith, ownDispatch } from '../../testing/dispatch.js'
 
 export type TestCall = {
@@ -38,6 +38,7 @@ export type Fakes = {
   tool: { list?: ModSession['tool']['list']; call?: ModSession['tool']['call'] }
   device: { read?: ModSession['device']['read'] }
   serve: Partial<SessionComputer>
+  harness: Partial<Record<HarnessAct, (...args: readonly unknown[]) => Promise<unknown>>>
 }
 
 export const testDevice: Device = { id: DeviceId.parse('5f0e8c2a9b7d4e31a6c4d2b0e8f71a93'), name: 'test-computer', os: 'linux', arch: 'x64' }
@@ -88,9 +89,13 @@ export function uncloneableIn(value: unknown, path: string): string | undefined 
   return Object.entries(value).map(([field, item]) => uncloneableIn(item, `${path}.${field}`)).find((found) => found !== undefined)
 }
 
-export function fakeHarness({ claude, calls, adapter }: Pick<FakeClaude, 'claude' | 'calls' | 'adapter'>): SessionComputer['askHarness'] {
-  return async (session, act, args) => {
-    calls.push({ call: `harness.${act}`, args: [session, ...args] })
+export const harnessMod = 'cmod-claude-code'
+
+function fakeHarness({ claude, calls, adapter, fakes }: Pick<FakeClaude, 'claude' | 'calls' | 'adapter' | 'fakes'>) {
+  return async (act: HarnessAct, args: readonly unknown[]): Promise<unknown> => {
+    calls.push({ call: `harness.${act}`, args })
+    const faked = fakes.harness[act]
+    if (faked !== undefined) return (await faked(...args)) ?? null
     if (act === 'prompt') {
       const [{ text, as }] = args as [SessionSend]
       const line = as === 'person' ? undefined : mailLineOf(text)
@@ -121,7 +126,7 @@ export function fakeHarness({ claude, calls, adapter }: Pick<FakeClaude, 'claude
 
 export function fakeClaude(plugin: { readonly name: string; readonly root: string }, served: { readonly board?: Implementation } = {}): FakeClaude {
   const calls: TestCall[] = []
-  const fakes: Fakes = { process: {}, fs: {}, http: {}, settings: {}, config: {}, command: {}, ui: {}, session: {}, prompt: {}, model: {}, agent: {}, clock: {}, cmod: {}, tool: {}, device: {}, serve: {} }
+  const fakes: Fakes = { process: {}, fs: {}, http: {}, settings: {}, config: {}, command: {}, ui: {}, session: {}, prompt: {}, model: {}, agent: {}, clock: {}, cmod: {}, tool: {}, device: {}, serve: {}, harness: {} }
   const adapter: FakeClaude['adapter'] = {}
   const emptyDisk = fakeFiles({})
   const shown: Shown = { notes: [], prompts: [], logs: [], debug: [], openPanes: new Set(), commands: [], tools: [], schedules: [] }
@@ -134,7 +139,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
     list: (path) => (fakes.fs.list ?? emptyDisk.list)(path),
     stat: (path, options) => (fakes.fs.stat ?? emptyDisk.stat)(path, options),
   }
-  const serve = fakeServe(() => ({ askHarness: (...asked) => fakeHarness({ claude, calls, adapter })(...asked), ...fakes.serve }), {
+  const serve = fakeServe(() => fakes.serve, {
     ...served,
     files: disk,
     filesEvery: (ms, run) => (fakes.clock.every ?? idleInterval)(ms, run),
@@ -159,7 +164,13 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
     return async (...args: Args): Promise<Result> => await run(...args)
   }
 
-  const cmodCall = rejected('cmod.call', () => fakes.cmod.call ?? cmodTakesParts)
+  const callMod = rejected('cmod.call', () => fakes.cmod.call ?? cmodTakesParts)
+  const cmodCall: ModSession['cmod']['call'] = async (input) => {
+    const { interface: named, method, args } = (isObject(input.input) ? input.input : {}) as { readonly interface?: string; readonly method?: HarnessAct; readonly args?: readonly unknown[] }
+    if (input.to !== harnessMod || !input.method.startsWith('cmod:')) return callMod(input)
+    if (named !== harnessSessionInterface || method === undefined) return null
+    return fakeHarness({ claude, calls, adapter, fakes })(method, args ?? [])
+  }
   const toolCall = rejected('tool.call', () => fakes.tool.call ?? scheduleTools) as ModSession['tool']['call']
   let ownToolCalls = 0
   const fetchFake = rejected('http.fetch', () => fakes.http.fetch)

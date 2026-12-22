@@ -57,7 +57,6 @@ const noSessions: Computer = {
   remove: async () => undefined,
   stop: async () => false,
   restart: (session) => Promise.reject(new Error(`No session ${session} on this computer.`)),
-  askHarness: (session) => Promise.reject(new Error(`No session ${session} on this computer.`)),
   open: () => Promise.reject(new Error('no session')),
   release: () => Promise.reject(new Error('no session')),
   keepMarks: () => Promise.reject(new Error('no session')),

@@ -3,7 +3,7 @@ import type { AgentDefinition, AgentRecord, File, Hook as HarnessHook, Project, 
 import type { BoardAttachment, BoardBlockedBy, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { Device } from '../session/context/turn/device.js'
-import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, Model, ProcessStatus } from '../session/session.js'
+import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus } from '../session/session.js'
 import type { Attributes, Request } from '../telemetry.js'
 
 declare module 'claude-code' {
@@ -108,12 +108,6 @@ declare module 'claude-code' {
       methods: {
         capabilities(): { harness: string; canFork: boolean; canResume: boolean }
         end(session: SessionWire): { isEnded: boolean }
-        prompt(session: SessionWire, message: { type: 'prompt'; text: string; as?: 'person' }): void
-        abort(session: SessionWire, options?: { task?: string }): void
-        compact(session: SessionWire, options?: { keep?: string }): void
-        reload(session: SessionWire): void
-        callTool(session: SessionWire, tool: Pick<Tool, 'name'>, input: JsonValue): JsonValue
-        models(): Model[]
         translate(record: Attributes): Request | null
         list(): HarnessRunning[]
         launch(intent: LaunchIntent): { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
@@ -123,6 +117,15 @@ declare module 'claude-code' {
         readExports(exports: string[], part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state', options?: { project?: string; task?: string; turn?: string; context?: number; after?: string; last?: number; around?: string; surrounding?: number; all?: true }): unknown
       }
       events: { Change: { readonly native: string; readonly part: 'discovered' | 'messages' | 'status' | 'ended' | 'running' } }
+    }
+    'cmod/HarnessSession': {
+      methods: {
+        prompt(message: { type: 'prompt'; text: string; as?: 'person' }): void
+        abort(options?: { task?: string }): void
+        compact(options?: { keep?: string }): void
+        reload(): void
+        callTool(tool: Pick<Tool, 'name'>, input: JsonValue): JsonValue
+      }
     }
     'cmod/Store': {
       methods: { changed(part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff'): void }

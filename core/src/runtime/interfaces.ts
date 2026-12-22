@@ -42,6 +42,8 @@ export const sessionsInterface = 'cmod/Sessions'
 
 export const harnessInterface = 'cmod/Harness'
 
+export const harnessSessionInterface = 'cmod/HarnessSession'
+
 export const devicesInterface = 'cmod/Devices'
 
 export const styleInterface = 'cmod/Style'
@@ -63,7 +65,6 @@ export const sessionActs = {
   initialize: '$/initialize',
   stop: '$/stop',
   restart: '$/restart',
-  harness: '$/harness',
   act: '$/act',
   changed: '$/changed',
   status: '$/status',
@@ -76,10 +77,6 @@ export const sessionActs = {
 } as const
 
 export type HarnessAct = 'prompt' | 'abort' | 'compact' | 'reload' | 'callTool'
-
-const harnessActs: readonly unknown[] = ['prompt', 'abort', 'compact', 'reload', 'callTool'] satisfies HarnessAct[]
-
-const isHarnessAct = (value: unknown): value is HarnessAct => harnessActs.includes(value)
 
 export const terminalInterface = 'cmod/Terminal'
 
@@ -706,7 +703,6 @@ export type SessionComputer = {
   remove(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   stop(session: SessionId, end: SessionEnd): Promise<boolean>
   restart(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
-  askHarness(session: SessionId, act: HarnessAct, args: readonly unknown[]): Promise<unknown>
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf, prompt?: string): Promise<SessionProcess>
   start(task: SessionStartWire): Promise<TaskData>
   release(session: SessionId, end: SessionEnd): Promise<void>
@@ -2573,13 +2569,6 @@ export function routeSessions({
         await computer.restart(named, {}, registeredSession)
         return { result: null }
       }
-      if (method === sessionActs.harness) {
-        const named = registrations.get(connection)?.session
-        if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.harness} acts on the session of its connection, and this connection registered none.`)
-        const { act, args } = (isObject(params) ? params : {}) as { readonly act?: unknown; readonly args?: unknown }
-        if (!isHarnessAct(act)) throw new RpcError(rpcCodes.invalidParams, `A harness takes no ${String(act)}.`)
-        return { result: (await computer.askHarness(named, act, Array.isArray(args) ? args : [])) ?? null }
-      }
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)
         const heardAt = now()
@@ -3705,13 +3694,13 @@ export function createProviders({ name, call, changed, after, report, held, sess
     if (!cancel.signal.aborted) await toCmod(conversationMethods.reply, reply).catch(report)
   }
   const answer = (method: string, asked: ProvidedCall & ProvidedHeard, caller: string, signal: AbortSignal): Promise<unknown> | undefined => {
-    if (method === interfaceMethods.heard && caller === cmodPluginName) {
-      const run = async (within: AbortSignal) => (await held(`a listener of ${asked.id.split('#')[0] ?? ''}`, () => heard.get(asked.id)?.(asked.payload as never, within))) ?? null
-      if (asked.replyTo === undefined) return run(signal)
+    const answering = (run: (within: AbortSignal) => Promise<unknown>) => {
+      if (asked.replyTo === undefined || caller !== cmodPluginName) return run(signal)
       void replying(asked.replyTo, run)
       return Promise.resolve({ isReplying: true })
     }
-    return method === interfaceMethods.provided && asked.program === undefined ? run(asked) : undefined
+    if (method === interfaceMethods.heard && caller === cmodPluginName) return answering(async (within) => (await held(`a listener of ${asked.id.split('#')[0] ?? ''}`, () => heard.get(asked.id)?.(asked.payload as never, within))) ?? null)
+    return method === interfaceMethods.provided && asked.program === undefined ? answering(() => run(asked)) : undefined
   }
   const listening = new Map<string, Set<Promise<void>>>()
   const client = (named: string, identity: ProviderIdentity) =>

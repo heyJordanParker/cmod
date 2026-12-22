@@ -740,11 +740,6 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         if (part === 'state') return index.readState({ session, project })
         throw new RpcError(rpcCodes.invalidParams, `A session has no part ${part}. Read messages, turns, contexts, tasks, goal, usage, state, or mail.`)
       },
-      async askHarness(session, act, args) {
-        const asked = await routing.read(session)
-        if (asked === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-        return (await harnessNamed(localHarnesses, asked.harness)).ask(asked, act, args)
-      },
       async unheld(session, action, input, context, registeredSession) {
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
         if (named !== undefined) return startOn(named, input as SessionStartWire & { readonly startedBy?: SessionId }, (input as SessionStartWire).cwd ?? projectOf(session, context, registeredSession), session)
@@ -886,7 +881,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   })
   store.onChange((database, { sequence }) => routing.interfaces.emit(databaseInterface, 'Change', { database, sequence }))
 
-  const harnessOf = (provider: ProviderIdentity): Harness => harnessThrough(provider.mod, (method, args, signal) => routing.providers.call({ interface: harnessInterface, method, args, ...provider }, signal))
+  const harnessOf = (provider: ProviderIdentity): Harness => harnessThrough((method, args, signal) => routing.providers.call({ interface: harnessInterface, method, args, ...provider }, signal))
   const isOwnAdapter = (provider: ProviderIdentity) => provider.mod === cmodPluginName && adapters.some((each) => each.program === provider.program)
   const harnessNames = new Map<string, string>()
   const naming = new Set<string>()

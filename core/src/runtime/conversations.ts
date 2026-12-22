@@ -22,7 +22,7 @@ import type { ToldWire } from './claude-code-process.js'
 import { beforeDeadline, callDeadline, deviceWaitMs, listenerMs, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, whileInstalling } from './dependencies.js'
 import { MissingMachineId } from './device.js'
-import { findSession, interfaceListeners, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, uiInterface, type HarnessAct, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
+import { findSession, harnessInterface, harnessSessionInterface, interfaceListeners, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, uiInterface, type HarnessAct, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
@@ -211,7 +211,7 @@ export function serveConversations({
           if (!isNotInstalled(mod, error) && !isNoMethod(mod, conversationMethods.cancel, error)) report(`cancel:${mod}`, `Could not cancel a listener of ${mod}`, error)
         }),
     )
-  const tell = toldBy ?? ((caller: string, heard: ProvidedHeard, signal: AbortSignal) => replies.ask(caller, interfaceMethods.heard, longestMs + callDeadline.ms, signal, (replyTo) => whileInstalling(caller, () => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to: caller, method: interfaceMethods.heard, input: { ...heard, replyTo } })))), claude.clock.after, callDeadline.ms)))
+  const tell = toldBy ?? ((caller: string, heard: ProvidedHeard, signal: AbortSignal) => askMod(caller, interfaceMethods.heard, heard, signal))
   const heard = new Map<string, Map<string, readonly Heard[]>>()
   const subscribed = new Map<string, Map<string, readonly Listened[]>>()
   const watched = new Map<string, Watch>()
@@ -229,7 +229,31 @@ export function serveConversations({
   let compactsAfterTurn: { readonly keep?: string } | undefined
   const commandsAfterTurn = new Set<DevCommand>()
   const settingsAfterTurn = new Map<string, string>()
-  const askHarness = <Answer = null>(act: HarnessAct, ...args: readonly unknown[]) => local.client.request<Answer>(sessionActs.harness, { act, args })
+  const askMod = (mod: string, method: string, input: object, cancel?: AbortSignal) =>
+    replies.ask(mod, method, longestMs + callDeadline.ms, cancel, (replyTo) => whileInstalling(mod, () => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to: mod, method, input: { ...input, replyTo } })))), claude.clock.after, callDeadline.ms))
+  const harnessMods = async (): Promise<readonly string[]> => {
+    const here = sessionCode(harnessSessionInterface)
+    if (here.length > 0) return here
+    const programs = await local.client.request<ProviderIdentity[]>(providerActs.providers, { interface: harnessInterface })
+    return [...new Set(programs.map(({ mod }) => mod))].filter((mod) => mod !== cmodPluginName)
+  }
+  const askHarness = async (act: HarnessAct, ...args: readonly unknown[]): Promise<unknown> => {
+    const mods = await harnessMods()
+    for (const mod of mods) {
+      try {
+        return await askMod(mod, interfaceMethods.provided, { interface: harnessSessionInterface, method: act, args, mod })
+      } catch (error) {
+        if (!isNotInstalled(mod, error)) throw error
+      }
+    }
+    const [mod] = mods
+    throw new RpcError(
+      rpcCodes.notHeld,
+      mod === undefined
+        ? `No mod runs the harness of session ${session}, so the session takes no ${act}.`
+        : `${mod} does not run in session ${session}, so the session takes no ${act}. Turn it on with cmod enable ${mod}, then restart the session with cmod sessions restart ${session}.`,
+    )
+  }
   const reloadSession = async (): Promise<void> => {
     await askHarness('reload')
   }
@@ -1424,9 +1448,9 @@ export function serveConversations({
     }
     if (action === 'visit' || action === 'delete') return actOn(session, action, input, { caller })
     const { name, input: toolInput } = input as ToolCallArgs
-    return resultOf(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await askHarness<JsonValue>('callTool', { name }, toolInput).then((result) => ({ result }), (error: unknown) => {
-      if (error instanceof RpcError && error.code === rpcCodes.internal) return { deny: error.message }
-      throw error
+    return resultOf(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await askHarness('callTool', { name }, toolInput).then((result) => ({ result: result as JsonValue }), (error: unknown) => {
+      if (isNotHeld(error) || isConnectionGone(error)) throw error
+      return { deny: messageOf(error) }
     }))
   }
 

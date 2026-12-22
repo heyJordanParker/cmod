@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { developmentPath, isObject, storeFolder, type JsonValue } from '@cmodjs/core/src/records.js'
-import { harnessInterface, isNotHeld, type HarnessAct } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
@@ -25,7 +25,6 @@ export type Harness = {
   launch(intent: LaunchIntent): Promise<LaunchSpec>
   fork(source: NativeId, options: { readonly at?: string; readonly native?: string }): Promise<string>
   end(session: SessionData): Promise<{ readonly isEnded: boolean }>
-  ask(session: SessionData, act: HarnessAct, args: readonly unknown[]): Promise<unknown>
   list(): Promise<readonly HarnessRunning[]>
   exportSession(native: NativeId, to: { readonly path: string; readonly since?: string; readonly isAll?: boolean }, signal?: AbortSignal): Promise<{ readonly cursor: string }>
   importSession(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }): Promise<{ readonly native: string }>
@@ -83,20 +82,12 @@ export async function prepareDevelopment(session: SessionId, pluginDirs: readonl
 
 const intentFields = ['model', 'effort', 'agentType'] as const
 
-export function harnessThrough(mod: string, call: (method: string, args: readonly unknown[], signal?: AbortSignal) => Promise<unknown>): Harness {
+export function harnessThrough(call: (method: string, args: readonly unknown[], signal?: AbortSignal) => Promise<unknown>): Harness {
   return {
     capabilities: () => call('capabilities', []) as Promise<{ readonly harness: string }>,
     launch: (intent) => call('launch', [intent]) as Promise<LaunchSpec>,
     fork: (source, options) => call('fork', [source, options]) as Promise<string>,
     end: (session) => call('end', [session]) as Promise<{ readonly isEnded: boolean }>,
-    ask: async (session, act, args) => {
-      try {
-        return await call(act, [session, ...args])
-      } catch (error) {
-        if (!isNotHeld(error)) throw error
-        throw new RpcError(rpcCodes.notHeld, `${mod} does not run in session ${session.id}, so the session takes no ${act}. Turn it on with cmod enable ${mod}, then restart the session with cmod sessions restart ${session.id}.`)
-      }
-    },
     list: () => call('list', []) as Promise<readonly HarnessRunning[]>,
     exportSession: (native, to, signal) => call('exportSession', [native, to], signal) as Promise<{ readonly cursor: string }>,
     importSession: (from) => call('importSession', [from]) as Promise<{ readonly native: string }>,

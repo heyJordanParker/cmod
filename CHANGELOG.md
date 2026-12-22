@@ -7,7 +7,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Added
 
 - `session.commands()` lists the slash commands and Skills a running session takes, on any device, with each one's description and source. `cmod sessions read commands [<session>]` prints them.
-- A `cmod/Harness` provider answers `prompt`, `abort`, `compact`, `reload`, `callTool`, `models`, and `translate`, typed by `Model`, `Attributes`, and `Request` from `@cmodjs/core`. `prompt` takes the text the model reads, and `mailLineOf(text)` from `@cmodjs/core` gives the one line a person reads for it.
+- A harness's mod provides `cmod/HarnessSession` in each session, with `prompt`, `abort`, `compact`, `reload`, and `callTool`, and its program's `cmod/Harness` provider answers `translate`, typed by `Attributes` and `Request` from `@cmodjs/core`. `prompt` takes the text the model reads, and `mailLineOf(text)` from `@cmodjs/core` gives the one line a person reads for it.
 - An agent is one Markdown file, `.agents/agents/<name>.md`, or a folder that holds the same file as `AGENT.md` with more instructions in `instructions/*.md`.
 - `agents.register` adds a mod's own agents, for one project or for every one, and `agents.get` reads one agent by name.
 - `skills.register`, `hooks.register`, and `instructions.register` list the Skills, settings hooks, and instruction files a harness reads, and `hooks.list()` and `instructions.list()` answer them to any mod.

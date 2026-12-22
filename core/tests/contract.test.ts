@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { CmodInterfaces, JsonValue } from 'claude-code'
-import { defineMod, NativeId } from '../src/mod.js'
+import { defineMod, NativeId, provide } from '../src/mod.js'
 import { formatEvent, parseEvent, scriptsSha256, type RunnerEvent, type Steps } from '../src/records.js'
 import { testMod } from '../src/testing.js'
 import { claudeCodeOf } from '../src/testing/claude-code.js'
@@ -78,6 +78,36 @@ test('a mod answers cmod:cancel, which the cmod plugin of @cmodjs/core 20.3.0 se
   expect(answer).toEqual({ value: null })
 })
 
+test("a harness's mod answers the cmod plugin at once and sends the act's outcome in a reply, so a compaction outlasts one Claude Code call", async () => {
+  let compacted = () => {}
+  const mod = defineMod({
+    name: 'demo',
+    setup() {
+      provide('cmod/HarnessSession', {
+        prompt: () => undefined,
+        abort: () => undefined,
+        compact: () => new Promise<void>((resolve) => (compacted = resolve)) as never,
+        reload: () => undefined,
+        callTool: () => null,
+      })
+    },
+  })
+  const tested = testMod(mod)
+  const replies: unknown[] = []
+  tested.fakes.cmod.call = async (input) => (input.method === 'cmod:reply' && replies.push(input.input), null)
+  await tested.start()
+
+  const answered = await claudeCodeOf(tested).fire('cmod.call', { to: 'demo', method: 'cmod:provided', input: { interface: 'cmod/HarnessSession', method: 'compact', args: [{ keep: 'the parser plan' }], mod: 'demo', replyTo: 'act-1' }, caller: 'cmod' } as never)
+  await tested.settle()
+  const whileCompacting = [...replies]
+  compacted()
+  await tested.settle()
+
+  expect(answered).toEqual({ value: { isReplying: true } })
+  expect(whileCompacting).toEqual([])
+  expect(replies).toEqual([{ replyTo: 'act-1', value: null }])
+})
+
 test('a sessions provider and a harness provider typed by the published contract answer the harness, parent, headless run, launch, and metadata cmod serve routes to them', () => {
   type Provided = CmodInterfaces['cmod/Sessions']['methods']
   const described: Record<string, Record<string, JsonValue>> = {}
@@ -99,28 +129,30 @@ test('a sessions provider and a harness provider typed by the published contract
   expect(provider.startTask('orchestrator', { prompt: 'Port it.', title: 'Port the parser', harness: 'claude-code', effort: 'low', metadata: { anyhost: { effort: 'low' } } })).toMatchObject({ isBackground: true })
 })
 
-test('a harness provider typed by the published contract ends, prompts, compacts, reloads, and calls a tool in a session it takes whole, lists its models, and names a request in GenAI terms', () => {
+test('a harness provider typed by the published contract ends a session and names a request in GenAI terms, and its mod in a session prompts, stops, compacts, reloads, and calls a tool', () => {
   type Provided = CmodInterfaces['cmod/Harness']['methods']
   const asked: string[] = []
-  const harness: Pick<Provided, 'end' | 'prompt' | 'abort' | 'compact' | 'reload' | 'callTool' | 'models' | 'translate'> = {
+  const harness: Pick<Provided, 'end' | 'translate'> = {
     end: (session) => (asked.push(`end ${session.id}`), { isEnded: session.isRunning }),
-    prompt: (session, message) => void asked.push(`prompt ${session.id} ${message.text}`),
-    abort: (session) => void asked.push(`abort ${session.id}`),
-    compact: (session, options) => void asked.push(`compact ${session.id} ${options?.keep ?? ''}`),
-    reload: (session) => void asked.push(`reload ${session.id}`),
-    callTool: (session, tool, input) => `${session.id} ${tool.name} ${JSON.stringify(input)}`,
-    models: () => [{ name: 'gpt-5' }],
     translate: (record) => (record['event.name'] === 'request' ? { model: String(record['slug']), kind: 'turn', input: 1200, output: 80, cacheRead: 900, cacheCreation: 0, costUsd: 0.02, durationMs: 1400 } : null),
+  }
+  const inSession: CmodInterfaces['cmod/HarnessSession']['methods'] = {
+    prompt: (message) => void asked.push(`prompt ${message.text}`),
+    abort: () => void asked.push('abort'),
+    compact: (options) => void asked.push(`compact ${options?.keep ?? ''}`),
+    reload: () => void asked.push('reload'),
+    callTool: (tool, input) => `${tool.name} ${JSON.stringify(input)}`,
   }
   const worker = { id: 'worker', title: 'Port the parser', project: '/work/app', cwd: '/work/app', model: 'gpt-5', startedAt: '2026-12-05T10:00:00.000Z', lastAt: '2026-12-05T10:05:00.000Z', harness: 'codex', isHeadless: false, metadata: {}, isRunning: true }
 
-  harness.compact(worker, { keep: 'the parser plan' })
-  harness.reload(worker)
+  inSession.prompt({ type: 'prompt', text: 'Port it.' })
+  inSession.abort()
+  inSession.compact({ keep: 'the parser plan' })
+  inSession.reload()
 
   expect(harness.end(worker)).toEqual({ isEnded: true })
-  expect(asked).toEqual(['compact worker the parser plan', 'reload worker', 'end worker'])
-  expect(harness.callTool(worker, { name: 'Read' }, { path: 'a.ts' })).toBe('worker Read {"path":"a.ts"}')
-  expect(harness.models()).toEqual([{ name: 'gpt-5' }])
+  expect(asked).toEqual(['prompt Port it.', 'abort', 'compact the parser plan', 'reload', 'end worker'])
+  expect(inSession.callTool({ name: 'Read' }, { path: 'a.ts' })).toBe('Read {"path":"a.ts"}')
   expect(harness.translate({ 'event.name': 'request', slug: 'gpt-5' })).toEqual({ model: 'gpt-5', kind: 'turn', input: 1200, output: 80, cacheRead: 900, cacheCreation: 0, costUsd: 0.02, durationMs: 1400 })
   expect(harness.translate({ 'event.name': 'heartbeat' })).toBeNull()
 })

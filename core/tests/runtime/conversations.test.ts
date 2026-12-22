@@ -12,7 +12,7 @@ import { SessionId } from '../../src/ids.js'
 import { serveCmodPlugin } from '../../src/register.js'
 import type { ModSession } from '../../src/harness.js'
 import { serveConversations } from '../../src/runtime/conversations.js'
-import { type HarnessAct, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, methodName, onMethod, providerActs, sessionActs, sessionsInterface, uiInterface, type ProvidedCall, type SessionComputer } from '../../src/runtime/interfaces.js'
+import { harnessInterface, harnessSessionInterface, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, methodName, onMethod, providerActs, sessionActs, sessionsInterface, uiInterface, type ProvidedCall, type SessionComputer } from '../../src/runtime/interfaces.js'
 import { createLifecycle, type Lifecycle } from '../../src/runtime/lifecycle.js'
 import { createRouter } from '../../src/runtime/router.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type RpcConnection } from '../../src/runtime/rpc.js'
@@ -22,7 +22,7 @@ import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 import { createConversation, emptyConversation, type ConversationState, type SessionData, type TaskData } from '../../src/session/conversation.js'
 import { rowOfLine } from '../../src/session/context/turn/message/message.js'
-import { calledAnswer, fakeAgent, fakeClaude, fakeHarness, testDevice, type FakeClaude } from '../../src/claude-code/testing/fake-claude.js'
+import { calledAnswer, fakeAgent, fakeClaude, harnessMod, testDevice, type FakeClaude } from '../../src/claude-code/testing/fake-claude.js'
 import { BelowPrompt, Dashboard, TurnEnd, Working } from '../../src/ui/areas.js'
 import { Box, Button, Markdown, Text } from '../../src/ui/elements.js'
 import { Heading } from '../../src/ui/markdown.js'
@@ -181,7 +181,7 @@ test('the cmod plugin aborts the engine turn that is running', async () => {
   await claudeCodeOf(tested).fire('session.append', appended as never, appended as never)
   await claudeCodeOf(tested).fire('turn.start', { text: 'Deploy', turnId: 'turn-7' } as never)
   expect(await abort('demo')).toEqual({ value: null })
-  expect(tested.calls.filter((call) => call.call === 'harness.abort').map((call) => call.args)).toEqual([['test-session']])
+  expect(tested.calls.filter((call) => call.call === 'harness.abort').map((call) => call.args)).toEqual([[]])
 })
 
 test('a session asked to compact compacts once its turn ends, keeping what it was asked to keep, and submits no prompt', async () => {
@@ -203,10 +203,8 @@ test('a session asked to compact compacts once its turn ends, keeping what it wa
 })
 
 test("a compaction a mod's beforeContextEnd refused sends no prompt that the conversation was compacted, and reports the refusal to the Log", async () => {
-  let compact: () => Promise<unknown> = async () => null
-  const serve = fakeServe(() => ({ askHarness: () => compact() }), { device: async () => testDevice })
-  const plugin = await connected(serve, 'test-session')
-  compact = async () => plugin.router.dispatch('session.compact', { trigger: 'manual', messages: [] } as never, async () => ({ skip: 'totalrecall: its program is unreachable' }))
+  const plugin = await connected(fakeServe(() => ({}), { device: async () => testDevice }), 'test-session')
+  plugin.fake.fakes.harness.compact = async () => plugin.router.dispatch('session.compact', { trigger: 'manual', messages: [] } as never, async () => ({ skip: 'totalrecall: its program is unreachable' }))
   await plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'compact', input: {} }, caller: 'cmod' })
   await settled(plugin)
 
@@ -333,7 +331,7 @@ test("a session asked to reload during its turn reloads its skills and its plugi
   fake.fakes.fs = fakeFiles({})
   fake.fakes.process.spawn = () => printed('[]')
   fake.fakes.cmod.call = async () => null
-  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {}, sessionCode: harnessInSession })
   await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'resume' } as never, async () => ({}))
   await fake.settle()
   await router.dispatch('turn.start', { text: 'Edit the plugin', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
@@ -652,7 +650,7 @@ test('an abort of a turn that ended aborts nothing, while a later turn runs', as
 
   expect(await abort('p1')).toEqual({ deny: 'turn p1 has ended, so there is nothing to stop.' })
   expect(await abort('p2')).toEqual({ value: null })
-  expect(tested.calls.filter((call) => call.call === 'harness.abort').map((call) => call.args)).toEqual([['test-session']])
+  expect(tested.calls.filter((call) => call.call === 'harness.abort').map((call) => call.args)).toEqual([[]])
 })
 
 test("a turn ends at Stop with Claude's answer, stays open while a mod refuses the stop, and ends with its failure at StopFailure", async () => {
@@ -1952,17 +1950,17 @@ test("a mod on a core that has no method for the session's color or metadata mis
   expect(tested.shown.debug.filter((line) => line.includes('did not hear the session'))).toEqual([])
 })
 
+const harnessInSession = (name: string) => (name === harnessSessionInterface ? [harnessMod] : [])
 
-async function connected(serve: FakeServe, session: string, { project = '/work/app', configure = () => undefined }: { readonly project?: string; readonly configure?: (fake: FakeClaude) => void } = {}) {
+async function connected(serve: FakeServe, session: string, { project = '/work/app', configure = () => undefined, sessionCode = harnessInSession }: { readonly project?: string; readonly configure?: (fake: FakeClaude) => void; readonly sessionCode?: (name: string) => readonly string[] } = {}) {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
   fake.fakes.http.fetch = serve.fetch
   fake.fakes.process.spawn = () => printed('[]')
   configure(fake)
-  serve.adapters.set(session, fakeHarness(fake))
   const reported: string[] = []
-  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => project, report: (_id, message, error) => void reported.push(`${message}: ${messageOf(error)}`), clear: () => {}, random: () => 1 })
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => project, report: (_id, message, error) => void reported.push(`${message}: ${messageOf(error)}`), clear: () => {}, random: () => 1, sessionCode })
   served.ready()
   await router.dispatch('classic.SessionStart', { session_id: session, source: 'startup' } as never, async () => ({}))
   await fake.settle()
@@ -2001,7 +1999,6 @@ async function servedThroughRestarts(first: FakeServe = fakeServe(() => ({}), { 
     },
     start(next: FakeServe) {
       serve = next
-      next.adapters.set('here', fakeHarness(plugin.fake))
     },
     async retry() {
       for (const run of retries.splice(0)) run()
@@ -2862,10 +2859,6 @@ async function heldByStub(answers: Readonly<Record<string, (params: unknown) => 
       if (method === sessionActs.register) holder = connection
       const answered = answers[method]
       if (answered !== undefined) return (await answered(params)) ?? null
-      if (method === sessionActs.harness) {
-        const { act, args } = params as { readonly act: HarnessAct; readonly args: readonly unknown[] }
-        return fakeHarness(fake)(SessionId.parse('test-session'), act, args)
-      }
       return method === providerActs.providers ? [] : null
     },
     now: () => Date.now(),
@@ -2879,7 +2872,7 @@ async function heldByStub(answers: Readonly<Record<string, (params: unknown) => 
   }
   fake.fakes.process.spawn = () => printed('[]')
   configure(fake)
-  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {}, sessionCode: harnessInSession })
   await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
   await settled({ fake })
   const demo = fakeClaude({ name: 'demo', root: '/plugins/demo' })
@@ -3051,7 +3044,7 @@ test("the cmod plugin answers cmod serve's update of parent: null with one metad
 test("session.update runs /color in that session and hands its title, model, and effort to cmod serve, which writes them, and compact() asks its harness to compact with what to keep", async () => {
   const toServe: unknown[] = []
   const toHarness: unknown[] = []
-  const plugin = await heldByStub({ [`${sessionsInterface}.read`]: () => [], [`${sessionsInterface}.update`]: (params: unknown) => (toServe.push(params), null), [sessionActs.harness]: (params: unknown) => (toHarness.push(params), null) })
+  const plugin = await heldByStub({ [`${sessionsInterface}.read`]: () => [], [`${sessionsInterface}.update`]: (params: unknown) => (toServe.push(params), null) }, (fake) => void (fake.fakes.harness.compact = async (options) => void toHarness.push(options)))
   const session = plugin.sessions.current
 
   await session.update({ title: 'Port the parser', color: 'blue' })
@@ -3063,7 +3056,7 @@ test("session.update runs /color in that session and hands its title, model, and
   expect(plugin.fake.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])).toEqual([
     { command: 'color', args: 'blue' },
   ])
-  expect(toHarness).toEqual([{ act: 'compact', args: [{ keep: 'the parser plan' }] }])
+  expect(toHarness).toEqual([{ keep: 'the parser plan' }])
   expect(toServe.map((params) => (params as readonly unknown[]).slice(0, 2))).toEqual([
     ['test-session', { title: 'Port the parser' }],
     ['test-session', { model: 'opus', effort: 'low' }],
@@ -3683,24 +3676,25 @@ test("the cmod plugin reads its folder's Git remote and checkout top level in th
   expect(registered.find((message) => message.method === '$/registerSession')?.params).not.toHaveProperty('repositoryUrl')
 })
 
-test('a tool the harness could not run answers a mod with its failure, and a session its harness does not reach refuses the call with the reason', async () => {
-  let refusal: Error = new Error('Read: /work/app/gone.ts does not exist')
-  const serve = fakeServe(() => ({ askHarness: () => Promise.reject(refusal) }), { device: async () => testDevice })
-  const plugin = await connected(serve, 'test-session')
+test('a tool the harness could not run answers a mod with its failure, and a session whose harness has no mod on refuses the call, names the mod, and says how to turn it on', async () => {
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  await serve.provide([{ name: harnessInterface, mod: harnessMod, program: harnessMod, methods: { capabilities: () => ({ harness: claudeCodeHarness }) } }], { after: () => ({ cancel: () => undefined }), report: () => undefined })
+  const plugin = await connected(serve, 'test-session', { sessionCode: () => [] })
+  plugin.fake.fakes.harness.callTool = () => Promise.reject(new Error('Read: /work/app/gone.ts does not exist'))
   const call = () => plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'callTool', input: { name: 'Read', input: { file_path: 'gone.ts' } } }, caller: 'demo' })
 
   const failed = await call()
-  refusal = new RpcError(rpcCodes.notHeld, 'cmod-codex does not run in session test-session')
+  plugin.fake.fakes.harness.callTool = () => Promise.reject(new Error(notInstalled(harnessMod)))
   const refused = await call()
 
   expect(failed).toMatchObject({ value: { type: 'toolResult', name: 'Read', output: 'Read: /work/app/gone.ts does not exist', isError: true } })
-  expect(refused).toEqual({ deny: 'cmod-codex does not run in session test-session' })
+  expect(refused).toEqual({ deny: 'cmod-claude-code does not run in session test-session, so the session takes no callTool. Turn it on with cmod enable cmod-claude-code, then restart the session with cmod sessions restart test-session.' })
 })
 
 test('a message to an idle session, one a person typed elsewhere, and one a turn ended without reading each start a turn through the harness', async () => {
   const asked: unknown[] = []
-  const serve = fakeServe(() => ({ askHarness: async (session, act, args) => void asked.push([session, act, ...args]) }), { device: async () => testDevice })
-  const plugin = await connected(serve, 'test-session')
+  const plugin = await connected(fakeServe(() => ({}), { device: async () => testDevice }), 'test-session')
+  plugin.fake.fakes.harness.prompt = async (message) => void asked.push(message)
   const send = (input: object) => plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input }, caller: 'demo' })
 
   await send({ type: 'prompt', text: mail })
@@ -3715,20 +3709,43 @@ test('a message to an idle session, one a person typed elsewhere, and one a turn
 
   expect(duringTurn).toBe(2)
   expect(asked).toEqual([
-    ['test-session', 'prompt', { type: 'prompt', text: mail }],
-    ['test-session', 'prompt', { type: 'prompt', text: 'Ship it', as: 'person' }],
-    ['test-session', 'prompt', { type: 'prompt', text: 'Then tag it' }],
+    { type: 'prompt', text: mail },
+    { type: 'prompt', text: 'Ship it', as: 'person' },
+    { type: 'prompt', text: 'Then tag it' },
   ])
   expect(plugin.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
 })
 
+test('a stop and a compaction reach the harness through its mod in the session while cmod serve is down', async () => {
+  const { plugin, stop } = await servedThroughRestarts()
+  const calls: string[] = []
+  let compacted: (() => void) | undefined
+  plugin.fake.fakes.harness = {
+    abort: async () => void calls.push('abort'),
+    compact: () => new Promise<void>((resolve) => (compacted = resolve)),
+  }
+  await stop()
+  const act = (action: string, input: unknown) => plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action, input }, caller: 'demo' })
+
+  await plugin.router.dispatch('turn.start', { text: 'Ship it', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
+  await act('abort', null)
+  await plugin.router.dispatch('turn.complete', { turnId: 'turn-1', reason: 'answer', isAborted: true } as never, async () => ({}) as never)
+  const compaction = act('compact', {})
+  await settled(plugin)
+  const isCompacting = compacted !== undefined
+  compacted?.()
+  await compaction
+
+  expect({ calls, isCompacting, reported: plugin.reported.filter((line) => line.includes('compact')) }).toEqual({ calls: ['abort'], isCompacting: true, reported: [] })
+})
+
 test("a stop of a subagent's turn names the subagent to the harness", async () => {
   const asked: unknown[] = []
-  const serve = fakeServe(() => ({ askHarness: async (session, act, args) => void asked.push([session, act, ...args]) }), { device: async () => testDevice })
-  const plugin = await connected(serve, 'test-session')
+  const plugin = await connected(fakeServe(() => ({}), { device: async () => testDevice }), 'test-session')
+  plugin.fake.fakes.harness.abort = async (options) => void asked.push(options)
   await plugin.router.dispatch('turn.start', { text: 'Find the parser', turnId: 'turn-1', agentId: 'agent-1' }, async () => ({ turnId: 'turn-1' }))
 
   await plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'abort', input: null, task: 'agent-1' }, caller: 'demo' })
 
-  expect(asked).toEqual([['test-session', 'abort', { task: 'agent-1' }]])
+  expect(asked).toEqual([{ task: 'agent-1' }])
 })

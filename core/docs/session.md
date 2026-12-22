@@ -82,7 +82,7 @@ A provider answers each session it lists with `device: { id, name }`, the comput
 
 ### Harnesses
 
-A harness is the program a session runs in, such as Claude Code or Codex. Each harness on a computer has one `cmod/Harness` provider ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)), as each language has one Language Server Protocol server: `cmod serve` starts the installed `cmod-claude-code` program for Claude Code, and a mod's program provides it for any other harness. `cmod serve` starts every session through it, a `sessions.start`, a fork, and the wake of an ended session for its mail alike, and indexes and lists a harness's sessions from the `Change` it tells.
+A harness is the program a session runs in, such as Claude Code or Codex. Each harness on a computer has one `cmod/Harness` provider ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)), and the harness's mod provides `cmod/HarnessSession` in each session it runs, as pi splits its `SessionManager`, which creates, forks, and lists sessions, from the `AgentSession` of each running one: `cmod serve` starts the installed `cmod-claude-code` program for Claude Code, and a mod's program provides it for any other harness. `cmod serve` starts every session through it, a `sessions.start`, a fork, and the wake of an ended session for its mail alike, and indexes and lists a harness's sessions from the `Change` it tells.
 
 ```ts
 type Harness = {
@@ -90,12 +90,6 @@ type Harness = {
   launch(intent: LaunchIntent): LaunchSpec
   fork(source: string, options?: { at?: string; native?: string }): string
   end(session: SessionWire): { isEnded: boolean }
-  prompt(session: SessionWire, message: { type: 'prompt'; text: string; as?: 'person' }): void
-  abort(session: SessionWire, options?: { task?: string }): void
-  compact(session: SessionWire, options?: { keep?: string }): void
-  reload(session: SessionWire): void
-  callTool(session: SessionWire, tool: { name: string }, input: JsonValue): JsonValue
-  models(): Model[]
   translate(record: Attributes): Request | null
   exportSession(native: string, to: { path: string; since?: string }): { cursor: string }
   importSession(from: { paths: string[]; cwd?: string; native?: string; title?: string }): { native: string }
@@ -103,7 +97,13 @@ type Harness = {
   list(): HarnessRunning[]
   events: { Change: { harness: string; native: string; part: 'discovered' | 'messages' | 'status' | 'running' | 'ended' } }
 }
-type Model = { name: string }
+type HarnessSession = {
+  prompt(message: { type: 'prompt'; text: string; as?: 'person' }): void
+  abort(options?: { task?: string }): void
+  compact(options?: { keep?: string }): void
+  reload(): void
+  callTool(tool: { name: string }, input: JsonValue): JsonValue
+}
 type Request = { model: string; kind: 'turn' | 'subagent' | 'compaction' | 'other'; input: number; output: number; cacheRead: number; cacheCreation: number; costUsd: number | null; durationMs: number | null }
 type HarnessRunning = { native: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; hasBackgroundWork: boolean; waitingFor?: { dialog: string }; cwd: string; title?: string; isHosted: boolean }
 type LaunchIntent = { kind: 'start' | 'resume'; native: string; cwd: string; prompt?: string; title?: string; model?: string; effort?: string; agentType?: string; agent?: { name: string; description: string; color: Color | null; tools: Tool[] | null; settings: AgentSettings }; instructions?: string; permissions?: { deny: string[]; ask: string[] }; telemetry?: { endpoint: string }; parent?: string; forkedFrom?: string; metadata?: JsonValue; color?: string; options?: Record<string, string>; isBackground?: boolean }
@@ -115,8 +115,9 @@ type LaunchSpec = { program: string; args: string[]; env: Record<string, string>
 - `model`, `effort`, and `agentType` reach every harness. `options` holds every other field of the task, which the harness takes or refuses by name. Claude Code takes `compactAt`.
 - `fork` writes a copy of the session's conversation, whole or through the message `at` names, under the id `native` names or a new one, and answers the copy's id, which `cmod serve` then launches with `kind: 'resume'`. A start with an `id` and a `fork` passes that id as `native`.
 - `list` answers every process the harness runs now, as `docker ps` does, with the harness's own words already turned into `status`. `cmod serve` keeps that list in memory and reads it again after each `Change`, so no client reads a harness's files. `isHosted` is true for a process the harness hosts itself, such as a Claude Code background session, which `cmod serve` ends only through the harness's `end`, never by signal.
-- `end` ends the session's process and answers whether one ended. `abort` stops its running turn, as Esc does, or the turn of the subagent `task` names. `compact` compacts its conversation, keeping what `keep` names. `reload` reads again whatever the harness can reload in a running session, such as its plugins and skills. `callTool` runs a tool in the session and answers its output, and throws what the tool failed with. `models` lists the models the harness offers.
-- `prompt` starts a turn with a message. Its `text` is what the model reads, labelled with its sender, and `mailLineOf(text)` from `@cmodjs/core` gives the one line a person reads for it, or `undefined` for a text with no label. `as` is `'person'` for one a person typed elsewhere, which enters whole, as that person's own words. `cmod serve` calls it for an idle session, and for a message still waiting once a turn ends. A message that reaches a running turn enters at its next tool call through the session's cmod plugin.
+- `end` ends the session's process and answers whether one ended.
+- A `cmod/HarnessSession` provider acts on the session it runs in, and the session's cmod plugin asks it, so none of these acts waits on the harness's program. A session with no such provider refuses them and names the mod to turn on. `abort` stops the running turn, as Esc does, or the turn of the subagent `task` names. `compact` compacts the conversation, keeping what `keep` names. `reload` reads again whatever the harness can reload in a running session, such as its plugins and skills. `callTool` runs a tool in the session and answers its output, and throws what the tool failed with.
+- `prompt` starts a turn with a message. Its `text` is what the model reads, labelled with its sender, and `mailLineOf(text)` from `@cmodjs/core` gives the one line a person reads for it, or `undefined` for a text with no label. `as` is `'person'` for one a person typed elsewhere, which enters whole, as that person's own words. The cmod plugin calls it for an idle session, and for a message still waiting once a turn ends. A message that reaches a running turn enters at its next tool call through the session's cmod plugin.
 - `translate` names one telemetry record as a model request in the terms of OpenTelemetry's GenAI conventions, tokens as counts, and answers `null` for a record that is no request.
 - `agent` is the agent the session runs, as [`agents.list()`](mod.md#agents-and-roles-who-an-agent-is-and-what-it-may-do) or the start defines it. `instructions` is composed by `cmod serve`: each of the agent's roles' instructions in the listed order, then the agent's own, or the `default` role's for a session with no agent. It already holds the body of the agent's file, so a harness that reads agent files itself passes on only their frontmatter. `permissions` joins every role's `deny` and `ask` rules. The harness gives both to its program at every launch and resume, so a compaction keeps them: Claude Code takes them as `--append-system-prompt` and the `permissions` of `--settings`. `cmod serve` fills `model` and `effort` from the agent when the start names none.
 - `exportSession` writes the session's files to `path`, only what changed after `since` when given, and answers the cursor of the next export. The file's first line is its header, `{"format":"cmod-export","version":2,"harness":"claude-code","session":…,"roots":{…},"cwd":…}`, and `cmod serve` reads only its `format` and `harness`, so it knows which harness imports the file. Each later line names an entry, `{ name, from, length }` with `kind: 'lines'` for lines of a shared history file, and `length` bytes follow it, or `{ name, isRemoved: true }` for a file that went away since `since`. The harness owns everything after the first line. An export with `since` runs on a running session without pausing it: it writes the bytes appended since the cursor for an appended file, the whole file for a file whose modification time or size changed, and looks for the files a transcript names only in the bytes appended since the cursor, which the cursor remembers. `importSession` imports each file of `paths` in order onto this computer, with every path in the session rewritten from the exporting computer's roots to this computer's, the folder the session ran in set to `cwd` when given, a removal deleting its file, and the session placed under `native` with `title` as its name when given. `readExports` imports the files into a temporary folder, indexes them in memory, and answers what `cmod/Sessions` `read` answers for that part and options.

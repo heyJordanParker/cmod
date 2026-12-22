@@ -15,7 +15,7 @@ import { keepClaudeCode, keepStore, type ClaudeCode } from './testing/claude-cod
 import { inDispatch } from './testing/dispatch.js'
 import { createRouter } from './runtime/router.js'
 import { toolInputOf } from './runtime/tool-calls.js'
-import { createLifecycle } from './runtime/lifecycle.js'
+import { createLifecycle, type ServeCmodPlugin } from './runtime/lifecycle.js'
 import { cmodStore } from './runtime/programs.js'
 import { serveCmodPlugin } from './register.js'
 import { MissingOptions } from './runtime/options.js'
@@ -31,7 +31,7 @@ import { TurnEnd, type Turn } from './session/context/turn/turn.js'
 import { beforeEvents, Mail, processEvents, Send, sessionEvents, type AnswerOf, type BeforeEvent, type BeforeName, type CommandRun, type CommandRunAnswer, type Placement, type ProcessAnswer, type ProcessAsked, type ProcessName, type ProcessPayload } from './session/session.js'
 import { ContextEnd } from './session/context/context.js'
 import { SubagentStart } from './session/subagent.js'
-import { calledAnswer, fakeAgent, uncloneableIn, fakeClaude, type Fakes, type Shown as ShownByClaude, type TestCall } from './testing/fake-claude.js'
+import { calledAnswer, fakeAgent, uncloneableIn, fakeClaude, harnessMod, type Fakes, type Shown as ShownByClaude, type TestCall } from './testing/fake-claude.js'
 import { checkKeys, elements, findElement, focusableKey, rowsOf } from './testing/fake-elements.js'
 import { fakeFiles } from './testing/fake-files.js'
 import { fakeSessions, type FakeSession, type FakeSessions, type MessageDraft, type StartedSubagent } from './testing/fake-sessions.js'
@@ -44,7 +44,7 @@ import { serveWidgets, type Widgets } from './runtime/widgets.js'
 import { engineOf } from './runtime/engine.js'
 import { callDeadline, longestMs } from './runtime/deadline.js'
 import { createReplies } from './runtime/conversations.js'
-import { askListeners, boardInterface, createProviders, interfaceMethods, styleInterface, type Provided as ProvidedHandle, type Providers, type ServedProviders } from './runtime/interfaces.js'
+import { askListeners, boardInterface, createProviders, harnessSessionInterface, interfaceMethods, styleInterface, type Provided as ProvidedHandle, type Providers, type ServedProviders } from './runtime/interfaces.js'
 import { inheriting, openLink, partMethods, type DrawnPart, type PartPress, type PartRequest, type PartsUpdate } from './runtime/ui.js'
 import { bindPerChain } from './runtime/bound.js'
 import type { Imports } from './mod.js'
@@ -530,7 +530,12 @@ export function testMod<State extends object, Declared extends Options = Options
   const starting = options.state as Record<string, object> | undefined
   const declared = Object.entries(definition.state ?? {}) as [string, object][]
   const state = Object.fromEntries(declared.map(([lifetime, values]) => [lifetime, { ...values, ...starting?.[lifetime] }])) as State
-  const lifecycle = createLifecycle<State, Declared>({ ...definition, state }, () => permissionRoutes, (options.options ?? {}) as PluginOptions, false, definition.name === cmodPluginName ? (served) => serveCmodPlugin({ ...served, replies }) : undefined)
+  const servedWithHarness: ServeCmodPlugin = (served) => {
+    const plugin = serveCmodPlugin({ ...served, replies })
+    plugin.parts.update(harnessMod, { parts: { widgets: [], pages: [], provides: [harnessSessionInterface] } })
+    return plugin
+  }
+  const lifecycle = createLifecycle<State, Declared>({ ...definition, state }, () => permissionRoutes, (options.options ?? {}) as PluginOptions, false, definition.name === cmodPluginName ? servedWithHarness : undefined)
   let started: Promise<void> | undefined
   let isColorTold = false
   let deviceNoted: Promise<void> | undefined
