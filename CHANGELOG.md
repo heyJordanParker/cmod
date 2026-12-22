@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.10.0] - 2026-12-22
+
 ### Fixed
 
 - A session forked on its own computer runs on its source's model. It ran on the default model, which costs more and finds no cache.
