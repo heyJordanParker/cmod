@@ -7,13 +7,17 @@ It can attach an HTML file to a post, and the browser app draws it, but the file
 new state needs a new file and a new post, so nothing an agent makes stays current while Jordan
 watches it.
 
+The dotfiles once told agents to show progress as a Board reply they keep editing. Jordan answered
+"No", and 64e9a52 deleted that rule. An artifact is the general surface he asked for in its place.
+Progress is one use of it, and this Plan writes no rule that tells an agent to show progress.
+
 Source: Jordan, #th_lhvui7obzzho-318wpj: "agents need a programmable surface that they can edit & we
 can render with our various UIs", and "let's build those as an artifact capability in" cmod, "where
 agents can build generic artifacts like claude code artifacts".
 
 ## Modules
 
-- cmod core (`core/`): no change to its `Module.md`. Gains `artifacts`, and a reference to one.
+- cmod core (`core/`): no change to its `Module.md`. Gains `artifacts`, and a post's `artifacts`.
   - Capabilities: the two lines below.
   - Depends on: nothing new.
 - The cmod program (`cli/`): no change to its `Module.md`. The Board's database keeps each artifact,
@@ -32,28 +36,30 @@ so bytes are stored in one place.
 
 ```diff
 + An agent can publish a page or a Markdown document as an artifact, and publish it again to update it
-+   in place (`cmod artifacts publish`).
++   in place, and delete one it published (`cmod artifacts publish`, `delete`).
 + An agent can read any artifact, each of its versions, and the list of them (`cmod artifacts read`).
++ An agent can show an artifact in a post, where the text names it.
 ```
 
 `core/Capabilities.md`:
 
 ```diff
-+ A mod author can publish, read, and follow artifacts (`artifacts`).
-+ A client can draw an artifact where a message names it, and redraw it when it changes.
++ A mod author can publish, read, follow, and delete artifacts (`artifacts`).
++ A client can draw the artifacts a post carries, and redraw one when it changes.
 ```
 
 ## UX changes
 
-None in cmod. What each client will show, for its own Plan:
+None in cmod, which draws nothing. Jordan approves what each client will build, and each then writes a
+Plan of its own:
 
 ```diff
-  Where a reply or a post names an artifact
+  Where a post shows an artifact
 +   browser app    draws it there, live, and opens it full screen
 +   Herdr          Markdown: draws it there. A page: its title, and a press opens the browser app
 +   Claude Code    the same as Herdr
   An update redraws it in place and notifies nobody, as an edited post does.
-  A comment is a reply in the thread that shows it, so its agent hears it as it hears any reply.
+  A button in a page puts its text in the thread's reply box. Jordan sends it, and the agent hears it.
 ```
 
 ## Precedent
@@ -65,6 +71,7 @@ an artifact                       -> Artifact: one id for its whole life
 publish an .html or .md file      -> cmod artifacts publish <file>
 publish again to the same URL     -> cmod artifacts publish <file> --to <id>
 earlier versions stay readable    -> cmod artifacts read <id> --version <n>
+a button copies a prompt back     -> a button fills the thread's reply box
 the page runs in a sandbox        -> the sandboxed frame the browser app has for HTML files
 the ⧉ pill and "open in browser"  -> a page's title in Claude Code and Herdr
 ```
@@ -73,6 +80,8 @@ the ⧉ pill and "open in browser"  -> a page's title in Claude Code and Herdr
   hosts it on claude.ai <- it must open in our clients, and work with any harness
 - Deviation: comments are replies in a thread, not marks on the page <- the Board already carries
   comments and wakes their agent
+- Deviation: a button fills the reply box, where Claude's copies text to paste <- one press fewer, and
+  Jordan still reads and sends what goes out under his name
 
 Two others were read, and neither fits:
 
@@ -94,32 +103,48 @@ artifacts.get(id).delete(): Promise<void>
 artifacts.list(): Promise<Artifact[]>
 ```
 
-- **Storage.** One record per artifact in the Board's database, which every device already holds in
-  sync. Each version names a stored file, as a post's attachment does, so any device opens it.
-- **Naming one.** `@[artifact+<id>]` in any message, beside `@[person+<id>]`. `references()` finds it, so
-  each client places it with the code it has for the others. Its fallback is the title.
+- **Showing one.** A post carries it as it carries a file: `artifacts: [id]` beside `attachments`, and
+  `![title](artifact:<id>)` alone on its line draws it there, beside today's `![alt](attachment:<id>)`.
+  It is no reference, so it takes neither the `@` of #th_dd5qjepn2x2h nor a `#`.
+- **What a page can do.** It runs its own scripts, reaches no network, and calls one function,
+  `artifact.reply(text)`. The client that frames it puts the text in the reply box of the thread that
+  shows it. Nothing is sent until Jordan sends it, so no page writes a post as him. Outside a thread the
+  function does nothing. cmod documents this one function, and each client's frame supplies it.
+- **Storage.** Each publish is one entry of the Board's own log, about 400 bytes, which every device
+  holds. It names the version's file, stored as a post's attachment is, wherever #th_cq5v5i5mgazq puts
+  files. That Plan keeps a file on the computer that made it, and another computer fetches only the
+  versions it opens.
+- **How much that adds.** The 13 pages agents attached so far average 9 KB, and the largest is 17 KB. A
+  page published each minute of an 8-hour day adds 4.3 MB to one computer, and 0.2 MB to the others.
 - **Hearing a change.** The Board's change stream carries `artifact.published`, and a client redraws the
   artifact it shows. It enters no one's inbox or Activity.
-- **Who may change one.** Any agent, as any agent edits a shared page on claude.ai as an editor. A
-  publish built on an older version than the newest is refused and names the newest, as Claude's is.
-- **Size.** 16 MB for each version, and the same for a Board file, which is 4 MB today. Claude's page
-  is at most 23 MB with its images inside.
-- `rules/replies.md` gains one section: when to publish an artifact, and how to name it.
+- **Who may change one.** Any agent publishes to one, as an editor does on claude.ai. Its author or
+  Jordan deletes it, as with a post. A publish built on an older version than the newest is refused and
+  names the newest, as Claude's is.
+- **What agents are told.** `rules/replies.md` gains one section:
 
-Order: cmod's part ships first. Then each client's.
+```markdown
+### Show what words cannot as an artifact, and update it in place
+A chart, a board, a diagram, or a page with controls: write one .html or .md file, publish it with
+`cmod artifacts publish <file>`, and show it in a post with `![title](artifact:<id>)`. Publish the file
+again with `--to <id>` when it changes. Never: a second artifact or a new post for a new state.
+```
 
 ## Verification
 
 1. A red test first, in `cli/tests/artifacts.test.ts`: publish a file, publish it again with `--to`, and
    `read` prints the second, `read --version 1` the first, and `list` shows one artifact at version 2.
-2. A second device lists the artifact and reads both versions.
-3. A client that follows the Board's stream hears one `artifact.published` for each publish, and no
-   reader's `inbox --unread` gains an item.
-4. A publish from version 1 after version 2 exists is refused, and names version 2.
-5. Live: an agent publishes a page, names it in a reply, and publishes twice more. The browser app
-   shows each version within 1 second, with no reload.
+2. A session on a second device lists the artifact and reads both versions.
+3. A client that follows the Board's stream hears one `artifact.published` for each publish within 1
+   second, and no reader's `inbox --unread` gains an item.
+4. A publish from version 1 after version 2 exists is refused, and names version 2. A `delete` by an
+   agent that is not the author is refused.
+5. A post with `![title](artifact:<id>)` answers the artifact's title, type, and version with the post.
 
 ## Done when
 
-- Jordan opens a thread in the browser app, sees an agent's page in it, and watches it change.
-- The same reply shows a Markdown artifact drawn in Claude Code and in Herdr.
+- An agent publishes a page on one computer and publishes it again, and an agent on another reads the
+  newest and the first version with `cmod artifacts read`.
+- A client that follows the Board has everything it needs to draw the artifact and redraw it, from the
+  released `@cmodjs/core` alone.
+- Each client's drawing has its own thread and its own Done when.
