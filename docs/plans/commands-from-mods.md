@@ -39,7 +39,22 @@ Overlaps: none. A mod's program stays on PATH under its own name, as today.
 
 ## UX changes
 
-none. The program has no `UX.md`, and what `cmod --help` prints is under Architecture.
+The program has no `UX.md`. In a terminal, once totalrecall declares its `import`:
+
+```diff
+- $ totalrecall import go
++ $ cmod import go
+  $ cmod --help
+    ...
+    program     Run one copy of a mod's program for every session.
+    download    Download a program for an install script: fetch, check, unpack.
++
++ From your mods:
++   import      Bring past sessions and chat exports into total recall.  totalrecall
+```
+
+`totalrecall import` keeps working. After `cmod disable totalrecall`, the line is gone and
+`cmod import` answers `totalrecall adds "import", and it is off. Turn it on with cmod enable totalrecall.`
 
 ## Precedent
 
@@ -58,11 +73,11 @@ A mod declares its commands beside its program:
 ```json
 "cmod": {
   "program": "totalrecall",
-  "commands": { "recall": { "title": "Search what past sessions decided" } }
+  "commands": { "import": { "title": "Bring past sessions and chat exports into total recall." } }
 }
 ```
 
-`cmod recall <arguments>` runs `<store>/programs/totalrecall recall <arguments>` with the
+`cmod import <arguments>` runs `<store>/programs/totalrecall import <arguments>` with the
 terminal's own input and output, and exits with its code. `--help` goes to the program too.
 
 - `core/src/records.ts`: `readSteps` reads `commands`, and `InstallRecord` keeps it, so
@@ -78,8 +93,12 @@ terminal's own input and output, and exits with its code. `--help` goes to the p
 - `cmod check` refuses a declared command that cmod itself has.
 - `core/docs/install-steps.md` documents the key.
 
-A mod that is turned off keeps its command, as it keeps its program on PATH, and
-`cmod remove` deletes the record, and the command with it.
+A mod that is off has no command, as in VS Code. The harness knows which mods are on, so `cmod`
+asks `plugins` of `cmod/Harness` for a name in the records, and for `--help` when a record has a
+command. `cmod remove` deletes the record, and the command with it.
+
+totalrecall's orchestrator adds the declaration above in its own release, so the first real
+command ships with this. Its name is totalrecall's to choose.
 
 ## Verification
 
@@ -88,9 +107,12 @@ A mod that is turned off keeps its command, as it keeps its program on PATH, and
   lists `demo`, and after `cmod remove` `cmod demo` answers `"demo" is not a command`.
 - The same file: a second mod with the command `demo` is refused by `cmod setup`, naming the
   first mod, and `cmod check` refuses `check` as a command.
-- `cmod --version` and `cmod board --help` take no longer than before, by `cli test:speed`.
+- The same file: with the mod off, `cmod --help` has no `demo`, and `cmod demo` names the mod and
+  how to turn it on.
+- `cmod --help` takes 0.02 s today. It stays there with no mod command, and takes at most 0.25 s
+  with one. `cmod --version` and `cmod board --help` do not change, by `cli test:speed`.
 
 ## Done when
 
-- On this Mac, a linked mod that declares a command runs it as `cmod <command>`, and
-  `cmod --help` lists it with its title.
+- On this Mac, `cmod import` prints what `totalrecall import` prints, and `cmod --help` lists it
+  with its title.
