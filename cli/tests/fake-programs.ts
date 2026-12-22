@@ -132,9 +132,18 @@ if (listens !== undefined) {
   }
 }
 const activated = ["/bin/sh", "-c", "export LISTEN_FDS=" + (heldPort === undefined ? 1 : 2) + " LISTEN_PID=$$; exec \\"$0\\" \\"$@\\""]
+const testRun = Number(fs.readFileSync(process.env.HOME + "/test-run", "utf8"))
+const isTestRunning = () => {
+  try {
+    return process.kill(testRun, 0)
+  } catch {
+    return false
+  }
+}
+setInterval(() => isTestRunning() || process.kill(-process.pid, "SIGKILL"), 1000)
 while (true) {
-  Bun.spawnSync(held === undefined ? argv : [...activated, ...argv], { env, stdio: ["inherit", "inherit", stderr, ...(held === undefined ? [] : [held]), ...(heldPort === undefined ? [] : [heldPort])] })
-  Bun.sleepSync(1000)
+  await Bun.spawn(held === undefined ? argv : [...activated, ...argv], { env, stdio: ["inherit", "inherit", stderr, ...(held === undefined ? [] : [held]), ...(heldPort === undefined ? [] : [heldPort])] }).exited
+  await Bun.sleep(1000)
 }`
 
 const serviceManager = `#!/bin/sh
