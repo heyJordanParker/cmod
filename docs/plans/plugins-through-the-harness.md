@@ -46,24 +46,40 @@ Docker Engine and its OCI runtimes, the Module's recorded Precedent (`cli/src/ha
 
 **How a command reaches the harness.** `withHarness` in `cli/src/harness/command.ts` starts `cmod-claude-code serve --stdio` and calls `cmod/Harness` on it. This is the only way a command reaches the harness, with or without `cmod serve`. `cmod serve` keeps the connection it has.
 
-**The methods `cmod/Harness` gains**, by the approved names:
+**The methods `cmod/Harness` gains.** Plugins:
 
 ```ts
 plugins(in?: Folder): Plugin[]            // built-ins, links, and session copies too
-changePlugin(change: PluginChange): void  // install, update, remove, enable, disable
+changePlugin(change: PluginChange): void  // install, update, remove, enable, disable, autoUpdate
 configurePlugin(plugin: Plugin, options: Options): void
 link(checkout: Folder): Plugin
 unlink(checkout: Folder): boolean
-validate(checkout: Folder): Refusal | null
-pluginFiles(checkout: Folder): File[]     // the manifest files a mod's package.json gives
-changeSettings(mod: Mod, changes: SettingChange[]): void   // [] puts back what was there
-bindKeys(mod: Mod, keys: Hotkey[]): { bound: Hotkey[]; kept: Hotkey[] }
-linkRules(project: Folder): LinkedRules[]
 ```
 
-- `configRoot(): Folder` is the last one. The approved list also names `home`. It answered the same folder, so it is not built.
-- `pluginFiles` returns text and writes nothing. `cmod check` writes it, and `cmod publish` fails on a difference, as each does today.
-- `changePlugin` takes the marketplace steps in: adding one, pinning a release, and turning on its updates are how Claude Code installs, so no cmod command names a marketplace.
+A mod author's checkout:
+
+```ts
+validate(checkout: Folder, use: 'link' | 'release'): Refusal | null
+test(checkout: Folder): Refusal | null    // the harness's own test kit
+types(checkout: Folder): File[]           // the harness's API, which the author's tsc reads
+pluginFiles(checkout: Folder, use: 'link' | 'release'): File[]
+```
+
+A person's own files:
+
+```ts
+changeSettings(mod: Mod, changes: SettingChange[]): void   // [] puts back what was there
+hotkeys(): Hotkey[]                                        // each key and what it runs now
+bindKeys(mod: Mod, keys: Hotkey[]): { bound: Hotkey[]; kept: Hotkey[] }   // [] unbinds
+linkRules(project: Folder, mods: Plugin[]): LinkedRules[]  // exactly these mods' rules
+configRoot(): Folder
+```
+
+- The names are the approved list's. `test`, `types`, and `hotkeys` are new, because `cmod check` and `cmod hotkeys` read all three from Claude Code today. `home` answered the same folder as `configRoot`, so it is not built.
+- `pluginFiles` and `types` return text and write nothing. `cmod check` writes it, and `cmod publish` fails on a difference, as each does today. For a release, `pluginFiles` answers the bundled hooks module and its `hooks.json` too, and `cmod new` writes what it answers for an empty mod. So no file of `.claude-plugin/` or `hooks/` is named in cmod.
+- A `Plugin` says `isAutoUpdated` and its `source`, so `cmod setup` prints that it turned updates on only when they were off.
+- `linkRules` makes the project hold the rules of the mods it is given and of no other mod. `cmod teardown` leaves the mod out, and `cmod try` adds its own.
+- `changePlugin` takes the marketplace steps in: adding one and pinning a release are how Claude Code installs, so no cmod command names a marketplace.
 - `cmod try` calls `launch` with `isTrial: true` and runs the command line it gets in the person's terminal. The harness puts its settings back when that process ends.
 
 **Files.**
@@ -76,6 +92,7 @@ cli/src/
 ├── claude.ts            - deleted, 540 lines
 ├── settings.ts          - deleted, 383 lines
 ├── rules.ts             - deleted
+├── commands/publish.ts  ~ takes the hooks bundle from pluginFiles
 └── plugin.ts            ~ keeps package.json, loses .claude-plugin/plugin.json
 ```
 
@@ -100,5 +117,5 @@ An install never fails in the swap: until step 3 cmod runs its own code, and fro
 ## Done when
 
 - `cmod install`, `link`, `check`, and `publish` work as before on this Mac, devbox, and Mac Studio, shown by running each once there.
-- `grep -rE "claude plugin|settings\.json|keybindings\.json|\.claude/rules" cli/src` prints nothing.
+- `grep -rE "claude plugin|settings\.json|keybindings\.json|\.claude/|\.claude-plugin|hooks\.json" cli/src` prints nothing.
 - `cli/src/claude.ts`, `settings.ts`, and `rules.ts` are gone, and cmod-claude-code's copy is the only one.
