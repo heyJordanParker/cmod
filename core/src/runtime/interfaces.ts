@@ -740,6 +740,7 @@ export type SessionComputer = {
   mail(session: SessionId, options: { readonly last?: number; readonly id?: MailId }): Promise<readonly Mail[]>
   keepTask(task: StartedTask): Promise<void>
   keepStartedBy(session: SessionId, by: SessionId): Promise<void>
+  keepStart(session: SessionId, started: { readonly task?: string; readonly openedBy?: string }): Promise<void>
   moveTask(child: SessionId, move: (task: KeptTask) => TaskMove | undefined, sentAt: string): Promise<MovedTask | undefined>
   startRound(child: SessionId, sentAt: string): Promise<KeptTask | undefined>
   acknowledge(child: SessionId, reason: string): Promise<boolean>
@@ -901,6 +902,7 @@ export function routeSessions({
     remove: writing(stored.remove),
     keepTask: writing(stored.keepTask),
     keepStartedBy: writing(stored.keepStartedBy),
+    keepStart: writing(stored.keepStart),
     moveTask: writing(stored.moveTask),
     startRound: writing(stored.startRound),
     acknowledge: writing(stored.acknowledge),
@@ -1693,6 +1695,7 @@ export function routeSessions({
     const fork = task['fork']
     if (fork !== undefined && !(isObject(fork) && typeof fork['source'] === 'string' && (fork['at'] === undefined || typeof fork['at'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a fork of { source, at } when it gives one, source the session its conversation copies and at the message it ends with.`)
     if (task['isForeground'] !== undefined && (task['isForeground'] !== true || typeof task['parent'] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes isForeground: true only with the parent whose turn waits on the session.`)
+    if (task['openedBy'] !== undefined && (typeof task['openedBy'] !== 'string' || typeof task['parent'] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes openedBy, the id of the tool call that starts the session, only with the parent that made the call.`)
     if (task['asAgent'] !== undefined && (task['asAgent'] !== true || typeof task['parent'] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes asAgent: true only with the parent whose agent the session joins.`)
     const { device: named, parentDevice, asAgent: joinsAgent, agent: movedAgent, ...asked } = task
     if (movedAgent !== undefined && !(typeof movedAgent === 'string' && agentIdPattern.test(movedAgent))) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes agent as an agent id, ag_ and twelve base32 characters.`)
@@ -1714,6 +1717,7 @@ export function routeSessions({
       if (typeof given.prompt === 'string' && given.prompt.trim() !== '') handedPrompt(session)
       if (branch !== undefined && branch !== session) throw new Error(`${given.harness ?? claudeCodeHarness} started the asAgent session as ${session}, not the id ${branch} cmod gave it.`)
       if (parent !== undefined && !asAgent) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt, ...(task['isForeground'] === true ? { isForeground: true } : {}) })
+      if (parent !== undefined && typeof task['openedBy'] === 'string') await computer.keepStart(session, { openedBy: task['openedBy'] })
       changed({ session, part: 'running' })
       const cwd = given.cwd ?? ''
       const forkedFrom = given.forkedFrom ?? given.fork?.source
@@ -1841,7 +1845,9 @@ export function routeSessions({
     const session = typeof rest['id'] === 'string' ? SessionId.parse(rest['id']) : SessionId.parse(globalThis.crypto.randomUUID())
     await claimTask(session, taskId)
     try {
-      return await withTask(await begin({ ...rest, id: session }))
+      const started = await begin({ ...rest, id: session })
+      await computer.keepStart(started.id, { task: taskId })
+      return await withTask(started)
     } catch (error) {
       const current = held.get(session)
       const claim = current?.claim

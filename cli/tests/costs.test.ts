@@ -1,0 +1,58 @@
+import { expect, test } from 'bun:test'
+import { MessageId, SessionId } from '@cmodjs/core/src/ids.js'
+import type { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
+import { sumCosts, type CostSources } from '../src/costs.js'
+import type { StoredRequest } from '../src/telemetry.js'
+
+const checkout = 'th_aaaabbbbcccc'
+const search = 'th_ddddeeeeffff'
+const lead = '11111111-2222-4333-8444-555555555555'
+const reviewer = '66666666-2222-4333-8444-555555555555'
+
+const at = (minute: string) => `2026-12-20T10:${minute}:00.000Z`
+
+const opening = (session: string, minute: string, text: string, isFirst = false) => {
+  const id = MessageId.parse(`${session}-${minute}`)
+  const prompt: Prompt = { id, at: at(minute), type: 'prompt', text, from: { type: 'mod', name: 'cmod' }, images: [], session: SessionId.parse(session), context: 1, turn: id }
+  return { at: at(minute), prompts: [{ prompt, isFirst }] }
+}
+
+const request = (session: string, minute: string, costUsd: number): StoredRequest => ({ session, at: at(minute), model: 'claude-opus-5-6', kind: 'turn', input: 0, output: 0, cacheRead: 0, cacheCreation: 0, costUsd, durationMs: 1000 })
+
+const sources = (openings: Readonly<Record<string, readonly ReturnType<typeof opening>[]>>, starts: Readonly<Record<string, ReturnType<CostSources['startOf']>>>): CostSources => ({
+  openings: async (session) => openings[session] ?? [],
+  tasksOfMail: () => undefined,
+  startOf: (session) => starts[session] ?? {},
+  placeOf: async () => ({}),
+  commits: () => [],
+})
+
+const byTask = async (requests: readonly StoredRequest[], from: CostSources) => (await sumCosts(requests, {}, ['task'], from)).map(({ group, costUsd }) => [group.task, costUsd])
+
+test("a subagent's requests, and the turn its answer starts, count to the task of the turn that started it, even while the parent works on another", async () => {
+  const from = sources(
+    {
+      [lead]: [
+        opening(lead, '00', `Build #${checkout}`),
+        opening(lead, '10', `Answer #${search}`),
+        opening(lead, '20', `<cmod-message from="${reviewer}" title="Review">\nThe review found nothing.\n</cmod-message>`),
+      ],
+      [reviewer]: [opening(reviewer, '05', 'Review the diff', true)],
+    },
+    { [reviewer]: { parent: lead, openedBy: 'toolu_1', openedAt: at('05') } },
+  )
+
+  expect(await byTask([request(lead, '01', 1), request(reviewer, '15', 2), request(lead, '16', 4), request(lead, '21', 8)], from)).toEqual([[checkout, 11], [search, 4]])
+})
+
+test('a session started on a task counts its first turn to it, and a session another session starts with no task inherits none', async () => {
+  const from = sources({ [lead]: [opening(lead, '00', 'Fix the retry', true), opening(lead, '10', 'Now the docs')], [reviewer]: [opening(reviewer, '00', 'Fix the retry', true)] }, { [lead]: { task: checkout }, [reviewer]: {} })
+
+  expect(await byTask([request(lead, '01', 1), request(lead, '11', 2), request(reviewer, '01', 4)], from)).toEqual([['none', 6], [checkout, 1]])
+})
+
+test('a prompt that names two threads counts to several, and never to either', async () => {
+  const from = sources({ [lead]: [opening(lead, '00', `Compare #${checkout} and #${search}`)] }, {})
+
+  expect([await byTask([request(lead, '01', 1)], from), (await sumCosts([request(lead, '01', 1)], { task: checkout }, [], from)).length]).toEqual([[['several', 1]], 0])
+})

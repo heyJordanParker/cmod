@@ -1017,6 +1017,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     }
     return below
   })
+  const servedTelemetry = () => provided.serveProvider(telemetryInterface) as InterfaceProvider<typeof telemetryInterface>
   const imports: Imports = {
     sessions: client.sessions,
     commands: {
@@ -1111,9 +1112,17 @@ async function createMod<State extends object, Declared extends Options>(definit
     },
     telemetry: {
       query: async (filter, options) => {
-        const page = await (provided.serveProvider(telemetryInterface) as InterfaceProvider<typeof telemetryInterface>).query({ ...(filter.since === undefined ? {} : { since: filter.since }), ...(filter.name === undefined ? {} : { name: filter.name }), ...(filter.limit === undefined ? {} : { limit: filter.limit }), ...(filter.sessions === undefined ? {} : { sessions: [...filter.sessions] }), ...(filter.roles === undefined ? {} : { roles: [...filter.roles] }), ...(filter.attributes === undefined ? {} : { attributes: { ...filter.attributes } }) }, options)
+        const page = await servedTelemetry().query({ ...(filter.since === undefined ? {} : { since: filter.since }), ...(filter.name === undefined ? {} : { name: filter.name }), ...(filter.limit === undefined ? {} : { limit: filter.limit }), ...(filter.sessions === undefined ? {} : { sessions: [...filter.sessions] }), ...(filter.roles === undefined ? {} : { roles: [...filter.roles] }), ...(filter.attributes === undefined ? {} : { attributes: { ...filter.attributes } }) }, options)
         return { spans: page.spans.map((span) => ({ ...span, session: span.session === null ? null : SessionId.parse(span.session), device: { id: DeviceId.parse(span.device.id), name: span.device.name } })), unreached: page.unreached.map((device) => ({ id: DeviceId.parse(device.id), name: device.name })) }
       },
+      sum: async ({ sessions, roles, ...filter }, { by, on }) => {
+        const page = await servedTelemetry().sum({ ...filter, ...(sessions === undefined ? {} : { sessions: [...sessions] }), ...(roles === undefined ? {} : { roles: [...roles] }) }, { by: [...by], ...(on === undefined ? {} : { on }) })
+        return { rows: page.rows, unreached: page.unreached.map((device) => ({ id: DeviceId.parse(device.id), name: device.name })) }
+      },
+      onChange: (listener) => servedTelemetry().onChange(({ session }) => {
+        bind(imports)
+        return listener({ session: SessionId.parse(session) })
+      }),
     },
     board: createModBoard({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
     mods: {

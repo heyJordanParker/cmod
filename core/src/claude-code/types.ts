@@ -134,7 +134,9 @@ declare module 'claude-code' {
     'cmod/Telemetry': {
       methods: {
         query(filter: { since?: string; sessions?: string[]; name?: string; attributes?: Record<string, JsonValue>; limit?: number }, options?: { on?: 'every' }): { spans: { trace: string; id: string; parent: string | null; name: string; session: string | null; device: { id: string; name: string }; start: string; end: string; attributes: Record<string, JsonValue> }[]; unreached: { id: string; name: string }[] }
+        sum(filter: { since?: string; until?: string; sessions?: string[]; roles?: string[]; task?: string; agent?: string; project?: string; commit?: string }, options: { by: ('task' | 'agent' | 'project' | 'commit' | 'session' | 'model' | 'kind' | 'day')[]; on?: 'every' }): { rows: { group: Partial<Record<'task' | 'agent' | 'project' | 'commit' | 'session' | 'model' | 'kind' | 'day', string>>; costUsd: number; input: number; output: number; cacheRead: number; cacheCreation: number; requests: number; activeMs: number }[]; unreached: { id: string; name: string }[] }
       }
+      events: { Change: { readonly session: string } }
     }
     'cmod/Move': {
       methods: {

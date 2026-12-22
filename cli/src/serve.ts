@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
-import { dirname, isAbsolute, join, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, parseDuration, devicePath, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, settingsRow, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
@@ -24,6 +24,7 @@ import { defaultReleasePolicy, mayRelease, releasePolicyOf } from '@cmodjs/core/
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import type { BoardClaim } from '@cmodjs/core/src/mod.js'
 import { boardModsOf, boardPeerOf } from './board/peers.js'
+import { commitsIn } from './commits.js'
 import { dropClaim, keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
@@ -44,7 +45,7 @@ import { cachedRepository, checkoutRootOf, isGuarded, lookupRepository, reposito
 import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
-import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, type TelemetryFilter, type TelemetryPage } from './telemetry.js'
+import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, type CostPage, type TelemetryPage } from './telemetry.js'
 import { agentCatalogs, projectRootOf, type WithAgent } from './agents.js'
 import { openStore, serveDatabase } from './database.js'
 import { boardDatabase } from './board/stream.js'
@@ -57,7 +58,7 @@ export type Adapter = { readonly program: string; readonly argv: readonly string
 
 const olderPluginNames = ['cmod/SessionStore', 'cmod/Session']
 
-const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'startedBy', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', 'args', 'disablesInstalledPlugins', 'asAgent', 'agent', 'claims', 'isForeground'])
+const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'startedBy', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', 'args', 'disablesInstalledPlugins', 'asAgent', 'agent', 'claims', 'isForeground', 'openedBy'])
 
 const olderPluginPath = /^\/api\/sessions\/[\w-]{1,128}(\/events)?$/
 
@@ -653,8 +654,21 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
       others: async () => {
         const here = (await device).device?.id
         return (await routing.providers.list(telemetryInterface)).flatMap((provider) =>
-          provider.device === undefined || provider.device.id === here || provider.mod !== cmodPluginName ? [] : [{ device: provider.device, query: (filter: TelemetryFilter) => routing.providers.call({ interface: telemetryInterface, method: 'query', args: [filter], ...provider }) as Promise<TelemetryPage> }],
+          provider.device === undefined || provider.device.id === here || provider.mod !== cmodPluginName ? [] : [{ device: provider.device, query: (filter) => routing.providers.call({ interface: telemetryInterface, method: 'query', args: [filter], ...provider }) as Promise<TelemetryPage>, sum: (filter, by) => routing.providers.call({ interface: telemetryInterface, method: 'sum', args: [filter, { by }], ...provider }) as Promise<CostPage> }],
         )
+      },
+      translated: () => translated(),
+      costs: {
+        openings: (session, since) => index.readOpenings({ session: SessionId.parse(session), project: '', since }),
+        tasksOfMail: (id) => mail.contextOfMail(id)?.tasks,
+        startOf: (session) => mail.startOf(session),
+        placeOf: async (session) => {
+          const id = SessionId.parse(session)
+          const agent = mail.computer.knownAgentOf(id)
+          const found = await index.getSession({ session: id, project: '', held: [], harnessRunning: runningSessions(), by: 'telemetry' })
+          return { ...(agent === undefined ? {} : { agent }), ...(found === undefined ? {} : { project: basename(found.repository ?? found.project) }) }
+        },
+        commits: (since) => commitsIn(telemetry, since),
       },
     }),
     programs: {
@@ -954,6 +968,18 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
       await Promise.race([heardNext, new Promise<void>((resolve) => setTimeout(resolve, left).unref())])
     }
   }
+  const translated = sharedPass(async () => {
+    const harnesses = await localHarnesses()
+    if (harnesses.length === 0) return
+    const sessions = await telemetry.translate(async (record) => {
+      for (const harness of harnesses) {
+        const request = await harness.translate(record)
+        if (request !== null) return request
+      }
+      return null
+    })
+    for (const session of sessions) routing.interfaces.emit(telemetryInterface, 'Change', { session })
+  })
   let areAdaptersStarted = false
   const modProgramOf = (name: string): string | undefined => [join(programsFolder(), `cmod-${name}`)].find((path) => existsSync(path)) ?? Bun.which(`cmod-${name}`) ?? undefined
   const served = () => harnesses.filter((name) => adapters.some((adapter) => adapterHarness(adapter.program) === name) || modProgramOf(name) !== undefined)
@@ -1254,7 +1280,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
       if (typeof keep === 'string') telemetry.prune(session, Date.now() - parseDuration(keep))
     }
   }
-  const otlp = serveOtlp(telemetry, otlpFd === undefined ? { port: telemetryPort() } : { fd: otlpFd, path: join(storeFolder(process.env), `otlp.sock.${process.pid}`) }, { recorded: (sessions) => pruneTelemetry(sessions).catch((error: unknown) => report('pruned telemetry', error)), report: (error) => report('listened for OpenTelemetry', error) })
+  const otlp = serveOtlp(telemetry, otlpFd === undefined ? { port: telemetryPort() } : { fd: otlpFd, path: join(storeFolder(process.env), `otlp.sock.${process.pid}`) }, { recorded: (sessions) => { void translated().catch((error: unknown) => report('read the model requests in telemetry', error)); return pruneTelemetry(sessions).catch((error: unknown) => report('pruned telemetry', error)) }, report: (error) => report('listened for OpenTelemetry', error) })
   const pruning = setInterval(() => void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error)), telemetryPruneMs)
   void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error))
   const releasing = setInterval(() => {
@@ -1673,6 +1699,9 @@ pragma user_version = 33;`
 const mailContexts = `alter table queue add column context text;
 pragma user_version = 34;`
 
+const mailStarts = `create table starts (session text primary key, task text, openedBy text);
+pragma user_version = 35;`
+
 const mailMarks = `alter table agents add column pinned integer not null default 0;
 alter table agents add column resting integer not null default 0;
 pragma user_version = 25;`
@@ -1750,7 +1779,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'keepStartedBy' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly startedBy: ReadonlyMap<SessionId, SessionId>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; keepChoice(session: SessionId, chosen: ChosenSettings): void; choiceOf(session: SessionId): ChosenSettings | undefined; choices(): readonly (readonly [SessionId, ChosenSettings])[]; forgetChoice(session: SessionId): void; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; moveLaunch(from: SessionId, to: SessionId): void; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'keepStartedBy' | 'keepStart' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; contextOfMail(id: number): MailContext | undefined; startOf(session: string): { readonly task?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly startedBy: ReadonlyMap<SessionId, SessionId>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; keepChoice(session: SessionId, chosen: ChosenSettings): void; choiceOf(session: SessionId): ChosenSettings | undefined; choices(): readonly (readonly [SessionId, ChosenSettings])[]; forgetChoice(session: SessionId): void; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; moveLaunch(from: SessionId, to: SessionId): void; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1803,6 +1832,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 31) db.transaction(() => db.exec(mailChoices))()
   if (version() === 32) db.transaction(() => db.exec(mailAgentDefinitions))()
   if (version() === 33) db.transaction(() => db.exec(mailContexts))()
+  if (version() === 34) db.transaction(() => db.exec(mailStarts))()
   const carryDefinition = (to: SessionId, from: SessionId) => void db.query('insert or ignore into defined_agents (session, agent) select ?1, agent from defined_agents where session = ?2').run(to, from)
   const launchOf = (session: SessionId): Launch | undefined => {
     const row = db.query<LaunchRow, [string]>('select * from launches where session = ? and openedAt is not null').get(session)
@@ -1925,6 +1955,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       queue: async (sent) => queue(sent),
       amend: async (id, { session, via, text, type }) => void db.query('update queue set session = coalesce(?, session), via = coalesce(?, via), text = coalesce(?, text), type = coalesce(?, type) where id = ?').run(session ?? null, via === undefined ? null : JSON.stringify(via), text ?? null, type ?? null, id),
       keepStartedBy: async (session, by) => void db.query('insert into started (session, by) values (?, ?) on conflict (session) do update set by = excluded.by').run(session, by),
+      keepStart: async (session, { task, openedBy }) => void db.query('insert into starts (session, task, openedBy) values (?1, ?2, ?3) on conflict (session) do update set task = coalesce(?2, task), openedBy = coalesce(?3, openedBy)').run(session, task ?? null, openedBy ?? null),
       keepTask: async (task) =>
         void db
           .query(
@@ -2081,6 +2112,15 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
     keepRepository: (session, found) => void db.query('insert into repositories (session, repository, repository_url, root) values (?, ?, ?, ?) on conflict (session) do update set repository = excluded.repository, repository_url = excluded.repository_url, root = excluded.root').run(session, found.repository, found.repositoryUrl, found.root ?? null),
     forgetRepository: (session) => void db.query('delete from repositories where session = ?').run(session),
     repositories: () => db.query<{ session: string; repository: string; repositoryUrl: string; root: string | null }, []>('select session, repository, repository_url as repositoryUrl, root from repositories').all().map(({ root, ...kept }) => ({ ...kept, ...(root === null ? {} : { root }) })),
+    contextOfMail(id) {
+      const row = db.query<{ context: string | null; text: string }, [number]>('select context, text from queue where id = ?').get(id)
+      if (row === null) return undefined
+      return row.context === null ? contextOf(row.text) : (JSON.parse(row.context) as MailContext)
+    },
+    startOf(session) {
+      const row = db.query<{ task: string | null; openedBy: string | null; parent: string | null; openedAt: string | null }, [string]>('select starts.task, starts.openedBy, sessions.parent, sessions.openedAt from starts left join sessions using (session) where session = ?').get(session)
+      return Object.fromEntries(Object.entries(row ?? {}).filter(([, value]) => value !== null))
+    },
     launchOf,
     keepChoice: (session, { title, model, effort, agentType }) =>
       void db.query('insert into choices (session, title, model, effort, agentType) values (?1, ?2, ?3, ?4, ?5) on conflict (session) do update set title = coalesce(?2, title), model = coalesce(?3, model), effort = coalesce(?4, effort), agentType = coalesce(?5, agentType)').run(session, title ?? null, model ?? null, effort ?? null, agentType ?? null),

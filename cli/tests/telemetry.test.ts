@@ -145,3 +145,52 @@ test("a session's commit and its amend are recorded beside the repository's own 
     await rm(folder, { recursive: true, force: true })
   }
 })
+
+const requestsOf = (session: string, requests: readonly { readonly at: string; readonly costUsd: number }[]) => ({
+  resourceLogs: [{ scopeLogs: [{ logRecords: requests.map(({ at, costUsd }) => ({ timeUnixNano: nanos(at), attributes: Object.entries({ 'event.name': 'api_request', 'session.id': session, model: 'claude-opus-5-6', query_source: 'repl_main_thread' }).map(([key, value]) => ({ key, value: text(value) })).concat([{ key: 'cost_usd', value: { doubleValue: costUsd } as never }, { key: 'duration_ms', value: { intValue: '1000' } as never }]) })) }] }],
+})
+
+test('cmod telemetry sum counts each request to the thread its turn works on, a background report to the turn that started the work, and a commit to the turns before it on its task', async () => {
+  const port = freePort()
+  const [checkout, search] = ['th_aaaabbbbcccc', 'th_ddddeeeeffff']
+  const transcript = (home: string) => {
+    const cwd = join(home, 'work')
+    const row = (type: string, uuid: string, at: string, fields: object) => ({ type, uuid, sessionId: 'worker', timestamp: `2026-12-20T${at}.000Z`, cwd, ...fields })
+    const prompt = (uuid: string, at: string, content: string, origin?: string) => row('user', uuid, at, { ...(origin === undefined ? {} : { origin: { kind: origin } }), message: { role: 'user', content } })
+    const reply = (uuid: string, at: string, block: object = { type: 'text', text: 'Done' }) => row('assistant', uuid, at, { message: { role: 'assistant', model: 'claude-opus-5-6', content: [block] } })
+    const report = (uuid: string, at: string, call: string) => prompt(uuid, at, `<task-notification>\n<task-id>${call}</task-id>\n<tool-use-id>${call}</tool-use-id>\n<status>completed</status>\n<summary>Background command completed</summary>\n</task-notification>`, 'task-notification')
+    const ended = (uuid: string, at: string) => row('system', uuid, at, { subtype: 'turn_duration' })
+    return [
+      prompt('u1', '10:00:00', `What is #${search}?`, 'human'),
+      reply('a1', '10:00:05'),
+      ended('s1', '10:00:06'),
+      prompt('u2', '10:01:00', `<cmod-message from="planner">\nBuild #${checkout}\n</cmod-message>`),
+      reply('a2', '10:01:05', { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'bun test', run_in_background: true } }),
+      row('user', 'r2', '10:01:06', { message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'Command running in background with ID: b1' }] } }),
+      reply('a3', '10:01:07'),
+      ended('s2', '10:01:08'),
+      prompt('u3', '10:02:00', `<cmod-message from="planner">\nAnswer #${search}\n</cmod-message>`),
+      reply('a4', '10:02:05'),
+      ended('s3', '10:02:06'),
+      report('u4', '10:03:00', 'toolu_1'),
+      reply('a5', '10:03:05', { type: 'tool_use', id: 'toolu_2', name: 'Bash', input: { command: 'bun run build', run_in_background: true } }),
+      row('user', 'r5', '10:03:06', { message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'Command running in background with ID: b2' }] } }),
+      reply('a6', '10:03:07'),
+      ended('s4', '10:03:08'),
+      report('u5', '10:04:00', 'toolu_2'),
+      reply('a7', '10:04:05'),
+    ].map((each) => JSON.stringify(each)).join('\n') + '\n'
+  }
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', (home) => ({ 'work/.keep': '', [`.claude/projects/${join(home, 'work').replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: transcript(home) }), { CMOD_TELEMETRY_PORT: port })
+  await cmodWith(mac.home, {}, 'sessions', 'index')
+  await exported(port, '/v1/logs', requestsOf('worker', [{ at: '2026-12-20T10:00:05Z', costUsd: 1 }, { at: '2026-12-20T10:01:05Z', costUsd: 2 }, { at: '2026-12-20T10:02:05Z', costUsd: 4 }, { at: '2026-12-20T10:03:05Z', costUsd: 8 }, { at: '2026-12-20T10:04:05Z', costUsd: 16 }]))
+  const commit = (id: string, at: string, sha: string) => ({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: id, spanId: id, name: 'commit', startTimeUnixNano: nanos(at), endTimeUnixNano: nanos(at), attributes: [{ key: 'session.id', value: text('worker') }, { key: 'vcs.ref.head.revision', value: text(sha) }] }] }] }] })
+  await exported(port, '/v1/traces', commit('c1', '2026-12-20T10:02:05.500Z', 'a11ce'))
+  await exported(port, '/v1/traces', commit('c2', '2026-12-20T10:03:06Z', 'b0b'))
+  const summed = async (...args: string[]) => (JSON.parse((await cmod(mac.home, 'telemetry', 'sum', '--json', ...args)).stdout) as { readonly rows: readonly { readonly group: object; readonly costUsd: number; readonly requests: number; readonly activeMs: number }[] }).rows.map(({ group, costUsd, requests, activeMs }) => [group, costUsd, requests, activeMs])
+
+  expect(await summed('--by', 'task')).toEqual([[{ task: checkout }, 26, 3, 3000], [{ task: search }, 4, 1, 1000], [{ task: 'none' }, 1, 1, 1000]])
+  expect(await summed('--by', 'commit')).toEqual([[{ commit: 'none' }, 17, 2, 2000], [{ commit: 'b0b' }, 10, 2, 2000], [{ commit: 'a11ce' }, 4, 1, 1000]])
+  expect(await summed('--task', checkout, '--by', 'project,model')).toEqual([[{ project: 'work', model: 'claude-opus-5-6' }, 26, 3, 3000]])
+  expect(await summed('--commit', 'a11')).toEqual([[{}, 4, 1, 1000]])
+})

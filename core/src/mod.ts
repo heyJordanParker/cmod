@@ -130,6 +130,23 @@ export type Span = {
 
 export type TelemetryFilter = { readonly since?: string; readonly sessions?: readonly SessionId[]; readonly roles?: readonly string[]; readonly name?: string; readonly attributes?: Readonly<Record<string, JsonValue>>; readonly limit?: number }
 
+export type CostFilter = { readonly since?: string; readonly until?: string; readonly sessions?: readonly SessionId[]; readonly roles?: readonly string[]; readonly task?: string; readonly agent?: string; readonly project?: string; readonly commit?: string }
+
+export type CostKey = 'task' | 'agent' | 'project' | 'commit' | 'session' | 'model' | 'kind' | 'day'
+
+export type CostRow = {
+  readonly group: Readonly<Partial<Record<CostKey, string>>>
+  readonly costUsd: number
+  readonly input: number
+  readonly output: number
+  readonly cacheRead: number
+  readonly cacheCreation: number
+  readonly requests: number
+  readonly activeMs: number
+}
+
+export type CostPage = { readonly rows: readonly CostRow[]; readonly unreached: readonly Pick<Device, 'id' | 'name'>[] }
+
 export type TelemetryPage = { readonly spans: readonly Span[]; readonly unreached: readonly Pick<Device, 'id' | 'name'>[] }
 
 export type SessionWire = { id: string; title: string; color?: string; project: string; cwd: string; repository?: string; repositoryUrl?: string; root?: string; pinned?: boolean; resting?: boolean; activity?: string; model: string; startedAt: string; lastAt: string; harness: string; parent?: string; startedBy?: string; isHeadless: boolean; metadata: Record<string, JsonValue>; forkedFrom?: string; isRunning: boolean; agentType?: string; effort?: string; visitedAt?: string; device?: { id: string; name: string }; process?: { id?: string; pid: number; startedAt: string; status?: ProcessStatus; statusSince?: string; jobs?: readonly SessionJob[]; hasBackgroundWork?: boolean; runner?: ProcessRunner; isOwned?: boolean }; release?: Partial<ReleasePolicy>; waitingFor?: { dialog: string; tool?: string; input?: Record<string, unknown>; question?: string }; contextPercent?: number; lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }; openCall?: { tool: string; summary: string }; end?: SessionEnd }
@@ -374,7 +391,11 @@ export type Imports = {
   readonly device: { read(): Promise<Device>; list(): Promise<readonly DeviceListing[]>; add(target: SshTarget): Promise<Device>; remove(device: Device): Promise<void> }
   readonly clipboard: { write(text: string): Promise<void> }
   readonly mods: { isLoaded(name: string): Promise<boolean> }
-  readonly telemetry: { query(filter: TelemetryFilter, options?: { on?: 'every' }): Promise<TelemetryPage> }
+  readonly telemetry: {
+    query(filter: TelemetryFilter, options?: { on?: 'every' }): Promise<TelemetryPage>
+    sum(filter: CostFilter, options: { by: readonly CostKey[]; on?: 'every' }): Promise<CostPage>
+    onChange(listener: (change: { readonly session: SessionId }) => unknown): Subscription
+  }
   readonly board: {
     upload(file: { data: Uint8Array; name: string; type?: string }): Promise<BoardAttachment>
     download(id: string): Promise<BoardAttachment & { data: Uint8Array }>
@@ -510,6 +531,8 @@ export const fs: Imports['fs'] = {
 
 export const telemetry: Imports['telemetry'] = {
   query: (filter, options) => bound().telemetry.query(filter, options),
+  sum: (filter, options) => bound().telemetry.sum(filter, options),
+  onChange: (listener) => bound().telemetry.onChange(listener),
 }
 
 function boundInbox(inbox: () => BoardInbox): BoardInbox {

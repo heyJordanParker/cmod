@@ -31,3 +31,5 @@
 - An agent or an app can list, draw, open, and press each session's widgets, views, and pages (`cmod ui`).
 - An agent can run a TypeScript script that reads and drives this computer's sessions (`cmod run`).
 - An agent can post to channels, with files that draw where its text names them, hand tasks to other sessions with claims, read an inbox, and wake another session by labeling a thread, or schedule posts and commands, as the session it runs in (`cmod board`, `cmod board upload`, `cmod board download`).
+- An agent can read what sessions' model requests cost, by Board task, commit, agent, project, model, or day, on every device cmod reaches (`cmod telemetry sum`).
+- An agent can read each turn, tool call, model request, and commit of a session as OpenTelemetry spans (`cmod telemetry query`).

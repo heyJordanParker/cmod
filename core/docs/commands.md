@@ -316,11 +316,20 @@ Reaches each running session's widgets, views, and pages from a script, as an ap
 ### cmod telemetry
 
 ```
+cmod telemetry sum [--by <key>]... [--task <thread>] [--agent <agent>] [--project <channel>] [--commit <sha>] [--session <session>]... [--role <role>]... [--since 2d] [--until <time>] [--every-device] [--json]
 cmod telemetry query [--session <session>]... [--role <role>]... [--name <span>] [--attribute <key>=<json>]... [--since 2d] [--limit <count>] [--every-device] [--json]
 cmod telemetry commit
 ```
 
-`cmod telemetry query` prints the OpenTelemetry spans and events of the sessions on this device, oldest first, each with its device, session, name, and duration, as `telemetry.query` answers them ([mod.md](mod.md#telemetry-what-sessions-did-and-how-long-it-took)). `--every-device` asks every device cmod reaches and names each one that did not answer.
+`cmod telemetry sum` prints what sessions' model requests cost: dollars, tokens, requests, and active time, one line for each group of `--by`, most dollars first, as `telemetry.sum` answers them ([mod.md](mod.md#telemetry-what-sessions-did-how-long-it-took-and-what-it-cost)). `--by` takes `task`, `agent`, `project`, `commit`, `session`, `model`, `kind`, or `day`, once for each key to group by, or several with commas. `--task`, `--agent`, `--project`, and `--commit` keep the requests of one, and `--every-device` adds up every device cmod reaches.
+
+```console
+$ cmod telemetry sum --by task --agent ag_x4p1vq7mzk2t --since 1d
+task             cost   input  output  cache read  cache write  requests  active
+th_osws74wktu3h  $42.94  1.2M  310.4k       61.0M         2.4M       988   1h15m
+```
+
+`cmod telemetry query` prints the OpenTelemetry spans and events of the sessions on this device, oldest first, each with its device, session, name, and duration, as `telemetry.query` answers them ([mod.md](mod.md#telemetry-what-sessions-did-how-long-it-took-and-what-it-cost)). `--every-device` asks every device cmod reaches and names each one that did not answer.
 
 `cmod telemetry commit` records the commit a session just made as a `commit` span, with its hash in `vcs.ref.head.revision` and its checkout in `cmod.repository`, and each commit an amend or a rebase rewrote as a `commit.rewrite` span, whose `cmod.commit.rewritten` is the old hash. git 2.54 and later runs it by itself in every session cmod launches, through config in the session's environment, beside the repository's own hooks and with no file written to any repository. A checkout in a temporary folder records none.
 

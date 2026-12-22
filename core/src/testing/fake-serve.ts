@@ -69,7 +69,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'keepStartedBy' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'keepStartedBy' | 'keepStart' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -148,6 +148,7 @@ export function memoryMail(): Mailbox {
     amend: async (id, fields) => change(id, fields),
     handed: async (id, at) => change(id, { handedAt: at }),
     keepStartedBy: async () => {},
+    keepStart: async () => {},
     keepTask: async (task) => void tasks.set(task.child, { status: 'running', at: task.openedAt, round: 1, acknowledged: false, ...task }),
     moveTask: async (child, decide, sentAt) => {
       const task = tasks.get(child)
@@ -413,6 +414,7 @@ export function fakeServe(
       mail: (...args) => answer('mail')(...args),
       keepTask: (...args) => answer('keepTask')(...args),
       keepStartedBy: (...args) => answer('keepStartedBy')(...args),
+      keepStart: (...args) => answer('keepStart')(...args),
       moveTask: (...args) => answer('moveTask')(...args),
   startRound: (...args) => answer('startRound')(...args),
   acknowledge: (...args) => answer('acknowledge')(...args),

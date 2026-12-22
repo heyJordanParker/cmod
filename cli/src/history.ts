@@ -12,6 +12,7 @@ import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
 import { Command } from '@cmodjs/core/src/session/context/turn/message/command.js'
 import { Reply } from '@cmodjs/core/src/session/context/turn/message/reply.js'
 import { Person } from '@cmodjs/core/src/session/context/turn/message/sender.js'
+import { Subagent } from '@cmodjs/core/src/session/subagent.js'
 import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-call.js'
 import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart } from '@cmodjs/core/src/session/context/turn/turn.js'
@@ -368,6 +369,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     readMessages: read('readMessages', reads, fresh),
     readTurns: read('readTurns', reads, fresh),
     readContexts: read('readContexts', reads, fresh),
+    readOpenings: read('readOpenings', reads, fresh),
     readTasks: read('readTasks', reads, fresh),
     readGoal: read('readGoal', reads, fresh),
     readState: read('readState', reads),
@@ -1466,6 +1468,67 @@ export function readTurns(history: History, request: { readonly session: Session
     const prompt = byId.get(MessageId.parse(turn.prompt))
     return prompt?.type === Prompt ? [{ prompt, context: turn.context, openedAt: turn.opened_at, ...(turn.closed_at === null ? {} : { closedAt: turn.closed_at }), ...(turn.device === null ? {} : { device: storedDevice(turn.device) }) }] : []
   })
+}
+
+export type Opening = { readonly at: string; readonly prompts: readonly { readonly prompt: Prompt; readonly isFirst: boolean }[] }
+
+type OpeningPlace = Place & { readonly type: string; readonly at: number }
+
+export function readOpenings(history: History, request: { readonly session: SessionId; readonly project: string; readonly since: string; readonly until?: string }): Opening[] {
+  const { session, since, until } = request
+  const first = history.catalog.query<{ prompt: string }, [string]>("select prompt from turns where session = ? and task = '' order by opened_at limit 1").get(session)?.prompt
+  const before = history.catalog.query<{ prompt: string }, [string, string]>("select prompt from turns where session = ? and task = '' and opened_at <= ? order by opened_at desc limit 1").get(session, since)?.prompt
+  const from = before === undefined ? undefined : placesOf(history, session, '', 'and m.id = $prompt', { $prompt: before }, { isKeyed: true })[0]
+  const rows = sessionWeeks(history.catalog, session)
+    .flatMap((week) =>
+      (
+        history.shards
+          .existing(week)
+          ?.query<Omit<OpeningPlace, 'week'>, [Params]>(`select ${placeColumns}, k.name as type, m.at from messages m ${placeNames} join names k on k.id = +m.type where ${named('session', '$session')} and m.task = 0 and m.offset >= $from and m.at <= $until and k.name in ('${Prompt}', '${Note}', '${Reply}', '${ToolCall}') order by m.offset, m.part`)
+          .all({ $session: session, $from: from?.offset ?? 0, $until: until === undefined ? Number.MAX_SAFE_INTEGER : Date.parse(until) }) ?? []
+      ).map((row) => ({ ...row, week })),
+    )
+    .toSorted((one, other) => one.offset - other.offset || one.part - other.part)
+  const isOpener = (row: OpeningPlace) => (row.type === Prompt ? row.turn === row.id : row.type === Note && row.turn === null)
+  const messages = new Map(messagesAt(history, rows.filter(isOpener)).map((message) => [message.id as string, message]))
+  const openings: { at: string; offset: number; prompts: { prompt: Prompt; isFirst: boolean }[]; isAnswered: boolean }[] = []
+  const lines = lineReader(history.catalog)
+  const promptsOf = (row: OpeningPlace): Opening['prompts'] | undefined => {
+    const message = isOpener(row) ? messages.get(row.id) : undefined
+    if (message?.type === Prompt) return [{ prompt: message, isFirst: message.id === first }]
+    if (message?.type !== Note || message.from.type !== Subagent || message.from.openedBy === undefined) return undefined
+    const call = callBefore(history, session, row, message.from.openedBy, lines)
+    if (call === undefined) return []
+    const opened = openings.findLast(({ offset }) => offset <= call.offset)
+    return opened?.prompts ?? readOpenings(history, { session, project: request.project, since: call.at, until: call.at }).at(-1)?.prompts ?? []
+  }
+  try {
+    for (const row of rows) {
+      const last = openings.at(-1)
+      const prompts = promptsOf(row)
+      if (prompts === undefined) {
+        if (last !== undefined && row.type !== Note) last.isAnswered = true
+      } else if (last === undefined || last.isAnswered) openings.push({ at: new Date(row.at).toISOString(), offset: row.offset, prompts: [...prompts], isAnswered: false })
+      else last.prompts.push(...prompts)
+    }
+  } finally {
+    lines.close()
+  }
+  return openings.map(({ at, prompts }) => ({ at, prompts }))
+}
+
+function callBefore(history: History, session: SessionId, report: OpeningPlace, callId: string, lines: ReturnType<typeof lineReader>): { readonly offset: number; readonly at: string } | undefined {
+  let before = report
+  for (let last = callSearchRows; ; last *= 4) {
+    const calls = placesOf(history, session, '', `and (m.offset, m.part) < ($offset, $part) and ${named('type', '$type', false)}`, { $offset: before.offset, $part: before.part, $type: ToolCall }, { last })
+    for (const place of calls.toReversed()) {
+      const call = lines.messages(place)?.[place.part]
+      if (call?.type === ToolCall && call.callId === callId) return { offset: place.offset, at: call.at }
+    }
+    const [earliest] = calls
+    if (earliest === undefined) return undefined
+    before = { ...report, offset: earliest.offset, part: earliest.part }
+  }
 }
 
 export function readContexts(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: SubagentId }): ContextData[] {

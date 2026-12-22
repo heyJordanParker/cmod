@@ -3,10 +3,11 @@ import { randomBytes } from 'node:crypto'
 import { chmodSync, rmSync } from 'node:fs'
 import { isObject, type JsonValue } from '@cmodjs/core/src/records.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import type { Attributes } from '@cmodjs/core/src/telemetry.js'
+import type { Attributes, Request as ModelRequest } from '@cmodjs/core/src/telemetry.js'
 import type { Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
 import { passConnections } from './activation.js'
+import { costKeys, mergedRows, sumCosts, type CostFilter, type CostKey, type CostRow, type CostSources } from './costs.js'
 
 type Place = Pick<Device, 'id' | 'name'>
 
@@ -14,9 +15,13 @@ export type DeviceSpan = Span & { readonly device: Place }
 
 export type TelemetryPage = { readonly spans: readonly DeviceSpan[]; readonly unreached: readonly Place[] }
 
+export type CostPage = { readonly rows: readonly CostRow[]; readonly unreached: readonly Place[] }
+
 export const telemetryPort = (): number => Number(process.env['CMOD_TELEMETRY_PORT'] ?? 4318)
 
 export const telemetryEndpoint = (): string => `http://127.0.0.1:${telemetryPort()}`
+
+export type StoredRequest = ModelRequest & { readonly session: string; readonly at: string }
 
 export type Span = {
   readonly trace: string
@@ -44,11 +49,18 @@ const schema = `
 create table if not exists spans (trace text not null, span text not null, parent text, name text not null, session text, start integer not null, end integer not null, attributes text not null, primary key (trace, span));
 create index if not exists spans_by_start on spans (start);
 create index if not exists spans_by_session on spans (session, start);
+create table if not exists requests (trace text not null, span text not null, session text not null, at integer not null, model text not null, kind text not null, input integer not null, output integer not null, cacheRead integer not null, cacheCreation integer not null, costUsd real, durationMs integer, primary key (trace, span));
+create index if not exists requests_by_at on requests (at);
+create index if not exists requests_by_session on requests (session, at);
+create table if not exists translated (id integer primary key check (id = 1), upto integer not null);
+insert or ignore into translated values (1, 0);
 `
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
 const spanOf = (row: SpanRow): Span => ({ trace: row.trace, id: row.span, parent: row.parent, name: row.name, session: row.session, start: iso(row.start), end: iso(row.end), attributes: JSON.parse(row.attributes) as Attributes })
+
+const translatedAtOnce = 1000
 
 export function openTelemetry(path: string) {
   const sqlite = new Sqlite(path, { create: true })
@@ -56,6 +68,7 @@ export function openTelemetry(path: string) {
   sqlite.exec('pragma synchronous = normal')
   sqlite.exec(schema)
   const insert = sqlite.query('insert or replace into spans (trace, span, parent, name, session, start, end, attributes) values (?, ?, ?, ?, ?, ?, ?, ?)')
+  const keepRequest = sqlite.query('insert or replace into requests (trace, span, session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, durationMs) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   return {
     record(spans: readonly Span[]): void {
       sqlite.transaction(() => {
@@ -82,8 +95,27 @@ export function openTelemetry(path: string) {
         .all(...values, limit)
         .map(spanOf)
     },
+    async translate(translated: (record: Attributes) => Promise<ModelRequest | null>): Promise<readonly string[]> {
+      const upto = sqlite.query<{ upto: number }, []>('select upto from translated').get()?.upto ?? 0
+      const rows = sqlite.query<SpanRow & { row: number }, [number, number]>('select rowid as row, * from spans where rowid > ? order by rowid limit ?').all(upto, translatedAtOnce)
+      const last = rows.at(-1)
+      if (last === undefined) return []
+      const found = (await Promise.all(rows.map(async (row) => ({ row, request: row.session === null ? null : await translated(JSON.parse(row.attributes) as Attributes) })))).flatMap(({ row, request }) => (row.session === null || request === null ? [] : [{ row, session: row.session, request }]))
+      sqlite.transaction(() => {
+        for (const { row, session, request } of found) keepRequest.run(row.trace, row.span, session, row.start, request.model, request.kind, request.input, request.output, request.cacheRead, request.cacheCreation, request.costUsd, request.durationMs)
+        sqlite.query('update translated set upto = ?').run(last.row)
+      })()
+      return [...new Set([...found.map((each) => each.session), ...(rows.length < translatedAtOnce ? [] : await this.translate(translated))])]
+    },
+    requests({ since, until, sessions }: { readonly since?: string; readonly until?: string; readonly sessions?: readonly string[] }): StoredRequest[] {
+      return sqlite
+        .query<Omit<StoredRequest, 'at'> & { at: number }, [number, number, string | null]>('select session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, durationMs from requests where at >= ?1 and at < ?2 and (?3 is null or session in (select value from json_each(?3))) order by at')
+        .all(since === undefined ? 0 : Date.parse(since), until === undefined ? Number.MAX_SAFE_INTEGER : Date.parse(until), sessions === undefined ? null : JSON.stringify(sessions))
+        .map((row) => ({ ...row, at: iso(row.at) }))
+    },
     sessions: (): (string | null)[] => sqlite.query<{ session: string | null }, []>('select distinct session from spans').all().map((row) => row.session),
     prune(session: string | null, before: number): number {
+      sqlite.query('delete from requests where session is ? and at < ?').run(session, before)
       return sqlite.query('delete from spans where session is ? and end < ?').run(session, before).changes
     },
     close: () => sqlite.close(),
@@ -187,24 +219,56 @@ const filterOf = (filter: unknown): TelemetryFilter => {
   return filter
 }
 
-export function serveTelemetry(telemetry: Telemetry, { here, rolesOf, others }: { readonly here: () => Promise<Place>; readonly rolesOf: (session: string) => Promise<readonly string[]>; readonly others: () => Promise<readonly { readonly device: Place; readonly query: (filter: TelemetryFilter) => Promise<TelemetryPage> }[]> }): Implementation {
+const costFields: readonly string[] = ['since', 'until', 'task', 'agent', 'project', 'commit']
+
+const costAskOf = (filter: unknown, options: unknown): { readonly filter: CostFilter; readonly by: readonly CostKey[]; readonly isEvery: boolean } => {
+  const by = isObject(options) ? options['by'] : undefined
+  const areStrings = (value: unknown) => Array.isArray(value) && value.every((each) => typeof each === 'string')
+  if (!isObject(filter) || !Object.entries(filter).every(([key, value]) => value === undefined || (costFields.includes(key) ? typeof value === 'string' : (key === 'sessions' || key === 'roles') && areStrings(value))) || !isObject(options) || !Array.isArray(by) || !by.every((key) => costKeys.includes(key as CostKey))) {
+    throw new RpcError(rpcCodes.invalidParams, `cmod/Telemetry.sum takes { since?, until?, sessions?, roles?, task?, agent?, project?, commit? } and { by, on? }, by a list of ${costKeys.join(', ')}.`)
+  }
+  return { filter, by: by as CostKey[], isEvery: options['on'] === 'every' }
+}
+
+type OtherDevice = { readonly device: Place; readonly query: (filter: TelemetryFilter) => Promise<TelemetryPage>; readonly sum: (filter: CostFilter, by: readonly CostKey[]) => Promise<CostPage> }
+
+export function serveTelemetry(telemetry: Telemetry, { here, rolesOf, others, translated, costs }: { readonly here: () => Promise<Place>; readonly rolesOf: (session: string) => Promise<readonly string[]>; readonly others: () => Promise<readonly OtherDevice[]>; readonly translated: () => Promise<void>; readonly costs: CostSources }): Implementation {
+  const sessionsWithin = async ({ roles, sessions }: { readonly roles?: readonly string[]; readonly sessions?: readonly string[] }) => {
+    if (roles === undefined) return sessions
+    const held = (await Promise.all(telemetry.sessions().map(async (session) => (session !== null && (await rolesOf(session)).some((role) => roles.includes(role)) ? [session] : [])))).flat()
+    return held.filter((session) => sessions?.includes(session) ?? true)
+  }
+  const everywhere = async <Page>(ask: (other: OtherDevice) => Promise<Page>): Promise<readonly ({ readonly page: Page } | { readonly unreached: Place })[]> =>
+    Promise.all(
+      (await others()).map((other) =>
+        ask(other).then(
+          (page) => ({ page }),
+          (error: unknown) => {
+            if (!isConnectionGone(error)) throw error
+            return { unreached: other.device }
+          },
+        ),
+      ),
+    )
   return {
+    sum: async (given: unknown, options?: unknown): Promise<CostPage> => {
+      const { filter, by, isEvery } = costAskOf(given, options)
+      await translated()
+      const sessions = await sessionsWithin(filter)
+      const { since, until } = filter
+      const rows = await sumCosts(telemetry.requests({ ...(since === undefined ? {} : { since }), ...(until === undefined ? {} : { until }), ...(sessions === undefined ? {} : { sessions }) }), filter, by, costs)
+      if (!isEvery) return { rows, unreached: [] }
+      const pages = await everywhere((other) => other.sum(filter, by))
+      return { rows: mergedRows([...rows, ...pages.flatMap((each) => ('page' in each ? each.page.rows : []))]), unreached: pages.flatMap((each) => ('unreached' in each ? [each.unreached] : [])) }
+    },
     query: async (filter: unknown, options?: unknown): Promise<TelemetryPage> => {
       const asked = filterOf(filter)
       const device = await here()
-      const { roles } = asked
-      const held = roles === undefined ? undefined : (await Promise.all(telemetry.sessions().map(async (session) => (session !== null && (await rolesOf(session)).some((role) => roles.includes(role)) ? [session] : [])))).flat()
-      const sessions = held === undefined ? asked.sessions : held.filter((session) => asked.sessions?.includes(session) ?? true)
+      const sessions = await sessionsWithin(asked)
       const own = telemetry.query({ ...asked, ...(sessions === undefined ? {} : { sessions }) }).map((span) => ({ ...span, device }))
       if (!isObject(options) || options['on'] !== 'every') return { spans: own, unreached: [] }
-      const pages = await Promise.all((await others()).map((other) => other.query(asked).then(
-            (page) => ({ spans: page.spans, unreached: [] as Place[] }),
-            (error: unknown) => {
-              if (!isConnectionGone(error)) throw error
-              return { spans: [], unreached: [other.device] }
-            },
-          )))
-      return { spans: [own, ...pages.map((page) => page.spans)].flat().toSorted((one, other) => one.start.localeCompare(other.start)), unreached: pages.flatMap((page) => page.unreached) }
+      const pages = await everywhere((other) => other.query(asked))
+      return { spans: [own, ...pages.map((each) => ('page' in each ? each.page.spans : []))].flat().toSorted((one, other) => one.start.localeCompare(other.start)), unreached: pages.flatMap((each) => ('unreached' in each ? [each.unreached] : [])) }
     },
   }
 }

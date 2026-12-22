@@ -6,7 +6,8 @@ import type { SessionId } from '@cmodjs/core/src/ids.js'
 import { storeFolder } from '@cmodjs/core/src/records.js'
 import { capture, cmodArgv } from './process.js'
 import { checkoutRootOf } from './repository.js'
-import { telemetryEndpoint } from './telemetry.js'
+import type { Commit } from './costs.js'
+import { telemetryEndpoint, type Span, type Telemetry } from './telemetry.js'
 
 export const commitSpan = 'commit'
 
@@ -64,4 +65,19 @@ export async function recordCommit(session: SessionId, rewrites: string): Promis
   const spans = recorded.map(({ name, attributes }) => ({ traceId: randomBytes(16).toString('hex'), spanId: randomBytes(8).toString('hex'), name, startTimeUnixNano: at, endTimeUnixNano: at, attributes: [text('session.id', session), text(repositoryAttribute, root), ...attributes] }))
   const answer = await fetch(`${telemetryEndpoint()}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }), signal: AbortSignal.timeout(answerMs) })
   if (!answer.ok) throw new Error(`cmod serve answered ${answer.status} to a commit's record: ${await answer.text()}`)
+}
+
+export function commitsIn(telemetry: Pick<Telemetry, 'query'>, since: string): readonly Commit[] {
+  const recorded = (name: string) => telemetry.query({ name, since, limit: Number.MAX_SAFE_INTEGER })
+  const sha = (span: Span, attribute: string) => String(span.attributes[attribute])
+  const moved = new Map(recorded(rewriteSpan).map((span) => [sha(span, rewrittenAttribute), sha(span, shaAttribute)]))
+  const latest = (from: string): string => {
+    const to = moved.get(from)
+    if (to === undefined || to === from) return from
+    moved.delete(from)
+    const last = latest(to)
+    moved.set(from, last)
+    return last
+  }
+  return recorded(commitSpan).flatMap((span) => (span.session === null ? [] : [{ session: span.session, at: span.start, sha: latest(sha(span, shaAttribute)) }]))
 }

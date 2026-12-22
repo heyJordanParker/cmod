@@ -1,3 +1,4 @@
+import type { Attributes, Request } from '@cmodjs/core/src/telemetry.js'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync, writeSync, type FSWatcher } from 'node:fs'
 import { open, readFile, rm, writeFile, type FileHandle } from 'node:fs/promises'
@@ -927,3 +928,10 @@ function watchedFolder(folder: string, onChange: (name: string | null) => void, 
   }
 }
 
+
+export function translate(record: Attributes): Request | null {
+  if (record['event.name'] !== 'api_request' || typeof record['model'] !== 'string') return null
+  const count = (key: string) => Number(record[key] ?? 0)
+  const kind = record['query_source'] === 'repl_main_thread' ? 'turn' : record['query_source'] === 'compact' ? 'compaction' : 'other'
+  return { model: record['model'], kind, input: count('input_tokens'), output: count('output_tokens'), cacheRead: count('cache_read_tokens'), cacheCreation: count('cache_creation_tokens'), costUsd: count('cost_usd'), durationMs: count('duration_ms') }
+}

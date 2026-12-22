@@ -2,6 +2,7 @@ import { provide, type SessionWire } from '@cmodjs/core/src/mod.js'
 import { connect } from '@cmodjs/core/src/rpc.js'
 import { cancellable, harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
+import type { Attributes, Request } from '@cmodjs/core/src/telemetry.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { NativeId } from '@cmodjs/core/src/ids.js'
 import { whenParentEnds } from '../process.js'
@@ -33,6 +34,7 @@ export type Adapter = {
   readonly list: () => HarnessRunning[]
   readonly exportSession: (native: string, to: { readonly path: string; readonly since?: string; readonly isAll?: boolean }, signal?: AbortSignal) => Promise<{ readonly cursor: string }> | { readonly cursor: string }
   readonly importSession: (from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }) => Promise<{ readonly native: string }> | { readonly native: string }
+  readonly translate: (record: Attributes) => Request | null
   readonly readExports: (exports: readonly string[], part: string, options?: Readonly<Record<string, unknown>>) => unknown
   readonly follow: (tell: (change: HarnessChange) => void, report: (error: unknown) => void) => { close(): void }
 }
@@ -46,6 +48,7 @@ const adapters: Readonly<Record<string, Adapter>> = {
     list: fake.list,
     exportSession: (native, to, signal) => fake.exportSession(NativeId.parse(native), to, signal),
     importSession: (from) => fake.importSession(from),
+    translate: () => null,
     readExports: (exports, part) => fake.readExports(exports, part),
     follow: fake.followFake,
   },
@@ -81,6 +84,7 @@ export async function provideHarness(name: string, adapter: Adapter): Promise<ne
     list: adapter.list,
     exportSession: cancellable(adapter.exportSession),
     importSession: adapter.importSession,
+    translate: adapter.translate,
     readExports: (exports, part, options) => adapter.readExports(exports, part, options ?? {}),
   })
   return new Promise<never>(() => undefined)

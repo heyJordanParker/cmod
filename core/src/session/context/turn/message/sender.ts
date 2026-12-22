@@ -19,6 +19,7 @@ export type Sender = {
   readonly type: SenderType
   readonly name?: string
   readonly id?: string
+  readonly openedBy?: string
   readonly as?: typeof Person
 }
 
