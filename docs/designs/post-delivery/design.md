@@ -62,13 +62,14 @@ visibility timeout, and a receiver that dies lets it show again. So it arrives a
 SendMessage                     -> the Board puts a post in the queue
 ReceiveMessage                  -> cmod serve gives it to a session, and it is hidden from other tries
 visibility timeout              -> 30 s, the limit cmod already has for a session to take a message
-ChangeMessageVisibility         -> a session that holds it, or still starts, keeps it hidden while its program runs
+ChangeMessageVisibility         -> a session that has it, or still starts, renews those 30 s. No renewal, and it is tried again
 DeleteMessage                   -> the session says it is in the conversation
-FIFO queue, MessageGroupId      -> the thread: its posts enter in order, and wait on no other thread
+FIFO queue, MessageGroupId      -> the thread and the agent together: an agent reads a thread in order, and waits on
+                                   no other thread and on no other agent
 MessageDeduplicationId          -> the post and the agent, so one post enters once
 a queue in each region          -> each computer's queue: a post for another computer is stored there first, and
                                    deleted here after that
-alarm on the age of the oldest  -> a post that waits 5 minutes files one task with cmod's orchestrator
+alarm on the age of the oldest  -> a post no session has for 5 minutes files one task with cmod's orchestrator
   message, in CloudWatch
 ```
 
@@ -134,26 +135,35 @@ queued     nobody has it                    the Board's reader, or cmod       a 
                                             serve when a try ended
 sent       a session was asked, or started  cmod serve                        the session holds it, or 30 s without a
                                                                               word, or its program is gone
-held       a session has it, and it enters  the session, through cmod serve   it entered the conversation, or that
-           at its next chance                                                 session's program is gone
+held       a session has it, and it enters  the session, through cmod serve,  it entered the conversation, or 30 s
+           at its next chance               again every 30 s                  without the session's word that it has it
 taken      it is in the conversation        the session, through cmod serve   nothing, it is the end
 withdrawn  its writer took it back          its writer                        nothing, it is the end
 ```
 
 - **An agent at work holds a post,** for as long as its command or answer runs. That is no failed try, and no other session is asked
   while its program runs. 194 of 543 messages waited so for over 30 seconds.
+- **`held` can't outlive the session's word.** Every 30 seconds `cmod serve` asks each session that holds posts about them, by id. The
+  session looks in its own conversation and its own waiting list, and answers `taken`, `held`, or `not here` for each. `not here`, or
+  no answer, puts the post back to `queued`, and the same session is tried first. It refuses an id it has, so nothing enters twice.
+  This is a question that comes again, so one lost report costs 30 seconds and never the row.
 - **`withdrawn` is for a message an agent wrote, and a task's own wake.** Nothing withdraws a post of a person. A post that waits while
   its task is completed still arrives.
 - **Each try is on the row too:** its number, the session, whether a mod chose that session, and when the next one is due.
   `cmod serve` alone writes them.
 - **A post for an agent of another computer** is queued by the computer he wrote it on. It goes to the other computer's queue under the
   same key, and leaves this one only once that one answered that it is stored. A second copy adds nothing there.
-- **A post that nobody can take is found by us.** After 5 minutes in `queued`, `cmod serve` files one task with cmod's orchestrator that
-  names the agent and why its sessions do not start. Jordan sees nothing.
+- **A post that nobody can take is found by us.** After 5 minutes with no session's word that it has the post, in `queued` and `sent`
+  together and over every try, `cmod serve` files one task with cmod's orchestrator that names the agent and what each try ended with. Jordan sees nothing.
 - **One row, one state.** Every step is a write to the
   database first, so a restart goes on from there. `handing`, `unstarted`, and `checkWoken` are deleted.
 - **Only the session ends it.** A session reports the ids of the messages that entered its conversation, for a start and a running
-  session alike. The report comes again when it connects, from the ids it keeps, so a report lost with a connection is no loss.
+  session alike, at once when one enters, and again as the answer to the question above.
+- **Why a report is lost today.** An agent's message to another agent goes through Claude Code's own sender, which draws it as one line
+  with the sender's name. It carries no id. The receiver reports the text it got, once, and `cmod serve` looks for a row with that text.
+  Nothing asks again. Message 62310 entered its conversation at 12-22 19:24Z and stands as handed, and so do 9 other answers of
+  tasks. In the new states the sender puts the message's id into that text, and the receiver answers by id. Matching by text goes.
+  A person's post never takes that path: `cmod serve` gives it to the session itself, with its id.
 - **A post is for an agent.** Each try picks the session: the one a mod chose, else the one that runs, else the agent's own. A
   session that did not start twice is passed over, and the try goes to the agent's own session. If that one does not start
   either, the post stays queued, is tried again after 1, 2, 4, and then every 5 minutes, and at once when any session of the agent runs.
@@ -168,7 +178,7 @@ withdrawn  its writer took it back          its writer                        no
 **The 32 rows that stand as handed** are from before. The move to the new states marks each `withdrawn` when its session has it or
 it is older than a day, and queues the rest.
 
-**Order:** whom a post is for ships first and alone, because it is a few lines and loses posts today. The queue follows.
+**Order:** whom a post is for ships first and alone, in 33.12.2, because it is a few lines and loses posts today. The queue follows.
 
 ## Verification
 
@@ -183,6 +193,10 @@ Each check stops the real program at one arrow of the picture, in `cli/tests/del
   three sessions follow, reach the same ones as today.
 - A post to a session inside a 5 minute command is `held` for all of it and enters once, with a copy of the agent running beside it.
 - One copy of an agent that never starts holds up no post of another thread.
+- One post to three agents, the first inside a 5 minute command. The other two have it within 0.25 seconds.
+- A session drops its report on purpose, for a post and for an agent's message, and keeps running. The row is `taken` within 30 seconds,
+  the message is in the conversation once, and the next post of that thread enters.
+- A session that lost a post it held, and says `not here`. The post enters at the next try.
 - An agent on devbox, with the connection cut before and after devbox stored the post. It arrives once.
 - An agent whose sessions can't start. One task is filed within 6 minutes, and the post arrives when one can.
 
@@ -200,3 +214,4 @@ Each check stops the real program at one arrow of the picture, in `cli/tests/del
 8. Who writes each state and what ends it, and every check runs before the release.
 9. A session at work holds a post, a thread is the unit of order, tries and other computers are in the table, and an alarm files a task.
 10. A new thread keeps today's readers, with no rule of its own.
+11. `held` lasts only while the session says so every 30 seconds, the order is per thread and agent, and the cause of the lost report.
