@@ -26,6 +26,7 @@ import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, killTerminal, watchTerminalWords, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
+import { sharedPass } from './passes.js'
 import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSession, type Harness } from './launch.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { keptWhenListFailed, runningOf, type Running } from './running.js'
@@ -939,10 +940,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   let known = new Map<SessionId, ReturnType<typeof summaryOf>>()
   const runningListeners = new Set<() => void>()
   let isBaseline = true
-  let refreshing: Promise<void> | undefined
   const settled = () => Promise.all([harnessesStarted, hearing])
-  let isRefreshDue = false
-  const isDue = () => isRefreshDue
   const readWaiters: (() => void)[] = []
   const readRunning = (next: readonly Running[]) => {
     listedByHarness = new Set(next.map((each) => each.session))
@@ -994,28 +992,17 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     }
   }
   let listFailure: { readonly at: string; readonly message: string } | undefined
-  const refreshRunning = (): Promise<void> => {
-    if (refreshing !== undefined) {
-      isRefreshDue = true
-      return refreshing
-    }
-    const refresh = async () => {
-      do {
-        isRefreshDue = false
-        await endGoneLaunches()
-        let hasFailed = false
-        const listed = await Promise.all((await localHarnesses()).map((harness) => harness.list().catch((error: unknown) => {
-          hasFailed = true
-          listFailure = { at: new Date().toISOString(), message: messageOf(error) }
-          if (!(isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided))) report('lists the sessions a harness runs', error, 'warning')
-          return []
-        })))
-        readRunning(keptWhenListFailed(runningOf(listed.flat()), running, hasFailed))
-      } while (isDue())
-    }
-    refreshing = refresh().finally(() => void (refreshing = undefined))
-    return refreshing
-  }
+  const refreshRunning = sharedPass(async () => {
+    await endGoneLaunches()
+    let hasFailed = false
+    const listed = await Promise.all((await localHarnesses()).map((harness) => harness.list().catch((error: unknown) => {
+      hasFailed = true
+      listFailure = { at: new Date().toISOString(), message: messageOf(error) }
+      if (!(isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided))) report('lists the sessions a harness runs', error, 'warning')
+      return []
+    })))
+    readRunning(keptWhenListFailed(runningOf(listed.flat()), running, hasFailed))
+  })
   let batching: Timer | undefined
   const refreshSoon = () => {
     batching ??= setTimeout(() => {

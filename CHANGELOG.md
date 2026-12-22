@@ -15,6 +15,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - Reload on the `Plugins changed` toast reloads the session's skills with its plugins.
 - A `cmod/Harness` provider answers `end(session)` with `{ isEnded }` instead of `stop(native)` with `{ isStopped }`, and takes the whole session.
 
+### Fixed
+
+- Listing and reading sessions answers after at most one more read of the running processes. Under steady calls, each call waited for the calls after it too, up to 4 minutes.
+
 ## [31.0.6] - 2026-12-21
 
 ### Fixed
