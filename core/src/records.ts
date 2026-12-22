@@ -570,7 +570,7 @@ function readHotkeys(hotkeys: unknown): Steps {
 
 function readAgentSettings(declared: unknown): Steps {
   if (declared === undefined) return {}
-  const example = 'such as "agentSettings": { "memory": { "type": "string", "enum": ["user", "project"] } }'
+  const example = 'such as "agentSettings": { "history": { "type": "string", "enum": ["linear", "branched"] } }'
   if (!isObject(declared)) throw new Error(`package.json "cmod.agentSettings" must be an object of settings, ${example}.`)
   for (const [key, setting] of Object.entries(declared)) {
     if (agentKeys.has(key)) throw new Error(`package.json "cmod.agentSettings" declares ${key}, which every agent already has. Rename it.`)

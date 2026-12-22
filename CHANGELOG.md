@@ -28,7 +28,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - The `mentions` count of an inbox page counts only items with an unread mention or answer, or a task that waits for the reader's review.
 - `cmod board tasks create --blocked-by <what>` replaces `--needs <id>`, and `board.tasks.create` takes `blockedBy`. `needs` and `block <id> <reason> --kind` still work in this version, and the next major version removes them.
 - An edit of a task's opening post no longer blocks the task.
-- An agent's settings are top-level keys in its frontmatter, such as `memory: project`. A `metadata` block in an agent file reaches no mod, and the Log names the file. A role's `metadata` stays as it is.
+- An agent's settings are top-level keys in its frontmatter, such as `history: linear`. A `metadata` block in an agent file reaches no mod, and the Log names the file. A role's `metadata` stays as it is.
 - `agents.list()` answers `Agent` instead of `AgentType`: `model`, `effort`, and `color` are `{ name }` or `null`, `instructions` is an object with `read()`, and `settings` replaces `metadata`.
 - `skills.list()` answers `SkillDefinition` instead of `SkillInfo`: `folder` replaces `path`, and a mod that read `metadata` finds it in the folder's `SKILL.md` with `fs.find`. It lists the Skills the harness's mod registered, so it needs cmod-claude-code on.
 - A mod starts a session with `sessions.start({ agent })` instead of `agentType`. The command keeps `--agent-type <name>`.
@@ -56,6 +56,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod sessions list --running` keeps the sessions of a harness that is restarting. They dropped out of the list until it answered again.
 - A session whose program exits before it starts, such as one started on an agent the harness does not have, reads as ended at once, and the session that started it gets a message with the last lines the program printed. It read as running for good.
 - `cmod sessions restart` and `cmod sessions reload` of a session that waits on a startup dialog name its terminal and show the dialog. They answered that the session is asleep.
+- cmod serve finds which device runs a task in the session list it holds of each device. It asked a task's device about that task each minute, and each ask left a warning in the Log while that device's relay was down.
 
 ## [31.0.6] - 2026-12-21
 

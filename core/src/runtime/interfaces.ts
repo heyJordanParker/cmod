@@ -690,6 +690,8 @@ export const registerWithinMs = 20_000
 
 const sweepMs = longestMs / 10
 
+const deviceGone: readonly number[] = [rpcCodes.unreached, rpcCodes.notProvided]
+
 export type SessionComputer = {
   sessions(scope: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf, told: ToldAt): readonly SessionData[] | Promise<readonly SessionData[]>
   session(session: SessionId, registeredSession: RegisteredSessionOf, told: ToldAt, by?: string): SessionData | undefined | Promise<SessionData | undefined>
@@ -1930,11 +1932,13 @@ export function routeSessions({
     const runners = startedBy !== undefined ? [startedBy] : (await providers.list(sessionsInterface)).filter((other) => other.device?.id === task.device).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
     for (const runner of runners) {
       const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...runner })
-      const isRunner = async () =>
-        (await findSession(ask, task.child).catch((error: unknown) => {
-          report(new Error(`cmod could not ask ${nameOf(runner)} whether it runs task ${task.child}: ${messageOf(error)}`))
-          return undefined
-        })) !== undefined
+      const isRunner = async () => {
+        const listed = await (ask('sessions', [{ everyProject: true }]) as Promise<readonly SessionData[]>).catch((error: unknown) => {
+          if (!isConnectionGone(error) && !(error instanceof RpcError && deviceGone.includes(error.code))) report(new Error(`cmod could not ask ${nameOf(runner)} whether it runs task ${task.child}: ${messageOf(error)}`))
+          return []
+        })
+        return listed.some(({ id }) => id === task.child)
+      }
       if (startedBy === undefined && !(await isRunner())) continue
       const check = async () => {
         const current = await findSession(ask, task.child)

@@ -2473,6 +2473,40 @@ test("the parent's cmod serve follows a child it started on another device and w
   await devices.close()
 })
 
+test("the parent's cmod serve finds the runner of each task on another device in its copy of that device's sessions, and asks that device about none it does not list", async () => {
+  const watched = watchedMail()
+  const workerThere = { ...sessionNamed('worker', true), device: devboxDevice }
+  const devices = linkedDevices(
+    { ...noSessions, ...memoryMail(), sessions: () => [workerThere], session: (id: string) => (id === 'worker' ? workerThere : undefined) },
+    { ...noSessions, ...watched.mailbox, session: (id) => (id === 'planner' ? sessionNamed('planner', true) : undefined) },
+  )
+  for (const child of ['gone', 'worker']) await watched.mailbox.keepTask({ child: SessionId.parse(child), parent: SessionId.parse('planner'), title: child, openedAt: '2026-12-09T10:00:00.000Z', device: devboxDevice.id })
+  const planner = heldBy(devices.mac.fetch, 'planner')
+  await planner.hold(true)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const asked: string[] = []
+  const synced = devices.connect(devices.devbox, 'synced', { mod: 'synced', program: 'sync' })
+  synced.served.provide(sessionsInterface, {
+    sessions: () => [],
+    session: (id: string) => {
+      asked.push(id)
+      throw new Error('devbox cannot reach its relay')
+    },
+  })
+  const worker = heldBy(devices.devbox.fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Deployed.' } })
+  await watched.deliveredTimes(1)
+
+  expect(planner.acted).toEqual([['send', { type: 'prompt', text: '<cmod-message from="worker" title="worker" reply="cmod sessions send worker --reply-to 1">\nTask worker (worker) [answered]:\nDeployed.\n</cmod-message>' }]])
+  expect(asked).toEqual([])
+  expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await planner.plugin.close()
+  await worker.plugin.close()
+  await devices.close()
+})
+
 test('a wake longer than 16 KB keeps its first 16 KB and says where the rest is', () => {
   const text = wakeText({ child: SessionId.parse('worker'), title: 'Upgrade' }, 'answered', 'é'.repeat(20_000))
 

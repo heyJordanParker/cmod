@@ -421,13 +421,13 @@ Roles copy Ansible's roles: an agent lists its roles in order, as a playbook doe
 
 - A role is one Markdown file, `~/.agents/roles/<role>.md` for every project or `<project>/.agents/roles/<role>.md`, which replaces the role of the same name for that project. Its frontmatter holds `description`, `color`, `permissions` (`deny` and `ask`, in Claude Code's permission rule form) and `metadata`, each system's settings under its own key. Its body is its `instructions`.
 - An agent is one file, `.agents/agents/<agent>.md`, whose frontmatter holds `description`, `roles` as a list, `model`, `effort`, `color`, and `tools`, and whose body is its instructions. It can also be a folder, `.agents/agents/<agent>/`, with the same file as `AGENT.md` and more instructions in `instructions/*.md`, read in the order of their names. Both live in `~` for every project or in a project for that one.
-- Every other frontmatter key is a setting, at the top level: `memory: project`. A mod declares the ones it reads in its `package.json`, and reads them with `session.settings('<mod>')`:
+- Every other frontmatter key is a setting, at the top level: `history: linear`. A mod declares the ones it reads in its `package.json`, and reads them with `session.settings('<mod>')`:
 
   ```json
-  { "cmod": { "agentSettings": { "memory": { "type": "string", "enum": ["user", "project"] } } } }
+  { "cmod": { "agentSettings": { "history": { "type": "string", "enum": ["linear", "branched"] } } } }
   ```
 
-  When two mods declare one key, the first by name reads it, and the Log names both. A mod types its keys by adding to `AgentSettings` in `'claude-code'` in its own types file.
+  Name a key no harness reads itself: `memory` in a `.claude/agents` file also turns on the agent memory Claude Code has of its own. When two mods declare one key, the first by name reads it, and the Log names both. A mod types its keys by adding to `AgentSettings` in `'claude-code'` in its own types file.
 - `register` adds agents to every project, and replaces every agent this mod registered before, so `register([])` removes them. A mod whose agents differ by project answers `beforeList`, below. A listed agent's `project` is the project it belongs to, or `null` when every project has it.
 - One name is one agent. The project's own files come first, then the agents mods answer for the project, then the person's own files, then agents registered for every project.
 - `instructions.read()` reads the files again at each call, so an edit shows with no new `list`.

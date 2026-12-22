@@ -158,7 +158,7 @@ function agentOf(base: string, name: string, parts: AgentParts, roles: ReadonlyM
   const { data } = main
   const listed = data['roles']
   if (listed !== undefined && !Array.isArray(listed)) errors.push(`${main.path} lists roles as ${JSON.stringify(listed)}, and roles takes a list, such as [orchestrator].`)
-  if (isObject(data['metadata'])) errors.push(`${main.path} keeps settings under metadata, which no mod reads. Write each one at the top level, such as memory: project.`)
+  if (isObject(data['metadata'])) errors.push(`${main.path} keeps settings under metadata, which no mod reads. Write each one at the top level, such as history: linear.`)
   const model = namedOf(data['model'])
   return {
     name,
