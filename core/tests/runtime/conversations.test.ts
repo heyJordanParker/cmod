@@ -627,6 +627,22 @@ test("mail sent as the person enters whole as the person's own words, with no co
   expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: mail, asUser: true }])
 })
 
+test("a person's prompt that opens with a slash command runs the command, and one whose command the session lacks is refused with its name", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  tested.fakes.command.list = async () => [{ name: 'rank', description: 'Scores options', source: 'user' }]
+  await code.fire('SessionStart', { source: 'startup' })
+  const send = (text: string) => code.fire('cmod.call', { ...mailSent, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text, as: 'person' } } } as never)
+
+  const ran = await send('/rank shortest first:\nkiwi, fig')
+  const refused = await send('/Users/jordan/notes.md is stale')
+
+  expect(ran).toEqual({ value: null })
+  expect(tested.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])).toEqual([{ command: 'rank', args: 'shortest first:\nkiwi, fig' }])
+  expect(refused).toEqual({ deny: 'session test-session has no command /Users/jordan/notes.md, and a prompt that opens with / runs one.' })
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
+})
+
 test('a row the test appends with no stored row given is kept as it arrived, as Claude Code keeps it', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })

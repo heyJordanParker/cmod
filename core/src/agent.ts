@@ -50,7 +50,7 @@ export type Agent = Listed<Omit<AgentDefinition, 'instructions'>> & {
 
 export type AgentRecord = Listed<AgentDefinition> & Pick<Agent, 'definedBy'>
 
-export type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder | null; readonly isUserInvocable?: boolean }
+export type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder | null; readonly isUserInvocable?: boolean; readonly isAgentInvocable?: boolean }
 
 export type HookCommand = { readonly line: string }
 

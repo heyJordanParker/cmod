@@ -174,13 +174,13 @@ test('skills.register lists a Skill the harness holds in no folder, and refuses 
   expect(skills.register([{ name: 'pdf', description: 'Reads a PDF' } as never])).rejects.toThrow('The Skill pdf has folder left out, and folder takes { path } as a whole path, or null for a Skill the harness holds in no folder.')
 })
 
-test('a Skill only the agent may call lists with isUserInvocable false, so an app leaves it out of what a person types', async () => {
+test('a Skill only the agent may call lists with isUserInvocable false, and one only a person may call with isAgentInvocable false', async () => {
   await started({ projectRoot: '/work/app' })
   const design = { name: 'design', description: 'Designs a page', folder: { path: '/work/app/.claude/skills/design' } }
 
-  await skills.register([design, { ...design, name: 'principles', isUserInvocable: false }])
+  await skills.register([design, { ...design, name: 'principles', isUserInvocable: false }, { ...design, name: 'commit', isAgentInvocable: false }])
 
-  expect(await skills.list()).toEqual([{ ...design, project: null }, { ...design, name: 'principles', isUserInvocable: false, project: null }])
+  expect(await skills.list()).toEqual([{ ...design, name: 'commit', isAgentInvocable: false, project: null }, { ...design, project: null }, { ...design, name: 'principles', isUserInvocable: false, project: null }])
   expect(skills.register([{ ...design, isUserInvocable: 'no' as never }])).rejects.toThrow('The Skill design has isUserInvocable "no", and isUserInvocable takes true or false.')
 })
 

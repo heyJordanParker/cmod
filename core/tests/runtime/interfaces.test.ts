@@ -3867,6 +3867,32 @@ test('a redirect that would enter a session already in the mail\'s via refuses t
   serve.close()
 })
 
+test('a prompt the session refuses reads as failed with its reason, never as delivered, and the next one is delivered', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker', (input) => {
+    if ((input as { readonly text?: string }).text?.startsWith('/') === true) throw new RpcError(rpcCodes.refused, 'session worker has no command /nosuch, and a prompt that opens with / runs one.')
+    return null
+  })
+  await worker.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: '/nosuch one', as: 'person' })
+  await send('worker', { type: 'prompt', text: 'Ship it', as: 'person' })
+  await watched.failedTimes(1)
+  await watched.deliveredTimes(1)
+
+  const read = await computer.mail(SessionId.parse('worker'), {})
+  expect(read.map(({ text, failure, deliveredAt }) => [text, failure, deliveredAt !== undefined]).sort()).toEqual([
+    ['/nosuch one', 'session worker has no command /nosuch, and a prompt that opens with / runs one.', false],
+    ['Ship it', undefined, true],
+  ])
+  expect(reported).toEqual(['Error: Mail 1 to session worker failed: session worker has no command /nosuch, and a prompt that opens with / runs one.'])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
 test("a beforeMail refusal refuses the mail with the listener's reason, and the sender gets a note that names it", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })

@@ -32,6 +32,7 @@ const skillFields: Readonly<Record<keyof Required<SkillDefinition>, Field>> = {
   description: { isValid: (value) => typeof value === 'string', takes: 'a string' },
   folder: { isValid: (value) => value === null || isPlaced(value), takes: '{ path } as a whole path, or null for a Skill the harness holds in no folder' },
   isUserInvocable: { isValid: (value) => value === undefined || typeof value === 'boolean', takes: 'true or false' },
+  isAgentInvocable: { isValid: (value) => value === undefined || typeof value === 'boolean', takes: 'true or false' },
 }
 
 const hookEvents: ReadonlySet<unknown> = new Set([

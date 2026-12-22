@@ -305,6 +305,13 @@ export function serveConversations({
     if ('drop' in entered && typeof entered.drop === 'string') throw new Error(`Claude Code dropped the prompt: ${entered.drop}`)
   }
   const promptWith = (message: SessionSend) => whileEntering(() => enter(message)).catch(undelivered)
+
+  const commandIn = async (text: string): Promise<{ readonly command: string; readonly args: string } | undefined> => {
+    const [, command, args = ''] = /^\s*\/(\S*)\s*([\s\S]*)$/.exec(text) ?? []
+    if (command === undefined) return undefined
+    if (!(await claude.command.list()).some(({ name }) => name === command)) throw new RpcError(rpcCodes.refused, `session ${session} has no command /${command}, and a prompt that opens with / runs one.`)
+    return { command, args }
+  }
   type BackgroundTaskSummary = NonNullable<EventInput<'classic.Stop'>['background_tasks']>[number]
   const reportedJobs = new Map<string, readonly Job[]>()
   const heldJobs = new Map<string, Job>()
@@ -1417,7 +1424,9 @@ export function serveConversations({
         return null
       }
       const entering: SessionSend = { type, text, ...(as === Person ? { as } : {}) }
-      if (as === Person) void promptWith(entering)
+      const typed = as === Person ? await commandIn(text) : undefined
+      if (typed !== undefined) void whileEntering(() => claude.command.run(typed)).catch(undelivered)
+      else if (as === Person) void promptWith(entering)
       else if (engineTurns.has('')) intoTurn.push(entering)
       else void whileEntering(() => isReady.then(async () => modsStarted(await mailDeciders())).then(() => promptWith(entering), undelivered))
       return null

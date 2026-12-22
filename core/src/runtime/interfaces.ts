@@ -683,6 +683,8 @@ class Undelivered extends Error {}
 
 export class NotTaken extends Error {}
 
+const isRefused = (error: unknown): error is RpcError => error instanceof RpcError && error.code === rpcCodes.refused
+
 export const acceptMs = callDeadline.ms
 
 export const drainGraceMs = 30_000
@@ -2013,7 +2015,7 @@ export function routeSessions({
       const given = await accepted(registration, sessionActs.act, { action: 'askMails', input: { asks: await Promise.all(waiting.map((mail) => askOf(mail, registration, sendOf(mail)))) } })
       if (Array.isArray(given) && given.length === waiting.length) waiting.forEach((mail, index) => answers.set(mail.id, given[index]))
     } catch (error) {
-      if (!(error instanceof NotTaken || error instanceof Undelivered || (error instanceof RpcError && error.code === rpcCodes.methodNotFound))) report(error)
+      if (!(error instanceof NotTaken || error instanceof Undelivered || isRefused(error) || (error instanceof RpcError && error.code === rpcCodes.methodNotFound))) report(error)
     }
     return answers
   }
@@ -2035,6 +2037,10 @@ export function routeSessions({
       if (error instanceof Undelivered) {
         asked.delete(key)
         throw new NotTaken(error.message)
+      }
+      if (isRefused(error)) {
+        await refuseMail(mail, error.message)
+        return undefined
       }
       if (!(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) report(error)
       return mail
@@ -2111,6 +2117,10 @@ export function routeSessions({
           }
         } catch (error) {
           if (error instanceof NotTaken || error instanceof Undelivered || route.to === 'device') break
+          if (isRefused(error)) {
+            await refuseMail(mail, error.message)
+            continue
+          }
           if (!refused.has(mail.id)) report(error)
           refused.add(mail.id)
           break
