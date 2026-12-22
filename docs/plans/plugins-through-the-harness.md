@@ -129,7 +129,7 @@ An install never fails in the swap: until step 3 cmod runs its own code, and fro
 - The commands: `bun test` in `cli/` passes with every plugin command run on the fake harness, and no test starts `claude`.
 - The adapter: in cmod-claude-code, the moved tests pass on the program, `install`, `link`, `check`, `options`, `hotkeys`, `rules`, `try`, and `publish` each.
 - The install: on a new home with only the cmod plugin, `cmod install heyJordanParker/roles` downloads both programs, then installs, and `cmod list` with the network off shows roles.
-- One program: on a home where `cmod serve` runs an older cmod-claude-code, the install replaces its program. The older process then ends without a restart of `cmod serve`, and its replacement answers `cmod sessions harnesses` with the pinned version, as `cmod list` does.
+- One program: on a home where `cmod serve` runs an older cmod-claude-code, the install replaces its program. The older process then ends without a restart of `cmod serve`, and the next line of cmod-claude-code's `serve.log` names a new pid and the pinned version.
 - No `cmod serve`: `cmod publish --dry-run` passes in the release workflow.
 - The same result: `cmod list --json` prints the same bytes before and after step 3 on this Mac.
 
