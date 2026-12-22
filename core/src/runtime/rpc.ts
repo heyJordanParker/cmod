@@ -230,6 +230,7 @@ export function rpcRoutes({
   now,
   pollMs = 8000,
   liveMs = 30_000,
+  sweepMs = 1000,
 }: {
   readonly handle: (connection: RpcConnection) => RpcHandler
   readonly onClose?: (connection: RpcConnection) => void
@@ -237,6 +238,7 @@ export function rpcRoutes({
   readonly now: () => number
   readonly pollMs?: number
   readonly liveMs?: number
+  readonly sweepMs?: number
 }): RpcRoutes {
   const held = new Map<string, Held>()
 
@@ -273,6 +275,14 @@ export function rpcRoutes({
     entry = { peer, connection, outbox, poll: undefined, chars: undefined, seenAt: now(), isUnpolled: false }
     held.set(id, entry)
     return entry
+  }
+
+  let sweeping: { cancel(): void } | undefined
+  const sweepSoon = () => {
+    sweeping ??= wallClock.after(sweepMs, () => {
+      sweeping = undefined
+      sweep()
+    })
   }
 
   const sweep = () => {
@@ -347,7 +357,7 @@ export function rpcRoutes({
   }
 
   const route = async (request: RpcHttpRequest): Promise<RpcHttpAnswer> => {
-    sweep()
+    sweepSoon()
     const url = new URL(request.path, 'http://cmod')
     const [, id] = /^\/rpc\/([\w-]{1,64})$/.exec(url.pathname) ?? []
     const chars = Number(url.searchParams.get('chars'))
@@ -397,6 +407,7 @@ export function rpcRoutes({
     channel,
     connections: () => [...[...held.values()].map((each) => each.connection), ...channels.values()],
     close() {
+      sweeping?.cancel()
       for (const id of held.keys()) drop(id, new Error('the server stopped'))
       for (const each of channels.values()) each.close(new Error('the server stopped'))
     },

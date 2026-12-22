@@ -1078,6 +1078,24 @@ test('a poll that asks to wait stays held past cmod serve\'s usual answer time, 
   routes.close()
 })
 
+test('after cmod serve stood still for longer than a connection may stay silent, each client that polls next keeps its connection, and one that never does loses it', async () => {
+  let at = 0
+  const closed: string[] = []
+  let isDropped: () => void = () => undefined
+  const dropped = new Promise<void>((resolve) => void (isDropped = resolve))
+  const routes = rpcRoutes({ handle: () => async () => null, onClose: (connection) => (closed.push(connection.id), isDropped()), now: () => at, pollMs: 5, sweepMs: 20 })
+  const ask = async (method: string, path: string) => (await routes.route({ method, path, headers: {}, signal: new AbortController().signal, text: async () => '' })) as { readonly status: number; readonly json?: { readonly connection: string } }
+  const connect = async () => (await ask('POST', '/rpc/connect')).json?.connection as string
+  const [first, second, silent] = [await connect(), await connect(), await connect()]
+
+  at = 31_000
+  const polled = [(await ask('GET', `/rpc/${first}`)).status, (await ask('GET', `/rpc/${second}`)).status]
+  await dropped
+
+  expect({ polled, closed }).toEqual({ polled: [200, 200], closed: [silent] })
+  routes.close()
+})
+
 test('a poll its client abandons drops its connection at once: cmod serve forgets it, its calls fail as closed, and its next poll answers 410', async () => {
   const closed: string[] = []
   const routes = rpcRoutes({ handle: () => async () => null, onClose: (connection) => void closed.push(connection.id), now: () => Date.now() })
