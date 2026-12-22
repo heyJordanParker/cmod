@@ -114,7 +114,17 @@ provides, becomes one call that cmod's own move makes on the new home:
 ```
 
 From a computer, anyhost fetches the export from it over the tailnet, and nothing of that move goes through
-R2. `folder` is where the session's project is on the new home, because its path can differ there.
+R2. Two computers with no direct link, where a move works today, keep it: anyhost carries the export over the
+link they have. `folder` is where the session's project is on the new home, because its path can differ there.
+
+```diff
+  cmod/Devices, a Device
++   isOnline?: boolean
+```
+
+anyhost sets it from Tailscale. It is absent when Tailscale does not run, or when anyhost cannot tell which
+of its computers this is. `devices()` will also list a computer with no link, so being listed never means
+being reached, and cmod learns that only by reaching it.
 Everything else in `cmod/Sessions` answers the same `SessionData`, read from
 the record. `process.status` keeps
 `starting`, which today already means that Claude Code runs and its plugin has not registered.
@@ -317,7 +327,8 @@ decides, and a move needs the two computers and nothing in Cloudflare.
 **A computer that does not answer may still be running.** So three checks come before step 1:
 
 - It is refused while the home answers, because then a move works.
-- It is refused while Tailscale lists the home as online. That is a computer that stalls, and it is on.
+- It is refused while the home's `isOnline` is true. That is a computer that stalls, and it is on. When
+  `isOnline` is absent, only the next check decides.
 - A person confirms that the computer is off: `Is Jordans-M2-MBP off? Its session would run twice.` An
   agent's call is refused and names the command for the person.
 
