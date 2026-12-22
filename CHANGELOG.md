@@ -11,6 +11,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `agents.register` adds a mod's own agents, for one project or for every one, and `agents.get` reads one agent by name.
 - An agent's `instructions.read()` reads its files again at each call, and `instructions.onChange` tells an edit.
 - `sessions.start({ agent })` starts a session on an agent `agents.list()` answers, or on one defined in the call, which no list shows.
+- The agent a thread is assigned to edits its opening post, and `board.versions(id)` and `cmod board versions <id>` list every version of a post with its author and time.
 - A mod declares the agent settings it reads under `cmod.agentSettings` in its `package.json`.
 
 ### Changed
@@ -27,6 +28,9 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod sessions end ""` and every other session command refuses an empty id. It took the empty id as the session that ran the command, and ended it.
+- `cmod sessions start --fork` with no prompt, or with `--attach`, is refused. It started a new session with no conversation.
+- `cancellable` refuses a method that declares no arguments, such as a wrapper over `...args`. Such a method got only the abort signal, which broke every session export of a harness.
 - Listing and reading sessions answers after at most one more read of the running processes. Under steady calls, each call waited for the calls after it too, up to 4 minutes.
 - `cmod sessions end` and a mod's `end()` end a session's process while its harness restarts or does not answer. cmod recorded the end, and the process kept running.
 - `cmod sessions list --running` keeps the sessions of a harness that is restarting. They dropped out of the list until it answered again.

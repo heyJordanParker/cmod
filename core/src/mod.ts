@@ -183,6 +183,8 @@ export type BoardThreads = { threads: { message: BoardMessage; replies: number; 
 
 export type BoardEvent = { cursor: string; type: string; createdAt: string; payload: Record<string, JsonValue>; message?: BoardMessage; actor: { id: string; kind: string; handle: string; name: string; avatar: string | null } }
 
+export type BoardVersion = { text: string; at: string; author: BoardMessage['author'] }
+
 export type BoardLabels = { threads: Record<string, string>; messages: Record<string, string>; agents: Record<string, string>; channels: Record<string, string>; projects: Record<string, string> }
 export type BoardEvents = { events: BoardEvent[]; cursor: string; unreached?: BoardUnreached[] }
 
@@ -368,6 +370,7 @@ export type Imports = {
     reply(id: string, input: BoardReply): Promise<BoardMessage>
     edit(id: string, text: string, options?: { revision?: number }): Promise<{ ok: true }>
     delete(id: string): Promise<{ ok: true }>
+    versions(id: string): Promise<readonly BoardVersion[]>
     move(id: string, channel: string): Promise<BoardMessage>
     label(id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): Promise<{ ok: true }>
     react(id: string, emoji: string, options?: { remove?: boolean }): Promise<{ ok: true }>
@@ -508,6 +511,7 @@ export const board: Imports['board'] = {
   reply: (id, input) => bound().board.reply(id, input),
   edit: (id, text, options) => bound().board.edit(id, text, options),
   delete: (id) => bound().board.delete(id),
+  versions: (id) => bound().board.versions(id),
   move: (id, channel) => bound().board.move(id, channel),
   label: (id, change) => bound().board.label(id, change),
   react: (id, emoji, options) => bound().board.react(id, emoji, options),

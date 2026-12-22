@@ -431,6 +431,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   }
   const named = async (verb: string) => {
     const session = rest[0] ?? own
+    if (session === '') throw new Error(`cmod sessions ${verb} got an empty session id. Leave the id out for the session this command runs in.`)
     if (rest.length > 1 || session === undefined) throw new Error(`cmod sessions ${verb} takes a session id outside Claude Code. cmod sessions list lists them.`)
     return resolved(session)
   }
@@ -583,6 +584,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     return 0
   }
   const launches = { ...(passed === undefined ? {} : { args: passed }), ...(values['disable-plugins'] === true ? { disablesInstalledPlugins: true } : {}) }
+  if (command === 'start' && values['fork'] !== undefined && (rest.length === 0 || values['attach'] === true)) throw new Error('cmod sessions start --fork takes the prompt the fork starts with, and no --attach. cmod sessions attach <session> shows it once it runs.')
   if (command === 'start' && rest.length === 1 && typeof values['fork'] === 'string') {
     const elsewhere = ['harness', 'cwd'].filter((key) => values[key] !== undefined)
     if (elsewhere.length > 0 && values['device'] === undefined) throw new Error(`cmod sessions start --fork runs the copy in the folder and harness of the session it copies, so it takes --${elsewhere.join(' and --')} only with --device, which starts the fork fresh on that device.`)

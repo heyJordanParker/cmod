@@ -1,6 +1,6 @@
 import type { AgentSettings as ClaudeAgentSettings, CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
 import type { AgentDefinition, AgentRecord, Tool } from '../agent.js'
-import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
+import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, Model, ProcessStatus } from '../session/session.js'
@@ -24,6 +24,7 @@ declare module 'claude-code' {
         reply(as: string | null, id: string, input: BoardReply): BoardMessage
         edit(as: string | null, id: string, text: string, options?: { revision?: number }): { ok: true }
         delete(as: string | null, id: string): { ok: true }
+        versions(id: string): BoardVersion[]
         move(as: string | null, id: string, channel: string): BoardMessage
         label(as: string | null, id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): { ok: true }
         react(as: string | null, id: string, emoji: string, options?: { remove?: boolean }): { ok: true }

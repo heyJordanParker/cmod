@@ -284,6 +284,7 @@ export type Implementation = Readonly<Record<string, ((...args: never[]) => unkn
 const cancellableMark = Symbol('cancellable')
 
 export function cancellable<Method extends (...args: never[]) => unknown>(method: Method): Method {
+  if (method.length === 0) throw new Error('cancellable takes a method that declares its arguments, the signal last, such as (path, signal) => …, because their count places the signal. A wrapper that takes ...args declares none.')
   return Object.defineProperty(method, cancellableMark, { value: true })
 }
 

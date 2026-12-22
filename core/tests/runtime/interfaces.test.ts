@@ -6896,6 +6896,10 @@ test("a provider that provided with session a is answered to session a's $/provi
   expect(await asker.client.request(providerActs.provider, { interface: 'demo/Echo', mod: 'demo', program: 'echo' })).not.toHaveProperty('session')
 })
 
+test('cancellable refuses a method that declares no arguments, such as a wrapper over ...args, because it would get only the signal', () => {
+  expect(() => cancellable((...args: string[]) => args.length)).toThrow('A wrapper that takes ...args declares none.')
+})
+
 test('a method marked cancellable gets the request signal as its last declared argument, whatever number of arguments the caller sent', async () => {
   const seen: unknown[][] = []
   const server = interfaceServer({ implementations: { 'demo/Platform': { machines: cancellable((region: string, zone: string, signal?: AbortSignal) => seen.push([region, zone, signal])), plain: (region: string, zone: string) => seen.push([region, zone]) } } })

@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/pr
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardLabels, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardLabels, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads, BoardVersion } from '@cmodjs/core/src/mod.js'
 import { aliasOfRoot } from '../src/board/aliases.js'
 import { claimFile } from '../src/board/claims.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
@@ -30,6 +30,8 @@ afterAll(async () => {
 const device = '6649fe3715ce42ba91d9ea8ff5b8f67f'
 const worker = '11111111-2222-4333-8444-555555555555'
 const lead = '99999999-8888-4777-8666-555555555555'
+
+const messageOf = (run: Promise<unknown>) => run.then(() => 'accepted', (error: unknown) => (error as Error).message)
 
 type Timer = { readonly at: number; readonly run: () => unknown }
 
@@ -59,6 +61,7 @@ type Board = {
   download(as: string | null, id: string): Promise<BoardAttachment & { data: string }>
   post(as: string | null, channel: string, input: unknown): Promise<BoardMessage>
   edit(as: string | null, id: string, text: string): Promise<{ ok: true }>
+  versions(id: string): Promise<BoardVersion[]>
   delete(as: string | null, id: string): Promise<{ ok: true }>
   move(as: string | null, id: string, channel: string): Promise<BoardMessage>
   reply(as: string | null, id: string, input: unknown): Promise<BoardMessage>
@@ -274,6 +277,25 @@ test("an edit of a thread stored under an old id tells label.changed under its t
     { kind: 'thread', id: '6649fe37-1', label: 'Checkout is slow' },
   ])
   expect((await board.labels(null)).threads).toEqual({ [alias]: 'Checkout is slow', '6649fe37-1': 'Checkout is slow' })
+})
+
+test("a thread's assignee edits its opening post, and its versions list each text with its author, oldest first", async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'dev', { text: 'Checkout times out', for: worker })
+
+  await board.edit(worker, task.id, 'Proposal: retry the payment')
+
+  const versions = await board.versions(task.id)
+  expect(versions.map((version) => [version.text, version.author.handle])).toEqual([['Checkout times out', '99999999'], ['Proposal: retry the payment', '11111111']])
+})
+
+test("an agent that neither wrote nor is assigned a thread edits no post of it, and the assignee edits no reply of another", async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'dev', { text: 'Checkout times out', for: worker })
+  const reply = await board.reply(lead, task.id, { text: 'It fails for Visa' })
+  const refused = "only the author, or the thread's assignee for its opening post, can edit a message"
+
+  expect([await messageOf(board.edit('stranger', task.id, 'Mine')), await messageOf(board.edit(worker, reply.id, 'Mine'))]).toEqual([refused, refused])
 })
 
 test("a task's saved claim is found by its old id and by its th_ id, whichever id claimed it", () => {
@@ -1287,7 +1309,6 @@ test('editing a schedule refuses what a new one refuses, and a schedule that fin
   const { board } = await boardOn({ clock })
   const root = await board.post(lead, 'work', 'loop')
   const made = await board.schedule(lead, { re: root.id }, { text: 'tick', in: '5m' })
-  const messageOf = (run: Promise<unknown>) => run.then(() => 'accepted', (error: unknown) => (error as Error).message)
 
   expect(await messageOf(board.editSchedule(lead, made.id, {}))).toContain('change')
   expect(await messageOf(board.editSchedule(lead, made.id, { text: ' ' }))).toContain('empty')

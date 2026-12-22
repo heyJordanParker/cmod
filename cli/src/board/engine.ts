@@ -2,7 +2,7 @@ import type { ThreadStatus } from './status.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { join } from 'node:path'
 import { readdir, readFile } from 'node:fs/promises'
-import type { BoardAttachment, BoardLabelChange, BoardChannel, BoardChannels, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardLabelChange, BoardChannel, BoardChannels, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks, BoardVersion } from '@cmodjs/core/src/mod.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { listLineFiles, readLines } from './files.js'
 import { ifMissing } from '../files.js'
@@ -596,13 +596,20 @@ export function createLocalBoard(options: BoardOptions) {
       const message = messageIn(place.log, id)
       const given = textOf(text)
       const isOwner = message.by.principal === acting.by.principal && (acting.by.actor === acting.by.principal || acting.by.actor === message.by.actor)
-      if (!isOwner) return refuse('forbidden', 403, 'only the author can edit a message')
+      if (!isOwner && !(message.task !== undefined && assignedTo(message.task, acting.by))) return refuse('forbidden', 403, "only the author, or the thread's assignee for its opening post, can edit a message")
       if (options?.revision !== undefined && options.revision !== message.revision) return refuse('revision_conflict', 409, `#${id} was edited since revision ${options.revision}: it's at ${message.revision}`)
       const root = rootOf(place.log, id) as Message
       const edited: Written = { type: 'message.edited', payload: { id, thread: root.id, text: settled(place.log, given), by: acting.by } }
       const hold: Written[] = message.task !== undefined && message.task.owner !== acting.by.principal && ['waiting', 'ready', 'claimed'].includes(message.task.state) ? [{ type: 'task.blocked', payload: { id, thread: id, kind: 'edited', reason: 'its text was edited by someone who does not own the task', by: acting.by } }] : []
       await write(place, [edited, ...hold])
       return { ok: true as const }
+    },
+
+    versions(id: string): BoardVersion[] {
+      const { log } = heldFor(id)
+      const message = messageIn(log, id)
+      if (message.deleted) return []
+      return log.entries.flatMap((entry) => ((entry.type === 'message.posted' || entry.type === 'message.edited') && entry.payload.id === message.id ? [{ text: entry.payload.text, at: entry.at, author: authorOf(canonOf(entry.payload.by.actor)) }] : []))
     },
 
     async move(as: string | null, id: string, channel: string): Promise<BoardMessage> {

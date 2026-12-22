@@ -470,6 +470,21 @@ test.concurrent("cmod serve stops the background session whose cmod plugin asks 
   ])
 })
 
+test.concurrent('cmod sessions refuses an empty session id, and a fork with no prompt, before it reaches any session', async () => {
+  const { home, stop } = await servedSessions({})
+
+  const ended = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'worker' }, 'sessions', 'end', '')
+  const forked = await cmodWith(home, outside, 'sessions', 'start', '--fork', 'worker', '--attach')
+  await stop()
+
+  expect([ended.exitCode, ended.stderr, forked.exitCode, forked.stderr]).toEqual([
+    1,
+    'cmod sessions: cmod sessions end got an empty session id. Leave the id out for the session this command runs in.\n',
+    1,
+    'cmod sessions: cmod sessions start --fork takes the prompt the fork starts with, and no --attach. cmod sessions attach <session> shows it once it runs.\n',
+  ])
+})
+
 test.concurrent("cmod sessions end stops a session no cmod plugin holds yet, a background one with claude stop and any other with SIGTERM to its Claude Code", async () => {
   const background = '515854d9-0c1a-4f2e-9d3b-6a7e8f901234'
   const { home, servePid, stop } = await servedSessions({})
