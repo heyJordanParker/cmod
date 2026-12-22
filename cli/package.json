@@ -1,6 +1,6 @@
 {
   "name": "@cmodjs/cli",
-  "version": "33.5.2",
+  "version": "33.5.3",
   "description": "Claude Mod Manager: install, try, build, check, and publish Claude Code mods.",
   "license": "MIT",
   "type": "module",
