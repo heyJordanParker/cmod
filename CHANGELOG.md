@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.0.0] - 2026-12-22
+
 ### Added
 
 - `cmod telemetry sum` prints what sessions' model requests cost, by Board task, commit, agent, project, session, model, kind, or day, on this device or with `--every-device` on each one cmod reaches.
