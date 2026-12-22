@@ -39,22 +39,22 @@ Overlaps: none. A mod's program stays on PATH under its own name, as today.
 
 ## UX changes
 
-The program has no `UX.md`. In a terminal, once totalrecall declares its `import`:
+The program has no `UX.md`. In a terminal, once totalrecall declares `import-chats`:
 
 ```diff
 - $ totalrecall import go
-+ $ cmod import go
++ $ cmod import-chats go
   $ cmod --help
     ...
     program     Run one copy of a mod's program for every session.
     download    Download a program for an install script: fetch, check, unpack.
 +
 + From your mods:
-+   import      Bring past sessions and chat exports into total recall.  totalrecall
++   import-chats   Bring past Claude Code, Codex, Claude.ai, and ChatGPT chats into totalrecall.
 ```
 
 `totalrecall import` keeps working. After `cmod disable totalrecall`, the line is gone and
-`cmod import` answers `totalrecall adds "import", and it is off. Turn it on with cmod enable totalrecall.`
+`cmod import-chats` answers `totalrecall adds "import-chats", and it is off. Turn it on with cmod enable totalrecall.`
 
 ## Precedent
 
@@ -73,11 +73,11 @@ A mod declares its commands beside its program:
 ```json
 "cmod": {
   "program": "totalrecall",
-  "commands": { "import": { "title": "Bring past sessions and chat exports into total recall." } }
+  "commands": { "import-chats": { "title": "Bring past … chats into totalrecall." } }
 }
 ```
 
-`cmod import <arguments>` runs `<store>/programs/totalrecall import <arguments>` with the
+`cmod import-chats <arguments>` runs `<store>/programs/totalrecall import-chats <arguments>` with the
 terminal's own input and output, and exits with its code. `--help` goes to the program too.
 
 - `core/src/records.ts`: `readSteps` reads `commands`, and `InstallRecord` keeps it, so
@@ -98,7 +98,7 @@ asks `plugins` of `cmod/Harness` for a name in the records, and for `--help` whe
 command. `cmod remove` deletes the record, and the command with it.
 
 totalrecall's orchestrator adds the declaration above in its own release, so the first real
-command ships with this. Its name is totalrecall's to choose.
+command ships with this (#th_g2ol5jqyen4b).
 
 ## Verification
 
@@ -114,5 +114,5 @@ command ships with this. Its name is totalrecall's to choose.
 
 ## Done when
 
-- On this Mac, `cmod import` prints what `totalrecall import` prints, and `cmod --help` lists it
+- On this Mac, `cmod import-chats` prints what `totalrecall import` prints, and `cmod --help` lists it
   with its title.
