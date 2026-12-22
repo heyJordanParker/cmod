@@ -63,6 +63,12 @@ None. anyhost's Sync carries the `board` database, which will hold no files.
   A picture whose computer is off
 -   draws
 +   shows its name and "On Mac Studio, which is off", and draws once Mac Studio is back
+  A picture posted larger than 2,576 px
+-   zooms to every pixel it was posted with
++   zooms to 2,576 px, so a 5K screenshot shows half its detail
+  A picture you download
+-   is the PNG or JPEG that was posted
++   is a WebP
 ```
 
 cmod answers that sentence, and each client shows it. All 386 pictures so far were posted from the Mac
@@ -72,14 +78,15 @@ that serves the web app, so none of them would have shown it there.
 
 - **Size.** `upload` turns a PNG, JPEG, HEIC, or WebP into WebP at quality 80, at most 2,576 px on its long
   edge, the most Claude reads. Bun 1.4.4 does it with no new package. A result that is not smaller is not
-  used. The 386 pictures become 30.9 MB in place of 108.8 MB, 80 KB each on average.
+  used. Measured on all 386 pictures: 80 KB each on average, where they were posted at 282 KB.
 - **Place.** `attachments/<id>` in cmod's store, as plain bytes, on the computer that posted. An id begins
   with its computer's id, so any computer knows where to read it.
 - **Reading.** `download` on another computer passes the bytes through and stores nothing.
 - **Age.** Nothing is deleted. At 55 a day a computer gains 1.6 GB a year.
 - **What goes.** At its first start, each computer writes its own `a/` documents to the folder, checks each
-  size, then deletes its own documents and vacuums. A picture posted before keeps its bytes, so nothing is
-  lost. A computer on an older cmod loses nothing either.
+  size, then deletes its own documents and vacuums. The pictures posted before move as they are, so none
+  loses detail: 108.8 MB on this Mac, and none on the other two, where all three hold them today as
+  145 MB of text. Only pictures posted after this are shrunk.
 
 **R2, the other place.** $0.015 per GB a month, $4.50 per million writes, reads out are free
 (https://developers.cloudflare.com/r2/pricing/). The account is past its free tier.
@@ -100,7 +107,8 @@ store to write, clean, and hold keys for. The Plan leaves it out, and Jordan dec
 2. With the first one stopped, the download fails and names the computer.
 3. A 5,120 px PNG uploads as WebP of 2,576 px, and a text file keeps its bytes.
 4. A store holding `a/` documents starts, and every file downloads with the same sha256 as before.
-5. Live: `cmod.sqlite` on this Mac is at least 150 MB smaller than its 278 MB today.
+5. Live: `cmod.sqlite` is at least 140 MB smaller on each computer, `attachments/` on this Mac holds
+   about 113 MB, and on the other two only what they posted.
 
 ## Done when
 
