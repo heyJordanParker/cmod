@@ -3090,11 +3090,13 @@ function heldBy(fetch: HttpFetch, session: string, act: (input: unknown, action:
   const messaged: unknown[] = []
   const callers: unknown[] = []
   let heard: { readonly count: number; readonly resolve: () => void } | undefined
+  let heardMessage: { readonly count: number; readonly resolve: () => void } | undefined
   const plugin = connectRpc({
     call: addressCall(fetch, 'unix:/store/serve.sock'),
     handle: async (method, params) => {
       if (method === '$/message') {
         messaged.push(params)
+        if (heardMessage !== undefined && messaged.length >= heardMessage.count) heardMessage.resolve()
         return message(params)
       }
       if (method !== '$/act') return null
@@ -3115,6 +3117,7 @@ function heldBy(fetch: HttpFetch, session: string, act: (input: unknown, action:
     holdTelling: () => plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', acceptsMail: true, tellsTook: true }),
     holdAsking: () => plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', acceptsMail: true, asksMail: true }),
     holdAsBefore12: () => plugin.request('$/hold', { session, project: '/work/app', cwd: '/work/app' }),
+    messagedTimes: (count: number) => new Promise<void>((resolve) => (messaged.length >= count ? resolve() : (heardMessage = { count, resolve }))),
     actedTimes: (count: number) => new Promise<void>((resolve) => (acted.length >= count ? resolve() : (heard = { count, resolve }))),
   }
 }
@@ -3349,6 +3352,61 @@ test("a busy session handed a prompt from a session of its own permission mode t
   const held = await read()
 
   expect([held.process?.status, held.waitingFor]).toEqual(['running', undefined])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test("a session that ends while a prompt sent to it is still on its way hears it is taking mail, and stops only once it took the prompt", async () => {
+  const watched = watchedMail()
+  const stops: string[] = []
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, stop: async (session) => (stops.push(session), true) } })
+  const worker = heldBy(fetch, 'worker')
+  const asked: { stopping?: Promise<unknown> } = {}
+  const stop = () => worker.plugin.request('$/stop', { session: 'worker', takesMail: true })
+  const sender = heldBy(fetch, planner.session, undefined, () => ((asked.stopping = stop()), null))
+  await worker.holdTelling()
+  await sender.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await sender.messagedTimes(1)
+  const whileHanding = await asked.stopping
+  const waiting = stop()
+  await taken(worker, 'Rerun the deploy')
+  const whileHanded = await waiting
+  const beforeStop = [...stops]
+  const answers = [await stop(), await stop()]
+
+  expect([whileHanding, whileHanded]).toEqual([{ isStopped: false, isTakingMail: true }, { isStopped: false, isTakingMail: true }])
+  expect(beforeStop).toEqual([])
+  expect(answers.at(-1)).toEqual({ isStopped: true })
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test("a session that ends stops within acceptMs though it never takes a prompt handed to it, as one held for its person", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, stop: async () => true } })
+  const worker = heldBy(fetch, 'worker')
+  const sender = heldBy(fetch, planner.session, undefined, () => null)
+  await worker.holdTelling()
+  await sender.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner })
+  await watched.deliveredTimes(1)
+  clock.pass(acceptMs + 1)
+
+  const stop = () => worker.plugin.request('$/stop', { session: 'worker', takesMail: true })
+  const answers = [await stop(), await stop()]
+
+  expect(answers.at(-1)).toEqual({ isStopped: true })
   await app.close()
   await worker.plugin.close()
   await sender.plugin.close()

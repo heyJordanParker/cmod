@@ -1639,7 +1639,7 @@ export function routeSessions({
   }
 
   const refuseMail = async (mail: Mail, failure: string) => {
-    handing.delete(mail.id)
+    handedOver(mail.id)
     await computer.failed(mail.id, failure)
     heardMail({ ...mail, failure })
     report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
@@ -1967,7 +1967,30 @@ export function routeSessions({
 
   const prompted = new Map<SessionId, { readonly at: number; process?: string }>()
 
-  const handing = new Map<MailId, { readonly session: SessionId; readonly from: string | undefined; readonly at: number }>()
+  const handing = new Map<MailId, { readonly session: SessionId; readonly from: string | undefined; readonly at: number; readonly taken: Promise<void>; readonly take: () => void }>()
+
+  const hand = (mail: Mail, session: SessionId, at: number) => {
+    let take = () => undefined as void
+    const taken = new Promise<void>((resolve) => (take = resolve))
+    handing.set(mail.id, { session, from: mail.from, at, taken, take })
+  }
+
+  const handedOver = (id: MailId) => {
+    handing.get(id)?.take()
+    handing.delete(id)
+  }
+
+  const isTakingMail = async (session: SessionId): Promise<boolean> => {
+    const delivering = chains.get(session)
+    if (delivering !== undefined) {
+      await Promise.allSettled([delivering])
+      return true
+    }
+    const untaken = [...handing.values()].filter((each) => each.session === session && now() - each.at <= acceptMs)
+    if (untaken.length === 0) return false
+    await Promise.race([Promise.all(untaken.map(({ taken }) => taken)), new Promise<void>((resolve) => after(acceptMs + 1, resolve))])
+    return true
+  }
 
   const modeOf = (session: string | undefined) => (session === undefined ? undefined : registrationOf(session)?.told.permissionMode)
 
@@ -2085,7 +2108,7 @@ export function routeSessions({
       for (const listed of queued) {
         let mail = listed
         if (mail.handedAt !== undefined) {
-          if (!handing.has(mail.id)) handing.set(mail.id, { session, from: mail.from, at: Date.parse(mail.handedAt) })
+          if (!handing.has(mail.id)) hand(mail, session, Date.parse(mail.handedAt))
           continue
         }
         const registration = registrationOf(session)
@@ -2128,7 +2151,7 @@ export function routeSessions({
         refused.delete(mail.id)
         if (isHanded) {
           await computer.handed(mail.id, new Date(now()).toISOString())
-          handing.set(mail.id, { session, from: mail.from, at: now() })
+          hand(mail, session, now())
           after(acceptMs + 1, () => handing.has(mail.id) && changed({ session, part: 'status' }))
           changed({ session, part: 'mail' })
           continue
@@ -2147,7 +2170,7 @@ export function routeSessions({
     inOrder(session, async () => {
       const mail = (await computer.queued(session)).find((each) => each.handedAt !== undefined && text.includes(each.text))
       if (mail === undefined) return
-      handing.delete(mail.id)
+      handedOver(mail.id)
       const deliveredAt = new Date(now()).toISOString()
       await computer.delivered(mail.id, deliveredAt)
       heardMail({ ...mail, deliveredAt })
@@ -2587,6 +2610,7 @@ export function routeSessions({
       if (method === sessionActs.stop) {
         const named = isObject(params) && SessionId.is(params['session']) ? params['session'] : registrations.get(connection)?.session
         if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.stop} stops the session it names, and it named none.`)
+        if (isObject(params) && params['takesMail'] === true && (await isTakingMail(named))) return { result: { isStopped: false, isTakingMail: true } }
         const message = endMessageOf(params) ?? (await computer.keptSessions(named))[0]?.end?.message
         return { result: { isStopped: await computer.stop(named, endOf('end', isObject(params) && typeof params['by'] === 'string' ? params['by'] : undefined, message)) } }
       }

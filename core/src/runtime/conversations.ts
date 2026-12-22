@@ -1356,10 +1356,11 @@ export function serveConversations({
   }
 
   let endMessage: string | undefined
-  const exitNow = async () => {
+  const exitNow = async (): Promise<void> => {
     endsAfterTurn = hasTurnToRun()
     if (endsAfterTurn) return
-    const { isStopped } = await local.client.request<{ readonly isStopped: boolean }>(sessionActs.stop, { session, ...(endMessage === undefined ? {} : { message: endMessage }) })
+    const { isStopped, isTakingMail } = await local.client.request<{ readonly isStopped: boolean; readonly isTakingMail?: true }>(sessionActs.stop, { session, takesMail: true, ...(endMessage === undefined ? {} : { message: endMessage }) })
+    if (isTakingMail === true) return exitNow()
     if (!isStopped) throw new Error(`cmod serve stopped no process of session ${session}, so it still runs.`)
   }
   const endSoon = () => claude.clock.after(0, () => void exitNow().catch((error: unknown) => report('end', `Could not end session ${session}`, error)))

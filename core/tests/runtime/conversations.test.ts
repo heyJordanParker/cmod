@@ -8,7 +8,7 @@ import type { Args, Caught, Frozen } from 'claude-code'
 import { defineMod, notInstalled, sessions, type Mod, type ModDefinition, type Subscription } from '../../src/mod.js'
 import type { CurrentSession } from '../../src/session/session.js'
 import { claudeCodeHarness, coreVersion, sessionMetadataOf, sessionMetadataText } from '../../src/records.js'
-import { SessionId } from '../../src/ids.js'
+import { MailId, SessionId } from '../../src/ids.js'
 import { serveCmodPlugin } from '../../src/register.js'
 import type { ModSession } from '../../src/harness.js'
 import { serveConversations } from '../../src/runtime/conversations.js'
@@ -1587,6 +1587,35 @@ test('an end asked while a prompt enters, before its turn starts, waits for that
   expect(duringTurn).toEqual([])
   expect(afterTurn).toEqual(['test-session'])
   expect(dropped).toEqual({ value: { ends: 'now' } })
+})
+
+test('an end asked while a prompt handed to the idle session is still on its way waits for that prompt and its turn, and then stops the session', async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  const stops: string[] = []
+  fake.fakes.serve.stop = async (session) => (stops.push(session), true)
+  const session = SessionId.parse('test-session')
+  const at = new Date(await fake.claude.clock.now()).toISOString()
+  fake.fakes.serve.queued = async () => [{ id: MailId.parse(1), session, to: session, type: 'prompt', text: 'Review the Plan', via: [], asUser: false, context: { tasks: [] }, sentAt: at, handedAt: at }]
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+  await fake.settle()
+
+  const asked = await served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'end', input: null }, caller: 'demo' })
+  await fake.settle()
+  const beforeTaken = [...stops]
+  await router.dispatch('prompt.submit', { text: 'Review the Plan', origin: { kind: 'peer' }, wait: false } as never, async () => {
+    await router.dispatch('turn.start', { text: 'Review the Plan', turnId: 'turn-1' }, async () => ({}) as never)
+    return { text: 'Review the Plan' }
+  })
+  await fake.settle()
+  const duringTurn = [...stops]
+  await router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Accepted.' } as never, async () => ({}))
+  await fake.settle()
+
+  expect(asked).toEqual({ value: { ends: 'now' } })
+  expect([beforeTaken, duringTurn, stops]).toEqual([[], [], ['test-session']])
 })
 
 test('an end with a message asks cmod serve to stop the session with that message, which it prints in the terminal once the process ended', async () => {
