@@ -19,6 +19,8 @@ export const quietAfterMs = 60_000
 
 export const watchLiveMs = 1000
 
+export const settleMs = 100
+
 export type Observing = {
   readonly folders: () => readonly string[]
   readonly isRecursive: boolean
@@ -41,6 +43,7 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
   let isFullDue = true
   let fullAt = 0
   const named = new Set<string>()
+  const unsettled = new Map<string, number>()
   let looks = 0
   let lists = 0
   let isWatchingAll = false
@@ -116,12 +119,25 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
     clearTimeout(timer)
     if (isClosed) return
     const scanMs = !isWatchingAll && Date.now() - changedAt < quietAfterMs ? busyScanMs : quietScanMs
-    timer = setTimeout(() => void look(null), liveAt === undefined ? scanMs : Math.min(scanMs, Math.max(liveAt - Date.now(), 0)))
+    const [settlesAt] = unsettled.values()
+    const dueAts = [liveAt, settlesAt].flatMap((at) => (at === undefined ? [] : [Math.max(at - Date.now(), 0)]))
+    timer = setTimeout(() => {
+      for (const [path, at] of unsettled) {
+        if (at > Date.now()) break
+        unsettled.delete(path)
+        if (stamps?.has(path) === true) named.add(path)
+      }
+      void look(null)
+    }, Math.min(scanMs, ...dueAts))
   }
 
   const look = (path?: string | null): Promise<void> => {
     if (path === undefined) isFullDue = true
-    else if (path !== null) named.add(path)
+    else if (path !== null) {
+      named.add(path)
+      unsettled.delete(path)
+      unsettled.set(path, Date.now() + settleMs)
+    }
     if (isClosed) return Promise.resolve()
     if (scanning !== undefined)
       return (due ??= scanning.then(() => {

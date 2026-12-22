@@ -1547,7 +1547,7 @@ async function serviceServing(home: string, programs: Record<string, string> = {
 async function restartedCopy(home: string): Promise<void> {
   const first = await serviceServing(home)
   process.kill(first, 'SIGTERM')
-  await until(() => copyOf(home) === undefined)
+  await until(() => copyOf(home) !== first)
 }
 
 test.concurrent("a call made while the service restarts cmod serve waits and is answered, with no 'there is no socket'", async () => {
@@ -1566,7 +1566,7 @@ test.concurrent('telemetry a session sends while the service restarts cmod serve
   await free.stop(true)
   const first = await serviceServing(home, {}, env)
   process.kill(first, 'SIGTERM')
-  await until(() => copyOf(home) === undefined)
+  await until(() => copyOf(home) !== first)
 
   const at = String(BigInt(Date.parse('2026-12-20T10:00:00Z')) * 1_000_000n)
   const span = { traceId: 't1', spanId: 'turn', name: 'claude_code.interaction', startTimeUnixNano: at, endTimeUnixNano: at, attributes: [{ key: 'session.id', value: { stringValue: 'worker' } }] }

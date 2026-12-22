@@ -313,6 +313,7 @@ export async function goneProcessId(): Promise<number> {
 export function endOf(home: string, session: string) {
   const database = new Database(join(home, '.local/share/cmod/mail.sqlite'), { readonly: true })
   try {
+    database.exec('pragma busy_timeout = 5000')
     return database.query('select endReason, endedBy, exitCode, exitSignal from sessions where session = ?').get(session)
   } finally {
     database.close()
