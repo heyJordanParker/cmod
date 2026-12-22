@@ -1,136 +1,117 @@
-# A mod adds its own `cmod` command
+# A mod's own command in cmod
 
 ## Problem
 
-`cmod` runs only the commands written into the cmod program, in the `commands` table of
-`cli/src/main.ts`. A mod with something to run from a terminal ships a second command on the
-person's PATH, such as `totalrecall import`, so a person or an agent must already know its name:
-`cmod --help` lists none of them.
+A mod with a program ships it as a second command on PATH, such as `totalrecall import`. `cmod --help`
+never names it, so a person or an agent has to know it exists.
 
-Source: Jordan, 12-17, kept in #th_guvdd4ccsqax: "cmod doesn't have an extension point for CLI
-commands - and we need one no matter what #2 does".
+Source: Jordan, 12-17: "cmod doesn't have an extension point for CLI commands - and we need one no
+matter what #2 does". Jordan, 12-22, on the earlier design, where a mod chose any command name and a
+second mod with the same name failed its setup: "would a consumer who installed two mods be hard
+blocked from using them? that sounds dodgy as hell". It would have been, because a mod whose setup
+fails never starts.
 
 ## Modules
 
-- The cmod program (`cli/`): no change to its `Module.md`. It runs a mod's command and lists it.
-  - Capabilities: the new line below.
-  - Depends on: cmod core, for the install records.
-- cmod core (`core/`): no change to its `Module.md`. `package.json` `"cmod"` gains `commands`,
-  and the install record keeps it.
-  - Capabilities: the new line below.
+- The cmod program (`cli/`): `Module.md` gains the Precedent of its command line, below.
+  - Capabilities: the lines below.
+  - Depends on: cmod core.
+- cmod core (`core/`): no change to its `Module.md`. A mod's `package.json` gains one key.
+  - Capabilities: the line below.
   - Depends on: nothing new.
+- totalrecall: its `package.json` gains the key, in its own release (#th_g2ol5jqyen4b).
 
-Overlaps: none. A mod's program stays on PATH under its own name, as today.
+Overlaps: none. A mod's program stays the one place its arguments and its `--help` are written.
 
 ## Capability changes
 
 `cli/Capabilities.md`:
 
 ```diff
-+ A person or an agent can run a command a mod adds, and find it in `cmod --help`
-+   (`cmod <the mod's command>`).
++ A person or an agent can run a mod's program as `cmod <mod>`, and see it in `cmod --help`.
 ```
 
 `core/Capabilities.md`:
 
 ```diff
-+ A mod author can add a command to `cmod` that the mod's program runs (`cmod.commands`).
++ A mod author can offer the mod's program as a cmod command (`cmod.command` in `package.json`).
 ```
 
 ## UX changes
 
-The program has no `UX.md`. In a terminal, once totalrecall declares `import-chats`:
+In a terminal:
 
 ```diff
-- $ totalrecall import go
-+ $ cmod import-chats go
+- $ totalrecall import
++ $ cmod totalrecall import
   $ cmod --help
     ...
-    program     Run one copy of a mod's program for every session.
-    download    Download a program for an install script: fetch, check, unpack.
 +
 + From your mods:
-+   import-chats   Bring past Claude Code, Codex, Claude.ai, and ChatGPT chats into totalrecall.
++   totalrecall   Bring your past chats into total recall.
 ```
 
-`totalrecall import` keeps working. `cmod remove totalrecall` takes the line away. While the mod is off
-the line stays, and the command says why it does not run:
+Two mods never compete for a command, because the command is the mod's own name. A mod you turned off
+says so:
 
 ```diff
-  $ cmod disable totalrecall
-  $ cmod import-chats go
-+ totalrecall adds "import-chats", and it is off. Turn it on with cmod enable totalrecall.
++ totalrecall is off. Turn it on with cmod enable totalrecall.
 ```
-
-On a computer with no harness's adapter, `cmod import-chats` answers the line every command answers
-there, which Jordan approved in #th_tjel3u2ojqvt.
 
 ## Precedent
 
-VS Code's `contributes.commands`, from the Module's Precedent, VS Code's extension
-architecture: an extension's `package.json` declares each command with a `title`, the
-application lists it without loading the extension, and running it runs the extension.
-`cmod.hotkeys` already copies VS Code's `contributes.keybindings` in the same place and form.
+GitHub's command line, `gh`, and its extensions: https://cli.github.com/manual/gh_extension. It is the
+system a command line copies when others add commands to it.
 
-- Deviation: a command runs the mod's program, not its hooks module, because a terminal has no
-  Claude Code session to load one in.
+```text
+an extension's repository, gh-<name>  -> a mod with a program
+gh <name> <arguments>                 -> cmod <mod> <arguments>
+the extension reads its arguments     -> the mod's program reads its arguments
+"Extension commands" in gh --help     -> "From your mods" in cmod --help
+gh's own command wins a name          -> cmod's own command wins a name
+```
+
+- Deviation: a mod is listed only when its author wrote a line for it, where `gh` lists every extension
+  <- cmod-claude-code's program serves cmod, and no person runs it
+- Deviation: a mod named like one of cmod's own commands still installs and works, where `gh` refuses it
+  <- a command's name never stops a mod
+
+`Module.md` names VS Code for the program today. VS Code's `code` command takes no commands from
+extensions, so it answers nothing here.
 
 ## Architecture
 
-A mod declares its commands beside its program:
-
 ```json
-"cmod": {
-  "program": "totalrecall",
-  "commands": { "import-chats": { "title": "Bring past … chats into totalrecall." } }
-}
+"cmod": { "program": "totalrecall", "command": "Bring your past chats into total recall." }
 ```
 
-`cmod import-chats <arguments>` runs `<store>/programs/totalrecall import-chats <arguments>` with the
-terminal's own input and output, and exits with its code. `--help` goes to the program too.
-
-- `core/src/records.ts`: `readSteps` reads `commands`, and `InstallRecord` keeps it, so
-  `cmod` finds a command without opening a mod's folder. `commands` without `program` is an
-  error that names both keys.
-- `cli/src/commands/setup.ts`: writes `commands` into the record. It refuses a command that
-  cmod or another set-up mod already has, naming which, as VS Code refuses a command id
-  registered twice.
-- `cli/src/main.ts`: a name outside `commands` is looked up in the records. cmod's own commands
-  never read them, so they start as fast as today.
-- `cmod --help` prints a second list, `From your mods`, one line per command: its name, its
-  title, and its mod. With no such command it prints what it prints today.
-- `cmod check` refuses a declared command that cmod itself has.
+- `core/src/records.ts`: `readSteps` reads `command`, one line of text, and `InstallRecord` keeps it.
+  `command` without `program` is an error that names both keys.
+- `cli/src/main.ts`: a name that is none of cmod's own is looked up in the records. When that mod has
+  a `command`, cmod runs `<store>/programs/<program> <arguments>` with the terminal's own input and
+  output, and exits with its code. `--help` goes to the program too.
+- `cmod --help` reads the records and nothing else, so it stays at 0.02 s, and prints no `From your mods`
+  when no mod has a command.
+- Whether the mod is on is asked of `plugins` in `cmod/Harness`, so this ships after step 2 of
+  #th_tjel3u2ojqvt. A mod that is off keeps its line in `--help`, because the list waits on nothing.
+- `cmod check` tells an author whose mod is named like one of cmod's own commands that `cmod <name>` runs
+  cmod's.
+- `cmod remove` deletes the record, and the command with it.
 - `core/docs/install-steps.md` documents the key.
-
-`cmod --help` reads the records and nothing else, so it needs neither `cmod serve` nor the adapter.
-Running a mod's command asks `plugins` of `cmod/Harness`, through `cmod serve`, whether the mod is on.
-Its type is on `main` since 33.5.0, and cmod-claude-code answers it in step 2 of #th_tjel3u2ojqvt, so this
-ships after that step. With `cmod serve` not running, the command starts it, as every command does after
-step 1 there.
-
-- Deviation: a mod that is off keeps its line in `--help`, where VS Code hides it <- the list never
-  waits on another program
-
-`cmod remove` deletes the record, and the command with it.
-
-totalrecall's orchestrator adds the declaration above in its own release, so the first real
-command ships with this (#th_g2ol5jqyen4b).
 
 ## Verification
 
-- `cli/tests/mod-commands.test.ts` sets up a mod whose program prints its arguments:
-  `cmod demo a --help` prints `demo a --help` and exits with the program's code, `cmod --help`
-  lists `demo`, and after `cmod remove` `cmod demo` answers `"demo" is not a command`.
-- The same file: a second mod with the command `demo` is refused by `cmod setup`, naming the
-  first mod, and `cmod check` refuses `check` as a command.
-- The same file: with the mod off, `cmod demo` names the mod and how to turn it on.
+- `cli/tests/mod-commands.test.ts` sets up a mod whose program prints its arguments: `cmod demo a --help`
+  prints `a --help` and exits with the program's code, and `cmod --help` lists `demo`. After
+  `cmod remove`, `cmod demo` answers `"demo" is not a command`.
+- The same file: a mod named `list` sets up and starts, and `cmod list` is still cmod's.
+- The same file: with the mod off, `cmod demo` says so and how to turn it on.
 - `cmod --help`, `cmod --version`, and `cmod board --help` keep today's 0.02 s, by `cli test:speed`.
-- The question `cmod import-chats` asks before it runs takes at most 0.25 s, from Jordan's "everything
-  runs in sub 250ms unless it has a good reason to". The same call through `cmod serve` to
-  cmod-claude-code takes 0.06 to 0.09 s on this Mac, by `cmod sessions harnesses`. The first one after
-  the adapter starts took 0.33 s, because it waits for that start.
+- `cmod demo` starts the program within 0.25 s, from Jordan's "everything runs in sub 250ms unless it has
+  a good reason to".
 
 ## Done when
 
-- On this Mac, `cmod import-chats` prints what `totalrecall import` prints, and `cmod --help` lists it
-  with its title.
+- On this Mac, `cmod totalrecall import --help` prints what `totalrecall import --help` prints, and
+  `cmod --help` lists totalrecall with its line.
+- Two mods that each offer a command both install, start, and run.
