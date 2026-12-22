@@ -30,7 +30,7 @@ where                 states today                                   the fault, 
                                                                      on 12-22 at 09:09Z
 3 the queue row       waiting, handed, delivered, failed,            failed is an end for a session that did not start:
   mail.sqlite         discarded, in five columns                     23 posts of Jordan, 60 messages in all
-4 handed              set until the session says it took it, with     22 rows stand there now, the oldest since 12-19. No
+4 handed              set until the session says it took it, with     32 rows stand there now, the oldest since 12-19. No
                       no end when the same session runs on           code tries them again
 5 delivered, asleep   set when the session is started, before it     the check that it did start is a 60 s timer in
                       has the message                                memory, so a restart in that minute loses the post
@@ -132,6 +132,15 @@ none. The red line, "Send again", and the second thinking row of revision 6 are 
          or the session ended
 ```
 
+```text
+state       written by, alone                   what ends it
+queued      the Board's reader, or cmod serve   a try
+            when a try ran out
+sent        cmod serve                          the session's word, or 30 s without it
+taken       the session, through cmod serve     nothing, it is the end
+withdrawn   its writer, or the task's end       nothing, it is the end
+```
+
 - **One row, one state.** `sent` holds the session, its process, and until when it is hidden. Every step is a write to the
   database first, so a restart goes on from there. `handing`, `unstarted`, and `checkWoken` are deleted.
 - **Only the session ends it.** A session reports the ids of the messages that entered its conversation, for a start and a running
@@ -145,7 +154,7 @@ none. The red line, "Send again", and the second thinking row of revision 6 are 
   thread's writer. A finished task changes nothing. A post of an agent keeps today's rule.
 - **The times of #th_3knsmjd2x6br come with it.** Each try records when the session was asked and when it had the post.
 
-**The 22 rows that stand as handed** are from before. The move to the new states marks each `withdrawn` when its session has it or
+**The 32 rows that stand as handed** are from before. The move to the new states marks each `withdrawn` when its session has it or
 it is older than a day, and queues the rest.
 
 **Order:** whom a post is for ships first and alone, because it is a few lines and loses posts today. The queue follows.
@@ -164,10 +173,12 @@ Each check stops the real program at one arrow of the picture, in `cli/tests/del
 ## Done when
 
 - The run above with 500 posts loses none, on Jordan's Mac and on devbox.
-- `/tmp/rolesbuild/cover.py`, which becomes `cli/scripts/post-delivery.ts`, finds each post of Jordan since the release in the conversation
-  of an agent.
+- Jordan's 156 posts of 12-21 and 12-22 are played again on a copy of the Board, before the release. Each one is in the
+  conversation of an agent, the 8 that went to nobody included.
+- In the same replay, a post to a session at rest is in its conversation within 0.25 seconds, as Jordan asked in #th_3knsmjd2x6br.
 
 ## Revisions
 
 1. to 6. A red line under a post that did not arrive, and a second thinking row. Jordan rejected both.
 7. The delivery itself, from a review of every state.
+8. Who writes each state and what ends it, and every check runs before the release.
