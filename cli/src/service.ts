@@ -3,6 +3,7 @@ import { appendFile, mkdir, readdir, rm, rmdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { isObject, serviceFolder, serviceLogPath, servicePath, storeFolder, type ProcessType } from '@cmodjs/core/src/records.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
+import type { SocketAddress } from './activation.js'
 import { claudeCodeLauncher } from './claude.js'
 import { home, ifMissing, readJson, readText, tilde, writeAtomically } from './files.js'
 import { capture, run } from './process.js'
@@ -12,8 +13,8 @@ type Service = { readonly label: string; readonly unit: string; readonly environ
 
 type Manager = {
   unit(label: string): string
-  text(mod: string, executable: string, label: string, argv: readonly string[], environment: Readonly<Record<string, string>>, log: string, processType: ProcessType | undefined, socket: string | undefined): string
-  companion?(unit: string, socket: string): { readonly path: string; readonly text: string }
+  text(mod: string, executable: string, label: string, argv: readonly string[], environment: Readonly<Record<string, string>>, log: string, processType: ProcessType | undefined, sockets: readonly SocketAddress[]): string
+  companion?(unit: string, sockets: readonly SocketAddress[]): { readonly path: string; readonly text: string }
   start(label: string, unit: string, isChanged: boolean, hasSocket: boolean): Promise<void>
   remove(label: string, unit: string): Promise<void>
   hasTaken(label: string): Promise<boolean>
@@ -26,18 +27,18 @@ const passedVariables = ['XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', '
 
 const systemFolders = ['/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']
 
-export async function startService(mod: string, command: readonly string[], variables: readonly string[], flags: readonly string[], processType?: ProcessType, socket?: string): Promise<{ readonly label: string; readonly status: string } | undefined> {
+export async function startService(mod: string, command: readonly string[], variables: readonly string[], flags: readonly string[], processType: ProcessType | undefined, sockets: readonly SocketAddress[]): Promise<{ readonly label: string; readonly status: string } | undefined> {
   const executable = basename(command[0] ?? '')
   const label = await serviceLabel(mod, executable, storeFolder(process.env))
   const unit = manager.unit(label)
   const record = servicePath(storeFolder(process.env), mod, executable)
   const log = serviceLogPath(storeFolder(process.env), mod, executable)
   const sessionNames = ['HOME', 'PATH', 'CLAUDE_CODE_EXECPATH', ...passedVariables]
-  const names = [...sessionNames, ...variables]
+  const names = [...sessionNames, ...variables, ...(sockets.some((socket) => 'port' in socket) ? ['CMOD_TELEMETRY_PORT'] : [])]
   const own: Record<string, string | undefined> = { ...process.env, HOME: home(), PATH: [programsFolder(), ...systemFolders].join(':'), CLAUDE_CODE_EXECPATH: claudeCodeLauncher() }
   const environmentOf = (values: Readonly<Record<string, string | undefined>>) => Object.fromEntries(names.flatMap((name) => (values[name] ? [[name, values[name]]] : [])))
-  const textOf = (environment: Readonly<Record<string, string>>) => manager.text(mod, executable, label, [join(programsFolder(), 'cmod'), 'program', mod, ...flags, '--', ...command], environment, log, processType, socket)
-  const companion = socket === undefined ? undefined : manager.companion?.(unit, socket)
+  const textOf = (environment: Readonly<Record<string, string>>) => manager.text(mod, executable, label, [join(programsFolder(), 'cmod'), 'program', mod, ...flags, '--', ...command], environment, log, processType, sockets)
+  const companion = sockets.length === 0 ? undefined : manager.companion?.(unit, sockets)
   try {
     const service = await readService(record)
     if (service !== undefined && service.label !== label && (await manager.loadedUnit(service.label)) === service.unit) await manager.remove(service.label, service.unit)
@@ -50,7 +51,7 @@ export async function startService(mod: string, command: readonly string[], vari
     if (isChanged && before !== undefined) await noteService(log, `rewrote ${label}: ${changedLine(before, textOf(environment))}`)
     if (isChanged) await writeAtomically(unit, textOf(environment), { mode: 0o600 })
     if (isChanged && companion !== undefined) await writeAtomically(companion.path, companion.text, { mode: 0o600 })
-    await manager.start(label, unit, isChanged, socket !== undefined)
+    await manager.start(label, unit, isChanged, sockets.length > 0)
     return { label, status: manager.status(label, log) }
   } catch (error) {
     if (await manager.hasTaken(label)) {
@@ -162,9 +163,14 @@ async function bootOut(label: string): Promise<void> {
 
 const xml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
+const launchdAddress = (socket: SocketAddress) =>
+  'path' in socket
+    ? ['      <key>SockPathName</key>', `      <string>${xml(socket.path)}</string>`, '      <key>SockPathMode</key>', '      <integer>384</integer>']
+    : ['      <key>SockNodeName</key>', '      <string>127.0.0.1</string>', '      <key>SockServiceName</key>', `      <string>${socket.port}</string>`, '      <key>SockFamily</key>', '      <string>IPv4</string>']
+
 const launchd: Manager = {
   unit: (label) => join(home(), 'Library', 'LaunchAgents', `${label}.plist`),
-  text: (_mod, _executable, label, argv, environment, log, processType, socket) =>
+  text: (_mod, _executable, label, argv, environment, log, processType, sockets) =>
     [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -187,7 +193,7 @@ const launchd: Manager = {
       '  <key>KeepAlive</key>',
       '  <true/>',
       ...(processType === undefined ? [] : ['  <key>ProcessType</key>', `  <string>${processType}</string>`]),
-      ...(socket === undefined ? [] : ['  <key>Sockets</key>', '  <dict>', '    <key>Listeners</key>', '    <dict>', '      <key>SockPathName</key>', `      <string>${xml(socket)}</string>`, '      <key>SockPathMode</key>', '      <integer>384</integer>', '    </dict>', '  </dict>']),
+      ...(sockets.length === 0 ? [] : ['  <key>Sockets</key>', '  <dict>', ...sockets.flatMap((socket) => [`    <key>${socket.name}</key>`, '    <dict>', ...launchdAddress(socket), '    </dict>']), '  </dict>']),
       '</dict>',
       '</plist>',
       '',
@@ -232,9 +238,9 @@ const systemd: Manager = {
       'WantedBy=default.target',
       '',
     ].join('\n'),
-  companion: (unit, socket) => ({
+  companion: (unit, sockets) => ({
     path: socketUnitOf(unit),
-    text: ['[Unit]', `Description=Socket of ${basename(unit, '.service')}, which cmod holds for every restart of its program`, '', '[Socket]', `ListenStream=${socket.replaceAll('%', '%%')}`, 'SocketMode=0600', '', '[Install]', 'WantedBy=sockets.target', ''].join('\n'),
+    text: ['[Unit]', `Description=Socket of ${basename(unit, '.service')}, which cmod holds for every restart of its program`, '', '[Socket]', ...sockets.map((socket) => `ListenStream=${'path' in socket ? socket.path.replaceAll('%', '%%') : `127.0.0.1:${socket.port}`}`), 'SocketMode=0600', '', '[Install]', 'WantedBy=sockets.target', ''].join('\n'),
   }),
   async start(label, _unit, isChanged, hasSocket) {
     if (!isChanged) {
@@ -245,7 +251,10 @@ const systemd: Manager = {
     await run(['systemctl', '--user', 'daemon-reload'])
     if (hasSocket) await run(['systemctl', '--user', 'enable', `${label}.socket`])
     await run(['systemctl', '--user', 'enable', `${label}.service`])
-    if (hasSocket) await run(['systemctl', '--user', 'start', `${label}.socket`])
+    if (hasSocket) {
+      await run(['systemctl', '--user', 'stop', `${label}.service`])
+      await run(['systemctl', '--user', 'restart', `${label}.socket`])
+    }
     await run(['systemctl', '--user', 'restart', `${label}.service`])
   },
   async remove(label, unit) {

@@ -8,6 +8,7 @@ import { claudeCodeHarness, sessionMetadataOf, settingsRow } from '@cmodjs/core/
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
+import { capture } from '../src/process.js'
 import { keepRunning } from '../src/serve.js'
 import { fakePrograms } from './fake-programs.js'
 import { claudeCodeProgram, cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
@@ -1058,6 +1059,31 @@ test.concurrent('cmod serve runs one adapter for each name in CMOD_HARNESSES and
   expect([harnesses.exitCode, harnesses.stderr, JSON.parse(harnesses.stdout)]).toEqual([0, '', ['claude-code', 'fake']])
 })
 
+test.concurrent('a harness that stops answering holds no read back: a session reads as the harness listed it last', async () => {
+  const home = await temporaryHome()
+  await fakeSession(home, 'worker', { status: 'running', pid: process.pid, cwd: project(home) })
+  const serving = startCmodWith(home, fakeHarness, 'serve')
+  await serving.firstLine()
+  const socket = join(home, '.local/share/cmod/serve.sock')
+  const client = connectRpc({ call: addressCall(bunFetch, `unix:${socket}`), handle: () => Promise.resolve(null), clock: bunClock(true), keepsConnecting: true })
+  clients.push(client)
+  const read = async () => {
+    const startedAt = performance.now()
+    const { id, isRunning } = await client.request<{ readonly id: string; readonly isRunning: boolean }>('cmod/Sessions.session', ['worker'])
+    return { id, isRunning, isQuick: performance.now() - startedAt < 5000 }
+  }
+  const before = await read()
+  const adapter = Number((await capture(['pgrep', '-P', String(serving.child.pid), '-f', 'harness fake'])).stdout.trim())
+  process.kill(adapter, 'SIGSTOP')
+
+  const stalled = [await read(), await read()]
+  process.kill(adapter, 'SIGCONT')
+  serving.child.kill()
+
+  expect(adapter).toBeGreaterThan(0)
+  expect([before, ...stalled]).toEqual(Array.from({ length: 3 }, () => ({ id: 'worker', isRunning: true, isQuick: true })))
+})
+
 test.concurrent("a mod's cmod/Harness provider replaces cmod's own adapter of that harness while it runs, reaching a session that ran before it, and a call right after it exits waits for cmod's own to take over again", async () => {
   const home = await temporaryHome()
   const [before, after] = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
@@ -1487,11 +1513,11 @@ const instanceOf = (home: string) => join(storeOf(home), 'instances/cmod/cmod.js
 
 const copyOf = (home: string) => (existsSync(instanceOf(home)) ? (JSON.parse(readFileSync(instanceOf(home), 'utf8')) as { pid: number }).pid : undefined)
 
-async function serviceServing(home: string, programs: Record<string, string> = {}): Promise<number> {
+async function serviceServing(home: string, programs: Record<string, string> = {}, env: Record<string, string> = {}): Promise<number> {
   const executables = { cmod: cmodExecutable, 'cmod-claude-code': claudeCodeProgram, ...programs }
   await writeFiles(home, Object.fromEntries(Object.entries(executables).map(([name, text]) => [`.local/share/cmod/programs/${name}`, text])))
   for (const name of Object.keys(executables)) await chmod(join(storeOf(home), 'programs', name), 0o755)
-  expect((await cmod(home, 'program', 'cmod', '--service', '--socket', join(storeOf(home), 'serve.sock'), '--', 'cmod', 'serve')).stdout).toBe('held\n')
+  expect((await cmodWith(home, env, 'program', 'cmod', '--service', '--socket', join(storeOf(home), 'serve.sock'), '--', 'cmod', 'serve')).stdout).toBe('held\n')
   await until(() => copyOf(home) !== undefined)
   return copyOf(home) as number
 }
@@ -1509,6 +1535,36 @@ test.concurrent("a call made while the service restarts cmod serve waits and is 
   const { exitCode, stderr } = await cmod(home, 'sessions', 'list')
 
   expect([exitCode, stderr]).toEqual([0, ''])
+})
+
+test.concurrent('telemetry a session sends while the service restarts cmod serve waits and is recorded', async () => {
+  const home = await temporaryHome()
+  const free = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() })
+  const env = { CMOD_TELEMETRY_PORT: String(free.port) }
+  await free.stop(true)
+  const first = await serviceServing(home, {}, env)
+  process.kill(first, 'SIGTERM')
+  await until(() => copyOf(home) === undefined)
+
+  const at = String(BigInt(Date.parse('2026-12-20T10:00:00Z')) * 1_000_000n)
+  const span = { traceId: 't1', spanId: 'turn', name: 'claude_code.interaction', startTimeUnixNano: at, endTimeUnixNano: at, attributes: [{ key: 'session.id', value: { stringValue: 'worker' } }] }
+  const sent = await fetch(`http://127.0.0.1:${env.CMOD_TELEMETRY_PORT}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] }) })
+  const { spans } = JSON.parse((await cmodWith(home, env, 'telemetry', 'query', '--json')).stdout) as { readonly spans: readonly { readonly name: string; readonly session: string }[] }
+
+  expect(sent.status).toBe(200)
+  expect(spans.map(({ name, session }) => [name, session])).toEqual([['claude_code.interaction', 'worker']])
+})
+
+test.concurrent('the service of cmod serve starts without the telemetry port another process holds, and the Log names that process', async () => {
+  const home = await temporaryHome()
+  const taker = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() })
+  const { port } = taker
+
+  await serviceServing(home, {}, { CMOD_TELEMETRY_PORT: String(port) })
+  const log = JSON.parse(readFileSync(join(storeOf(home), 'data/cmod/log/program-cmod-cmod.json'), 'utf8')) as readonly { readonly id: string; readonly message: string }[]
+  await taker.stop(true)
+
+  expect(log).toMatchObject([{ id: 'service:cmod:otlp', message: expect.stringMatching(new RegExp(`\\(pid ${process.pid}\\) holds 127\\.0\\.0\\.1:${port}`)) }])
 })
 
 test.concurrent('a copy of cmod serve that exits right after it names its address is started again, and a call made meanwhile is answered', async () => {

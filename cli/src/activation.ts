@@ -1,36 +1,58 @@
 import { dlopen, FFIType, ptr, read } from 'bun:ffi'
 import { once } from 'node:events'
-import { connect } from 'node:net'
+import { connect, type Socket } from 'node:net'
 
-const inheritedFd = 3
+const firstFd = 3
 
-const launchdSocketName = 'Listeners'
+export const listenersSocket = 'Listeners'
+
+export const otlpSocket = 'otlp'
+
+const socketNames = [listenersSocket, otlpSocket] as const
+
+export type SocketName = (typeof socketNames)[number]
+
+export type HeldSocket = { readonly name: SocketName; readonly fd: number }
+
+export type SocketAddress = { readonly name: SocketName; readonly path: string } | { readonly name: SocketName; readonly port: number }
+
+const noSuchName = 2
 
 const noSuchProcess = 3
 
 const probeMs = 1000
 
-export function isActivatedFor(owner: number): boolean {
-  const { LISTEN_FDS: fds, LISTEN_PID: pid } = process.env
+export function socketsPassedTo(owner: number): HeldSocket[] {
+  const { LISTEN_FDS: count, LISTEN_PID: pid, LISTEN_FDNAMES: listed } = process.env
   delete process.env['LISTEN_FDS']
   delete process.env['LISTEN_PID']
-  return fds === '1' && pid === String(owner)
+  delete process.env['LISTEN_FDNAMES']
+  if (pid !== String(owner)) return []
+  const given = listed?.split(':') ?? []
+  const names = given.every((name) => (socketNames as readonly string[]).includes(name)) && given.length > 0 ? (given as SocketName[]) : socketNames
+  return names.slice(0, Number(count)).map((name, at) => ({ name, fd: firstFd + at }))
 }
 
-export function takeSocket(): number | undefined {
-  const isInherited = isActivatedFor(process.pid)
-  const launchd = process.platform === 'darwin' ? launchdSocket() : undefined
-  return launchd ?? (isInherited ? inheritedFd : undefined)
+export const passingSockets = (sockets: readonly HeldSocket[]): Record<string, string> => ({ LISTEN_FDS: String(sockets.length), LISTEN_PID: String(process.pid), LISTEN_FDNAMES: sockets.map(({ name }) => name).join(':') })
+
+export function takeSockets(): HeldSocket[] {
+  const passed = socketsPassedTo(process.pid)
+  if (process.platform !== 'darwin') return passed
+  const held = socketNames.flatMap((name) => {
+    const fd = launchdSocket(name)
+    return fd === undefined ? [] : [{ name, fd }]
+  })
+  return held.length > 0 ? held : passed
 }
 
-function launchdSocket(): number | undefined {
+function launchdSocket(socket: SocketName): number | undefined {
   const { symbols } = dlopen('/usr/lib/libSystem.B.dylib', { launch_activate_socket: { args: [FFIType.cstring, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 } })
   const fds = new BigUint64Array(1)
   const count = new BigUint64Array(1)
-  const name = Buffer.from(`${launchdSocketName}\0`)
+  const name = Buffer.from(`${socket}\0`)
   const error = symbols.launch_activate_socket(ptr(name), ptr(fds), ptr(count))
-  if (error === noSuchProcess) return undefined
-  if (error !== 0 || count[0] !== 1n) throw new Error(`launch_activate_socket("${launchdSocketName}") returned ${error} with ${count[0]} sockets, and the plist's Sockets key names one.`)
+  if (error === noSuchProcess || error === noSuchName) return undefined
+  if (error !== 0 || count[0] !== 1n) throw new Error(`launch_activate_socket("${socket}") returned ${error} with ${count[0]} sockets, and the plist's Sockets key names one.`)
   return read.i32(Number(fds[0]), 0)
 }
 
@@ -55,4 +77,35 @@ function addressOf(call: 'getpeername' | 'getsockname', fd: number): string | un
   const length = new Uint32Array([addressBytes])
   if (symbols[call](fd, ptr(address), ptr(length)) !== 0) return undefined
   return address.subarray(2, address.indexOf(0, 2)).toString()
+}
+
+type Passed = { upstream: Socket; pending: Uint8Array; isDone: boolean }
+
+export function passConnections(fd: number, to: string) {
+  const flush = (client: Bun.Socket<Passed>) => {
+    const passed = client.data
+    if (passed.pending.length > 0) passed.pending = passed.pending.subarray(client.write(passed.pending))
+    if (passed.isDone && passed.pending.length === 0) client.end()
+  }
+  const close = (client: Bun.Socket<Passed>) => void client.data.upstream.destroy()
+  const socket: Bun.SocketHandler<Passed> = {
+    open(client) {
+      const upstream = connect(to)
+      client.data = { upstream, pending: new Uint8Array(), isDone: false }
+      upstream.on('data', (chunk: Buffer) => {
+        client.data.pending = Buffer.concat([client.data.pending, chunk])
+        flush(client)
+      })
+      upstream.on('close', () => {
+        client.data.isDone = true
+        flush(client)
+      })
+      upstream.on('error', () => undefined)
+    },
+    data: (client, chunk) => void client.data.upstream.write(chunk),
+    drain: flush,
+    close,
+    error: close,
+  }
+  return Bun.listen<Passed>({ fd, socket } as never)
 }

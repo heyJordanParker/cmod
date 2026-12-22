@@ -65,7 +65,7 @@ const olderPluginPollMs = 8000
 
 const endWaitMs = 10_000
 
-export function serveSessions({ index, adapters, harnesses, report: reportOpen }: { readonly index: HistoryIndex; readonly adapters: readonly Adapter[]; readonly harnesses: readonly string[]; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
+export function serveSessions({ index, adapters, harnesses, report: reportOpen, otlpFd }: { readonly otlpFd: number | undefined; readonly index: HistoryIndex; readonly adapters: readonly Adapter[]; readonly harnesses: readonly string[]; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
   let isClosed = false
   const report = (doing: string, error: unknown, level?: LogLevel) => (isClosed ? undefined : reportOpen(doing, error, level))
   const visitsPath = join(storeFolder(process.env), 'visited.json')
@@ -1043,15 +1043,37 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     }
   }
   let listFailure: { readonly at: string; readonly message: string } | undefined
+  const lists = new Map<string, { readonly list: ReturnType<Harness['list']>; readonly late: Promise<never> }>()
+  const listOf = (provider: ProviderIdentity): ReturnType<Harness['list']> => {
+    const key = JSON.stringify(provider)
+    const asked = lists.get(key)
+    if (asked !== undefined) return Promise.race([asked.list, asked.late])
+    const late = Promise.withResolvers<never>()
+    late.promise.catch(() => undefined)
+    let isLate = false
+    const timer = setTimeout(() => {
+      isLate = true
+      const failure = new LateList(`${provider.mod} has not answered cmod/Harness.list for ${listWaitMs / 1000} s, so cmod serve keeps the sessions it listed last until it answers.`)
+      report('lists the sessions a harness runs', failure, 'warning')
+      late.reject(failure)
+    }, listWaitMs)
+    const list = harnessOf(provider).list().finally(() => {
+      clearTimeout(timer)
+      lists.delete(key)
+      if (isLate) refreshSoon()
+    })
+    lists.set(key, { list, late: late.promise })
+    return Promise.race([list, late.promise])
+  }
   const refreshRunning = sharedPass(async () => {
     await endGoneLaunches()
-    const local = await localHarnesses()
-    const { names } = await harnessProviders()
+    if (isBaseline) await localHarnesses()
+    const { providers, names } = await harnessProviders()
     let hasFailed = served().some((name) => !names.has(name))
-    const listed = await Promise.all(local.map((harness) => harness.list().catch((error: unknown) => {
+    const listed = await Promise.all(providers.map((provider) => listOf(provider).catch((error: unknown) => {
       hasFailed = true
       listFailure = { at: new Date().toISOString(), message: messageOf(error) }
-      if (!(isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided))) report('lists the sessions a harness runs', error, 'warning')
+      if (!(error instanceof LateList || isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided))) report('lists the sessions a harness runs', error, 'warning')
       return []
     })))
     readRunning(keptWhenListFailed(runningOf(listed.flat()), running, hasFailed))
@@ -1249,7 +1271,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       if (typeof keep === 'string') telemetry.prune(session, Date.now() - parseDuration(keep))
     }
   }
-  const otlp = serveOtlp(telemetry, telemetryPort(), { recorded: (sessions) => pruneTelemetry(sessions).catch((error: unknown) => report('pruned telemetry', error)), report: (error) => report('listened for OpenTelemetry', error) })
+  const otlp = serveOtlp(telemetry, otlpFd === undefined ? { port: telemetryPort() } : { fd: otlpFd, path: join(storeFolder(process.env), `otlp.sock.${process.pid}`) }, { recorded: (sessions) => pruneTelemetry(sessions).catch((error: unknown) => report('pruned telemetry', error)), report: (error) => report('listened for OpenTelemetry', error) })
   const pruning = setInterval(() => void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error)), telemetryPruneMs)
   void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error))
   const releasing = setInterval(() => {
@@ -1314,7 +1336,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       updating.abort()
       clearInterval(releasing)
       clearInterval(pruning)
-      void otlp?.stop(true)
+      otlp?.stop()
       telemetry.close()
       clearInterval(developmentMods)
       stopHearingIndex()
@@ -1463,6 +1485,10 @@ function indexTranscripts({ index, report, afterPass }: { readonly index: Histor
 const restartMs = 1_000
 
 const adapterWaitMs = 10_000
+
+const listWaitMs = 1000
+
+class LateList extends Error {}
 
 type Supervised = { isRunning(): boolean; close(): void }
 

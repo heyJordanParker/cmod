@@ -100,7 +100,9 @@ if (errorPath !== undefined) fs.mkdirSync(require("node:path").dirname(xml(error
 const stderr = errorPath === undefined ? "inherit" : fs.openSync(xml(errorPath), "a")
 const socketUnit = process.argv[1].replace(/\\.service$/, ".socket")
 const listens = text.match(/<key>SockPathName<\\/key>\\s*<string>(.*)<\\/string>/)?.[1] ?? (fs.existsSync(socketUnit) ? fs.readFileSync(socketUnit, "utf8").match(/^ListenStream=(.*)$/m)?.[1] : undefined)
+const port = Number(text.match(/<key>SockServiceName<\\/key>\\s*<string>(.*)<\\/string>/)?.[1] ?? (fs.existsSync(socketUnit) ? fs.readFileSync(socketUnit, "utf8").match(/^ListenStream=127\\.0\\.0\\.1:(.*)$/m)?.[1] : undefined))
 let held
+let heldPort
 if (listens !== undefined) {
   const { dlopen, FFIType, ptr } = require("bun:ffi")
   const isMac = process.platform === "darwin"
@@ -122,10 +124,16 @@ if (listens !== undefined) {
   lib.symbols.listen(held, 128)
   if (bound !== path) fs.renameSync(bound, path)
   fs.chmodSync(path, 0o600)
+  if (port > 0) {
+    const local = Buffer.from([isMac ? 16 : 2, isMac ? 2 : 0, port >> 8, port & 255, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0])
+    heldPort = lib.symbols.socket(2, 1, 0)
+    lib.symbols.bind(heldPort, ptr(local), local.length)
+    lib.symbols.listen(heldPort, 128)
+  }
 }
-const activated = ["/bin/sh", "-c", "export LISTEN_FDS=1 LISTEN_PID=$$; exec \\"$0\\" \\"$@\\""]
+const activated = ["/bin/sh", "-c", "export LISTEN_FDS=" + (heldPort === undefined ? 1 : 2) + " LISTEN_PID=$$; exec \\"$0\\" \\"$@\\""]
 while (true) {
-  Bun.spawnSync(held === undefined ? argv : [...activated, ...argv], { env, stdio: ["inherit", "inherit", stderr, ...(held === undefined ? [] : [held])] })
+  Bun.spawnSync(held === undefined ? argv : [...activated, ...argv], { env, stdio: ["inherit", "inherit", stderr, ...(held === undefined ? [] : [held]), ...(heldPort === undefined ? [] : [heldPort])] })
   Bun.sleepSync(1000)
 }`
 

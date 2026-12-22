@@ -1,10 +1,12 @@
 import { Database as Sqlite } from 'bun:sqlite'
 import { randomBytes } from 'node:crypto'
+import { chmodSync, rmSync } from 'node:fs'
 import { isObject, type JsonValue } from '@cmodjs/core/src/records.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { Attributes } from '@cmodjs/core/src/telemetry.js'
 import type { Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
+import { passConnections } from './activation.js'
 
 type Place = Pick<Device, 'id' | 'name'>
 
@@ -139,7 +141,7 @@ export function spansOfLogs(body: { readonly resourceLogs?: readonly Resource<{ 
   )
 }
 
-export function serveOtlp(telemetry: Telemetry, port: number, { recorded, report }: { readonly recorded: (sessions: readonly string[]) => Promise<void>; readonly report: (error: unknown) => void }) {
+export function serveOtlp(telemetry: Telemetry, listens: { readonly port: number } | { readonly fd: number; readonly path: string }, { recorded, report }: { readonly recorded: (sessions: readonly string[]) => Promise<void>; readonly report: (error: unknown) => void }) {
   const answer = async (request: Request, read: (body: never) => Span[]) => {
     if (!(request.headers.get('content-type') ?? '').includes('json')) return new Response('cmod serve takes OTLP as http/json. Set OTEL_EXPORTER_OTLP_PROTOCOL=http/json.', { status: 415 })
     const spans = read((await request.json()) as never)
@@ -147,21 +149,32 @@ export function serveOtlp(telemetry: Telemetry, port: number, { recorded, report
     await recorded([...new Set(spans.flatMap((span) => (span.session === null ? [] : [span.session])))])
     return Response.json({})
   }
-  try {
-    return Bun.serve({
-      hostname: '127.0.0.1',
-      port,
-      fetch: async (request) => {
-        const { pathname } = new URL(request.url)
-        if (request.method !== 'POST') return new Response('cmod serve takes OTLP posts only.', { status: 405 })
-        if (pathname === '/v1/traces') return answer(request, spansOfTraces)
-        if (pathname === '/v1/logs') return answer(request, spansOfLogs)
-        if (pathname === '/v1/metrics') return Response.json({})
-        return new Response(`cmod serve takes no ${pathname}.`, { status: 404 })
+  const fetch = async (request: Request) => {
+    const { pathname } = new URL(request.url)
+    if (request.method !== 'POST') return new Response('cmod serve takes OTLP posts only.', { status: 405 })
+    if (pathname === '/v1/traces') return answer(request, spansOfTraces)
+    if (pathname === '/v1/logs') return answer(request, spansOfLogs)
+    if (pathname === '/v1/metrics') return Response.json({})
+    return new Response(`cmod serve takes no ${pathname}.`, { status: 404 })
+  }
+  if ('fd' in listens) {
+    rmSync(listens.path, { force: true })
+    const server = Bun.serve({ unix: listens.path, fetch })
+    chmodSync(listens.path, 0o600)
+    const passing = passConnections(listens.fd, listens.path)
+    return {
+      stop: () => {
+        passing.stop(true)
+        void server.stop(true)
+        rmSync(listens.path, { force: true })
       },
-    })
+    }
+  }
+  try {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: listens.port, fetch })
+    return { stop: () => void server.stop(true) }
   } catch (error) {
-    report(new Error(`cmod serve could not listen for OpenTelemetry on 127.0.0.1:${port}, so this device records no telemetry: ${error instanceof Error ? error.message : String(error)}`))
+    report(new Error(`cmod serve could not listen for OpenTelemetry on 127.0.0.1:${listens.port}, so this device records no telemetry: ${error instanceof Error ? error.message : String(error)}`))
     return undefined
   }
 }

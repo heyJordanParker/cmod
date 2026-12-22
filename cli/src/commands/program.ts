@@ -9,13 +9,14 @@ import { connectServe, hearServe, tellServe } from '@cmodjs/core/src/runtime/bun
 import { listeningOf, methodName, programsInterface, providerActs, storeInterface, type ProgramsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { namesSocket, takeSocket } from '../activation.js'
+import { listenersSocket, namesSocket, otlpSocket, passingSockets, takeSockets, type HeldSocket, type SocketAddress } from '../activation.js'
 import { ifMissing, readJson, readText, tilde, writeAtomically } from '../files.js'
 import { observe, type Observer } from '../observer.js'
 import { capture, readLines, spawn, whenParentEnds } from '../process.js'
 import { folderEnvironment, killMs, programsFolder, stopCopy } from '../program.js'
 import { removeService, serviceNames, startService } from '../service.js'
 import { modLock, startTime, takeLock } from '../store.js'
+import { telemetryPort } from '../telemetry.js'
 import { hasTailnetChanged, readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
 
 export const summary = "Run one copy of a mod's program for every session."
@@ -124,13 +125,18 @@ beside --service, the service manager holds that unix socket for every run of
 the service: a launchd agent's Sockets key on macOS, and a systemd .socket unit
 beside the service on Linux, as socket activation does. The holder takes the
 socket once it starts, with launch_activate_socket on macOS or LISTEN_FDS on
-Linux, and gives it to its copy as file descriptor 3 with LISTEN_FDS=1 and
-LISTEN_PID, its own pid, so a call made while the copy restarts waits in the
+Linux, and gives it to its copy as file descriptor 3 with LISTEN_FDS,
+LISTEN_FDNAMES, and LISTEN_PID, its own pid, so a call made while the copy restarts waits in the
 socket's backlog and the next copy answers it. When the path is gone or names
 another socket, the holder starts its copy without the socket and writes a
 warning to the Log, and the copy binds as it did before. The service of cmod
 serve holds serve.sock whether or not --socket is given, so a session that
 still runs an older cmod plugin never writes the socket out of the service.
+
+The service of cmod serve also holds 127.0.0.1:4318, where sessions send their
+OpenTelemetry, so what a session sends while cmod serve restarts waits for the
+next copy. When another process holds that port, the service starts without it
+and the Log names the process.
 
 With --process-type, which a session passes for a program job with
 processType, the launchd agent carries that ProcessType: Interactive runs the
@@ -206,7 +212,7 @@ export async function run(argv: string[]): Promise<number> {
   await mkdir(dirname(file), { recursive: true })
   if (values.service) {
     const lock = await takeLock(modLock(mod))
-    const service = await startService(mod, [executable, ...args], values.env, holderFlags, processType as ProcessType | undefined, socket).finally(() => lock[Symbol.asyncDispose]())
+    const service = await startService(mod, [executable, ...args], values.env, holderFlags, processType as ProcessType | undefined, await socketsOf(mod, basename(executable), socket)).finally(() => lock[Symbol.asyncDispose]())
     if (service !== undefined) {
       process.stdout.write('held\n')
       return 0
@@ -287,14 +293,14 @@ async function hold(mod: string, file: string, log: string, executable: string, 
     await writeProgramLog(mod, basename(executable), { mod, id: `program:${basename(executable)}:port`, level: 'error', message: `${mod}'s ${basename(executable)} needs 127.0.0.1:${ports.target}, which ${taken} holds. Free it and cmod starts ${basename(executable)} again.`, details: `lsof -nP -iTCP:${ports.target} -sTCP:LISTEN shows it.`, at: new Date().toISOString() })
     return 1
   }
-  const inherited = socket === undefined ? undefined : await heldSocket(mod, basename(executable), socket)
+  const inherited = socket === undefined ? [] : await heldSockets(mod, basename(executable), socket)
   const tailnet = ports !== undefined ? await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })) : undefined
   const linked = session === undefined ? join(programsFolder(), executable) : developmentProgramPath(storeFolder(process.env), session, basename(executable))
   const isService = session === undefined && (await serviceNames(mod)).includes(basename(executable))
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID' && key !== 'CMOD_SERVICE')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...(ports === undefined ? {} : { CMOD_PORT: String(ports.target) }), ...(session === undefined ? {} : { CMOD_SESSION: session }), ...(isService ? { CMOD_SERVICE: '1' } : {}), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)), ...(inherited === undefined ? {} : { LISTEN_FDS: '1', LISTEN_PID: String(process.pid) }) }
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID' && key !== 'CMOD_SERVICE')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...(ports === undefined ? {} : { CMOD_PORT: String(ports.target) }), ...(session === undefined ? {} : { CMOD_SESSION: session }), ...(isService ? { CMOD_SERVICE: '1' } : {}), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)), ...(inherited.length === 0 ? {} : passingSockets(inherited)) }
   const startedAtMs = Date.now()
   const run = { isReady: false }
-  const child = spawn([existsSync(linked) ? linked : executable, ...args], { env, stdout: 'pipe', stderr: 'inherit', ...(inherited === undefined ? {} : { socket: inherited }) })
+  const child = spawn([existsSync(linked) ? linked : executable, ...args], { env, stdout: 'pipe', stderr: 'inherit', ...(inherited.length === 0 ? {} : { sockets: inherited.map(({ fd }) => fd) }) })
   const stopping = () => {
     child.kill('SIGTERM')
     setTimeout(() => child.kill('SIGKILL'), killMs).unref()
@@ -419,11 +425,23 @@ async function judgeRun(mod: string, file: string, log: string, executable: stri
   spawnDetached(join(programsFolder(), 'cmod'), ['program', mod, '--remove-service', '--reason', reason, '--', executable], { detached: true, stdio: 'ignore' }).unref()
 }
 
-async function heldSocket(mod: string, program: string, path: string): Promise<number | undefined> {
-  const fd = takeSocket()
-  if (fd === undefined || (await namesSocket(path, fd))) return fd
+async function socketsOf(mod: string, program: string, socket: string | undefined): Promise<SocketAddress[]> {
+  if (socket === undefined) return []
+  const listeners: SocketAddress = { name: listenersSocket, path: socket }
+  const port = telemetryPort()
+  if (socket !== serveSocketPath(storeFolder(process.env)) || port === 0) return [listeners]
+  const taken = await holderOf(port)
+  if (taken === undefined || taken.startsWith('cmod ')) return [listeners, { name: otlpSocket, port }]
+  await writeProgramLog(mod, program, { mod, id: `service:${program}:otlp`, level: 'error', message: `cmod records no telemetry on this device, because ${taken} holds 127.0.0.1:${port}. Free it, and the next session's start takes it.`, details: `lsof -nP -iTCP:${port} -sTCP:LISTEN shows it.`, at: new Date().toISOString() })
+  return [listeners]
+}
+
+async function heldSockets(mod: string, program: string, path: string): Promise<HeldSocket[]> {
+  const held = takeSockets()
+  const listeners = held.find(({ name }) => name === listenersSocket)
+  if (listeners === undefined || (await namesSocket(path, listeners.fd))) return held
   await writeProgramLog(mod, program, { mod, id: `service:${program}:socket`, level: 'warning', message: `${basename(path)} no longer names the socket ${process.platform === 'darwin' ? 'launchd' : 'systemd'} holds, so the ${program} program binds its own until the service is written again`, details: `${tilde(path)} is gone or names another socket. Writing the service again binds it.`, at: new Date().toISOString() })
-  return undefined
+  return held.filter((each) => each !== listeners)
 }
 
 async function writeProgramLog(mod: string, program: string, entry: LogEntry): Promise<void> {

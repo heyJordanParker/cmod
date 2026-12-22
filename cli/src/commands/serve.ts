@@ -3,13 +3,12 @@ import { samplingProfilerStackTraces, startSamplingProfiler } from 'bun:jsc'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { connect, type Socket } from 'node:net'
 import { listenMethod, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { claudeCodeHarness, countedLog, isObject, dataFolder, isLogMidWrite, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { fakeHarness } from '../harness/fake.js'
 import { longestPollMs, rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { isActivatedFor } from '../activation.js'
+import { listenersSocket, otlpSocket, passConnections, socketsPassedTo } from '../activation.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
 import { labelRunners, removeHerdrMod } from '../herdr.js'
 import { openIndex } from '../history.js'
@@ -183,7 +182,9 @@ export async function serve(): Promise<number> {
   const store = storeFolder(process.env)
   const socket = serveSocketPath(store)
   const report = serveLog(store)
-  const isInherited = isActivatedFor(process.ppid)
+  const passedSockets = socketsPassedTo(process.ppid)
+  const listeners = passedSockets.find(({ name }) => name === listenersSocket)?.fd
+  const isInherited = listeners !== undefined
   const lock = join(store, 'serve.lock')
   await using held = await takeLock(lock, AbortSignal.abort())
   if (held === undefined) {
@@ -195,7 +196,7 @@ export async function serve(): Promise<number> {
   await removeHerdrMod().catch((error: unknown) => report('removed no Herdr mod', error))
   void labelRunners().catch((error: unknown) => report('labeled no runner terminal', error))
   const index = openIndex()
-  const sessions = serveSessions({ index, adapters: harnesses.filter((name) => name === fakeHarness).map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), harnesses, report })
+  const sessions = serveSessions({ index, adapters: harnesses.filter((name) => name === fakeHarness).map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), harnesses, report, otlpFd: passedSockets.find(({ name }) => name === otlpSocket)?.fd })
   const loop = { lateMs: 0, at: performance.now() }
   const loopTick = setInterval(() => {
     const at = performance.now()
@@ -230,7 +231,7 @@ export async function serve(): Promise<number> {
   await chmod(bound, 0o600)
   if (!isInherited) await rename(bound, socket)
   const ownSocket = isInherited ? undefined : (await stat(socket)).ino
-  const passing = isInherited ? passConnections(bound) : undefined
+  const passing = listeners === undefined ? undefined : passConnections(listeners, bound)
   sessions.startAdapters()
   const apps = serveApps(sessions.routes, await serveToken(), report)
   let api: string | undefined
@@ -316,37 +317,6 @@ export async function serve(): Promise<number> {
     if (parseServeApps(await readJson(serveAppsPath(store)), serveAppsPath(store))?.url === apps.url) await rm(serveAppsPath(store), { force: true })
     await index.close()
   }
-}
-
-type Passed = { upstream: Socket; pending: Uint8Array; isDone: boolean }
-
-function passConnections(to: string) {
-  const flush = (client: Bun.Socket<Passed>) => {
-    const passed = client.data
-    if (passed.pending.length > 0) passed.pending = passed.pending.subarray(client.write(passed.pending))
-    if (passed.isDone && passed.pending.length === 0) client.end()
-  }
-  const close = (client: Bun.Socket<Passed>) => void client.data.upstream.destroy()
-  const socket: Bun.SocketHandler<Passed> = {
-    open(client) {
-      const upstream = connect(to)
-      client.data = { upstream, pending: new Uint8Array(), isDone: false }
-      upstream.on('data', (chunk: Buffer) => {
-        client.data.pending = Buffer.concat([client.data.pending, chunk])
-        flush(client)
-      })
-      upstream.on('close', () => {
-        client.data.isDone = true
-        flush(client)
-      })
-      upstream.on('error', () => undefined)
-    },
-    data: (client, chunk) => void client.data.upstream.write(chunk),
-    drain: flush,
-    close,
-    error: close,
-  }
-  return Bun.listen<Passed>({ fd: 3, socket } as never)
 }
 
 const workLogMs = 60_000
