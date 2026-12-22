@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.11.2] - 2026-12-22
+
+### Fixed
+
+- `sessions.get` with the id of an agent's copy, from a mod in another agent's session, answers the agent's own session, as a message to that id already reaches it.
+
 ## [33.11.1] - 2026-12-22
 
 ### Fixed
