@@ -42,6 +42,8 @@ async function woken(supervision: Supervision): Promise<{ readonly spec: Spec; r
 
 const wakeAnswerMs = 3000
 
+const newline = 10
+
 export function resumeReport({ argv, cwd, pid, time, token }: { readonly argv: readonly string[]; readonly cwd: string; readonly pid: number; readonly time: number; readonly token: string }): string {
   const encoded = (text: string) => Buffer.from(text).toString('base64')
   const body = `pid=${pid}:time=${time}:argv=${argv.map(encoded).join(',')}:cwd=${encoded(cwd)}`
@@ -55,7 +57,9 @@ export async function wakeSupervisor(session: string, spec: Spec): Promise<strin
   let answer: string | undefined
   const done = Promise.withResolvers<void>()
   const timer = setTimeout(() => done.resolve(), wakeAnswerMs)
-  const handlers = { open: (open: { write: (text: string) => unknown }) => void open.write(`${JSON.stringify(spec)}\n`), data: (_: unknown, data: Uint8Array) => ((answer = String(data).trim()), done.resolve()), close: () => done.resolve(), error: () => done.resolve() }
+  let left = Buffer.from(`${JSON.stringify(spec)}\n`)
+  const write = (to: { write: (data: Uint8Array) => number }) => void (left = left.subarray(Math.max(0, to.write(left))))
+  const handlers = { open: write, drain: write, data: (_: unknown, data: Uint8Array) => ((answer = String(data).trim()), done.resolve()), close: () => done.resolve(), error: () => done.resolve() }
   const socket = await Bun.connect({ unix: supervisorSocket(session), socket: handlers }).catch((error: unknown) => {
     if (error instanceof Error && ['ENOENT', 'ECONNREFUSED'].includes((error as { code?: string }).code ?? '')) return undefined
     throw error
@@ -90,14 +94,26 @@ export async function runPane(session: string, first: Spec | undefined, reopen: 
   const path = supervisorSocket(session)
   await mkdir(dirname(path), { recursive: true })
   await rm(path, { force: true })
+  const reportError = (error: unknown) => process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
   let child: ReturnType<typeof Bun.spawn> | undefined
   const wakes = paneWakes(() => child !== undefined)
   let wakeUp: (() => void) | undefined
-  const listener = Bun.listen({
+  const listener = Bun.listen<{ sent: Uint8Array[] }>({
     unix: path,
     socket: {
+      open(socket) {
+        socket.data = { sent: [] }
+      },
       data(socket, data) {
-        wakes.arrive(JSON.parse(String(data)) as Spec)
+        socket.data.sent.push(Uint8Array.from(data))
+        if (data.at(-1) !== newline) return
+        try {
+          wakes.arrive(JSON.parse(String(Buffer.concat(socket.data.sent.splice(0)))) as Spec)
+        } catch (error) {
+          reportError(new Error(`This pane was sent a start command it cannot read: ${String(error)}`))
+          socket.end()
+          return
+        }
         socket.write(`${JSON.stringify({ terminal: process.env['HC_TERMINAL_ID'] ?? '' })}\n`)
         wakeUp?.()
       },
@@ -139,7 +155,6 @@ export async function runPane(session: string, first: Spec | undefined, reopen: 
       if (process.stdin.isTTY) process.stdin.setRawMode(false)
     }
   }
-  const reportError = (error: unknown) => process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
   await supervise(first, {
     run: async (spec, keys) => {
       child = Bun.spawn([...spec.argv], { cwd: spec.cwd, env: { ...process.env, ...spec.env }, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })

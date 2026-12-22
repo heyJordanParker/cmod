@@ -1,4 +1,8 @@
 import { expect, test } from 'bun:test'
+import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { temporaryHome, until } from './cmod.js'
 import { paneWakes, resumeReport, supervise, type Spec, type Wake } from '../src/supervise.js'
 
 const specOf = (name: string): Spec => ({ argv: ['claude', name], cwd: '/work', env: {} })
@@ -119,4 +123,31 @@ test('a spec serve sends while the pane\'s program still runs never runs: once t
   wakes.arrive(specOf('fresh'))
   expect(wakes.next()).toEqual({ spec: specOf('fresh') })
   expect(wakes.next()).toBeUndefined()
+})
+
+test('a waiting pane runs a start command of 400,000 bytes, and stays open for the next one after a line that is no command', async () => {
+  const home = await temporaryHome()
+  const socket = join(home, '.local/share/cmod/supervisors/s1.sock')
+  const run = `import { runPane } from ${JSON.stringify(join(import.meta.dir, '../src/supervise.js'))}; await runPane('s1', undefined, async () => undefined)`
+  const pane = Bun.spawn([process.execPath, '-e', run], { env: { ...process.env, HOME: home, HC_TERMINAL_ID: 't9' }, stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' })
+  await until(() => existsSync(socket))
+  const command = (text: string, file: string) => `${JSON.stringify({ argv: ['/bin/sh', '-c', 'printf %s "$1" > "$2"', 'sh', text, join(home, file)], cwd: home, env: {} })}\n`
+  const answered = async (line: string) => {
+    const answer = Promise.withResolvers<string>()
+    let left = Buffer.from(line)
+    const write = (to: { write(data: Uint8Array): number }) => void (left = left.subarray(to.write(left)))
+    const sender = await Bun.connect({ unix: socket, socket: { open: write, drain: write, data: (_, data) => answer.resolve(String(data)), close: () => answer.resolve('closed') } })
+    const said = await answer.promise
+    sender.end()
+    return said
+  }
+
+  const broken = await answered('{"argv": ["claude\n')
+  const long = await answered(command('x'.repeat(400_000), 'long'))
+  await until(() => existsSync(join(home, 'long')))
+  pane.kill()
+  await pane.exited
+
+  expect([broken, long]).toEqual(['closed', '{"terminal":"t9"}\n'])
+  expect((await readFile(join(home, 'long'), 'utf8')).length).toBe(400_000)
 })
