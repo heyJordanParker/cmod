@@ -146,6 +146,7 @@ function formatExit(code, reason) {
 }
 
 // node_modules/@cmodjs/core/records.js
+var settingTypes = ["string", "number", "boolean", "array", "object"];
 var listPermissions = ["network", "run", "files", "config"];
 var flagPermissions = ["conversation", "prompt", "model", "tasks", "tools", "approve"];
 var permissionNames = [...listPermissions, ...flagPermissions];
@@ -172,6 +173,7 @@ function xdgFolder(env, variable, underHome) {
 function storeFolder(env) {
   return xdgFolder(env, "XDG_DATA_HOME", ".local/share");
 }
+var agentKeys = new Set(["name", "description", "roles", "model", "effort", "color", "tools", "metadata"]);
 function recordPath(store, name) {
   return `${store}/records/${checkedName(name)}.json`;
 }
@@ -305,6 +307,7 @@ function readSteps(pkg) {
     ...readCommand(steps, "uninstall"),
     ...program === undefined ? {} : { program },
     ...readHotkeys(steps["hotkeys"]),
+    ...readAgentSettings(steps["agentSettings"]),
     ...approve === true || permissions.includes("approve") ? { approve: true } : {},
     ...permissions.length === 0 ? {} : { permissions }
   };
@@ -547,7 +550,21 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "31.0.6";
+function readAgentSettings(declared) {
+  if (declared === undefined)
+    return {};
+  const example = 'such as "agentSettings": { "history": { "type": "string", "enum": ["linear", "branched"] } }';
+  if (!isObject(declared))
+    throw new Error(`package.json "cmod.agentSettings" must be an object of settings, ${example}.`);
+  for (const [key, setting] of Object.entries(declared)) {
+    if (agentKeys.has(key))
+      throw new Error(`package.json "cmod.agentSettings" declares ${key}, which every agent already has. Rename it.`);
+    if (!isObject(setting) || !settingTypes.includes(setting["type"]))
+      throw new Error(`package.json "cmod.agentSettings.${key}" needs a type, one of ${settingTypes.join(", ")}, ${example}.`);
+  }
+  return { agentSettings: declared };
+}
+var coreVersion = "32.0.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -726,6 +743,46 @@ function sessionMetadataFrom(value) {
 }
 function isTextList(value) {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+function mailLineOf(text) {
+  const opening = new RegExp(`^<${mailTag} ([^>]*)>`).exec(text)?.[1];
+  if (opening === undefined)
+    return;
+  const attribute = (name) => {
+    const value = new RegExp(`(?:^| )${name}="([^"]*)"`).exec(opening)?.[1];
+    return value?.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+  };
+  const from = attribute("from");
+  const id = attribute("id") ?? /--reply-to (\d+)$/.exec(attribute("reply") ?? "")?.[1];
+  if (id === undefined)
+    return;
+  const body = text.slice(text.indexOf(">") + 1).replace(new RegExp(`</${mailTag}>\\s*$`), "");
+  const posted = boardPostOf(body);
+  const subject = subjectOf(posted?.text ?? body);
+  const title = attribute("title");
+  const sender = posted !== undefined ? ` from ${posted.sender} in #${posted.channel}` : from === undefined ? "" : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`;
+  return `Message ${id}${sender}${subject === "" ? "" : `: ${subject}`}`;
+}
+function boardPostOf(body) {
+  const opening = /^\s*<board-event>/.exec(body)?.[0];
+  const end = body.lastIndexOf("</board-event>");
+  if (opening === undefined || end < opening.length)
+    return;
+  const event = body.slice(opening.length, end);
+  const parsed = JSON.parse(event);
+  if (!isObject(parsed) || parsed["type"] !== "message.posted" || !isObject(parsed["message"]))
+    return;
+  const { channel, text, author } = parsed["message"];
+  if (typeof channel !== "string" || typeof text !== "string" || !isObject(author) || typeof author["name"] !== "string")
+    return;
+  const handle = author["kind"] === "agent" && typeof author["handle"] === "string" ? ` (${author["handle"]})` : "";
+  return { sender: `${author["name"]}${handle}`, channel, text };
+}
+var mailSubjectMax = 120;
+function subjectOf(body) {
+  const first = body.split(`
+`).find((line) => line.trim() !== "")?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim() ?? "";
+  return first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first;
 }
 
 // node_modules/@cmodjs/core/options.js
@@ -2690,120 +2747,48 @@ function locatingPrograms(claude) {
 
 // node_modules/@cmodjs/core/runtime/agents.js
 function catalogPatterns(home, root) {
-  return basesOf(home, root).flatMap((base) => [`${base}/.agents/roles/*.md`, `${base}/.agents/agents/*/AGENT.md`, `${base}/.agents/agents/*/INSTRUCTIONS.md`]);
+  return [...agentsFilesOf(home, root), ...basesOf(home, root).flatMap((base) => [`${base}/.agents/roles/*.md`, ...["*.md", "*/AGENT.md", "*/INSTRUCTIONS.md", "*/instructions/*.md"].map((pattern) => `${base}/.agents/agents/${pattern}`)])];
 }
-var basesOf = (home, root) => [...new Set([home, root].filter((base) => base !== undefined && base !== ""))];
-var isObject2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var textOf = (value) => typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-var listOf = (value) => Array.isArray(value) ? value.filter((each) => typeof each === "string") : [];
-function permissionsOf(value) {
-  const given = isObject2(value) ? value : {};
-  return { deny: listOf(given["deny"]), ask: listOf(given["ask"]) };
+function agentsFilesOf(home, root) {
+  const folders = [];
+  for (let at = root ?? "";at !== ""; at = at.slice(0, at.lastIndexOf("/")))
+    folders.unshift(at);
+  return [...home === undefined || home === "" ? [] : [`${home}/.agents/AGENTS.md`], ...folders.map((folder) => `${folder}/AGENTS.md`)];
 }
-var metadataOf = (file) => isObject2(file.data["metadata"]) ? file.data["metadata"] : {};
-function catalogOf(found, home, root) {
-  const errors = [];
-  const roleFiles = new Map;
-  const agentFiles = new Map;
-  for (const base of basesOf(home, root)) {
-    const here = new Map;
-    for (const match of found) {
-      const roleName = new RegExp(`^${escaped(base)}/\\.agents/roles/([^/]+)\\.md$`).exec(match.path)?.[1];
-      if (roleName !== undefined)
-        roleFiles.set(roleName, match);
-      const agentFile = new RegExp(`^${escaped(base)}/\\.agents/agents/([^/]+)/(AGENT|INSTRUCTIONS)\\.md$`).exec(match.path);
-      if (agentFile === null)
-        continue;
-      const [, name = "", kind] = agentFile;
-      here.set(name, { ...here.get(name), [kind === "AGENT" ? "agent" : "instructions"]: match });
-    }
-    for (const [name, files] of here)
-      agentFiles.set(name, files);
-  }
-  const roles = [...roleFiles].flatMap(([name, match]) => {
-    if (match.error !== undefined) {
-      errors.push(match.error);
-      return [];
-    }
-    return [{ name, description: match.description ?? "", color: textOf(match.data["color"]) ?? "", instructions: (match.body ?? "").trim(), permissions: permissionsOf(match.data["permissions"]), metadata: metadataOf(match) }];
-  });
-  const roleNamed = new Map(roles.map((role) => [role.name, role]));
-  const agentTypes = [...agentFiles].flatMap(([name, { agent, instructions }]) => {
-    if (agent === undefined)
-      return [];
-    if (agent.error !== undefined) {
-      errors.push(agent.error);
-      return [];
-    }
-    const listed = agent.data["roles"];
-    if (listed !== undefined && !Array.isArray(listed))
-      errors.push(`${agent.path} lists roles as ${JSON.stringify(listed)}, and roles takes a list, such as [orchestrator].`);
-    const agentRoles = listOf(listed).flatMap((roleName) => {
-      const role = roleNamed.get(roleName);
-      if (role === undefined)
-        errors.push(`${agent.path} lists the role ${roleName}, and no .agents/roles/${roleName}.md holds it.`);
-      return role === undefined ? [] : [role];
-    });
-    const model = textOf(agent.data["model"]);
-    const effort = textOf(agent.data["effort"]);
-    const color = textOf(agent.data["color"]);
-    return [{ name, description: agent.description ?? "", roles: agentRoles, instructions: (instructions?.body ?? "").trim(), ...model === undefined ? {} : { model }, ...effort === undefined ? {} : { effort }, ...color === undefined ? {} : { color }, metadata: metadataOf(agent) }];
-  });
-  return { agentTypes: agentTypes.sort(byName), roles: roles.sort(byName), errors };
-}
-var byName = (one, other) => one.name.localeCompare(other.name);
-var escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var basesOf = (home, root) => [...new Set([root, home].filter((base) => base !== undefined && base !== ""))];
 
 // node_modules/@cmodjs/core/runtime/listing.js
-var watchedKinds = ["agents", "roles"];
-var globOf = { skills: "*/SKILL.md" };
-var nameOf2 = ({ path, name }) => name ?? path.split("/").at(-2) ?? "";
-function createListing({ claude, files, places, watches, run, report }) {
-  const listeners = { tools: new Set, agents: new Set, roles: new Set, skills: new Set };
+var catalogKinds = ["agents", "roles", "skills", "hooks", "instructions"];
+function createListing({ claude, agents, files, places, watches, run, report }) {
+  const listeners = { tools: new Set, agents: new Set, roles: new Set, skills: new Set, hooks: new Set, instructions: new Set };
   const watching = {};
   const watchQueue = {};
   const pending = new Set;
-  const developedRoots = async () => {
-    const listed = await claude.fs.read(developmentPath(await cmodStore(claude), await claude.session.id())).catch(ifMissing(undefined));
-    const { pluginDirs } = listed === undefined ? {} : JSON.parse(listed);
-    const folders = Array.isArray(pluginDirs) ? pluginDirs.filter((folder) => typeof folder === "string") : [];
-    return Promise.all(folders.map(async (folder) => [JSON.parse(await claude.fs.read(`${folder}/.claude-plugin/plugin.json`)).name, folder]));
-  };
-  const pluginRoots = async () => {
-    const roots = new Map([[claude.plugin.name, claude.plugin.root], ...await developedRoots()]);
-    if (places.configRoot === undefined)
-      return roots;
-    const text = await claude.fs.read(`${places.configRoot}/plugins/installed_plugins.json`).catch(ifMissing(""));
-    const installed = text === "" ? {} : JSON.parse(text);
-    for (const [id, copies] of Object.entries(installed.plugins ?? {})) {
-      const name = id.replace(/@[^@]*$/, "");
-      const copy = copies[0];
-      if (!roots.has(name) && copy !== undefined)
-        roots.set(name, copy.installPath);
-    }
-    return roots;
-  };
-  const foldersOf = async (kind) => [
-    ...places.configRoot === undefined ? [] : [{ source: "userSettings", folder: `${places.configRoot}/${kind}` }],
-    { source: "projectSettings", folder: `${places.projectRoot()}/.claude/${kind}` },
-    ...[...await pluginRoots()].map(([plugin, root]) => ({ source: "plugin", plugin, folder: `${root}/${kind}` }))
-  ];
-  const defined = async (kind) => {
-    const folders = await foldersOf(kind);
-    const found = await files.find(folders.map(({ folder }) => `${folder}/${globOf[kind]}`));
-    return (source, plugin, name) => {
-      const scope = folders.find((each) => each.source === source && each.plugin === plugin);
-      return scope === undefined ? undefined : found.find((match) => match.path.startsWith(`${scope.folder}/`) && nameOf2(match) === name);
-    };
-  };
-  const catalog = async () => {
-    const root = places.projectRoot();
-    const read = catalogOf(await files.find(catalogPatterns(places.home, root)), places.home, root);
+  const catalog = async (project = places.projectRoot()) => {
+    const read = await agents().list(project);
     for (const error of read.errors)
       report({ id: `agents:${error}`, message: "An agent or role file was skipped", error: new Error(error) });
     return read;
   };
-  const usage = async () => (await claude.session.usage({ breakdown: "summary" })).context.breakdown;
+  const agentOf = ({ instructions, ...record }) => {
+    const written = typeof instructions === "string" ? [] : instructions;
+    const paths = written.map(({ path }) => path);
+    return {
+      ...record,
+      instructions: {
+        files: written,
+        async read() {
+          if (typeof instructions === "string")
+            return instructions.trim();
+          const found = await files.find(paths);
+          return paths.map((path) => (found.find((file) => file.path === path)?.body ?? "").trim()).filter((text) => text !== "").join(`
+
+`);
+        },
+        onChange: (listener) => paths.length === 0 ? subscribe("agents", listener) : watches.add(paths, () => run(listener))
+      }
+    };
+  };
   const notify = (kind) => {
     if (pending.has(kind))
       return;
@@ -2822,12 +2807,17 @@ function createListing({ claude, files, places, watches, run, report }) {
       if (listeners[kind].size === 0)
         return;
       const root = places.projectRoot();
-      const patterns = catalogPatterns(places.home, root).map((pattern) => pattern.replace("/AGENT.md", "/*.md")).filter((pattern) => !pattern.endsWith("/INSTRUCTIONS.md"));
-      if (listeners[kind].size > 0)
-        watching[kind] = watches.add(patterns, () => notify(kind));
+      const files = watches.add(catalogPatterns(places.home, root), () => notify(kind));
+      const registered = agents().onChange(() => notify(kind));
+      watching[kind] = {
+        remove() {
+          files.remove();
+          registered.remove();
+        }
+      };
     }).catch((error) => report({ id: `${kind}:onChange`, message: `Could not watch the ${kind} files`, error }));
   };
-  const isWatched = (kind) => watchedKinds.includes(kind);
+  const isWatched = (kind) => catalogKinds.includes(kind);
   const subscribe = (kind, listener) => {
     listeners[kind].add(listener);
     if (isWatched(kind) && listeners[kind].size === 1)
@@ -2846,7 +2836,14 @@ function createListing({ claude, files, places, watches, run, report }) {
       onChange: (listener) => subscribe("tools", listener)
     },
     agents: {
-      list: async () => (await catalog()).agentTypes,
+      list: async () => (await catalog()).agents.map(agentOf),
+      async get(name, project) {
+        const found = (await catalog(project?.path ?? "")).agents.find((agent) => agent.name === name);
+        return found === undefined ? null : agentOf(found);
+      },
+      async register(definitions) {
+        await agents().register(claude.plugin.name, [...definitions]);
+      },
       onChange: (listener) => subscribe("agents", listener)
     },
     roles: {
@@ -2854,19 +2851,28 @@ function createListing({ claude, files, places, watches, run, report }) {
       onChange: (listener) => subscribe("roles", listener)
     },
     skills: {
-      async list() {
-        const [breakdown, find] = await Promise.all([usage(), defined("skills")]);
-        return (breakdown?.skills?.skillFrontmatter ?? []).flatMap(({ name, source, pluginName }) => {
-          const match = find(source, pluginName, pluginName !== undefined && name.startsWith(`${pluginName}:`) ? name.slice(pluginName.length + 1) : name);
-          if (match === undefined)
-            return [];
-          return [{ name, description: match.description ?? "", path: match.path, metadata: match.metadata, ...match.error === undefined ? {} : { error: match.error } }];
-        });
+      list: async () => (await catalog()).skills,
+      async register(skills) {
+        await agents().registerSkills(claude.plugin.name, [...skills]);
       },
       onChange: (listener) => subscribe("skills", listener)
     },
+    hooks: {
+      list: async () => (await catalog()).hooks,
+      async register(hooks) {
+        await agents().registerHooks(claude.plugin.name, [...hooks]);
+      },
+      onChange: (listener) => subscribe("hooks", listener)
+    },
+    instructions: {
+      list: async () => (await catalog()).instructions,
+      async register(written) {
+        await agents().registerInstructions(claude.plugin.name, [...written]);
+      },
+      onChange: (listener) => subscribe("instructions", listener)
+    },
     changed() {
-      for (const kind of watchedKinds)
+      for (const kind of catalogKinds)
         if (listeners[kind].size > 0)
           watchFolders(kind);
       for (const kind of Object.keys(listeners))
@@ -2890,6 +2896,7 @@ function createModBoard({ served, session, isPersonActing }) {
     reply: async (id, input) => served().reply(await writer(), id, input),
     edit: async (id, text, options) => served().edit(await writer(), id, text, options),
     delete: async (id) => served().delete(await writer(), id),
+    versions: async (id) => served().versions(id),
     move: async (id, channel) => served().move(await writer(), id, channel),
     label: async (id, change) => served().label(await writer(), id, change),
     react: async (id, emoji, options) => served().react(await writer(), id, emoji, options),
@@ -2916,8 +2923,12 @@ function createModBoard({ served, session, isPersonActing }) {
       release: async (claim) => served().tasksRelease(await session(), claim.task.id, proof(claim)),
       complete: async (claim, result) => served().tasksComplete(await session(), claim.task.id, proof(claim), result),
       fail: async (claim, reason) => served().tasksFail(await session(), claim.task.id, proof(claim), reason),
-      block: async (target, reason, options) => typeof target === "string" ? served().tasksBlock(await session(), target, reason, options) : served().tasksBlock(await session(), target.task.id, reason, { ...options, proof: proof(target) }),
-      unblock: async (id) => served().tasksUnblock(await session(), id),
+      block: async (target, given, options) => {
+        const id = typeof target === "string" ? target : target.task.id;
+        const held = typeof target === "string" ? {} : { proof: proof(target) };
+        return typeof given === "string" ? served().tasksBlock(await session(), id, given, { ...options, ...held }) : served().tasksBlockedBy(await session(), id, { by: given.by, ...held });
+      },
+      unblock: async (id, options) => served().tasksUnblock(await session(), id, options),
       cancel: async (id, reason) => served().tasksCancel(await session(), id, reason),
       reopen: async (id, reason) => served().tasksReopen(await session(), id, reason),
       assign: async (id, actor) => served().tasksAssign(await session(), id, actor)
@@ -3331,7 +3342,7 @@ function instructionPathOf(text) {
 }
 function rowOfAppend(append, at, cwd) {
   const { message, origin } = append;
-  const text = textOf2(message.content);
+  const text = textOf(message.content);
   const path = message.type === "attachment" ? (attachmentTypeOf(message.name) !== undefined ? attachedPathOf(text) : instructionPathOf(text)) || undefined : undefined;
   const model = isObject(origin) && origin["kind"] === "model" && typeof origin["model"] === "string" ? origin["model"] : undefined;
   return {
@@ -3355,7 +3366,7 @@ function messagesOf(row, isInTask) {
 }
 function unplacedOf(row, isInTask) {
   const base = { id: row.id, at: row.at };
-  const text = textOf2(row.content).trim();
+  const text = textOf(row.content).trim();
   const notesFrom = (each) => each.map((note) => ({ ...base, type: Note, text: note.text, from: { type: Mod, name: note.mod } }));
   if (row.type === "system" && row.name === "local_command")
     return commandsOf(base, text);
@@ -3363,7 +3374,7 @@ function unplacedOf(row, isInTask) {
     return row.name === "turn_duration" || row.name === "compact_boundary" || text === "" || sessionMetadataOf(text) !== undefined ? [] : [{ ...base, type: Notice, text }];
   if (row.type === "attachment" && row.name === "hook_additional_context") {
     return row.content.flatMap((entry) => {
-      const added = typeof entry === "string" ? entry : textOf2([entry]);
+      const added = typeof entry === "string" ? entry : textOf([entry]);
       return added.startsWith(`<${mailTag} `) ? [{ ...base, type: Prompt, text: added, from: { type: Mod, name: cmodPluginName }, images: [] }] : notesFrom(modNotesIn(added));
     });
   }
@@ -3390,7 +3401,7 @@ function unplacedOf(row, isInTask) {
     return [];
   const results = row.content.filter(isToolResultBlock);
   if (results.length > 0)
-    return results.map((block) => ({ ...base, type: ToolResult, callId: block["tool_use_id"], name: "", input: {}, cwd: row.cwd ?? "", files: noFiles, output: textOf2(block["content"]), images: Array.isArray(block["content"]) ? imagesOf(block["content"]) : [], loadedTools: loadedToolsOf(block["content"]), isError: block["is_error"] === true }));
+    return results.map((block) => ({ ...base, type: ToolResult, callId: block["tool_use_id"], name: "", input: {}, cwd: row.cwd ?? "", files: noFiles, output: textOf(block["content"]), images: Array.isArray(block["content"]) ? imagesOf(block["content"]) : [], loadedTools: loadedToolsOf(block["content"]), isError: block["is_error"] === true }));
   if (text === "")
     return [];
   if (text.startsWith(skillPrefix))
@@ -3403,7 +3414,8 @@ function unplacedOf(row, isInTask) {
   }
   if (interruption.test(text))
     return [];
-  const from = senderOf(row.origin, isInTask);
+  const sender = senderOf(row.origin, isInTask);
+  const from = sender.type === Mod && text.startsWith(`<${mailTag} `) ? { type: Mod, name: cmodPluginName } : sender;
   const queuedPeer = from.type === Person ? queuedPeerFraming.exec(text)?.[1] : undefined;
   if (queuedPeer !== undefined)
     return [{ ...base, type: Prompt, text, from: { type: "session", name: queuedPeer }, images: imagesOf(row.content) }];
@@ -3416,7 +3428,7 @@ function unplacedOf(row, isInTask) {
     return [{ ...base, type: Command, ...local }];
   const prompt = promptText(text);
   const isPluginCommand = from.type === Mod && tagOf(text, "command-name") !== undefined;
-  const isMailLine = from.type === Mod && from.name === cmodPluginName && mailLinePattern.test(text);
+  const isMailLine = from.type === Mod && mailLinePattern.test(text);
   return prompt === undefined || isPluginCommand || isMailLine ? [] : [{ ...base, type: Prompt, text: prompt, from, images: imagesOf(row.content) }];
 }
 function commandOf(text) {
@@ -3450,13 +3462,13 @@ function imagesOf(content) {
 }
 function appendedOf(row, text, from) {
   const base = { id: row.id, at: row.at };
-  if (from.type === Mod && from.name === cmodPluginName && text.startsWith(`<${mailTag} `))
-    return [{ ...base, type: Prompt, text, from, images: [] }];
+  if (from.type === Mod && text.startsWith(`<${mailTag} `))
+    return [{ ...base, type: Prompt, text, from: { type: Mod, name: cmodPluginName }, images: [] }];
   const notes = modNotesIn(text);
   return notes.length > 0 && text.replace(modNoteBlock, "").trim() === "" ? notes.map((note) => ({ ...base, type: Note, text: note.text, from: { type: Mod, name: note.mod } })) : [{ ...base, type: Note, text, from }];
 }
 function isModNotesRow(row) {
-  const text = textOf2(row.content);
+  const text = textOf(row.content);
   return (row.type === "user" || row.name === queuedCommand) && !row.content.some(isToolResultBlock) && modNotesIn(text).length > 0 && text.replace(modNoteBlock, "").trim() === "";
 }
 function withNoteTexts(entries, texts) {
@@ -3478,7 +3490,7 @@ function withTexts(row, texts) {
   if (row.type === "attachment" && row.name === "hook_additional_context")
     return withNoteTexts(row.content, texts);
   if (isModNotesRow(row))
-    return keepingMedia(row.content, withNoteTexts([textOf2(row.content)], texts)[0]);
+    return keepingMedia(row.content, withNoteTexts([textOf(row.content)], texts)[0]);
   if (row.type === "assistant") {
     let index = -1;
     return row.content.map((block) => {
@@ -3508,7 +3520,7 @@ function withTexts(row, texts) {
   const text = texts.get(0);
   if (text === undefined)
     return row.content;
-  const whole = textOf2(row.content);
+  const whole = textOf(row.content);
   if (whole.trim().startsWith("<task-notification") && tagOf(whole, "summary") !== undefined)
     return keepingMedia(row.content, whole.replace(/<summary>[\s\S]*?<\/summary>/, () => `<summary>${text}</summary>`));
   return keepingMedia(row.content, text);
@@ -3519,7 +3531,7 @@ function keepingMedia(content, text) {
 function isToolResultBlock(block) {
   return isObject(block) && block["type"] === "tool_result" && typeof block["tool_use_id"] === "string";
 }
-function textOf2(content) {
+function textOf(content) {
   if (typeof content === "string")
     return content;
   if (!Array.isArray(content))
@@ -3604,13 +3616,13 @@ function emptyConversation(session) {
 }
 function isTypedCommand(row) {
   const [first] = messagesOf(row, false);
-  return row.type === "user" && first?.type === Prompt && tagOf(textOf2(row.content), "command-name") !== undefined;
+  return row.type === "user" && first?.type === Prompt && tagOf(textOf(row.content), "command-name") !== undefined;
 }
 function isSilent(row) {
   return row.type === "user" && messagesOf(row, false).length === 0;
 }
 function isRunOf(typedRow, row) {
-  return row.type === "system" && row.name === "local_command" && tagOf(textOf2(row.content), "command-name") === tagOf(textOf2(typedRow.content), "command-name");
+  return row.type === "system" && row.name === "local_command" && tagOf(textOf(row.content), "command-name") === tagOf(textOf(typedRow.content), "command-name");
 }
 function historyOf({ turn, ...copied }) {
   return { ...copied, taskTurns: {} };
@@ -3697,7 +3709,7 @@ function createConversation(start) {
     if (task === undefined && row.entrypoint !== undefined)
       isHeadless = headlessEntrypoint.test(row.entrypoint);
     if (task === undefined && row.type === "system")
-      metadata = sessionMetadataOf(textOf2(row.content)) ?? metadata;
+      metadata = sessionMetadataOf(textOf(row.content)) ?? metadata;
     if (task === undefined && row.type === "system" && row.name === "turn_duration")
       return [...changes, ...endTurn(row.at)];
     if (row.type === "system" && row.name === "compact_boundary") {
@@ -3753,7 +3765,7 @@ function createConversation(start) {
           changes.push(...close(stopped, row.at, "killed"));
       }
       if (placed.type === Note && placed.from.type === Subagent)
-        changes.push(...notified(textOf2(row.content), row.at));
+        changes.push(...notified(textOf(row.content), row.at));
     }
     return changes;
   };
@@ -4358,8 +4370,11 @@ function pickedColor(args) {
   const picked = args.trim().toLowerCase();
   return resetColors.includes(picked) ? undefined : picked;
 }
-var acts = ["send", "startTask", "fork", "clone", "startBackgroundTask", "callTool", "usage", "surfaces", "abort", "end", "visit", "delete", "compact", "reloadPlugins", "reloadSkills", "restart", "rename", "forkSession", "update", "open", "release", "move", "draft", "hooks", "askMail", "askMails", "askSend", "tellMail"];
+var acts = ["send", "startTask", "fork", "clone", "startBackgroundTask", "callTool", "usage", "surfaces", "commands", "abort", "end", "visit", "delete", "compact", "reload", "restart", "rename", "forkSession", "update", "open", "release", "move", "draft", "hooks", "askMail", "askMails", "askSend", "tellMail"];
 var isAct = (action) => acts.includes(action);
+async function commandsOf2(claude) {
+  return (await claude.command.list()).map(({ name, description, source, plugin }) => ({ name, description, source, ...plugin === undefined ? {} : { plugin } }));
+}
 async function usageOf(claude) {
   const [model, usage] = await Promise.all([claude.session.model(), claude.session.usage()]);
   const { tokens, window, percent } = usage.context;
@@ -4792,6 +4807,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       },
       usage: async () => isHere() ? usageOf(claude) : act(id(), "usage", null, owned),
       surfaces: async () => isHere() ? surfacesHere() : act(id(), "surfaces", null, owned),
+      commands: async () => isHere() ? commandsOf2(claude) : act(id(), "commands", null, owned),
       async send(message) {
         if (message.text.trim() === "")
           throw new Error(`${name}: send needs text.`);
@@ -4878,8 +4894,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
         await act(id(), "compact", options);
         return { runs: isTurning ? "afterTurn" : "now" };
       },
-      reloadPlugins: () => act(id(), "reloadPlugins", null),
-      reloadSkills: () => act(id(), "reloadSkills", null),
+      reload: () => act(id(), "reload", null),
       restart: () => act(id(), "restart", null),
       callTool: async (toolCall) => await withFiles(await act(id(), "callTool", toolCall))
     });
@@ -5057,7 +5072,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       },
       list: async (options = {}) => (await call(conversationMethods.sessions, options)).map(listed),
       harnesses: () => call(conversationMethods.harnesses, {}),
-      start: async (start) => listed(await call(conversationMethods.start, start.metadata === undefined ? start : { ...start, metadata: withMetadataEntry({}, name, start.metadata) }).catch((error) => Promise.reject(new Error(`${name}: ${messageOf(error)}`)))),
+      start: async (start) => listed(await call(conversationMethods.start, { ...startWireOf(start), ...start.metadata === undefined ? {} : { metadata: withMetadataEntry({}, name, start.metadata) } }).catch((error) => Promise.reject(new Error(`${name}: ${messageOf(error)}`)))),
       get: async (id) => listed(await call(conversationMethods.session, { session: id })),
       search: (text, matcher, options = {}) => searched({ text, ...searchOptionsOf(options) }, matcher)
     },
@@ -5177,6 +5192,11 @@ var processFields = {
   TodoComplete: todoOf,
   ReplyDisplay: (input) => ({ replyId: input["message_id"], index: input["index"], isLast: input["final"], text: input["delta"] })
 };
+function startWireOf({ agent, ...start }) {
+  if (agent === undefined)
+    return start;
+  return { ...start, agentType: agent.name, ..."definedBy" in agent ? {} : { definition: agent } };
+}
 async function spawnTask(claude, task, forkedFrom) {
   if (task.title.trim() === "")
     throw new Error("a task needs a title.");
@@ -5682,6 +5702,8 @@ var beforeMethod = "$/before";
 var missedMethod = "$/missed";
 var syncedMethod = "$/synced";
 var sessionsInterface = "cmod/Sessions";
+var harnessInterface = "cmod/Harness";
+var harnessSessionInterface = "cmod/HarnessSession";
 var devicesInterface = "cmod/Devices";
 var styleInterface = "cmod/Style";
 var uiInterface = "cmod/UI";
@@ -5695,15 +5717,18 @@ var sessionActs = {
   changed: "$/changed",
   status: "$/status",
   end: "$/sessionEnd",
+  exited: "$/exited",
   ui: "$/ui",
   uiEvent: "$/uiEvent",
   tasks: "$/tasks",
   message: "$/message",
-  took: "$/took"
+  took: "$/took",
+  answering: "$/answering"
 };
 var providersInterface = "cmod/Providers";
 var storeInterface = "cmod/Store";
 var telemetryInterface = "cmod/Telemetry";
+var agentsInterface = "cmod/Agents";
 var programsInterface = "cmod/Programs";
 var filesInterface = "cmod/Files";
 var boardInterface = "cmod/Board";
@@ -6078,7 +6103,8 @@ function providerClient(name, identity, call, listen) {
 }
 var acceptMs = callDeadline.ms;
 var sweepMs = longestMs / 10;
-var loggedActions = ["reloadPlugins", "reloadSkills", "restart"];
+var deviceGone = [rpcCodes.unreached, rpcCodes.notProvided];
+var loggedActions = ["reload", "restart"];
 var pidActions = ["open", "send", ...loggedActions];
 async function findSession(ask, id, scope = {}) {
   const isAnswer = (error, code) => error instanceof RpcError && error.code === code;
@@ -6092,46 +6118,6 @@ async function findSession(ask, id, scope = {}) {
   }
   return (await ask("sessions", [{ everyProject: true, ...scope }])).find((each) => each.id === id);
 }
-function mailLineOf(text) {
-  const opening = new RegExp(`^<${mailTag} ([^>]*)>`).exec(text)?.[1];
-  if (opening === undefined)
-    return;
-  const attribute = (name) => {
-    const value = new RegExp(`(?:^| )${name}="([^"]*)"`).exec(opening)?.[1];
-    return value?.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-  };
-  const from = attribute("from");
-  const id = attribute("id") ?? /--reply-to (\d+)$/.exec(attribute("reply") ?? "")?.[1];
-  if (id === undefined)
-    return;
-  const body = text.slice(text.indexOf(">") + 1).replace(new RegExp(`</${mailTag}>\\s*$`), "");
-  const posted = boardPostOf(body);
-  const subject = subjectOf(posted?.text ?? body);
-  const title = attribute("title");
-  const sender = posted !== undefined ? ` from ${posted.sender} in #${posted.channel}` : from === undefined ? "" : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`;
-  return `Message ${id}${sender}${subject === "" ? "" : `: ${subject}`}`;
-}
-function subjectOf(body) {
-  const first = body.split(`
-`).find((line) => line.trim() !== "")?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim() ?? "";
-  return first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first;
-}
-function boardPostOf(body) {
-  const opening = /^\s*<board-event>/.exec(body)?.[0];
-  const end = body.lastIndexOf("</board-event>");
-  if (opening === undefined || end < opening.length)
-    return;
-  const event = body.slice(opening.length, end);
-  const parsed = JSON.parse(event);
-  if (!isObject(parsed) || parsed["type"] !== "message.posted" || !isObject(parsed["message"]))
-    return;
-  const { channel, text, author } = parsed["message"];
-  if (typeof channel !== "string" || typeof text !== "string" || !isObject(author) || typeof author["name"] !== "string")
-    return;
-  const handle = author["kind"] === "agent" && typeof author["handle"] === "string" ? ` (${author["handle"]})` : "";
-  return { sender: `${author["name"]}${handle}`, channel, text };
-}
-var mailSubjectMax = 120;
 function providerPeer(serve, identity) {
   return {
     request: (method, params, signal) => {
@@ -6246,14 +6232,15 @@ function createProviders({ name, call, changed, after, report, held, sessionOf }
       await toCmod(conversationMethods.reply, reply).catch(report);
   };
   const answer = (method, asked, caller, signal) => {
-    if (method === interfaceMethods.heard && caller === cmodPluginName) {
-      const run = async (within) => await held(`a listener of ${asked.id.split("#")[0] ?? ""}`, () => heard.get(asked.id)?.(asked.payload, within)) ?? null;
-      if (asked.replyTo === undefined)
+    const answering = (run) => {
+      if (asked.replyTo === undefined || caller !== cmodPluginName)
         return run(signal);
       replying(asked.replyTo, run);
       return Promise.resolve({ isReplying: true });
-    }
-    return method === interfaceMethods.provided && asked.program === undefined ? run(asked) : undefined;
+    };
+    if (method === interfaceMethods.heard && caller === cmodPluginName)
+      return answering(async (within) => await held(`a listener of ${asked.id.split("#")[0] ?? ""}`, () => heard.get(asked.id)?.(asked.payload, within)) ?? null);
+    return method === interfaceMethods.provided && asked.program === undefined ? answering(() => run(asked)) : undefined;
   };
   const listening = new Map;
   const client = (named, identity) => providerClient(named, identity, (method, args) => {
@@ -6401,6 +6388,8 @@ ${id}`))
         return;
       if (call.interface === programsInterface && call.method !== "changed" && caller !== undefined && caller !== cmodPluginName && Array.isArray(call.args) && call.args[0] !== caller)
         return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} reaches only its own programs, so it cannot reach ${String(call.args[0])}'s.`));
+      if (call.interface === agentsInterface && (call.method === "changed" || call.method?.startsWith("register") === true) && caller !== undefined && Array.isArray(call.args) && call.args[0] !== caller)
+        return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} registers only what it adds itself, so it cannot register for ${String(call.args[0])}.`));
       return beforeDeadline({ after }, callDeadline, methodName(String(call.interface), String(call.method)), (signal) => serve.request(providerActs.call, call, signal));
     },
     provide(name, methods) {
@@ -9219,7 +9208,7 @@ function paletteOf(theme) {
 // node_modules/@cmodjs/core/ui/components.js
 var palette = () => paletteOf(drawnIn().theme);
 var toneTokens = { info: "info", success: "success", warning: "warning", critical: "destructive" };
-var textOf3 = (tone) => tone === "neutral" ? { dimColor: true } : { color: palette()[toneTokens[tone]] };
+var textOf2 = (tone) => tone === "neutral" ? { dimColor: true } : { color: palette()[toneTokens[tone]] };
 var Tabs = hostComponent("Tabs", ({ tabs, selected, onSelect, children }) => ({
   key: "",
   tabs: tabs.map(({ key, label, hotkey }) => ({ key, label, ...hotkey === undefined ? {} : { hotkey }, isSelected: key === selected, onSelect: () => onSelect(key) })),
@@ -9326,7 +9315,7 @@ function runsOf(cells) {
   return runs;
 }
 var List = hostComponent("List", ({ label, children }) => ({ label, ...children === undefined ? {} : { children } }), ({ children }) => Box({ flexDirection: "column", children }));
-var statusOf = (tone) => tone === undefined ? [] : [tone === "off" ? Text({ dimColor: true, children: "○ " }) : Text({ ...textOf3(tone), children: "● " })];
+var statusOf = (tone) => tone === undefined ? [] : [tone === "off" ? Text({ dimColor: true, children: "○ " }) : Text({ ...textOf2(tone), children: "● " })];
 function treeRow({ key, label, description, leading, trailing, tone, isSelected, depth = 0, isOpen, onToggle, onPress }) {
   const opener = isOpen !== undefined && onToggle !== undefined ? Button({ plain: true, key: `${key}:toggle`, onPress: onToggle, children: Text({ dimColor: true, children: isOpen ? "▾" : "▸" }) }) : Text({ children: " " });
   const shown = Text({ wrap: "truncate-end", ...isSelected === true ? { bold: true } : {}, children: [...statusOf(tone), ...leading === undefined ? [] : [Text({ dimColor: true, children: `${leading} ` })], label] });
@@ -9361,8 +9350,8 @@ var wordsOf = (children) => {
 var Banner = hostComponent("Banner", ({ tone = "info", title, children, actions }) => ({ tone, ...title === undefined ? {} : { title }, ...children === undefined ? {} : { children }, ...actions === undefined ? {} : { actions } }), ({ tone, title, children, actions }) => Box({
   flexDirection: "column",
   children: [
-    ...title === undefined ? [] : [Text({ ...textOf3(tone), bold: true, wrap: "wrap", children: title })],
-    ...children === undefined ? [] : [wordsOf(children) === undefined ? children : Text({ ...title === undefined ? textOf3(tone) : {}, wrap: "wrap", children: wordsOf(children) })],
+    ...title === undefined ? [] : [Text({ ...textOf2(tone), bold: true, wrap: "wrap", children: title })],
+    ...children === undefined ? [] : [wordsOf(children) === undefined ? children : Text({ ...title === undefined ? textOf2(tone) : {}, wrap: "wrap", children: wordsOf(children) })],
     ...actions === undefined ? [] : [Box({ gap: 2, flexShrink: 0, children: actions })]
   ]
 }));
@@ -10195,6 +10184,7 @@ async function createMod(definition, runtime) {
   const watches = createWatches(() => provided.serveProvider(filesInterface), report);
   const listing = createListing({
     claude,
+    agents: () => provided.serveProvider(agentsInterface),
     files,
     places,
     watches,
@@ -10233,8 +10223,6 @@ async function createMod(definition, runtime) {
   };
   router.add("classic.ConfigChange", async (e, next) => {
     const below = await next(e);
-    if (below.block === undefined && e.source === "skills")
-      listing.changed();
     if (below.block === undefined && settingsListeners.size > 0) {
       loadingSettings.push(settingsChangeOf(e));
       claude.clock.after(settingsLoadMs, () => void settingsLoaded());
@@ -10244,7 +10232,7 @@ async function createMod(definition, runtime) {
   const imports = {
     sessions: client.sessions,
     commands: {
-      list: async () => (await claude.command.list()).map(({ name, description, source, plugin }) => ({ name, description, source, ...plugin === undefined ? {} : { plugin } })),
+      list: () => commandsOf2(claude),
       run: async (command, args) => {
         const { text, context } = await claude.command.run({ command, ...args === undefined ? {} : { args } });
         return { ...text === undefined ? {} : { text }, ...context === undefined || context.length === 0 ? {} : { note: context.join(`
@@ -10257,6 +10245,8 @@ async function createMod(definition, runtime) {
     agents: listing.agents,
     roles: listing.roles,
     skills: listing.skills,
+    hooks: listing.hooks,
+    instructions: listing.instructions,
     config: {
       list: async () => (await claude.config.list()).map(({ key, label, description, kind, value, options, provider, isLocked }) => ({
         key,
@@ -10647,7 +10637,8 @@ async function createMod(definition, runtime) {
     onServeUnreached: (listener) => conversations?.onUnreached(listener),
     onStoreChange: (listener) => conversations?.onStoreChange(listener),
     storeChanged: (part) => conversations?.tellStore(part),
-    onReloadPlugins: (reload) => conversations?.onReloadPlugins(reload),
+    reloadSession: async () => conversations?.reloadSession(),
+    onReload: (reload) => conversations?.onReload(reload),
     holdMailUntil: (started) => conversations?.holdMailUntil(started),
     ...servedParts === undefined ? {} : { parts: servedParts }
   });
@@ -10740,6 +10731,7 @@ var harnessEvents = {
   promptAttachment: ["prompt.attachment"],
   promptExpansion: ["classic.UserPromptExpansion", "skill.prompt"],
   turnStart: ["turn.start"],
+  turnStep: ["turn.step"],
   turnEnd: ["turn.complete", "classic.Stop", "classic.StopFailure"],
   toolOffer: ["tool.list", "tool.offer"],
   toolCall: ["tool.call"],
@@ -10899,8 +10891,8 @@ function keptIds(kept) {
 var interactiveShells = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"];
 var questionTool = "AskUserQuestion";
 var permissionPrompt = "permission prompt";
-var devCommands = { reloadPlugins: "reload-plugins", reloadSkills: "reload-skills", restart: "restart" };
 var renameCommand = "rename";
+var unrun = (command) => command === "reload" ? "Could not reload the plugins and skills" : "Could not run /restart";
 var isReplying = (answer) => isObject(answer) && answer["isReplying"] === true;
 function createReplies(after, cancelled) {
   const expected = new Map;
@@ -10967,7 +10959,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     if (!isNotInstalled(mod, error) && !isNoMethod(mod, conversationMethods.cancel, error))
       report(`cancel:${mod}`, `Could not cancel a listener of ${mod}`, error);
   }));
-  const tell = toldBy ?? ((caller, heard, signal) => replies.ask(caller, interfaceMethods.heard, longestMs + callDeadline.ms, signal, (replyTo) => whileInstalling(caller, () => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to: caller, method: interfaceMethods.heard, input: { ...heard, replyTo } })))), claude.clock.after, callDeadline.ms)));
+  const tell = toldBy ?? ((caller, heard, signal) => askMod(caller, interfaceMethods.heard, heard, signal));
   const heard = new Map;
   const subscribed = new Map;
   const watched = new Map;
@@ -10985,9 +10977,31 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   let compactsAfterTurn;
   const commandsAfterTurn = new Set;
   const settingsAfterTurn = new Map;
-  let reloadPlugins = async () => {
-    await claude.command.run({ command: devCommands.reloadPlugins });
+  const askMod = (mod, method, input, cancel) => replies.ask(mod, method, longestMs + callDeadline.ms, cancel, (replyTo) => whileInstalling(mod, () => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to: mod, method, input: { ...input, replyTo } })))), claude.clock.after, callDeadline.ms));
+  const harnessMods = async () => {
+    const here = sessionCode(harnessSessionInterface);
+    if (here.length > 0)
+      return here;
+    const programs = await local.client.request(providerActs.providers, { interface: harnessInterface });
+    return [...new Set(programs.map(({ mod }) => mod))].filter((mod) => mod !== cmodPluginName);
   };
+  const askHarness = async (act, ...args) => {
+    const mods = await harnessMods();
+    for (const mod of mods) {
+      try {
+        return await askMod(mod, interfaceMethods.provided, { interface: harnessSessionInterface, method: act, args, mod });
+      } catch (error) {
+        if (!isNotInstalled(mod, error))
+          throw error;
+      }
+    }
+    const [mod] = mods;
+    throw new RpcError(rpcCodes.notHeld, mod === undefined ? `No mod runs the harness of session ${session}, so the session takes no ${act}.` : `${mod} does not run in session ${session}, so the session takes no ${act}. Turn it on with cmod enable ${mod}, then restart the session with cmod sessions restart ${session}.`);
+  };
+  const reloadSession = async () => {
+    await askHarness("reload");
+  };
+  let reload = reloadSession;
   let markReady = () => {};
   const isReady = new Promise((resolve) => markReady = resolve);
   let modsStarted = async () => {
@@ -11015,16 +11029,32 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   let permissionMode;
   const openCalls = new Map;
   const intoTurn = [];
-  const submitMail = async (text) => {
-    const line = mailLineOf(text);
-    if (line === undefined)
-      return claude.prompt.submit({ text });
-    const appended = await claude.session.append({ message: { type: "user", content: [{ type: "text", text }] } });
-    if ("deny" in appended && typeof appended.deny === "string")
-      throw new Error(`Claude Code refused the message: ${appended.deny}`);
-    take(rowOfAppend({ uuid: appended.uuid, door: "note", origin: { kind: "plugin", name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ""), undefined).catch((error) => report("append", "Missed a message", error));
-    return claude.prompt.submit({ text: line });
+  const undelivered = (error) => report("send", "Could not deliver a message to this session", error);
+  let enteringPrompts = 0;
+  const whileEntering = async (entered) => {
+    enteringPrompts += 1;
+    try {
+      return await entered();
+    } finally {
+      enteringPrompts -= 1;
+      if (endsAfterTurn && !hasTurnToRun())
+        endSoon();
+    }
   };
+  const hasTurnToRun = () => engineTurns.has("") || enteringPrompts > 0 || intoTurn.length > 0;
+  const enter = async ({ text, as }) => {
+    const line = as === Person ? undefined : mailLineOf(text);
+    if (line !== undefined) {
+      const appended = await claude.session.append({ message: { type: "user", content: [{ type: "text", text }] } });
+      if ("deny" in appended && typeof appended.deny === "string")
+        throw new Error(`Claude Code refused the message: ${appended.deny}`);
+      take(rowOfAppend({ uuid: appended.uuid, door: "note", origin: { kind: "plugin", name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ""), undefined).catch((error) => report("append", "Missed a message", error));
+    }
+    const entered = await claude.prompt.submit({ text: line ?? text, ...as === Person ? { asUser: true } : {} });
+    if ("drop" in entered && typeof entered.drop === "string")
+      throw new Error(`Claude Code dropped the prompt: ${entered.drop}`);
+  };
+  const promptWith = (message) => whileEntering(() => enter(message)).catch(undelivered);
   const reportedJobs = new Map;
   const heldJobs = new Map;
   const jobOf = (summary) => ({
@@ -11051,7 +11081,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     tellStatus();
   };
   const endJobOf = (row) => {
-    const text = textOf2(row.content).trim();
+    const text = textOf(row.content).trim();
     if (!text.startsWith("<task-notification"))
       return;
     const id = tagOf(text, "task-id");
@@ -11151,6 +11181,11 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       turnMoved(true);
     return next(e);
   });
+  router.add("turn.step", async (e, next) => {
+    if (e.agentId === undefined && session !== "")
+      local.client.notify(sessionActs.answering, { session, unsent: intoTurn.map(({ text }) => text) });
+    return next(e);
+  });
   router.add("session.end", async (e, next) => {
     if (session !== "")
       local.client.notify(sessionActs.end, { session, reason: e.reason });
@@ -11166,8 +11201,8 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     turnMoved(false);
     if (engineTurns.has(""))
       endTurn({ reason: "stopped" })({}, true);
-    for (const { text, enter } of intoTurn.splice(0))
-      enter(submitMail(text));
+    for (const message of intoTurn.splice(0))
+      promptWith(message);
     return completed;
   });
   router.add("tool.call", async (e, next) => {
@@ -11183,8 +11218,6 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       if (result.deny !== undefined || intoTurn.length === 0)
         return result;
       const taken = intoTurn.splice(0);
-      for (const { text, enter } of taken)
-        enter({ text });
       return { ...result, context: [...result.context ?? [], ...taken.map(({ text }) => text)] };
     } finally {
       openCalls.delete(e.tool_use_id);
@@ -11227,7 +11260,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       return;
     compaction.refused = undefined;
     try {
-      await claude.command.run({ command: "compact", ...asked.keep === undefined ? {} : { args: asked.keep } });
+      await askHarness("compact", asked);
       const refusal = refusedBy();
       if (refusal !== undefined)
         throw new Error(refusal);
@@ -11257,14 +11290,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     await claude.prompt.fill({ text, mode: "replace" });
     await claude.store.delete(draftKey());
   };
-  const runCommand = async (command) => {
-    if (command === devCommands.reloadPlugins)
-      await reloadPlugins();
-    else if (command === devCommands.restart)
-      await restart();
-    else
-      await claude.command.run({ command });
-  };
+  const runCommand = (command) => command === "reload" ? reload() : restart();
   const changeSettings = async () => {
     const asked = [...settingsAfterTurn];
     settingsAfterTurn.clear();
@@ -11275,7 +11301,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const asked = [...commandsAfterTurn];
     commandsAfterTurn.clear();
     for (const command of asked)
-      await runCommand(command).catch((error) => report(command, `Could not run /${command}`, error));
+      await runCommand(command).catch((error) => report(command, unrun(command), error));
   };
   router.add("classic.Stop", async (e, next) => {
     reportJobs("", e.background_tasks);
@@ -11324,6 +11350,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     return tasksWithAgents(merged(saved, kept, (task) => task.id), [...running, ...background]);
   };
   const enteredMail = keptIds(enteredMailKept);
+  const answeringMail = new Map;
   const handle = async (method, params, signal) => {
     const answered = await held.handler(method, params, signal);
     if (answered !== undefined)
@@ -12065,7 +12092,7 @@ ${target}`;
   router.add("prompt.submit", async (e, next) => {
     if (e.origin.kind === "peer" && session !== "")
       local.client.notify(sessionActs.took, { session, text: e.text });
-    return next(e);
+    return whileEntering(() => next(e));
   });
   router.add("session.receive", async (e, next) => {
     const sent = relayOf(e);
@@ -12103,7 +12130,9 @@ ${target}`;
   };
   let endMessage;
   const exitNow = async () => {
-    endsAfterTurn = false;
+    endsAfterTurn = hasTurnToRun();
+    if (endsAfterTurn)
+      return;
     const { isStopped } = await local.client.request(sessionActs.stop, { session, ...endMessage === undefined ? {} : { message: endMessage } });
     if (!isStopped)
       throw new Error(`cmod serve stopped no process of session ${session}, so it still runs.`);
@@ -12138,11 +12167,13 @@ ${target}`;
       return { isHeld: (await claude.prompt.read()).text.trim() !== "" };
     if (action === "surfaces")
       return [...await claude.session.surfaces()];
+    if (action === "commands")
+      return commandsOf2(claude);
     if (action === "update")
       return update(caller, input);
     if (action === "end") {
       endMessage = isObject(input) && typeof input["message"] === "string" ? input["message"] : undefined;
-      if (engineTurns.has("")) {
+      if (hasTurnToRun()) {
         endsAfterTurn = true;
         return { ends: "afterTurn" };
       }
@@ -12169,16 +12200,12 @@ ${target}`;
         });
       return null;
     }
-    if (action === "reloadPlugins" || action === "reloadSkills" || action === "restart") {
+    if (action === "reload" || action === "restart") {
       if (engineTurns.has("")) {
-        commandsAfterTurn.add(devCommands[action]);
+        commandsAfterTurn.add(action);
         return { runs: "afterTurn" };
       }
-      const command = devCommands[action];
-      if (command === devCommands.reloadSkills)
-        await runCommand(command);
-      else
-        claude.clock.after(0, () => void runCommand(command).catch((error) => report("command", `Could not run /${command}`, error)));
+      claude.clock.after(0, () => void runCommand(action).catch((error) => report("command", unrun(action), error)));
       return { runs: "now" };
     }
     if (action === "send") {
@@ -12191,18 +12218,19 @@ ${target}`;
           throw new Error(`Claude Code refused the note: ${appended.deny}`);
         return null;
       }
-      const landed = (entered) => void Promise.resolve(entered).then((delivered) => {
-        if ("drop" in delivered && typeof delivered.drop === "string")
-          throw new Error(`Claude Code dropped the prompt: ${delivered.drop}`);
-      }).catch((error) => report("send", "Could not deliver a message to this session", error));
-      if (as !== Person && engineTurns.has(""))
-        intoTurn.push({ text, enter: landed });
+      const entering = { type, text, ...as === Person ? { as } : {} };
+      if (as === Person)
+        promptWith(entering);
+      else if (engineTurns.has(""))
+        intoTurn.push(entering);
       else
-        landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : isReady.then(async () => modsStarted(await mailDeciders())).then(() => submitMail(text)));
+        whileEntering(() => isReady.then(async () => modsStarted(await mailDeciders())).then(() => promptWith(entering), undelivered));
       return null;
     }
     if (action === "askMail" || action === "askMails") {
       const answerAsk = async ({ mail, process, send }) => {
+        if (send !== undefined && enteredMail.has(mail.id))
+          return { sent: true };
         const answer = await askMail(mail, process);
         if (send === undefined || answer !== null && Object.keys(answer).length > 0)
           return answer;
@@ -12211,11 +12239,19 @@ ${target}`;
         enteredMail.add(mail.id);
         return { sent: true };
       };
+      const answerOnce = (ask) => {
+        const known = answeringMail.get(ask.mail.id);
+        if (known !== undefined)
+          return known;
+        const answering = answerAsk(ask).finally(() => answeringMail.delete(ask.mail.id));
+        answeringMail.set(ask.mail.id, answering);
+        return answering;
+      };
       if (action === "askMail")
-        return answerAsk(input);
+        return answerOnce(input);
       const answers = [];
       for (const ask of input.asks)
-        answers.push(await answerAsk(ask));
+        answers.push(await answerOnce(ask));
       return answers;
     }
     if (action === "askSend")
@@ -12243,17 +12279,20 @@ ${target}`;
     if (action === "visit" || action === "delete")
       return actOn(session, action, input, { caller });
     const { name, input: toolInput } = input;
-    return resultOf2(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await claude.agent.call({ tool: name, input: toolInput }));
+    return resultOf2(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await askHarness("callTool", { name }, toolInput).then((result) => ({ result }), (error) => {
+      if (isNotHeld(error) || isConnectionGone(error))
+        throw error;
+      return { deny: messageOf(error) };
+    }));
   };
   const abortTurn = async (input, task) => {
-    const turnId = engineTurns.get(task ?? "");
-    if (turnId === undefined)
+    if (!engineTurns.has(task ?? ""))
       throw new Error(`no turn is running in ${task === undefined ? `session ${session}` : `task ${task}`}.`);
     const asked = isObject(input) ? input["turn"] : undefined;
     const open = task === undefined ? conversation.state.turn : conversation.state.taskTurns[task];
     if (asked !== undefined && open?.prompt.id !== asked)
       throw new Error(`turn ${String(asked)} has ended, so there is nothing to stop.`);
-    await claude.turn.abort({ turnId });
+    await askHarness("abort", ...task === undefined ? [] : [{ task }]);
     return null;
   };
   const performInTask = async (caller, action, input, task) => {
@@ -12537,8 +12576,9 @@ ${target}`;
     onStoreChange(listener) {
       storeChanged = listener;
     },
-    onReloadPlugins(reload) {
-      reloadPlugins = reload;
+    reloadSession,
+    onReload(asked) {
+      reload = asked;
     },
     holdMailUntil(started) {
       modsStarted = started;
@@ -12795,6 +12835,17 @@ function routeCallToMod(_$, eventInput, passOn) {
 function routeCallFailure(_$, eventInput, passOn) {
   return handlerOf(passOn.event).failed(passOn.event, eventInput, passOn);
 }
+async function* hearStep(_$, eventInput, passOn) {
+  const response = passOn(eventInput);
+  const first = await response.next();
+  handlerOf("turn.step")("turn.step", eventInput, async () => {
+    return;
+  });
+  if (first.done === true)
+    return first.value;
+  yield first.value;
+  return yield* response;
+}
 function hideHotkey(_$, eventInput, passOn) {
   return handlerOf("command.describe")("command.describe", eventInput, passOn);
 }
@@ -12809,6 +12860,7 @@ function registerCmodPlugin(addHook, definition, options, drawing = {}) {
   addHook("agent.offer", routeToMod).catch(routeFailure);
   addHook("prompt.attachment", routeToMod).catch(routeFailure);
   addHook("turn.start", routeToMod).catch(routeFailure);
+  addHook("turn.step", hearStep);
   addHook("turn.complete", routeToMod).catch(routeFailure);
 }
 function registerHooks(addHook, definition, options, serve) {
@@ -13336,7 +13388,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-tVgXTB/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-YpSC47/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13771,7 +13823,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-tVgXTB/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-YpSC47/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13961,7 +14013,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-tVgXTB/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-YpSC47/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14310,26 +14362,26 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-tVgXTB/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-YpSC47/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
-var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
+var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
 function versionsByName(versions) {
   const named = new Map;
   for (const [id, version] of Object.entries(versions))
-    if (!named.has(nameOf3(id)))
-      named.set(nameOf3(id), version);
+    if (!named.has(nameOf2(id)))
+      named.set(nameOf2(id), version);
   return named;
 }
 var loaded = {};
 var loadedMods = new Set;
-var isMod = (dependencies) => Array.isArray(dependencies) && dependencies.some((dependency) => (typeof dependency === "string" ? nameOf3(dependency) : isObject(dependency) ? dependency["name"] : undefined) === cmodPluginName);
+var isMod = (dependencies) => Array.isArray(dependencies) && dependencies.some((dependency) => (typeof dependency === "string" ? nameOf2(dependency) : isObject(dependency) ? dependency["name"] : undefined) === cmodPluginName);
 var unloaded = new Set;
 var toldParts;
 var loading = Promise.resolve();
 var isLoaded = async (name) => {
   await loading;
-  return Object.keys(loaded).some((id) => nameOf3(id) === name) || !unloaded.has(name) && toldParts?.declared().some((told) => told.mod === name) === true;
+  return Object.keys(loaded).some((id) => nameOf2(id) === name) || !unloaded.has(name) && toldParts?.declared().some((told) => told.mod === name) === true;
 };
 var newestMessages = 8;
 var reloadDelayMs = 500;
@@ -14338,7 +14390,9 @@ var linkedAfterTurnMs = 5000;
 var watchCheckMs = 1e4;
 var watchStaleMs = 15000;
 var reloadEcho = "<command-name>/reload-plugins</command-name>";
-var reloadNote = "<local-command-caveat>cmod reloaded the plugins.</local-command-caveat>";
+var skillsEcho = "<command-name>/reload-skills</command-name>";
+var reloadOutputs = 2;
+var reloadNote = "<local-command-caveat>cmod reloaded the plugins and skills.</local-command-caveat>";
 var reloadToast = "reload";
 var oldReloadKey = /^cmod:(hiding-reload|versions-before-reload):/;
 var shownChanges = 3;
@@ -14519,7 +14573,7 @@ var cmodPlugin = defineMod({
         const startsHooks = isMod(manifest.dependencies) && await fs.exists(`${loaded.installPath}/hooks/hooks.json`);
         return [{ id, version: typeof manifest.version === "string" ? manifest.version : loaded.version, isMod: startsHooks }];
       }));
-      return { versions: Object.fromEntries(plugins.flat().map(({ id, version }) => [id, version])), mods: new Set(plugins.flat().flatMap(({ id, isMod }) => isMod ? [nameOf3(id)] : [])) };
+      return { versions: Object.fromEntries(plugins.flat().map(({ id, version }) => [id, version])), mods: new Set(plugins.flat().flatMap(({ id, isMod }) => isMod ? [nameOf2(id)] : [])) };
     };
     const loadedVersions = async () => (await loadedPlugins()).versions;
     const readLoaded = async () => {
@@ -14531,9 +14585,9 @@ var cmodPlugin = defineMod({
         check();
       for (const id of Object.keys(previous))
         if (!Object.hasOwn(loaded, id))
-          unloaded.add(nameOf3(id));
+          unloaded.add(nameOf2(id));
       for (const id of Object.keys(loaded))
-        unloaded.delete(nameOf3(id));
+        unloaded.delete(nameOf2(id));
     };
     const keepLoaded = () => readLoaded().catch((error) => report({ id: "loaded", message: "Could not read which plugins this session loaded", error }));
     keepLoaded().finally(finishRead);
@@ -14659,8 +14713,8 @@ var cmodPlugin = defineMod({
       withdrawOffer();
       try {
         const state = await pluginsState();
-        await claude.store.set(await hidingReloadKey(), true);
-        await claude.command.run({ command: "reload-plugins" });
+        await claude.store.set(await hidingReloadKey(), reloadOutputs);
+        await engineOf(mod).reloadSession();
         reloaded(state);
         await loading;
       } catch (error) {
@@ -14673,7 +14727,7 @@ var cmodPlugin = defineMod({
       await checkChanges();
     };
     const reload = () => reloadNow().catch((error) => report({ id: reloadToast, message: "Could not reload the plugins", error, retry: reload, isCritical: true }));
-    engineOf(mod).onReloadPlugins(reloadNow);
+    engineOf(mod).onReload(reloadNow);
     const stopWorking = () => {
       isWorking = false;
       if (isReloadDue && reloadWait?.isRunning !== true)
@@ -14700,19 +14754,22 @@ var cmodPlugin = defineMod({
     router.add("session.append", async (e, next) => {
       if (e.door !== "command" || e.message.isMeta === true)
         return next(e);
-      const isReloadEcho = JSON.stringify(e.message.content).includes(reloadEcho);
-      const isOwnReload = isReloadEcho && e.origin.kind === "plugin" && "name" in e.origin && e.origin.name === mod.name;
+      const text = JSON.stringify(e.message.content);
+      const isReloadEcho = text.includes(reloadEcho);
+      const hidingReload = await hidingReloadKey();
+      const hiddenOutputs = Number(await claude.store.get(hidingReload) ?? 0);
+      const isOwnReload = (isReloadEcho || text.includes(skillsEcho)) && e.origin.kind === "plugin" && hiddenOutputs > 0;
       if (isReloadEcho && !isOwnReload) {
         pluginsState().then((state) => {
           reloaded(state);
           withdrawOffer();
         }).catch((error) => report({ id: reloadToast, message: "Could not read which plugins this session loaded", error }));
       }
-      const hidingReload = await hidingReloadKey();
-      if (await claude.store.get(hidingReload) !== true)
+      if (hiddenOutputs === 0)
         return next(e);
       if (!isOwnReload) {
-        await claude.store.delete(hidingReload).catch((error) => claude.ui.warn("reload:hide", `cmod: kept hiding /reload-plugins rows, because Claude Code's store refused the change: ${messageOf(error)}`));
+        const left = e.message.type === "system" ? hiddenOutputs - 1 : 0;
+        await (left === 0 ? claude.store.delete(hidingReload) : claude.store.set(hidingReload, left)).catch((error) => claude.ui.warn("reload:hide", `cmod: kept hiding /reload-plugins rows, because Claude Code's store refused the change: ${messageOf(error)}`));
         if (e.message.type !== "system")
           return next(e);
       }
@@ -14836,9 +14893,9 @@ var cmodPlugin = defineMod({
     };
     const watchRemovals = async () => {
       const enabledPlugins = (await settings.user.read())["enabledPlugins"];
-      const current = [...new Set(Object.keys(enabledPlugins ?? {}).map(nameOf3))];
+      const current = [...new Set(Object.keys(enabledPlugins ?? {}).map(nameOf2))];
       const previous = mod.state.global.installedPlugins;
-      const listed = new Set(Object.keys(pluginsFile === undefined ? {} : JSON.parse(await fs.read(pluginsFile).catch(ifMissing("{}"))).plugins ?? {}).map(nameOf3));
+      const listed = new Set(Object.keys(pluginsFile === undefined ? {} : JSON.parse(await fs.read(pluginsFile).catch(ifMissing("{}"))).plugins ?? {}).map(nameOf2));
       const gone = (previous ?? []).filter((name) => !current.includes(name));
       const removed = gone.filter((name) => !listed.has(name));
       const installed = [...current, ...gone];
@@ -14969,7 +15026,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-tVgXTB/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-YpSC47/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

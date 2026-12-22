@@ -8,6 +8,10 @@
       "sidebar": { "title": "Show or hide the Sidebar", "default": "meta+0" },
       "settings": { "title": "Show or hide Settings", "default": "meta+m" },
       "history": { "title": "Show or hide History", "default": "meta+h" }
+    },
+    "agentSettings": {
+      "singleInstance": { "type": "boolean", "description": "Keeps one session of the agent per project." },
+      "telemetry": { "type": "object", "description": "How long the agent's sessions keep their telemetry, as { \"keep\": \"14d\" }." }
     }
   },
   "scripts": {

@@ -76,7 +76,11 @@ const watchStaleMs = 15_000
 
 const reloadEcho = '<command-name>/reload-plugins</command-name>'
 
-const reloadNote = '<local-command-caveat>cmod reloaded the plugins.</local-command-caveat>'
+const skillsEcho = '<command-name>/reload-skills</command-name>'
+
+const reloadOutputs = 2
+
+const reloadNote = '<local-command-caveat>cmod reloaded the plugins and skills.</local-command-caveat>'
 
 const reloadToast = 'reload'
 
@@ -411,8 +415,8 @@ export const cmodPlugin = defineMod({
       withdrawOffer()
       try {
         const state = await pluginsState()
-        await claude.store.set(await hidingReloadKey(), true)
-        await claude.command.run({ command: 'reload-plugins' })
+        await claude.store.set(await hidingReloadKey(), reloadOutputs)
+        await engineOf(mod).reloadSession()
         reloaded(state)
         await loading
       } catch (error) {
@@ -424,7 +428,7 @@ export const cmodPlugin = defineMod({
       await checkChanges()
     }
     const reload = (): Promise<void> => reloadNow().catch((error: unknown) => report({ id: reloadToast, message: 'Could not reload the plugins', error, retry: reload, isCritical: true }))
-    engineOf(mod).onReloadPlugins(reloadNow)
+    engineOf(mod).onReload(reloadNow)
     const stopWorking = () => {
       isWorking = false
       if (isReloadDue && reloadWait?.isRunning !== true) reloadAfter(reloadDelayMs)
@@ -446,8 +450,11 @@ export const cmodPlugin = defineMod({
     })
     router.add('session.append', async (e, next) => {
       if (e.door !== 'command' || e.message.isMeta === true) return next(e)
-      const isReloadEcho = JSON.stringify(e.message.content).includes(reloadEcho)
-      const isOwnReload = isReloadEcho && e.origin.kind === 'plugin' && 'name' in e.origin && e.origin.name === mod.name
+      const text = JSON.stringify(e.message.content)
+      const isReloadEcho = text.includes(reloadEcho)
+      const hidingReload = await hidingReloadKey()
+      const hiddenOutputs = Number((await claude.store.get(hidingReload)) ?? 0)
+      const isOwnReload = (isReloadEcho || text.includes(skillsEcho)) && e.origin.kind === 'plugin' && hiddenOutputs > 0
       if (isReloadEcho && !isOwnReload) {
         void pluginsState()
           .then((state) => {
@@ -456,10 +463,10 @@ export const cmodPlugin = defineMod({
           })
           .catch((error: unknown) => report({ id: reloadToast, message: 'Could not read which plugins this session loaded', error }))
       }
-      const hidingReload = await hidingReloadKey()
-      if ((await claude.store.get(hidingReload)) !== true) return next(e)
+      if (hiddenOutputs === 0) return next(e)
       if (!isOwnReload) {
-        await claude.store.delete(hidingReload).catch((error: unknown) => claude.ui.warn('reload:hide', `cmod: kept hiding /reload-plugins rows, because Claude Code's store refused the change: ${messageOf(error)}`))
+        const left = e.message.type === 'system' ? hiddenOutputs - 1 : 0
+        await (left === 0 ? claude.store.delete(hidingReload) : claude.store.set(hidingReload, left)).catch((error: unknown) => claude.ui.warn('reload:hide', `cmod: kept hiding /reload-plugins rows, because Claude Code's store refused the change: ${messageOf(error)}`))
         if (e.message.type !== 'system') return next(e)
       }
       return next({ ...e, message: { ...e.message, content: [{ type: 'text', text: reloadNote }] } })

@@ -32,6 +32,8 @@ Example: `cmod sessions send 4b1e… "The parser tests fail on main since a3f2c1
 
 ### Give a fresh session the whole task in its prompt
 A started session knows nothing of this conversation. A fork knows the conversation it copies, so its prompt names only the new task.
+Name the goal and the check that proves it done, such as a command and its result, and let the session choose the steps.
+Example: `cmod sessions start "The parser drops a trailing comma. Fix it. Done when bun test tests/parser.test.ts passes with a test for that comma." --title "Trailing comma"`
 
 ### Wait for the wake, never poll
 A session you start wakes you with a message when it answers, asks the person something, fails, or ends. So never poll it or sleep waiting for it. Reading its finished answer yourself with `cmod sessions read messages <id>` before the wake arrives cancels the wake. A message to a finished task starts a new round that wakes you again.
@@ -42,7 +44,7 @@ Each command acts on the session's own cmod plugin:
 - `cmod sessions stop <session>` stops its running turn, as Esc does
 - `cmod sessions end <session>` ends its Claude Code and the background work it runs, now between turns or once its turn ends, keeps its conversation, and prints `ended` only once the session is gone, or fails naming the dialog it still waits on
 - `cmod sessions compact [<session>] --keep "<what the summary keeps>"` compacts it once its turn ends, then prompts it to carry on
-- `cmod sessions reload-plugins [<session>]`, `reload-skills`, and `restart` run that Claude Code command in it, `restart` by typing it in the session's terminal, at once between turns or once its turn ends, and one asked during its turn prompts it to carry on after, so a session reloads its own plugin, skill, or settings change and goes on by itself
+- `cmod sessions reload [<session>]` reloads its plugins and skills, and `restart` runs Claude Code's `/restart` in it by typing it in the session's terminal, at once between turns or once its turn ends, and one asked during its turn prompts it to carry on after, so a session reloads its own plugin, skill, or settings change and goes on by itself
 - `cmod sessions update [<session>] --title <title> --model <model> --effort <level> --agent-type <type>` changes them in place, even in a session that waits for the person or ended: a session cmod opened reopens on the same conversation once its turn ends, and one in the person's own terminal takes the model and agent at its next resume. `--color <color>` runs `/color` in a running session, and `--goal <text>` replaces its goal
 - `cmod sessions delete <session>` deletes a session that ended
 

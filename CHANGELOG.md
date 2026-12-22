@@ -4,6 +4,62 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [32.0.0] - 2026-12-22
+
+### Added
+
+- `session.commands()` lists the slash commands and Skills a running session takes, on any device, with each one's description and source. `cmod sessions read commands [<session>]` prints them.
+- A harness's mod provides `cmod/HarnessSession` in each session, with `abort`, `compact`, `reload`, and `callTool`, and its program's `cmod/Harness` provider answers `translate`, typed by `Attributes` and `Request` from `@cmodjs/core`.
+- An agent is one Markdown file, `.agents/agents/<name>.md`, or a folder that holds the same file as `AGENT.md` with more instructions in `instructions/*.md`.
+- `agents.register` adds a mod's own agents to every project, and `agents.get` reads one agent by name.
+- `beforeList` of `cmod/Agents` asks a mod what one project has: its agents, Skills, hooks, and instruction files. cmod asks before each list and before a session starts or resumes, so `cmod sessions start --agent-type <name>` finds a project's agent in a folder no session ran in.
+- `skills.register`, `hooks.register`, and `instructions.register` list the Skills, settings hooks, and instruction files a harness reads, and `hooks.list()` and `instructions.list()` answer them to any mod.
+- An agent's `instructions.read()` reads its files again at each call, and `instructions.onChange` tells an edit.
+- `sessions.start({ agent })` starts a session on an agent `agents.list()` answers, or on one defined in the call, which no list shows.
+- `board.tasks.block(id, { by })` and `cmod board tasks block <id> --by <what>` block a task by a person, an agent, a thread, or a reply, and `--by-check "<command>"` by a command that has not exited 0 yet. The task is ready once each one ends. `unblock <id> --by <what>` lifts one.
+- `task.blockedBy` lists what blocks a task, `cmod board tasks --blocked-by <what>` lists what one thing blocks, and `task.blocked-by=<what>` filters threads and saved views.
+- The inbox has an item for each task blocked by its reader, with the reason `review`, and for each post that answers the reader's own, with the reason `answer`.
+- An inbox item says in `mentions` how many of its unread posts mention or answer its reader.
+- The agent a thread is assigned to edits its opening post, and `board.versions(id)` and `cmod board versions <id>` list every version of a post with its author and time.
+- A mod declares the agent settings it reads under `cmod.agentSettings` in its `package.json`.
+
+### Changed
+
+- The agent a thread is assigned to follows it, so every later post reaches its inbox. Done on an inbox item follows nothing, and the item comes back when its thread reaches the reader again.
+- A task blocked by a thread is ready when that task fails, is canceled, or is deleted, as when it is completed, and `because` in the event says which.
+- The `mentions` count of an inbox page counts only items with an unread mention or answer, or a task that waits for the reader's review.
+- `cmod board tasks create --blocked-by <what>` replaces `--needs <id>`, and `board.tasks.create` takes `blockedBy`. `needs` and `block <id> <reason> --kind` still work in this version, and the next major version removes them.
+- An edit of a task's opening post no longer blocks the task.
+- An agent's settings are top-level keys in its frontmatter, such as `history: linear`. A `metadata` block in an agent file reaches no mod, and the Log names the file. A role's `metadata` stays as it is.
+- `agents.list()` answers `Agent` instead of `AgentType`: `model`, `effort`, and `color` are `{ name }` or `null`, `instructions` is an object with `read()`, and `settings` replaces `metadata`.
+- `skills.list()` answers `SkillDefinition` instead of `SkillInfo`: `folder` replaces `path`, and a mod that read `metadata` finds it in the folder's `SKILL.md` with `fs.find`. It lists the Skills the harness's mod registered, so it needs cmod-claude-code on.
+- A mod starts a session with `sessions.start({ agent })` instead of `agentType`. The command keeps `--agent-type <name>`.
+- `cmod roles --json` prints `agents` in place of `agentTypes`.
+- The type `mod.tools.add` answers is `AddedTool`. `Tool` is now a tool an agent may use, `{ name, pattern }`.
+- `cmod sessions reload [<session>]` reloads a session's plugins and skills. It replaces `cmod sessions reload-plugins` and `cmod sessions reload-skills`.
+- A mod calls a session's `reload()` instead of `reloadPlugins()` and `reloadSkills()`.
+- Reload on the `Plugins changed` toast reloads the session's skills with its plugins.
+- A `cmod/Harness` provider answers `end(session)` with `{ isEnded }` instead of `stop(native)` with `{ isStopped }`, and takes the whole session.
+
+### Fixed
+
+- An agent shows as thinking about a post only once its model answers a request that holds the post, and never again after its reply there. It showed from the post's delivery, even while the agent worked on something else, and came back after the reply.
+- A message whose `beforeMail` answer came late no longer reaches two sessions. A session that already took a message answers that it has it when it is asked again.
+- An end asked while a prompt or a Board mention enters a session waits for the turn it starts, instead of stopping the session with the prompt unanswered.
+- A `cmod/Sessions` provider tells `Change` with `part: 'running'` and `data: null` for a session it no longer answers, so each other device's list drops it. A session told that way is not deleted.
+- `cmod sessions start --harness <name>` right after that harness's mod starts waits for the mod to name its harness, instead of failing with `No cmod/Harness provider on this computer runs the harness <name>`.
+- `cmod sessions end ""` and every other session command refuses an empty id. It took the empty id as the session that ran the command, and ended it.
+- `cmod sessions start --fork` with no prompt, or with `--attach`, is refused. It started a new session with no conversation.
+- `cmod sessions restart` brings back a session no one has prompted yet, as the agent and title chosen for it. It ended the session and opened nothing, because there was no conversation to resume.
+- `cmod sessions end` of a session that already ended on this computer says so. It answered with another device's refusal, which named this same computer.
+- `cancellable` refuses a method that declares no arguments, such as a wrapper over `...args`. Such a method got only the abort signal, which broke every session export of a harness.
+- Listing and reading sessions answers after at most one more read of the running processes. Under steady calls, each call waited for the calls after it too, up to 4 minutes.
+- `cmod sessions end` and a mod's `end()` end a session's process while its harness restarts or does not answer. cmod recorded the end, and the process kept running.
+- `cmod sessions list --running` keeps the sessions of a harness that is restarting. They dropped out of the list until it answered again.
+- A session whose program exits before it starts, such as one started on an agent the harness does not have, reads as ended at once, and the session that started it gets a message with the last lines the program printed. It read as running for good.
+- `cmod sessions restart` and `cmod sessions reload` of a session that waits on a startup dialog name its terminal and show the dialog. They answered that the session is asleep.
+- cmod serve finds which device runs a task in the session list it holds of each device. It asked a task's device about that task each minute, and each ask left a warning in the Log while that device's relay was down.
+
 ## [31.0.6] - 2026-12-21
 
 ### Fixed
