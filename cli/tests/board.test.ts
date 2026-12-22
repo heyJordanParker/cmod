@@ -2087,6 +2087,21 @@ test("a reaction to a session's post reaches its inbox as an item with the reaso
   expect((await board.inboxItems(lead, {})).items).toEqual([])
 })
 
+test("a reaction settles the reader's own row as a reply does, taking it back unsettles nothing, and it leaves every other reader's row unread", async () => {
+  const { board } = await boardOn()
+  const post = await board.post(lead, 'dev', `@[person+${worker}] ready for you`)
+  const last = await board.reply(lead, post.id, `@[person+${worker}] and @[person+other] with the numbers`)
+  const unread = async (reader: string) => (await board.inboxItems(reader, {})).items.map((item) => item['unread'])
+  const before = await unread(worker)
+
+  await board.react(worker, post.id, 'thumbs_up')
+  const reacted = await unread(worker)
+  await board.react(worker, post.id, 'thumbs_up', { remove: true })
+  await board.reply(lead, last.id, `@[person+${worker}] one more thing`)
+
+  expect([before, reacted, await unread(worker), await unread('other')]).toEqual([[2], [0], [1], [1]])
+})
+
 test('inbox done moves an item to the cleared list, newest first, and the next post that reaches the reader takes it back', async () => {
   const clock = fakeClock()
   const { board } = await boardOn({ clock })

@@ -8,6 +8,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - A picture posted to the Board becomes two WebP files at once: a full version of at most 2,576 px on the computer that posted it, and a small copy of at most 1,000 px in R2 through `cmod/Repository`. Another computer opens the full version from the computer that posted it, and the small copy when that computer does not answer within 1 s. The daily upkeep deletes a full version a month after its post, and makes the same two files of each picture older cmod versions stored in the Board's database. A file that is no picture stays as it was.
 
+### Fixed
+
+- A reaction to a post settles the thread's row in your Activity, as a reply does. The row stayed unread.
+- Your reply in a thread reads its first post too. The first post stayed counted as unread.
+
 ## [33.7.0] - 2026-12-22
 
 ### Changed

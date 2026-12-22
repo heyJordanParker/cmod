@@ -147,6 +147,7 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
   }
 
   const isAtOrBefore = (thread: string, id: string, through: string) => {
+    if (id === thread) return true
     for (const log of logs()) {
       const ids = log.threads.get(thread)
       if (ids === undefined) continue
@@ -234,7 +235,9 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
       if (reacted === undefined) return out
       const owner = canon(reacted.by.actor)
       const root = rootOf(log, reacted.id) as Message
-      if (isActor(owner) && owner !== canon(entry.payload.by.actor) && !mutes(readerOf(owner), root.channel)) add(owner, { type: 'item.arrived', thread: root.id, message: reacted.id, reasons: ['reaction'], at })
+      const reactor = canon(entry.payload.by.actor)
+      if (readerOf(reactor).items.has(root.id)) add(reactor, { type: 'item.read', thread: root.id, through: threadOf(log, root).replies.at(-1)?.id ?? root.id, at })
+      if (isActor(owner) && owner !== reactor && !mutes(readerOf(owner), root.channel)) add(owner, { type: 'item.arrived', thread: root.id, message: reacted.id, reasons: ['reaction'], at })
       return out
     }
     if (entry.type === 'task.created' || entry.type === 'task.assigned') {
