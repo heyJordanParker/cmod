@@ -3,12 +3,15 @@ import { parseArgs } from 'node:util'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { methodName, telemetryInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { sinceOf } from './sessions.js'
+import { recordCommit } from '../commits.js'
+import { currentSession } from '../process.js'
 import { withServe } from '../script.js'
 import type { TelemetryFilter, TelemetryPage } from '../telemetry.js'
 
 export const summary = 'Query the traces and events of every session on this device, or on every device.'
 
 export const help = `Usage: cmod telemetry query [--session <session>]... [--role <role>]... [--name <span>] [--attribute <key>=<json>]... [--since 2d] [--limit <count>] [--every-device] [--json]
+       cmod telemetry commit
 
 ${summary}
 
@@ -22,7 +25,11 @@ query prints each span and event, oldest first, with its device, session, name
 and duration. --session, --role, --name and --attribute narrow it, --since
 takes a duration such as 2d, and --limit caps each device's answer at 1000 by
 default. --every-device asks every device cmod reaches and names each one that
-did not answer.`
+did not answer.
+
+commit records the commit a session just made, or the commits it rewrote. git
+runs it after each commit and rewrite in a session cmod launched, beside the
+repository's own hooks, and a repository in a temporary folder records none.`
 
 export async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -39,6 +46,11 @@ export async function run(argv: string[]): Promise<number> {
       json: { type: 'boolean', default: false },
     },
   })
+  if (positionals[0] === 'commit') {
+    const session = currentSession(process.env)
+    if (session !== undefined) await recordCommit(session, positionals.length > 1 ? await Bun.stdin.text() : '')
+    return 0
+  }
   if (positionals[0] !== 'query' || positionals.length > 1) throw new Error(help)
   const attributes = Object.fromEntries(
     (values.attribute ?? []).map((pair) => {

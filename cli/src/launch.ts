@@ -15,6 +15,7 @@ import { hasHerdrCore, labelTerminal, runInTerminal, sessionLabel, terminalOfPid
 import { readPlugin } from './plugin.js'
 import { findCheckout } from './repository.js'
 import { installDevelopmentProgram } from './program.js'
+import { commitHooks } from './commits.js'
 import { capture, cmodArgv, inLoginShell, sessionEnvironment } from './process.js'
 import { wakeSupervisor } from './supervise.js'
 import type { WithAgent } from './agents.js'
@@ -160,7 +161,8 @@ export async function harnessNamed(harnesses: (name: string) => Promise<readonly
   return found.harness
 }
 
-async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, parentTerminal: string | undefined, isPane: boolean): Promise<{ readonly native: string; readonly terminal?: string }> {
+async function run(harness: string, launched: LaunchSpec, intent: LaunchIntent, parentTerminal: string | undefined, isPane: boolean): Promise<{ readonly native: string; readonly terminal?: string }> {
+  const spec = { ...launched, env: { ...launched.env, ...commitHooks({ ...process.env, ...launched.env }) } }
   if (spec.isDetached === true) {
     const { exitCode, stdout, stderr } = await capture(await inLoginShell([spec.program, ...spec.args]), { cwd: spec.cwd, env: { ...sessionEnvironment(), ...spec.env } })
     const id = stdout.trim().split('\n').at(-1)?.trim()
@@ -169,7 +171,7 @@ async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, pare
   }
   if (intent.isBackground === true) throw new Error(`The ${harness} harness answered a background launch with a program that does not detach, and this computer has no herdr-core terminal to run it in.`)
   const env = Object.entries(spec.env).map(([name, value]) => `${name}=${value}`)
-  const argv = await inLoginShell([...(env.length === 0 ? [] : ['env', ...env]), spec.program, ...spec.args])
+  const argv = await inLoginShell(['env', ...env, spec.program, ...spec.args])
   const session = sessionOfNative({ harness: HarnessId.parse(harness), id: NativeId.parse(intent.native) })
   const woken = await wakeSupervisor(session, { argv, cwd: spec.cwd, env: {} })
   if (woken !== undefined) {

@@ -1,6 +1,9 @@
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from 'bun:test'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cmod, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, writeFiles } from './cmod.js'
+import { commitHooks } from '../src/commits.js'
+import { capture, run } from '../src/process.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawningTestLimitMs, writeFiles } from './cmod.js'
 import { deviceHome, listsDevices, stopAll } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -108,4 +111,37 @@ test("a session's spans older than the telemetry keep of its roles are deleted a
 
   expect(kept.spans.map(({ session }) => session)).toEqual(['worker'])
   expect([byRole.spans.length, byOtherRole.spans.length]).toEqual([1, 0])
+})
+
+test("a session's commit and its amend are recorded beside the repository's own hook, and a commit in a temporary folder is not", async () => {
+  const port = freePort()
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', () => ({}), { CMOD_TELEMETRY_PORT: port })
+  const folder = await mkdtemp(join(import.meta.dir, 'repository-'))
+  await writeFiles(mac.home, { '.local/share/cmod/programs/cmod': cmodExecutable })
+  await capture(['chmod', '+x', join(mac.home, '.local/share/cmod/programs/cmod')])
+  const env = { ...environment(mac.home), CMOD_TELEMETRY_PORT: port, CLAUDE_CODE_SESSION_ID: 'worker', GIT_AUTHOR_NAME: 'Alice', GIT_AUTHOR_EMAIL: 'alice@example.com', GIT_COMMITTER_NAME: 'Alice', GIT_COMMITTER_EMAIL: 'alice@example.com', ...commitHooks(environment(mac.home)) }
+  const git = async (cwd: string, ...args: string[]) => (await run(['git', ...args], { cwd, env })).trim()
+  try {
+    await git(folder, 'init', '-q')
+    await writeFiles(folder, { '.git/hooks/post-commit': '#!/bin/sh\necho own >> own.txt\n' })
+    await capture(['chmod', '+x', join(folder, '.git/hooks/post-commit')])
+    await git(folder, 'commit', '-q', '--allow-empty', '-m', 'one')
+    const first = await git(folder, 'rev-parse', 'HEAD')
+    await git(folder, 'commit', '-q', '--amend', '--allow-empty', '-m', 'one, reworded')
+    const amended = await git(folder, 'rev-parse', 'HEAD')
+    await writeFiles(mac.home, { 'tmp/fixture/.keep': '' })
+    await git(join(mac.home, 'tmp/fixture'), 'init', '-q')
+    await git(join(mac.home, 'tmp/fixture'), 'commit', '-q', '--allow-empty', '-m', 'fixture')
+
+    const { spans } = await queried(mac.home, '--session', 'worker')
+
+    expect(spans.map(({ name, attributes }) => [name, attributes['cmod.repository'], attributes['cmod.commit.rewritten'], attributes['vcs.ref.head.revision']])).toEqual([
+      ['commit', folder, undefined, first],
+      ['commit', folder, undefined, amended],
+      ['commit.rewrite', folder, first, amended],
+    ])
+    expect(await Bun.file(join(folder, 'own.txt')).text()).toBe('own\nown\n')
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
 })
