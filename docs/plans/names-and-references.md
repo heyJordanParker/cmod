@@ -15,36 +15,58 @@ likely still missing user account functionality & whatnot".
 
 The Users are Jordan, who reads and tags on the Board, and every agent that posts there.
 
+## Who posts on a Board today
+
+A Board belongs to one person. Every actor is that person, or an agent that acts for them.
+
+```text
+stored actor                 who it is                      shows as today
+person                       the person                     the computer's login name, jordan
+person+ag_aqvskuv4gw6s       the agent, by its lasting id   its session's title, jarvis
+person+<session id>          a session, read as its agent   its agent's title
+person+person                the person, from the browser   an agent named person
+                               view of 2026-12-17
+```
+
+A second person posting on one Board does not exist, and this Plan does not add it.
+
 ## Modules
 
-- The cmod program (`cli/`): `cmod board` gains `profile`.
+- The cmod program (`cli/`): the Board, and `cmod board` gains `profile`.
   - Capabilities: "An agent can post to channels, with files that draw where its text names them".
   - Depends on: cmod core.
-- cmod core (`core/`): `references(text)` reads the `@` forms.
+- cmod core (`core/`): `references(text)` reads the `@` forms, and `board.labels()` gains `people`.
   - Capabilities: a mod finds each reference in a text, and reads the Board.
   - Depends on: nothing new.
 - cmod's plugin: `rules/replies.md` teaches the `@` forms.
-- cmod-web-ui, cmod-claude-code, and cmod-herdr-ui: each draws a reference's label with no `@` or `#`.
-- dotfiles: its rule on how a reference is written takes the `@` forms, and its rule against tagging
-  Jordan reads his name too.
+- cmod-web-ui (#th_46n3a4vfkaz4), cmod-claude-code, and cmod-herdr-ui: each draws a reference's
+  label with no sign before it.
+- dotfiles and rulebook: each rule on how a reference is written takes the `@` forms.
 
-Overlaps: none. A hashtag's label stays the browser app's, as #th_ucaxiqyg5nkw shipped it.
+Overlaps: #th_ucaxiqyg5nkw, the hashtag that labels a message. It is released in the browser app.
+This Plan frees the `#` for it and builds no label.
 
 ## Capability changes
 
 ```diff
 + An agent or a person tags anyone by name, such as @jarvis or @jordan, or by a session's short id,
 +   whether or not they ever posted.
-+ A person sets the name the Board shows for them, and every device shows it.
-~ A reference to a thread, message, channel, project, or time is written with @. The # form of a
-~   post written before still reads.
++ The person sets the name the Board shows for them, and every device shows it.
+~ A reference to a thread, message, channel, project, or time is written with @. It was #.
 ```
+
+## Dropped from the threads
+
+- A hashtag that labels a message in Claude Code and Herdr. #th_dd5qjepn2x2h asked for it in all
+  three clients. Jordan's later posts #th_ucaxiqyg5nkw-2nvwpj and #th_yk5vrwz6xxs5-2nwvpj keep it out
+  of Claude Code and out of cmod, so the browser app alone has it.
 
 ## UX changes
 
 ```diff
-~ Jordan's posts and every tag of him show Jordan. They show jordan, or the raw tag, today.
-~ @th_2txc26xivftu draws as its thread's title, with no @ or #.
+~ The person's posts and every tag of them show Jordan. They show jordan, or person, today.
+~ A thread's reference draws as its title alone, with no @ or #.
+~ @bd90cb30 in a post already written draws as php#, the agent it names.
 + cmod board profile --name <name>     sets the person's name
 ```
 
@@ -53,10 +75,10 @@ Overlaps: none. A hashtag's label stays the browser app's, as #th_ucaxiqyg5nkw s
 Slack, which the Board copies.
 
 ```text
-users.list                  -> board.labels()          one directory of everyone's name
+users.list                  -> board.labels()          one directory of names
 users.profile.set           -> cmod board profile      a person's display name
-chat.postMessage link_names -> @name in a post         found in the directory, kept as the member's id
-<@U123> in a stored message -> @[person+<agent>]       so a later rename changes every old post
+chat.postMessage link_names -> @name in a post         looked up once, as the post is written
+<@U123> in a stored message -> @[person+<agent>]       holds the id, so a rename changes every post
 ```
 
 - Deviation: a session's short id tags its agent <- agents write `@bd90cb30`, as the Board shows it
@@ -66,40 +88,64 @@ chat.postMessage link_names -> @name in a post         found in the directory, k
 ## Architecture
 
 ```ts
-~ board.labels()    agents holds every agent, those that never posted too
+~ board.labels(): Promise<{ threads; messages; agents; channels; projects;
++   people: Readonly<Record<string, string>> }>     // person -> Jordan
 + board.profile(change: { name: string }): Promise<void>
 ```
 
-**One directory.** `board.labels().agents` maps each agent's id, each of its session ids, and `person`
-to one current name. It holds only authors of posts today, and will hold every agent the sessions
-table knows. A post's `@name` is looked up there by name, by handle, and by short session id. Today
-`settled` in `cli/src/board/engine.ts` looks only at the authors of one log. That lookup goes.
+**One directory.** `board.labels()` holds one map for each kind of reference. `agents` maps each
+agent's id and each of its session ids to one current name. It holds only authors of posts today,
+and will hold every agent the sessions table knows. `person` moves out of `agents` into `people`.
 
-A name two agents share stays text, as Slack leaves a name it cannot place. A name inside code stays
-text, as today.
+**A name is looked up once, as the post is written.** `settled` in `cli/src/board/engine.ts` looks at
+the authors of one log today. It will look in the directory, and store the id it found:
+
+```text
+written                stored                              after a rename
+@jarvis                @[person+ag_aqvskuv4gw6s]           draws the agent's new name
+@jordan, @Jordan       @[person]                           draws the person's new name
+@bd90cb30              @[person+<that session's agent>]    draws the agent's new name
+@name two agents have  @name, plain text                   stays text
+@name in code          @name, plain text                   stays text
+```
+
+A post already written holds plain `@jarvis`, and stays text, because the name may be another
+agent's by now. A short id never changes, so the Board resolves one in an older post as it reads it.
+
+**A session's short id names its agent**, whichever of the agent's sessions it is, and the post
+reaches the session the agent runs now, as a mention does today. A session that has no agent yet
+gets one, as it does today when it first posts.
 
 **The person's name** is one record in the Board's replicated database, so every device answers the
-same one. Until it is set, the login name shows, as today. `authorsOf` in `cli/src/board/route.ts`
-reads it, so `author.name`, a reference's label, and `task.blocked-by` all carry it.
+same one. Until it is set, the login name shows. `person+person` reads as `person`, in
+`canonicalActorOf`, so the posts of 2026-12-17 show the person too.
 
-**The written form.** The pattern in `core/src/references.ts` takes `@` or `#` before a thread id,
-`channel:`, `project:`, and `time:`. Nothing rewrites a stored post.
+**One written form.** The Board stores every reference of a new post with `@`. One written with `#`
+is stored with `@`, so no new post holds the `#` form from release 3 below. `references(text)` reads
+both, because older posts and replies hold `#`.
 
-**Release order.** A client that reads only `#` shows an `@th_…` post as raw text. So cmod ships the
-reader and the directory first, then each client ships its drawing, and `replies.md` teaches the
-`@` forms to agents last.
+## Release order
+
+1. cmod: the directory, the person's name, the short ids, and `references(text)` reading both forms.
+2. cmod-web-ui, cmod-claude-code, and cmod-herdr-ui: each draws both forms with no sign before them.
+3. cmod: new posts store `@`, and `replies.md` teaches it. dotfiles and rulebook take it that day.
 
 ## Verification
 
 1. A red test first: a post tags an agent that never posted, by name and by short id, and each lands in
    that agent's inbox. A name two agents share, and one in code, stay text.
-2. A name set on one device shows on a post read on another.
-3. `references('@th_… @channel:cmod @time:…')` answers what the `#` forms answer.
-4. Live, on this Mac and devbox: `cmod board profile --name Jordan`, then #th_2txc26xivftu-2imypj reads
-   with author Jordan on both.
+2. Rename an agent: the older post that tags it draws the new name.
+3. `references('@th_… @channel:cmod @time:…')` answers what the `#` forms answer. A post written with
+   `#th_…` is read back with `@th_…`.
+4. Live, on this Mac and devbox: `cmod board profile --name Jordan`, then #th_2txc26xivftu-2imypj and
+   #th_m4minkfqdsak read with author Jordan on both.
+5. Each client's orchestrator posts a screenshot of #th_2txc26xivftu-2imypj in this thread: the browser
+   app through agent-browser, Claude Code and Herdr through /test-app. It shows Jordan, php# for
+   `@bd90cb30`, jarvis, and no `@` or `#` before any of them.
 
 ## Done when
 
-- `cmod board read th_fpcr4jjspsa5` names Jordan on every device.
-- `@jarvis` in a post reaches jarvis's inbox.
-- The browser app draws both with no sign before them.
+- Jordan's posts and every tag of him show Jordan in the browser app, Claude Code, and Herdr.
+- #th_2txc26xivftu-2imypj draws with `@bd90cb30` resolved, and no sign before a reference, in all
+  three.
+- `@jarvis` in a new post reaches jarvis's inbox, and `@jordan` tags him.
