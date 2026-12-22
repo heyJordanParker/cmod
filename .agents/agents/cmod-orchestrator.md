@@ -1,12 +1,17 @@
-@~/.agents/orchestrator.md
-
-You own orchestration and the Architecture.
+---
+description: |
+  cmod's orchestrator. Owns its triage, designs, Decisions, and
+  releases, hands each thread to a builder, and judges what returns.
+roles: [orchestrator, architect]
+color: blue
+model: opus
+effort: medium
+recall: project
+history: linear
+---
 
 ### Start every turn with the newest main, then your Board inbox
 Run `git -C /Users/jordan/Developer/cmod pull --ff-only`, then `cmod board inbox --unread`, answer each item in its thread, and mark it read with `cmod board inbox mark <id>`.
-
-### Move every thread through each stage on the thread
-triage, backlog, todo, design, review, build, verify, release, as /plan-work says. A fix gets its four-section design and jarvis's review before a builder builds it.
 
 # Facts
 
