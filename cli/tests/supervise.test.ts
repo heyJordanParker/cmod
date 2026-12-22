@@ -131,7 +131,7 @@ test('a waiting pane runs a start command of 400,000 bytes, and stays open for t
   const run = `import { runPane } from ${JSON.stringify(join(import.meta.dir, '../src/supervise.js'))}; await runPane('s1', undefined, async () => undefined)`
   const pane = Bun.spawn([process.execPath, '-e', run], { env: { ...process.env, HOME: home, HC_TERMINAL_ID: 't9' }, stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' })
   await until(() => existsSync(socket))
-  const command = (text: string, file: string) => `${JSON.stringify({ argv: ['/bin/sh', '-c', 'printf %s "$1" > "$2"', 'sh', text, join(home, file)], cwd: home, env: {} })}\n`
+  const command = (texts: readonly string[], file: string) => `${JSON.stringify({ argv: ['/bin/sh', '-c', 'to=$1; shift; printf %s "$@" > "$to"', 'sh', join(home, file), ...texts], cwd: home, env: {} })}\n`
   const answered = async (line: string) => {
     const answer = Promise.withResolvers<string>()
     let left = Buffer.from(line)
@@ -143,7 +143,7 @@ test('a waiting pane runs a start command of 400,000 bytes, and stays open for t
   }
 
   const broken = await answered('{"argv": ["claude\n')
-  const long = await answered(command('x'.repeat(400_000), 'long'))
+  const long = await answered(command(Array.from({ length: 4 }, () => 'x'.repeat(100_000)), 'long'))
   await until(() => existsSync(join(home, 'long')))
   pane.kill()
   await pane.exited
