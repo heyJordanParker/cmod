@@ -119,9 +119,8 @@ the new one. Until then it asks through `cmod serve`, as today.
 
 - Agent, model, effort, title, parent, and metadata are each kept two to four times. The record owns them.
 - Which device holds a session is anyhost's claim. The record's `device` is a copy of it.
-- The window layout is no part of this Plan. cmod's Workspace, #th_hf2ir2pfckqn, owns it across devices.
-  #th_37kyfauy3a2k builds the part this Mac needs first: a pane runs `cmod sessions attach <session>`,
-  so it names a session. Each goes to review with its own table of states.
+- The window layout is no part of this Plan. cmod's Workspace, #th_hf2ir2pfckqn, owns it on one Mac and
+  across Macs, and goes to review with its own table of states.
 
 ## UX changes
 
@@ -152,23 +151,35 @@ the new one. Until then it asks through `cmod serve`, as today.
 `next(record, event)` in `core/src/session/record.ts` is a pure function and the only code that changes a
 status. Every pair has an answer, so none throws.
 
+**The record is written first, and the process is touched second**, as Docker saves
+`HasBeenManuallyStopped` before it kills. So a kill of `cmod serve` between the two leaves a record that
+says what was wanted, and the next `cmod serve` does it.
+
 | Status | `start`: open, prompt | `started` | `stop`: end, sleep | `restart` | `exit` | `moved`: the claim names another device | `delete` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `created`: its first process is being started | joins that start | `running` | `exited`, and a late process is ended | joins that start | see below | a late process is ended | refused |
-| `running` | `wasStopped` false | no change | `wasStopped` true, process asked to end | process asked to end | see below | process ended | refused |
-| `restarting`: no process, and one is being started | joins that start | `running` | `exited`, and a late process is ended | joins that start | see below | a late process is ended | refused |
+| `created`: its first start is owed | `wasStopped` false | `running` | `wasStopped` true | `wasStopped` false | the start failed, see below | a late process is ended | refused |
+| `running` | no change, or `restarting` when `wasStopped` is true | no change | `wasStopped` true, then the process is asked to end | `restarting`, then the process is asked to end | see below | process ended | refused |
+| `restarting`: a start is owed, once the process the record names is gone | `wasStopped` false | `running` | `wasStopped` true | `wasStopped` false | the old process ended: its name is cleared and the start begins. With no name, the start failed, see below | process ended | refused |
 | `exited` | `restarting`, `crashStarts` emptied | `running` | no change | `restarting`, `crashStarts` emptied | no change | no change | record gone |
 
-- **`exit` that nobody asked for** goes to `restarting` and adds the time to `crashStarts`. When 3 times
-  there are under 5 minutes old, it goes to `exited` with `end.reason` `lost` instead.
+`start` and `restart` set `wasStopped` to false in every row. A stop of a session that is starting does
+not race that start: with `wasStopped` true, `started` leads to `running` and the process is asked to end,
+and `exit` leads to `exited`.
+
+- **`exit` with `wasStopped` true** goes to `exited`, in every row.
+- **`exit` of a `running` session that the person quit** goes to `exited`. A quit is Claude Code ending
+  with code 0, or its terminal closed while herdr-core ran. A restart never reads as one, because its
+  record says `restarting` before the process is asked to end.
+- **Every other `exit`, and a start that failed,** goes to `restarting` and adds the time to
+  `crashStarts`. When 3 times there are under 5 minutes old, it goes to `exited` with `end.reason`
+  `lost` instead.
   - Older times fall out by their age, so nothing resets a count.
-  - The times are in the record, so a `cmod serve` killed in the middle of a restart loop goes on
-    counting where it was.
+  - The times are in the record, so a kill of `cmod serve` in a restart loop loses none.
+- **An `exit` that no `cmod serve` saw** has no code to read. It goes to `restarting` and adds no time, as
+  Docker starts every container again that nobody stopped. So a session the person quit in that moment
+  comes back idle, and no session they wanted stays closed.
 - **`moved`** ends this computer's process and writes nothing. The status now belongs to the device the
   record names, as a kubelet ends a container whose pod another node runs.
-- **`exit` of a running session that was asked for:** `exited` when `wasStopped` is true or the person
-  quit it, and `restarting` after a `restart`, with no time added. A quit is Claude Code ending with code 0, or its terminal closed while herdr-core ran.
-- **A prompt or an open during a stop** clears `wasStopped`, so that exit starts the session again.
 - **Asleep and crashed differ in the record.** Asleep is `exited`, `wasStopped` true, `end.reason` `idle`.
   Given up is `exited`, `wasStopped` false, `end.reason` `lost`. Crashed a moment ago is `restarting`.
 - **A plugin that never registers** leaves the status `running`, because the process runs. Its
@@ -219,7 +230,17 @@ Nothing depends on an event that was missed, because each side states what is tr
 
 1. The plugin connects again and sends its whole current state: turn, model, effort, title. A `/model`
    typed meanwhile and a turn that ended meanwhile reach the record this way.
-2. `cmod serve` asks the harness once which processes live. A `running` record with none gets `exit`.
+2. `cmod serve` asks the harness once which processes live, and settles every record of this device
+   that is not `exited`, before it answers a `start`:
+
+   | Record | Its process lives | It does not |
+   | --- | --- | --- |
+   | `running` | nothing to do, and with `wasStopped` true it is asked to end again | `exit` that nobody saw |
+   | `created`, or `restarting` with no process named | `started` | the start is made again, or `exited` when `wasStopped` is true |
+   | `restarting` with its old process named | that one is asked to end again, and a newer one is `started` | the start is made, or `exited` when `wasStopped` is true |
+
+   So a start that died with `cmod serve` is owed until it is made, and a prompt or an open that joins it
+   always joins one that is under way.
 3. Before that session starts again, its transcript's last rows correct the turn, model, and effort.
    A turn that has its end row is `idle`, so it never runs twice.
 
@@ -288,8 +309,10 @@ the gate. The three failures already traced ship first, in 33.5.2.
 ## Verification
 
 1. `core/tests/session/record.test.ts`: every status with every event gives the table's answer.
-2. `cli/tests/serve.test.ts`: SIGKILL `cmod serve` in each status, end a turn and change the model while
-   it is down, and start it. Each record is right, and the ended turn does not run again.
+2. `cli/tests/serve.test.ts`: SIGKILL `cmod serve` in each status, and in `restarting` both before and
+   after the old process ends. End a turn and change the model while it is down, and start it. Each record
+   is right, every session caught in a start or a restart runs, a stopped one stays closed, and the ended
+   turn does not run again.
 3. On one computer, run cmod and anyhost with an empty home folder, and hand over no device id. After
    the sign-in, the same sessions start with the same conversation and settings.
    - **Takeover:** suspend one computer with a session running, open it on a second, and change its model
@@ -297,7 +320,8 @@ the gate. The three failures already traced ship first, in 33.5.2.
      each mail sent meanwhile was answered once.
 4. With `cmod serve` under SIGSTOP and rulebook and totalrecall on, a session starts, takes a key, starts
    a turn, and runs a tool. Each takes at most 100 ms more than with no cmod plugin.
-5. Live, with every session Jordan has open: kill every cmod process, and compare each session's process
+5. Live, with every session Jordan has open: kill every cmod process, and again within 40 seconds of a
+   cmod update, while sessions restart. Compare each session's process
    id, agent, model, effort, parent, metadata, and terminal before and after.
 
 ## Done when
