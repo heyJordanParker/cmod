@@ -12,7 +12,7 @@ import { SessionId } from '../../src/ids.js'
 import { serveCmodPlugin } from '../../src/register.js'
 import type { ModSession } from '../../src/harness.js'
 import { serveConversations } from '../../src/runtime/conversations.js'
-import { interfaceListeners, interfaceMethods, interfaceServer, listeningOf, methodName, onMethod, providerActs, sessionActs, sessionsInterface, uiInterface, type ProvidedCall, type SessionComputer } from '../../src/runtime/interfaces.js'
+import { type HarnessAct, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, methodName, onMethod, providerActs, sessionActs, sessionsInterface, uiInterface, type ProvidedCall, type SessionComputer } from '../../src/runtime/interfaces.js'
 import { createLifecycle, type Lifecycle } from '../../src/runtime/lifecycle.js'
 import { createRouter } from '../../src/runtime/router.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type RpcConnection } from '../../src/runtime/rpc.js'
@@ -22,7 +22,7 @@ import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 import { createConversation, emptyConversation, type ConversationState, type SessionData, type TaskData } from '../../src/session/conversation.js'
 import { rowOfLine } from '../../src/session/context/turn/message/message.js'
-import { calledAnswer, fakeAgent, fakeClaude, testDevice, type FakeClaude } from '../../src/claude-code/testing/fake-claude.js'
+import { calledAnswer, fakeAgent, fakeClaude, fakeHarness, testDevice, type FakeClaude } from '../../src/claude-code/testing/fake-claude.js'
 import { BelowPrompt, Dashboard, TurnEnd, Working } from '../../src/ui/areas.js'
 import { Box, Button, Markdown, Text } from '../../src/ui/elements.js'
 import { Heading } from '../../src/ui/markdown.js'
@@ -44,6 +44,7 @@ async function received(origin: unknown, text: string) {
 
 test("a mod's prompt relayed from another session reaches this session as the person's, and the answer goes back", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
   const answer = await claudeCodeOf(tested).fire('session.receive', { origin: { kind: 'peer', plugin: 'cmod' }, text: delivery } as never, { text: delivery } as never)
   await tested.settle()
 
@@ -1928,6 +1929,7 @@ async function connected(serve: FakeServe, session: string, { project = '/work/a
   fake.fakes.http.fetch = serve.fetch
   fake.fakes.process.spawn = () => printed('[]')
   configure(fake)
+  serve.adapters.set(session, fakeHarness(fake))
   const reported: string[] = []
   const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => project, report: (_id, message, error) => void reported.push(`${message}: ${messageOf(error)}`), clear: () => {}, random: () => 1 })
   served.ready()
@@ -1968,6 +1970,7 @@ async function servedThroughRestarts(first: FakeServe = fakeServe(() => ({}), { 
     },
     start(next: FakeServe) {
       serve = next
+      next.adapters.set('here', fakeHarness(plugin.fake))
     },
     async retry() {
       for (const run of retries.splice(0)) run()
@@ -2824,6 +2827,10 @@ async function heldByStub(answers: Readonly<Record<string, (params: unknown) => 
       if (method === sessionActs.register) holder = connection
       const answered = answers[method]
       if (answered !== undefined) return (await answered(params)) ?? null
+      if (method === sessionActs.harness) {
+        const { act, args } = params as { readonly act: HarnessAct; readonly args: readonly unknown[] }
+        return fakeHarness(fake)(SessionId.parse('test-session'), act, args)
+      }
       return method === providerActs.providers ? [] : null
     },
     now: () => Date.now(),
@@ -3640,11 +3647,36 @@ test('a tool the harness could not run answers a mod with its failure, and a ses
   expect(refused).toEqual({ deny: 'cmod-codex does not run in session test-session' })
 })
 
+test('a message to an idle session, one a person typed elsewhere, and one a turn ended without reading each start a turn through the harness', async () => {
+  const asked: unknown[] = []
+  const serve = fakeServe(() => ({ askHarness: async (session, act, args) => void asked.push([session, act, ...args]) }), { device: async () => testDevice })
+  const plugin = await connected(serve, 'test-session')
+  const send = (input: object) => plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input }, caller: 'demo' })
+
+  await send({ type: 'prompt', text: mail })
+  await send({ type: 'prompt', text: 'Ship it', as: 'person' })
+  await settled(plugin)
+  await plugin.router.dispatch('turn.start', { text: 'Ship it', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
+  await send({ type: 'prompt', text: 'Then tag it' })
+  await settled(plugin)
+  const duringTurn = asked.length
+  await plugin.router.dispatch('turn.complete', { turnId: 'turn-1', reason: 'answer', isAborted: false } as never, async () => ({}) as never)
+  await settled(plugin)
+
+  expect(duringTurn).toBe(2)
+  expect(asked).toEqual([
+    ['test-session', 'prompt', { type: 'prompt', text: mail }],
+    ['test-session', 'prompt', { type: 'prompt', text: 'Ship it', as: 'person' }],
+    ['test-session', 'prompt', { type: 'prompt', text: 'Then tag it' }],
+  ])
+  expect(plugin.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
+})
+
 test("a stop of a subagent's turn names the subagent to the harness", async () => {
   const asked: unknown[] = []
   const serve = fakeServe(() => ({ askHarness: async (session, act, args) => void asked.push([session, act, ...args]) }), { device: async () => testDevice })
   const plugin = await connected(serve, 'test-session')
-  await plugin.router.dispatch('turn.start', { text: 'Find the parser', turnId: 'turn-1', agentId: 'agent-1' } as never, async () => ({ turnId: 'turn-1' }))
+  await plugin.router.dispatch('turn.start', { text: 'Find the parser', turnId: 'turn-1', agentId: 'agent-1' }, async () => ({ turnId: 'turn-1' }))
 
   await plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'abort', input: null, task: 'agent-1' }, caller: 'demo' })
 

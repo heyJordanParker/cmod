@@ -1216,6 +1216,24 @@ test.concurrent("cmod sessions end of a session whose listed process the harness
   expect(isAlive).toBe(true)
 })
 
+test.concurrent('cmod sessions end of a session whose process no harness hosts ends the process though its harness answers no end', async () => {
+  const home = await temporaryHome()
+  const worker = spawned(['sleep', '60'])
+  const answering = scriptedProgram(home, { isHosted: false, pid: worker.pid })
+  await writeFiles(home, { 'work/app/.keep': '', 'scripted.ts': answering.replace('  end: (session) => {\n', "  end: (session) => {\n    throw new Error('the harness restarts')\n"), 'bin/scripted-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/scripted.ts"\n` })
+  const { stop } = await servedHome({}, home)
+  const isRunning = await serveChanges(home).listen('cmod/Sessions', { session: 'scripted-1', part: 'running' })
+  expect(await startCmod(home, 'program', 'scripted', '--no-wait', '--', 'scripted-provider').firstLine()).toBe('provided')
+  await isRunning()
+
+  await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'scripted-1')
+  const signalled = worker.signalCode
+  worker.kill()
+  stop()
+
+  expect(signalled).toBe('SIGTERM')
+})
+
 test.concurrent('the claude-code adapter keeps its connection under a burst of calls on a computer where cmod serve runs as a cmod program, whose instances/cmod folder holds no instance of the adapter', async () => {
   const home = await servedFiles(await temporaryHome())
   await writeFiles(home, { '.local/share/cmod/instances/cmod/.keep': '' })

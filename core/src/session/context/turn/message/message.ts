@@ -172,7 +172,8 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
     return [{ ...base, type: Note, text: tagOf(text, 'summary') ?? text, from: { type: Subagent, ...(task === undefined ? {} : { id: task }) }, ...(result === undefined ? {} : { result }) }]
   }
   if (interruption.test(text)) return []
-  const from = senderOf(row.origin, isInTask)
+  const sender = senderOf(row.origin, isInTask)
+  const from: Sender = sender.type === Mod && text.startsWith(`<${mailTag} `) ? { type: Mod, name: cmodPluginName } : sender
   const queuedPeer = from.type === Person ? queuedPeerFraming.exec(text)?.[1] : undefined
   if (queuedPeer !== undefined) return [{ ...base, type: Prompt, text, from: { type: 'session', name: queuedPeer }, images: imagesOf(row.content) }]
   if (row.type === 'user' && from.type === 'session') return [{ ...base, type: Prompt, text, from, images: imagesOf(row.content) }]
@@ -181,7 +182,7 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
   if (local !== undefined && (row.source === 'local' || local.name === '')) return [{ ...base, type: Command, ...local }]
   const prompt = promptText(text)
   const isPluginCommand = from.type === Mod && tagOf(text, 'command-name') !== undefined
-  const isMailLine = from.type === Mod && from.name === cmodPluginName && mailLinePattern.test(text)
+  const isMailLine = from.type === Mod && mailLinePattern.test(text)
   return prompt === undefined || isPluginCommand || isMailLine ? [] : [{ ...base, type: Prompt, text: prompt, from, images: imagesOf(row.content) }]
 }
 
@@ -217,7 +218,7 @@ function imagesOf(content: readonly unknown[]): Image[] {
 
 function appendedOf(row: Row, text: string, from: Sender): Unplaced[] {
   const base = { id: row.id, at: row.at }
-  if (from.type === Mod && from.name === cmodPluginName && text.startsWith(`<${mailTag} `)) return [{ ...base, type: Prompt, text, from, images: [] }]
+  if (from.type === Mod && text.startsWith(`<${mailTag} `)) return [{ ...base, type: Prompt, text, from: { type: Mod, name: cmodPluginName }, images: [] }]
   const notes = modNotesIn(text)
   return notes.length > 0 && text.replace(modNoteBlock, '').trim() === '' ? notes.map((note) => ({ ...base, type: Note, text: note.text, from: { type: Mod, name: note.mod } })) : [{ ...base, type: Note, text, from }]
 }

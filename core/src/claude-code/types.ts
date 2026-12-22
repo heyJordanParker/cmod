@@ -2,7 +2,7 @@ import type { CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeIn
 import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, SessionWire } from '../mod.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { Device } from '../session/context/turn/device.js'
-import type { Job as SessionJob, SessionStart, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, Mail, Model, ProcessStatus } from '../session/session.js'
+import type { Job as SessionJob, SessionStart, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, Model, ProcessStatus } from '../session/session.js'
 import type { Attributes, Request } from '../telemetry.js'
 import type { Tool } from '../jobs/tool.js'
 
@@ -94,7 +94,7 @@ declare module 'claude-code' {
       methods: {
         capabilities(): { harness: string; canFork: boolean; canResume: boolean }
         end(session: SessionWire): { isEnded: boolean }
-        prompt(mail: Mail): void
+        prompt(session: SessionWire, message: { type: 'prompt'; text: string; as?: 'person' }): void
         abort(session: SessionWire, options?: { task?: string }): void
         compact(session: SessionWire, options?: { keep?: string }): void
         reload(session: SessionWire): void

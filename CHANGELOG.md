@@ -6,7 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
-- A `cmod/Harness` provider answers `prompt`, `abort`, `compact`, `reload`, `callTool`, `models`, and `translate`, typed by `Mail`, `Model`, `Attributes`, and `Request` from `@cmodjs/core`.
+- A `cmod/Harness` provider answers `prompt`, `abort`, `compact`, `reload`, `callTool`, `models`, and `translate`, typed by `Model`, `Attributes`, and `Request` from `@cmodjs/core`. `prompt` takes the text the model reads, and `mailLineOf(text)` from `@cmodjs/core` gives the one line a person reads for it.
 
 ### Changed
 
@@ -18,6 +18,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - Listing and reading sessions answers after at most one more read of the running processes. Under steady calls, each call waited for the calls after it too, up to 4 minutes.
+- `cmod sessions end` and a mod's `end()` end a session's process while its harness restarts or does not answer. cmod recorded the end, and the process kept running.
+- `cmod sessions list --running` keeps the sessions of a harness that is restarting. They dropped out of the list until it answered again.
 
 ## [31.0.6] - 2026-12-21
 

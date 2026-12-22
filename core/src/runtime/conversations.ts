@@ -22,7 +22,7 @@ import type { ToldWire } from './claude-code-process.js'
 import { beforeDeadline, callDeadline, deviceWaitMs, listenerMs, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, whileInstalling } from './dependencies.js'
 import { MissingMachineId } from './device.js'
-import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, uiInterface, type HarnessAct, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
+import { findSession, interfaceListeners, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, uiInterface, type HarnessAct, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
@@ -257,16 +257,9 @@ export function serveConversations({
   let repliedWith: string | undefined
   let permissionMode: string | undefined
   const openCalls = new Map<string, ToolCallArgs>()
-  type Entered = Awaited<ReturnType<ModSession['prompt']['submit']>>
-  const intoTurn: { readonly text: string; readonly enter: (entered: Entered | Promise<Entered>) => void }[] = []
-  const submitMail = async (text: string): Promise<Entered> => {
-    const line = mailLineOf(text)
-    if (line === undefined) return claude.prompt.submit({ text })
-    const appended = await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
-    if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the message: ${appended.deny}`)
-    void take(rowOfAppend({ uuid: appended.uuid, door: 'note', origin: { kind: 'plugin', name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ''), undefined).catch((error: unknown) => report('append', 'Missed a message', error))
-    return claude.prompt.submit({ text: line })
-  }
+  const intoTurn: SessionSend[] = []
+  const undelivered = (error: unknown) => report('send', 'Could not deliver a message to this session', error)
+  const promptWith = (message: SessionSend) => askHarness('prompt', message).catch(undelivered)
   type BackgroundTaskSummary = NonNullable<EventInput<'classic.Stop'>['background_tasks']>[number]
   const reportedJobs = new Map<string, readonly Job[]>()
   const heldJobs = new Map<string, Job>()
@@ -395,7 +388,7 @@ export function serveConversations({
     endedTurn = { reason, at: new Date().toISOString(), ...(reason === 'failed' && failure !== undefined ? { failure } : {}), ...(reason === 'answered' && repliedWith !== undefined ? { reply: repliedWith } : {}) }
     turnMoved(false)
     if (engineTurns.has('')) endTurn({ reason: 'stopped' })({}, true)
-    for (const { text, enter } of intoTurn.splice(0)) enter(submitMail(text))
+    for (const message of intoTurn.splice(0)) void promptWith(message)
     return completed
   })
   router.add('tool.call', async (e, next) => {
@@ -407,7 +400,6 @@ export function serveConversations({
       const result = await next(e)
       if (result.deny !== undefined || intoTurn.length === 0) return result
       const taken = intoTurn.splice(0)
-      for (const { text, enter } of taken) enter({ text })
       return { ...result, context: [...(result.context ?? []), ...taken.map(({ text }) => text)] }
     } finally {
       openCalls.delete(e.tool_use_id)
@@ -1372,14 +1364,10 @@ export function serveConversations({
         if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the note: ${appended.deny}`)
         return null
       }
-      const landed = (entered: Entered | Promise<Entered>) =>
-        void Promise.resolve(entered)
-          .then((delivered) => {
-            if ('drop' in delivered && typeof delivered.drop === 'string') throw new Error(`Claude Code dropped the prompt: ${delivered.drop}`)
-          })
-          .catch((error: unknown) => report('send', 'Could not deliver a message to this session', error))
-      if (as !== Person && engineTurns.has('')) intoTurn.push({ text, enter: landed })
-      else landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : isReady.then(async () => modsStarted(await mailDeciders())).then(() => submitMail(text)))
+      const entering: SessionSend = { type, text, ...(as === Person ? { as } : {}) }
+      if (as === Person) void promptWith(entering)
+      else if (engineTurns.has('')) intoTurn.push(entering)
+      else void isReady.then(async () => modsStarted(await mailDeciders())).then(() => promptWith(entering), undelivered)
       return null
     }
     if (action === 'askMail' || action === 'askMails') {

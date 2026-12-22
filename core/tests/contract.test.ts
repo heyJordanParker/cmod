@@ -104,7 +104,7 @@ test('a harness provider typed by the published contract ends, prompts, compacts
   const asked: string[] = []
   const harness: Pick<Provided, 'end' | 'prompt' | 'abort' | 'compact' | 'reload' | 'callTool' | 'models' | 'translate'> = {
     end: (session) => (asked.push(`end ${session.id}`), { isEnded: session.isRunning }),
-    prompt: (mail) => void asked.push(`prompt ${mail.to} ${mail.text}`),
+    prompt: (session, message) => void asked.push(`prompt ${session.id} ${message.text}`),
     abort: (session) => void asked.push(`abort ${session.id}`),
     compact: (session, options) => void asked.push(`compact ${session.id} ${options?.keep ?? ''}`),
     reload: (session) => void asked.push(`reload ${session.id}`),

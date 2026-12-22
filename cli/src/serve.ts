@@ -307,7 +307,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const copies = runningOfSession(session)
     if (copies.length === 0) mail.endLaunch(session)
     const terminals = end.message === undefined ? [] : await Promise.all(copies.filter((each) => !each.isHosted).map((each) => terminalOf(each.pid)))
-    const data = await routing.read(session)
+    const isHarnessEnding = copies.length === 0 || copies.some((each) => each.isHosted)
+    const data = isHarnessEnding ? await routing.read(session) : undefined
     const { isEnded } = data === undefined ? { isEnded: false } : await (await harnessNamed(localHarnesses, copies[0]?.native.harness ?? claudeCodeHarness)).end(data)
     let signal: NodeJS.Signals | undefined
     for (const copy of copies.filter((each) => !each.isHosted)) {
@@ -722,7 +723,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       async askHarness(session, act, args) {
         const asked = await routing.read(session)
         if (asked === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-        return (await harnessNamed(localHarnesses, asked.harness ?? claudeCodeHarness)).ask(asked, act, args)
+        return (await harnessNamed(localHarnesses, asked.harness)).ask(asked, act, args)
       },
       async unheld(session, action, input, context, registeredSession) {
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
@@ -999,8 +1000,10 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   let listFailure: { readonly at: string; readonly message: string } | undefined
   const refreshRunning = sharedPass(async () => {
     await endGoneLaunches()
-    let hasFailed = false
-    const listed = await Promise.all((await localHarnesses()).map((harness) => harness.list().catch((error: unknown) => {
+    const local = await localHarnesses()
+    const { names } = await harnessProviders()
+    let hasFailed = served().some((name) => !names.has(name))
+    const listed = await Promise.all(local.map((harness) => harness.list().catch((error: unknown) => {
       hasFailed = true
       listFailure = { at: new Date().toISOString(), message: messageOf(error) }
       if (!(isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided))) report('lists the sessions a harness runs', error, 'warning')

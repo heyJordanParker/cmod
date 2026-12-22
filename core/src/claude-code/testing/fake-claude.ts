@@ -1,11 +1,12 @@
 import { DeviceId } from '../../ids.js'
 import type { Timer } from '../../harness.js'
 import type { AgentInfo } from '../../ui/types.js'
-import { isObject } from '../../records.js'
-import type { ModSession } from '../../harness.js'
+import { isObject, mailLineOf } from '../../records.js'
+import type { EventInput, ModSession } from '../../harness.js'
 import { cmodPluginName } from '../../runtime/dependencies.js'
 import type { Device } from '../../session/context/turn/device.js'
 import { conversationMethods } from '../../runtime/sessions.js'
+import type { SessionSend } from '../../session/session.js'
 import { partMethods, type PartRequest } from '../../runtime/ui.js'
 import { untagged } from '../../session/context/turn/message/note.js'
 import { elements } from './fake-elements.js'
@@ -68,6 +69,7 @@ export type FakeClaude = {
   settle(): Promise<void>
   placePane(id: string): void
   isInOwnToolCall(): boolean
+  readonly adapter: { appends?: (row: EventInput<'session.append'>) => Promise<unknown> }
 }
 
 declare const process: { getBuiltinModule(name: 'node:util'): { readonly types: { isProxy(value: unknown): boolean } } }
@@ -86,9 +88,20 @@ export function uncloneableIn(value: unknown, path: string): string | undefined 
   return Object.entries(value).map(([field, item]) => uncloneableIn(item, `${path}.${field}`)).find((found) => found !== undefined)
 }
 
-export function fakeHarness({ claude, calls }: Pick<FakeClaude, 'claude' | 'calls'>): SessionComputer['askHarness'] {
+export function fakeHarness({ claude, calls, adapter }: Pick<FakeClaude, 'claude' | 'calls' | 'adapter'>): SessionComputer['askHarness'] {
   return async (session, act, args) => {
     calls.push({ call: `harness.${act}`, args: [session, ...args] })
+    if (act === 'prompt') {
+      const [{ text, as }] = args as [SessionSend]
+      const line = as === 'person' ? undefined : mailLineOf(text)
+      if (line !== undefined) {
+        const { uuid, message } = await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
+        await adapter.appends?.({ uuid, door: 'note', origin: { kind: 'plugin', name: 'cmod-claude-code' }, message } as EventInput<'session.append'>)
+      }
+      const submitted = await claude.prompt.submit({ text: line ?? text, ...(as === 'person' ? { asUser: true } : {}) })
+      if ('drop' in submitted && typeof submitted.drop === 'string') throw new Error(`Claude Code dropped the prompt: ${submitted.drop}`)
+      return null
+    }
     if (act === 'abort') return null
     if (act === 'compact') {
       const { keep } = (args[0] ?? {}) as { readonly keep?: string }
@@ -109,6 +122,7 @@ export function fakeHarness({ claude, calls }: Pick<FakeClaude, 'claude' | 'call
 export function fakeClaude(plugin: { readonly name: string; readonly root: string }, served: { readonly board?: Implementation } = {}): FakeClaude {
   const calls: TestCall[] = []
   const fakes: Fakes = { process: {}, fs: {}, http: {}, settings: {}, config: {}, command: {}, ui: {}, session: {}, prompt: {}, model: {}, agent: {}, clock: {}, cmod: {}, tool: {}, device: {}, serve: {} }
+  const adapter: FakeClaude['adapter'] = {}
   const emptyDisk = fakeFiles({})
   const shown: Shown = { notes: [], prompts: [], logs: [], debug: [], openPanes: new Set(), commands: [], tools: [], schedules: [] }
   const unplacedPanes = new Set<string>()
@@ -120,7 +134,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
     list: (path) => (fakes.fs.list ?? emptyDisk.list)(path),
     stat: (path, options) => (fakes.fs.stat ?? emptyDisk.stat)(path, options),
   }
-  const serve = fakeServe(() => ({ askHarness: (...asked) => fakeHarness({ claude, calls })(...asked), ...fakes.serve }), {
+  const serve = fakeServe(() => ({ askHarness: (...asked) => fakeHarness({ claude, calls, adapter })(...asked), ...fakes.serve }), {
     ...served,
     files: disk,
     filesEvery: (ms, run) => (fakes.clock.every ?? idleInterval)(ms, run),
@@ -355,7 +369,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
     if (unplacedPanes.delete(id)) shown.openPanes.add(id)
   }
 
-  return { claude, calls, fakes, shown, store, serve, settle, placePane, isInOwnToolCall: () => ownToolCalls > 0 }
+  return { claude, calls, fakes, shown, store, serve, settle, placePane, isInOwnToolCall: () => ownToolCalls > 0, adapter }
 }
 
 const fetchBodyLimit = 4_194_304

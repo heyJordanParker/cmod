@@ -75,9 +75,9 @@ export const sessionActs = {
   took: '$/took',
 } as const
 
-export type HarnessAct = 'abort' | 'compact' | 'reload' | 'callTool'
+export type HarnessAct = 'prompt' | 'abort' | 'compact' | 'reload' | 'callTool'
 
-const harnessActs: readonly unknown[] = ['abort', 'compact', 'reload', 'callTool'] satisfies HarnessAct[]
+const harnessActs: readonly unknown[] = ['prompt', 'abort', 'compact', 'reload', 'callTool'] satisfies HarnessAct[]
 
 const isHarnessAct = (value: unknown): value is HarnessAct => harnessActs.includes(value)
 
@@ -2858,44 +2858,6 @@ function labelledText(mail: Mail): string {
   const agent = mail.fromAgent === undefined ? '' : ` agent="${quoted(mail.fromAgent)}"`
   return `<${mailTag} from="${quoted(mail.from)}"${title}${agent} reply="cmod sessions send ${quoted(mail.from.slice(0, 8))} --reply-to ${mail.id}"${replyTo}>\n${mail.text}\n</${mailTag}>`
 }
-
-export function mailLineOf(text: string): string | undefined {
-  const opening = new RegExp(`^<${mailTag} ([^>]*)>`).exec(text)?.[1]
-  if (opening === undefined) return undefined
-  const attribute = (name: string) => {
-    const value = new RegExp(`(?:^| )${name}="([^"]*)"`).exec(opening)?.[1]
-    return value?.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
-  }
-  const from = attribute('from')
-  const id = attribute('id') ?? /--reply-to (\d+)$/.exec(attribute('reply') ?? '')?.[1]
-  if (id === undefined) return undefined
-  const body = text.slice(text.indexOf('>') + 1).replace(new RegExp(`</${mailTag}>\\s*$`), '')
-  const posted = boardPostOf(body)
-  const subject = subjectOf(posted?.text ?? body)
-  const title = attribute('title')
-  const sender = posted !== undefined ? ` from ${posted.sender} in #${posted.channel}` : from === undefined ? '' : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`
-  return `Message ${id}${sender}${subject === '' ? '' : `: ${subject}`}`
-}
-
-export function subjectOf(body: string): string {
-  const first = body.split('\n').find((line) => line.trim() !== '')?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim() ?? ''
-  return first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first
-}
-
-export function boardPostOf(body: string): { readonly sender: string; readonly channel: string; readonly text: string } | undefined {
-  const opening = /^\s*<board-event>/.exec(body)?.[0]
-  const end = body.lastIndexOf('</board-event>')
-  if (opening === undefined || end < opening.length) return undefined
-  const event = body.slice(opening.length, end)
-  const parsed: unknown = JSON.parse(event)
-  if (!isObject(parsed) || parsed['type'] !== 'message.posted' || !isObject(parsed['message'])) return undefined
-  const { channel, text, author } = parsed['message']
-  if (typeof channel !== 'string' || typeof text !== 'string' || !isObject(author) || typeof author['name'] !== 'string') return undefined
-  const handle = author['kind'] === 'agent' && typeof author['handle'] === 'string' ? ` (${author['handle']})` : ''
-  return { sender: `${author['name']}${handle}`, channel, text }
-}
-
-const mailSubjectMax = 120
 
 export type ProgramReach = { readonly store: string; readonly files: InstanceFiles; readonly fetch: HttpFetch; readonly clock: RpcClock; hasExited(mod: string, program: string, session?: string): Promise<boolean> }
 
