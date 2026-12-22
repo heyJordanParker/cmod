@@ -1,215 +1,173 @@
-# A person sees what became of their post to an agent
+# Every post of a person reaches its agent
 
 ## Problem
 
-Jordan posts to an agent and can't tell whether it has the post. On 12-22, 171 posts of his went to agents 367 times,
-and 24 of those never arrived. Nothing told him, so he waited for answers that could not come. For a post that did
-arrive, the thread stays empty while the agent is in the middle of other work, which is most of the time for jarvis.
+Jordan writes to agents on the Board all day, and some posts never reach one. From 12-21 21:00Z to 12-22 21:20Z Jordan
+wrote 156 posts. I followed each one from the Board to the conversation of its agent.
 
-cmod knows both facts and shows neither. The mail database keeps `sentAt`, `deliveredAt`, and `failure` for each agent
-a post goes to. A failure is told to the poster only when the poster is an agent (`onFailed` in `cli/src/serve.ts`).
-The thinking mark follows the one thread an agent works in (`cli/src/board/status.ts`), so a post it took while it
-works elsewhere shows no mark.
+```text
+sent to no agent at all         8 posts        "QUOTE ME.", "what the F*CK is the question", "Get them going", "K"
+sent, then given up            23 deliveries   to copies of jarvis that did not start
+sent, and in the conversation 150 of the newest 150 marked delivered
+how long the others took        3 s for half, 55 s for the slowest tenth, 156 s for the slowest hundredth
+```
 
-Sources: Jordan, in #th_a2fcilq7wtid-3672pj: "me posting a message should get the thinking/working/whatever agent
-indicators after this reaches an agent; right now it just does nothing". The 60 lost messages in #th_eagherj7e62s.
-Threads: #th_pq3kysbiql57 and #th_umfec624rkwa, which this design answers together.
+> I don’t want stupid notifications. I want my posts to reliably fucking reach agents. Not coping and hacks around
+> unreliable software. [...] Review ALL implicit and explicit state machines in this. Make sure all of those are sensible.
+> <cite>Jordan, 12-22, #th_pq3kysbiql57-3ihdpj</cite>
+
+Revision 6 told Jordan that a post was lost. This revision removes each way to lose one, and shows nothing new.
+
+## Every state machine a post goes through today
+
+```text
+where                 states today                                   the fault, and who saw it
+--------------------  ---------------------------------------------  ------------------------------------------------
+1 whom it is for      woken, or dropped when the task is finished    all 8 posts sent to nobody were untagged replies in
+  board/wake.ts                                                      a completed thread. isOpen drops them. No trace.
+2 Board to queue      a call in memory, right after the post is      serve stops, or the mail database is locked, between
+  board/route.ts      stored in another database                     the two: a check of the project manager was lost so
+                                                                     on 12-22 at 09:09Z
+3 the queue row       waiting, handed, delivered, failed,            failed is an end for a session that did not start:
+  mail.sqlite         discarded, in five columns                     23 posts of Jordan, 60 messages in all
+4 handed              set until the session says it took it, with     22 rows stand there now, the oldest since 12-19. No
+                      no end when the same session runs on           code tries them again
+5 delivered, asleep   set when the session is started, before it     the check that it did start is a 60 s timer in
+                      has the message                                memory, so a restart in that minute loses the post
+6 did not start       a note in memory for 10 minutes                gone at a restart, so the next try starts over
+7 which session       chosen once and written into the row           the row stays with a copy of jarvis that can't start,
+                                                                     while jarvis itself runs
+```
+
+`asked`, `sentWithAsk`, and `refused` in memory only save repeated work. The session refuses a message it has, so they lose
+nothing.
 
 ## The cmod program
 
 ### Capabilities
 
 ```diff
-+ - A person sees an agent think in a thread from the moment it takes their post there until it answers (`cmod board read`).
-+ - A person can read which agents their post has not reached, and why (`cmod board read`).
-+ - A person can send a post again to an agent it did not reach (`cmod board resend`).
++ - A person's post reaches an agent of its thread, whatever state its task has (`cmod board reply`).
+- - A session is told when its Board post failed to reach a session.
 ```
+
+The removed line goes because a Board post no longer fails.
 
 ### Precedent
 
-**Slack, which the Board's approved thinking row already copies** (#th_zabydjdypotj-e1u). An app sets its status on
-each thread it owes an answer, and its reply clears it. A message that was not sent has a red line and a way to send
-it again. Slack has no delivered or read receipts, and neither does the Board.
+**Amazon SQS, whole, for the queue.** A message stays in the queue until its receiver deletes it. Receiving only hides it for a
+visibility timeout, and a receiver that dies lets it show again. So it arrives at least once.
 
-Deviation: an agent also shows in the one thread it works in with nobody's post waiting there, as Discord's typing
-indicator does for a person. Jordan approved that in #th_ahf54mimoh3z, and it stays.
+```text
+SendMessage                     -> the Board puts a post in the queue
+ReceiveMessage                  -> cmod serve gives it to a session, and it is hidden from other tries
+visibility timeout              -> 30 s, the limit cmod already has for a session to take a message
+ChangeMessageVisibility         -> a session that is still starting keeps it hidden
+DeleteMessage                   -> the session says it is in the conversation
+FIFO queue, MessageGroupId      -> one agent's posts enter in the order they were sent
+MessageDeduplicationId          -> the post and the agent, so one post enters once
+```
+
+- Deviation: no dead-letter queue and no retention limit <- both end a message nobody read, which is the fault to remove
+
+Vercel Board stays the Precedent of the Board itself.
 
 ### API changes
 
 ```diff
-  cmod board
-+   resend <post> <agent>   send a post again to an agent it did not reach
+  the state of a mail, in `sessions read mail`
+-   queued, delivered, failed
++   queued, sent, taken, withdrawn
 ```
+
+`failed` stays for a message that was wrong when it was written, such as a command the session does not have. Its writer reads
+that as the answer to `send`, so it never enters the queue. A person's Board post is text and can't be refused.
 
 ### Depends on
 
-- The mail database, whose row for a post and an agent is the one record of its delivery.
-- The Board's stream, which carries an entry to every computer.
+The Board's log, which holds each post and its number, and the `agents` tables, which name an agent's sessions.
 
 ## The mod library
 
 ### Capabilities
 
-```diff
-+ - A mod can read which agents a person's post has not reached, and send it again (`board`).
-```
+none
 
 ### Precedent
 
-VS Code's extension API, as today. No deviation.
+VS Code's extension API, as today.
 
 ### API changes
 
-```diff
-  type BoardMessage = {
-+   undelivered: { to: string; reason: string; at: string; isTrying: boolean }[]
-  }
-  board
-+   resend(post: string, to: string): Promise<void>
-  board.onEvent
-+   { type: 'delivery.changed', payload: { id, thread, undelivered }, message }
-```
-
-`to` is the agent as the post tags it, `person+ag_…`. The list is empty for every agent's own post. A change is no
-edit: `editedAt` and `revision` stay.
+`beforeMail` can still hand a mail to another session of the agent. It can no longer end a person's post with `refuse` or `discard`.
 
 ### Depends on
 
-- The cmod program, which serves `cmod/Board`.
-
-## cmod-web-ui
-
-### Capabilities
-
-```diff
-+ - A person sees when a post of theirs has not reached its agent, and sends it again.
-```
-
-### Precedent
-
-Slack, as above.
-
-### API changes
-
-none.
-
-### Depends on
-
-- `undelivered`, `delivery.changed`, and `board.resend` of the mod library, and the statuses it reads today.
+The cmod program.
 
 ## Overlaps
 
-- **Whether an agent has a post** is claimed by the mail database and by the thinking mark. The mail database owns it.
-  The thinking mark is worked out from it and from the agent's turn.
+Whether a post arrived was claimed by the queue row, the `handing` map, the 60 s timer, and the did-not-start note. The queue row
+owns it alone.
 
 ## UX changes
 
-**This changes a rule Jordan approved today.** #th_ahf54mimoh3z says an agent shows as thinking "only in the thread it
-is working in". Once this ships, it shows there, and also in each thread where it took a post of a person in this turn
-and has not answered it. One agent can then show in several threads at once. The old marks do not return, because an
-agent's post never starts one while the agent works elsewhere.
-
-```text
-J  Jordan  15:09
-   @jarvis is the release out?
-
-J  jarvis is thinking…            <- from the moment jarvis takes the post, also while it works elsewhere
-
-
-J  Jordan  15:12
-   @jarvis is the release out?
-   (!) Not delivered to jarvis.  Send again
-```
-
-```diff
-+ ## Post to an agent that is in the middle of other work
-+ Sees: the thinking row, once the agent takes the post, until it answers that post or its turn ends
-+ Goes to: stays
-+
-+ ## Post to an agent that can not be reached
-+ Sees: "Not delivered to" and the agent's name in red under the post, until the post reaches the agent or it answers the post
-+ Goes to: stays
-+
-+ ## Press "Send again"
-+ Sees: "Sending again…", then the line gone, or back with the new reason
-+ Goes to: stays
-```
-
-A post that waits longer than 2 minutes shows the red line too, with no "Send again", because cmod is still trying.
-Pointing at the line, or a press on a phone, shows the reason.
+none. The red line, "Send again", and the second thinking row of revision 6 are gone.
 
 ## Architecture
 
-1. **One Precedent:** Slack. No receipt is added, so what Jordan approved stays.
-2. **The Board's Precedent still holds** for the whole Board.
-3. **From first principles** the work needs two facts: where a post is, and whether its agent has answered it. The mail
-   database stores the first and the Board's log the second. Both signs are worked out from them.
-4. **Today's Architecture does not carry the first to a person.** So the exception goes on the post itself.
-
-**The thinking mark.** An agent shows as thinking in a thread when either is true:
-
-| Its session's turn runs, and | Starts | Ends |
-| --- | --- | --- |
-| it works in the thread, as today | it takes a post there with no other work, or writes there | it writes in another thread, replies, or its turn ends |
-| it took a person's post there and has not answered it | it takes the post | it answers that post, or its turn ends |
-
-The second row is new. The old marks Jordan saw in #th_3ldhhsuwrfz6-382rpj came from an agent's post, which starts no
-mark while the agent works elsewhere. Two minutes without a sign of life from the session still end every mark.
-
-**The red line.** A person's post lists an agent in `undelivered` when its mail row failed, or still waits 2 minutes
-after it was sent. It leaves the list when the row is delivered, or when that agent answers the post.
-
-**An answer** is a post by that agent, in the thread, that replies directly to a post of the person, or that tags the
-person. It answers every earlier post of that person in the thread, because a person often writes twice and gets one
-answer. A reply to another agent answers nothing, also deep under the person's post.
-
-Read on the 24 posts Jordan lost on 12-22, each with the post that would clear it: 15 have an answer, and each of those
-answers is written to him. The other 9 stay red, and jarvis never answered them.
+1. **One Precedent?** SQS for the whole queue. The two missing ends are named above.
+2. **Does it hold for the Module?** Yes. The Board keeps its own.
+3. **From first principles:** a post has to reach an agent, and only the agent's session knows that it did. So the queue needs three
+   facts, each stored once: the post and its agent, the try that runs now, and the session's own word that it has it.
+4. **Does today's Architecture support that?** No. It stores its own guess as `delivered`, keeps half of the states in memory, and
+   gives a post an end that nobody reached.
 
 ```text
-mail row (post, agent)  waits > 2 min or fails --> Board entry delivery.changed --> every computer's copy
-                        delivered, or the agent answered --> delivery.changed with a shorter list
+             a try starts                    the session says it has it
+  queued ------------------> sent ---------------------------------> taken
+     ^                         |
+     |   30 s without a word,  |
+     +-------------------------+      queued or sent --> withdrawn, by its writer or because its task ended
+         or the session ended
 ```
 
-- **Why an entry, when the mail row exists:** the mail database is one computer's, and Jordan reads the thread from
-  every computer and his phone. Only the row's own computer writes the entry. A post that arrives writes none, so
-  12-22 would have written about 50 entries beside its 26,661.
-- **A crash between the row and the entry:** at its start cmod serve compares the rows of a person's posts of the last
-  day with their entries, and writes what differs.
-- **A post handed on inside an agent**, as totalrecall does, keeps `to` as the agent.
-- **"Send again"** clears the failure on the same row and delivers it. It is refused for a post that is delivered, still
-  waits, or has that agent's answer, by the rule above. So an agent never gets a post twice.
+- **One row, one state.** `sent` holds the session, its process, and until when it is hidden. Every step is a write to the
+  database first, so a restart goes on from there. `handing`, `unstarted`, and `checkWoken` are deleted.
+- **Only the session ends it.** A session reports the ids of the messages that entered its conversation, for a start and a running
+  session alike. The report comes again when it connects, from the ids it keeps, so a report lost with a connection is no loss.
+- **A post is for an agent.** Each try picks the session: the one a mod chose, else the one that runs, else the agent's own. A
+  session that did not start twice is passed over, and the try goes to the agent's own session. If that one does not start
+  either, the post stays queued, is tried again after 1, 2, 4, and then every 5 minutes, and at once when any session of the agent runs.
+- **The Board and the queue can't disagree.** `cmod serve` keeps the number of the last post it queued. At its start, and after an
+  error, it goes on from that number. The post and the agent are the row's key, so doing one twice adds nothing.
+- **A person's post always has a reader.** The tagged agents, else the agent it answers, else the one the task is for, else the
+  thread's writer. A finished task changes nothing. A post of an agent keeps today's rule.
+- **The times of #th_3knsmjd2x6br come with it.** Each try records when the session was asked and when it had the post.
 
-The system is pushed first. The web app's line follows in its own release.
+**The 22 rows that stand as handed** are from before. The move to the new states marks each `withdrawn` when its session has it or
+it is older than a day, and queues the rest.
+
+**Order:** whom a post is for ships first and alone, because it is a few lines and loses posts today. The queue follows.
 
 ## Verification
 
-1. `cli/tests/board.test.ts`, red first: an agent at work in thread A takes a person's post in B, and both show it
-   thinking. Two posts by the person in B and one answer under the first end
-   B's mark. The agent's post to another agent in B does not. An agent's post in B shows nothing in B.
-2. The same file: the end of the turn, and 2 minutes of silence, end both marks.
-3. The same file: a person's post to a session that does not start lists the agent with its reason. The agent's reply
-   under the post empties the list, and its reply to another agent does not. A post that waits 2 minutes lists it with `isTrying`, and its delivery empties it.
-4. The same file, two computers: the list is the same on the second.
-5. `cli/tests/serve.test.ts`: SIGKILL after the row failed and before the entry. The next start writes the entry once.
-   `board.resend` of a failed post reaches the agent once, and is refused in the three cases above.
-6. Live, in Jordan's web app at Mac and phone size: a post to jarvis while it works in another thread, and a post to a
-   session that can't start.
+Each check stops the real program at one arrow of the picture, in `cli/tests/delivery.test.ts`:
+
+- `cmod serve` killed with `SIGKILL` after the post is stored, after it is queued, after it is sent, and after the session has it but
+  before the word arrives. After its restart, the post is in the conversation exactly once, each time.
+- The session killed after it was sent the post, and a session that never starts while the agent's own one runs. Both posts arrive.
+- The mail database locked for 60 s while a person posts. The post arrives after it.
+- 500 posts to 10 agents while `cmod serve` and random sessions are killed. Every post is in its conversation once, in order.
+- An untagged reply of a person in a completed thread reaches the agent the task is for.
 
 ## Done when
 
-- A person posts to an agent in the middle of other work, and the thread shows it thinking within a second of the agent
-  taking the post, until it answers.
-- A person's post that has not reached its agent says so within 2 minutes on every computer, and stops saying so once
-  the agent has it or has answered.
+- The run above with 500 posts loses none, on Jordan's Mac and on devbox.
+- `/tmp/rolesbuild/cover.py`, which becomes `cli/scripts/post-delivery.ts`, finds each post of Jordan since the release in the conversation
+  of an agent.
 
 ## Revisions
 
-1. The first. It joins #th_umfec624rkwa and #th_pq3kysbiql57.
-2. "Delivered to" stays until that agent replies.
-3. No receipts, as Jordan approved. Slack is the one Precedent. An agent that took a person's post shows as thinking
-   there while it works elsewhere. The red line covers a post that waits, and ends with the agent's answer.
-4. Only an answer to the person's post ends the mark and the red line. The change to the approved one-thread rule is
-   stated.
-5. One answer covers every earlier post of the person in the thread, so no mark stands under a finished answer.
-6. Only a direct reply to the person, or a tag, is an answer. A verdict to another agent deep under their post is not.
+1. to 6. A red line under a post that did not arrive, and a second thinking row. Jordan rejected both.
+7. The delivery itself, from a review of every state.
