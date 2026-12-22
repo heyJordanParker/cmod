@@ -30,7 +30,7 @@ const definitionFields: Readonly<Record<keyof AgentDefinition, Field>> = {
 const skillFields: Readonly<Record<keyof SkillDefinition, Field>> = {
   name: { isValid: (value) => typeof value === 'string' && /^\S+$/.test(value), takes: 'a name with no spaces' },
   description: { isValid: (value) => typeof value === 'string', takes: 'a string' },
-  folder: { isValid: isPlaced, takes: '{ path } as a whole path' },
+  folder: { isValid: (value) => value === null || isPlaced(value), takes: '{ path } as a whole path, or null for a Skill the harness holds in no folder' },
 }
 
 const hookEvents: ReadonlySet<unknown> = new Set([

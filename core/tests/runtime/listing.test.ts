@@ -164,6 +164,16 @@ test("skills.list answers a project's Skill before a registered one of the same 
   expect((await skills.list()).map((skill) => skill.name)).toEqual(['commit', 'deploy'])
 })
 
+test('skills.register lists a Skill the harness holds in no folder, and refuses one that leaves its folder out', async () => {
+  await started({ projectRoot: '/work/app' })
+  const loop = { name: 'loop', description: 'Runs a prompt again and again', folder: null }
+
+  await skills.register([loop])
+
+  expect(await skills.list()).toEqual([{ ...loop, project: null }])
+  expect(skills.register([{ name: 'pdf', description: 'Reads a PDF' } as never])).rejects.toThrow('The Skill pdf has folder left out, and folder takes { path } as a whole path, or null for a Skill the harness holds in no folder.')
+})
+
 test('hooks.register lists the hooks a person set in a harness, and refuses an event no session tells', async () => {
   await started({ projectRoot: '/work/app' })
   const guard = { event: 'beforeToolCall', tools: [{ name: 'Bash', pattern: null }], run: { line: 'guard.sh' }, definedIn: { path: '/test/home/.claude/settings.json' } } as const

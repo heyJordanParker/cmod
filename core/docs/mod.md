@@ -445,14 +445,14 @@ hooks.register(hooks: readonly Hook[]): Promise<void>
 instructions.list(): Promise<readonly File[]>
 instructions.register(files: readonly File[]): Promise<void>
 
-type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder }
+type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder | null }
 type Hook = { readonly event: HookEvent; readonly tools: readonly Tool[] | null; readonly run: HookCommand; readonly definedIn: File }
 type HookCommand = { readonly line: string }
 ```
 
 Each has `onChange(listener)` too. A harness's mod registers what its harness reads, such as cmod-claude-code for Claude Code, and any mod lists it. `list` answers for the project the mod runs in, and an item whose `project` is `null` lists in every project. Each `register` adds to every project and replaces what this mod registered before, so an empty list removes it, and cmod keeps it across restarts.
 
-- `skills` lists every Skill the harness reads. `folder` is the folder that holds its `SKILL.md`. A project's Skill comes before one of the same name for every project.
+- `skills` lists every Skill the harness reads. `folder` is the folder that holds its `SKILL.md`, or `null` for a Skill the harness holds in no folder, such as one built into its program. A project's Skill comes before one of the same name for every project.
 - `hooks` lists the hooks a person or a project set in the harness's own settings. They keep running there. `event` is a method of `sessions.current` that hears the same event, such as `beforeToolCall`, `tools` the tools the hook matches, or `null` for every one, and `definedIn` the settings file.
 - `instructions` lists the files a session's instructions come from. cmod reads `~/.agents/AGENTS.md`, then the `AGENTS.md` of each folder from the outermost down to the project. A harness adds its own files, such as `CLAUDE.md`.
 
@@ -703,10 +703,12 @@ const here = await device.read()
 const elsewhere = (await sessions.current.turns()).filter((turn) => turn.device !== undefined && turn.device.id !== here.id)
 ```
 
-## telemetry: what sessions did and how long it took
+## telemetry: what sessions did, how long it took, and what it cost
 
 ```ts
 telemetry.query(filter: TelemetryFilter, options?: { on?: 'every' }): Promise<TelemetryPage>
+telemetry.sum(filter: CostFilter, options: { by: readonly CostKey[]; on?: 'every' }): Promise<CostPage>
+telemetry.onChange(listener: (change: { readonly session: SessionId }) => unknown): Subscription
 ```
 
 Answers the OpenTelemetry spans and events of the sessions on this device, oldest first, as `{ spans, unreached }`. Each `Span` holds its `trace`, `id`, `parent` span id, `name`, `session`, `device`, `start`, `end`, and `attributes`. `cmod serve` receives them on `127.0.0.1:4318`, which the service manager holds while it restarts, as OTLP http/json from every session cmod starts or resumes, whose harness turns its export on from the launch intent's `telemetry`, as the spans of a turn, its tool calls, and its model requests with their cost. `filter` narrows by `since`, `sessions`, `roles`, `name`, and `attributes`, and `limit` caps each device's answer, 1000 by default. `{ on: 'every' }` asks every device cmod reaches, and `unreached` names each one that did not answer.
@@ -714,9 +716,25 @@ Answers the OpenTelemetry spans and events of the sessions on this device, oldes
 A device keeps its own spans and never backs them up. A session keeps them for the `telemetry.keep` its roles set under `cmod` in their `metadata`, such as `14d`, and for good without one ([agents and roles](#agents-and-roles-who-an-agent-is-and-what-it-may-do)).
 
 ```ts
-const page = await telemetry.query({ name: 'api_request', since: new Date(Date.now() - 86_400_000).toISOString() }, { on: 'every' })
-const dollars = page.spans.reduce((sum, span) => sum + Number(span.attributes['cost'] ?? 0), 0)
+const slow = await telemetry.query({ name: 'claude_code.tool', since: new Date(Date.now() - 86_400_000).toISOString() }, { on: 'every' })
 ```
+
+`sum` adds up what the sessions' model requests cost, one `CostRow` for each group of `by`, most dollars first: `group` names the group, `costUsd` its dollars, `input`, `output`, `cacheRead`, and `cacheCreation` its tokens, `requests` how many it counts, and `activeMs` how long at least one of them ran. `by` takes any of `task`, `agent`, `project`, `commit`, `session`, `model`, `kind`, and `day`, and `[]` answers one row. The filter keeps the requests of a time, of `sessions` or `roles`, or of one `task`, `agent`, `project`, or `commit`, which its first characters name. The harness's own `cost_usd` is the price, so cmod keeps no price list.
+
+```ts
+const { rows } = await telemetry.sum({ agent: 'ag_x4p1vq7mzk2t', since: '2026-12-21T00:00:00Z' }, { by: ['task'], on: 'every' })
+```
+
+Each request counts to one Board task, or to `none` or `several`:
+
+1. The prompt that started its turn decides. A message sent with `task` counts to that task, and any other counts to the one thread it names, as `mail.context.tasks` says. One that names several threads counts to `several`.
+2. A prompt a person typed, or one that names no thread, counts to `none`.
+3. A turn that a background command's or a subagent's report started counts to the task of the turn that started that work.
+4. A subagent's requests count to its parent's turn that started it, with that parent's agent and project, when its harness passed `openedBy` to `sessions.start`.
+
+A commit costs every turn on its task since that session's commit before it. Commits of one turn are one group, whose name lists each hash. A task's requests after its last commit count to the commit `none`.
+
+`onChange` runs its listener for each session whose requests changed, so an app that shows a sum asks for it again then, and never on a timer.
 
 ## mods: the other mods that run
 
