@@ -61,8 +61,9 @@ VS Code's extension API, as today. No deviation.
 
 ```diff
   BoardInboxItem, for a person
-+   why: 'question' | 'tag' | 'follow'
-+   post: BoardMessage           the post that put it there, whole: the question that waits longest, else the newest
++   why: 'question' | 'tag' | 'follow' | null     null for a thread he saved that never reached him
++   post: BoardMessage           the post that put it there, whole: the question that waits longest, else the newest,
++                                and for a saved thread with no `why` its last post
 +   isUnread: boolean            whether it is in Unread, in every list
 +   question: { label: 'proposal' | 'question' | 'options'; since: string } | null
   board.inbox.items({ unread: true })
@@ -91,9 +92,11 @@ Every field of today stays. `inbox.changed` goes only to its reader's own sessio
 ## UX changes
 
 The web app 1.44.0 already draws what Jordan approved, on its own reading of today's Board, and every row keeps its place
-and the post it opens at. Two things change for him:
+and the post it opens at. Three things change for him:
 
 - A question asked with a tag waits on him with the web app closed too, and no agent claims its task before he answers.
+- A reaction leaves a question asked with a tag in Unread, as it already leaves one asked with a block. Today it takes the
+  first kind out, and the agent goes on waiting.
 - A channel he follows by command puts no row in his inbox. None of his is set to `all` today.
 
 ## Architecture
@@ -186,3 +189,4 @@ lost. Jordan's past Done and Snoozed lines are read as they are.
 1. The first, from the section agreed in #th_a2fcilq7wtid.
 2. A block's question opens at the Proposal itself. A question asked by an edit counts from that edit. A reaction and the
    Unread act have their rows. A tag that asks blocks the task. The item carries its post and whether it is unread.
+3. A saved thread that never reached him has no `why`. The change to a reaction on a tagged question is listed.
