@@ -1385,6 +1385,7 @@ test('pause holds every wake of the reader until it ends, items keep collecting,
   expect(wakes[1]?.text).toContain(second.id)
   expect(wakes[1]?.text).toContain(third.id)
   expect(wakes[1]?.text).not.toContain(first.id)
+  expect([await unreadOf(board, worker, first.id), await unreadOf(board, worker, second.id), await unreadOf(board, worker, third.id)]).toEqual([[first.id], [], []])
 
   await board.inboxPause(worker, new Date(clock.now() + 3_600_000).toISOString())
   await board.post(lead, 'dev', `@[person+${worker}] fourth`)
