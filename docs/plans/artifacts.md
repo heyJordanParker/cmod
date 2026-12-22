@@ -124,10 +124,11 @@ artifacts.list(): Promise<Artifact[]>
 - **What agents are told.** `rules/replies.md` gains one section:
 
 ```markdown
-### Show what words cannot as an artifact, and update it in place
-A chart, a board, a diagram, or a page with controls: write one .html or .md file, publish it with
-`cmod artifacts publish <file>`, and show it in a post with `![title](artifact:<id>)`. Publish the file
-again with `--to <id>` when it changes. Never: a second artifact or a new post for a new state.
+### Put a visual words cannot carry in an artifact, inside a formatted reply
+Write the chart, diagram, or page with controls as one .html or .md file, publish it with
+`cmod artifacts publish <file>`, and place it in the reply with `![title](artifact:<id>)` where it helps
+the person understand. Publish the file again with `--to <id>` when it changes.
+Never: the reply's own text in an artifact, or a second artifact for a new state.
 ```
 
 ## Verification
