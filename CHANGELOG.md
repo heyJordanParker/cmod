@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.1.0] - 2026-12-22
+
+### Added
+
+- A tag of the person, `@[person]`, is a reference of kind `person` in `references(text)` and in each Board post's `references`, labeled with the name their own posts carry.
+- `SkillDefinition` takes `isUserInvocable`, which is `false` for a Skill only the agent may call, so an app leaves it out of what a person types.
+
+### Fixed
+
+- `cmod telemetry sum --by task` and `--by commit` answer when a session that keeps no transcript made some of the requests. They failed with `No Claude Code transcript is named …`. Those requests count to `none`.
+- A mod's test that calls `sessions`, `fs`, or any other import itself reaches the mod it started, so it no longer fails at random when a timer of an earlier test's mod fires.
+
 ## [33.0.0] - 2026-12-22
 
 ### Added
