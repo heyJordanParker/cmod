@@ -1634,7 +1634,7 @@ export function serveConversations({
     [conversationMethods.session]: (request, caller) => sessionNamed(String(request['session']), caller),
     async [conversationMethods.subscribeSession](request) {
       const id = String(request['session'])
-      const holders: readonly { readonly peer: Pick<RpcClient, 'request'>; readonly identity?: ProviderIdentity }[] = [{ peer: local.client }, ...(await otherProviders())]
+      const holders: readonly { readonly peer: Pick<RpcClient, 'request'>; readonly identity?: ProviderIdentity }[] = [{ peer: local.client }, ...(await otherProviders()).filter(({ identity }) => identity.mod === cmodPluginName)]
       const subscribed = await firstHolding(holders, async ({ peer, identity }) => ({
         ...(await peer.request<SessionSubscribed>(`${sessionsInterface}.subscribe`, [id, ...(request['after'] === undefined ? [] : [request['after']])])),
         ...(identity === undefined ? {} : { provider: identity }),

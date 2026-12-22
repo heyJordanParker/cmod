@@ -2920,6 +2920,26 @@ test("cmod/UI lists a released core's mod.sidebar.add page as a view, and its Se
   await close()
 })
 
+test("a wait on another device's session passes over a mod's sessions provider, which answers no subscribe", async () => {
+  const relay = { mod: 'anyhost', program: 'anyhost' }
+  const devbox = { mod: 'cmod', program: 'cmod', device: { id: '9c41d07e2b5a4f86a3e1c8d2f07b6e95', name: 'devbox' } }
+  const plugin = await heldByStub({
+    [`${sessionsInterface}.subscribe`]: () => {
+      throw new RpcError(rpcCodes.notHeld, 'No session remote on this computer.')
+    },
+    [providerActs.providers]: () => [relay, devbox],
+    [providerActs.call]: (params) => {
+      if ((params as ProvidedCall).mod === 'anyhost') throw new RpcError(rpcCodes.methodNotFound, 'This program answers no cmod/Sessions.subscribe.')
+      return { sequence: 'devbox01:4', changes: [] }
+    },
+  })
+
+  const answer = await plugin.served.answer({ to: 'cmod', method: conversationMethods.subscribeSession, input: { session: 'remote', after: 'devbox01:4' }, caller: 'demo' })
+  plugin.close()
+
+  expect(answer).toEqual({ value: { sequence: 'devbox01:4', changes: [], provider: devbox } })
+})
+
 test("a mod's subscribe to a session on another device names that device's cmod serve, so its changes are heard there", async () => {
   const devbox = { mod: 'cmod', program: 'cmod', device: { id: '9c41d07e2b5a4f86a3e1c8d2f07b6e95', name: 'devbox' } }
   const plugin = await heldByStub({
