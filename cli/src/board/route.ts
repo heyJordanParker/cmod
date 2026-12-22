@@ -512,7 +512,6 @@ export function openBoard(options: BoardOptions): ServedBoard {
     },
     reply: async (as, id, given) => onHolder(id as string, 'reply', [as, id, await writtenInput(as, 'reply', id as string, given)]),
     delete: (as, id) => onHolder(id as string, 'delete', [as, id]),
-    versions: (id) => onHolder(id as string, 'versions', [id]),
     move: (as, id, channel) => onHolder(id as string, 'move', [as, id, channel]),
     edit: async (as, id, text, given) => onHolder(id as string, 'edit', [as, id, (await written(as, 'edit', id as string, text as string, undefined)).text, given]),
     label: (as, id, change) => onHolder(id as string, 'label', [as, id, change]),
@@ -594,17 +593,15 @@ export function openBoard(options: BoardOptions): ServedBoard {
     }
   }
 
-  const implementation: Implementation = Object.fromEntries(
-    Object.entries(methods).map(([name, method]) => [
-      name,
-      async (as: unknown, ...rest: unknown[]) => {
-        await opened
-        await arriving
-        const [actor, ...given] = aliases.in([as, ...rest])
-        return aliases.out(await method(typeof actor === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(actor) : actor, ...given))
-      },
-    ]),
-  )
+  const answered = (method: Methods[string]) => async (...args: unknown[]) => {
+    await opened
+    await arriving
+    return aliases.out(await method(...aliases.in(args)))
+  }
+  const implementation: Implementation = {
+    ...Object.fromEntries(Object.entries(methods).map(([name, method]) => [name, answered((as, ...given) => method(typeof as === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(as) : as, ...given))])),
+    versions: answered((id) => onHolder(id as string, 'versions', [id])),
+  }
 
   return {
     implementation,

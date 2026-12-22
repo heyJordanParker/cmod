@@ -292,6 +292,14 @@ test("a thread's assignee edits its opening post, and its versions list each tex
   expect(versions.map((version) => [version.text, version.author.handle])).toEqual([['Checkout times out', '99999999'], ['Proposal: retry the payment', '11111111']])
 })
 
+test("a post's versions read by its id alone, where cmod serve knows sessions by their agents", async () => {
+  const { board } = await boardOn({ sessions: { ...asAgent, actingAs: (session: string) => ofAgent[session] ?? 'ag_othersession' } })
+  const post = await board.post(worker, 'dev', 'Checkout times out')
+  await board.edit(worker, post.id, 'Checkout times out for Visa')
+
+  expect((await board.versions(post.id)).map((version) => version.text)).toEqual(['Checkout times out', 'Checkout times out for Visa'])
+})
+
 test("an agent that neither wrote nor is assigned a thread edits no post of it, and the assignee edits no reply of another", async () => {
   const { board } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'dev', { text: 'Checkout times out', for: worker })
