@@ -4,6 +4,24 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.12.0] - 2026-12-22
+
+### Added
+
+- `timeLabel(at, { now, format })`, imported from `@cmodjs/core/mod.js`, turns a time into the label every app of cmod shows: `5m ago`, `in 2h`, and a date from 30 days away, or with `format: 'clock'` a 24-hour clock time that never shows the date of a time from today, such as `14:30` or `yesterday 18:30`.
+- A session whose Claude Code crashes starts again by itself and continues its cut turn. After 3 crashes in 5 minutes it stays asleep, and the log says so. One you quit, end, or release stays asleep.
+
+### Changed
+
+- `cmod board` prints the age of a post as `5m ago`, `now` under a minute, and a date after 30 days, where it printed `5m` and `30s`.
+- A picture that an older cmod stored in the Board's database as text loses those bytes on the computer that posted it, once its small copy reads back from R2 and, for a picture of the last month, its full version is in `attachments/`. A picture that misses one keeps its bytes, and the log names it. The database file then shrinks by what it freed, in one pass of about 3 s per 300 MB, whenever it holds 16 MB or more of free space.
+- A session's Claude Code runs straight in herdr-core, so a force quit of every cmod program ends no session. Its terminal ends when the session sleeps, and the pane that shows it runs `cmod sessions attach`. A pane an older cmod opened switches to it when its session next wakes, and until then that session still ends with its cmod program.
+- `cmod sessions attach` waits for cmod serve when it is down, and shows its session again once it is back.
+
+### Removed
+
+- `cmod sessions run`. A pane runs `cmod sessions attach`.
+
 ## [33.11.3] - 2026-12-22
 
 ### Fixed
