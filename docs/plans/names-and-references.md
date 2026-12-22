@@ -35,7 +35,8 @@ A second person posting on one Board does not exist, and this Plan does not add 
 - The cmod program (`cli/`): the Board, and `cmod board` gains `profile`.
   - Capabilities: "An agent can post to channels, with files that draw where its text names them".
   - Depends on: cmod core.
-- cmod core (`core/`): `references(text)` reads the `@` forms, and `board.labels()` gains `people`.
+- cmod core (`core/`): `references(text)` reads the `@` forms, and `board.labels()` gains
+  `people` and `names`.
   - Capabilities: a mod finds each reference in a text, and reads the Board.
   - Depends on: nothing new.
 - cmod's plugin: `rules/replies.md` teaches the `@` forms.
@@ -89,13 +90,26 @@ chat.postMessage link_names -> @name in a post         looked up once, as the po
 
 ```ts
 ~ board.labels(): Promise<{ threads; messages; agents; channels; projects;
-+   people: Readonly<Record<string, string>> }>     // person -> Jordan
++   people: Readonly<Record<string, string>>        // person -> Jordan
++   names: Readonly<Record<string, string>> }>      // jarvis -> ag_aqvskuv4gw6s, jordan -> person
 + board.profile(change: { name: string }): Promise<void>
 ```
 
 **One directory.** `board.labels()` holds one map for each kind of reference. `agents` maps each
 agent's id and each of its session ids to one current name. It holds only authors of posts today,
 and will hold every agent the sessions table knows. `person` moves out of `agents` into `people`.
+
+**`names` picks the one agent a name means.** Many agents share a name, because one that ended keeps
+its own: this Mac holds two named jarvis and five named speed. `names` maps each name, in lowercase,
+to one:
+
+1. the person, when it is the person's name
+2. else the agent that runs now
+3. else, or when several run, the one whose session was active last
+
+Slack does the same with members: a deactivated member keeps their name, and a tag reaches the active
+one. A post and a client's `@` list both read `names`, so they always mean the same agent. A
+`label.changed` event of kind `name` tells a client when a name starts to mean another agent.
 
 **A name is looked up once, as the post is written.** `settled` in `cli/src/board/engine.ts` looks at
 the authors of one log today. It will look in the directory, and store the id it found:
@@ -105,7 +119,7 @@ written                stored                              after a rename
 @jarvis                @[person+ag_aqvskuv4gw6s]           draws the agent's new name
 @jordan, @Jordan       @[person]                           draws the person's new name
 @bd90cb30              @[person+<that session's agent>]    draws the agent's new name
-@name two agents have  @name, plain text                   stays text
+@name no agent has     @name, plain text                   stays text
 @name in code          @name, plain text                   stays text
 ```
 
@@ -133,7 +147,8 @@ both, because older posts and replies hold `#`.
 ## Verification
 
 1. A red test first: a post tags an agent that never posted, by name and by short id, and each lands in
-   that agent's inbox. A name two agents share, and one in code, stay text.
+   that agent's inbox. Of three agents with one name, the running one gets it, then the last active
+   one once it ended. A name in code stays text.
 2. Rename an agent: the older post that tags it draws the new name.
 3. `references('@th_… @channel:cmod @time:…')` answers what the `#` forms answer. A post written with
    `#th_…` is read back with `@th_…`.
@@ -148,4 +163,5 @@ both, because older posts and replies hold `#`.
 - Jordan's posts and every tag of him show Jordan in the browser app, Claude Code, and Herdr.
 - #th_2txc26xivftu-2imypj draws with `@bd90cb30` resolved, and no sign before a reference, in all
   three.
-- `@jarvis` in a new post reaches jarvis's inbox, and `@jordan` tags him.
+- `@jarvis` in a new post reaches the jarvis that runs now, though an ended one has the same name, and
+  `@jordan` tags him.
