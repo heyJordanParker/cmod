@@ -1,9 +1,9 @@
 import { serveSocketPath, storeFolder } from '../records.js'
 import { interfaceListeners, onMethod, type Listening } from './interfaces.js'
 import type { Yaml } from '../utils/metadata.js'
-import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient, type RpcClock, type RpcHandler } from './rpc.js'
+import { addressCall, connectRpc, createPeer, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient, type RpcClock, type RpcHandler } from './rpc.js'
 
-declare const process: { readonly env: Readonly<Record<string, string | undefined>> }
+declare const process: { readonly env: Readonly<Record<string, string | undefined>>; readonly stdin: AsyncIterable<string> & { setEncoding(encoding: 'utf8'): void; destroy(): void }; readonly stdout: { write(text: string): unknown } }
 
 declare function fetch(url: string, init: { readonly method?: string; readonly body?: string; readonly headers?: Readonly<Record<string, string>>; readonly unix?: string }): Promise<{ readonly status: number; readonly ok: boolean; readonly headers: Iterable<[string, string]>; text(): Promise<string> }>
 
@@ -55,6 +55,31 @@ export function connectServe({
     clock: bunClock(keepsConnecting),
     keepsConnecting,
   })
+}
+
+export function connectParent({ handle }: { readonly handle: RpcHandler }): RpcClient {
+  const peer = createPeer({ send: (message) => void process.stdout.write(`${JSON.stringify(message)}\n`), handle })
+  const read = async () => {
+    process.stdin.setEncoding('utf8')
+    let pending = ''
+    for await (const chunk of process.stdin) {
+      const lines = (pending + chunk).split('\n')
+      pending = lines.pop() ?? ''
+      for (const line of lines) if (line.trim() !== '') peer.receive(JSON.parse(line))
+    }
+  }
+  void read().finally(() => peer.close(new Error('the parent closed the standard input')))
+  return {
+    request: peer.request,
+    notify: peer.notify,
+    get isConnected() {
+      return !peer.signal.aborted
+    },
+    close: async () => {
+      peer.close(new Error('the program closed the connection'))
+      process.stdin.destroy()
+    },
+  }
 }
 
 export async function tellServe(method: string, args: readonly unknown[], signal?: AbortSignal): Promise<void> {

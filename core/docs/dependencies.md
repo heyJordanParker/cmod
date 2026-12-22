@@ -187,7 +187,7 @@ platform.tell('MachineChange', { name: 'eu-1' })
 `connect`, imported from `rpc.js`, opens the program's one connection to this computer's `cmod serve`, the hub that holds every program's providers and carries each call to the provider it names, as VS Code's window holds every extension's providers:
 
 ```ts
-connect(): Promise<Connection>
+connect(options?: { stdio?: boolean }): Promise<Connection>
 
 type Connection = {
   call(name: string, method: string, params: readonly unknown[]): Promise<unknown>
@@ -208,6 +208,7 @@ type ConnectionListen = {
 
 - It names the mod by `CMOD_MOD` and the program by `CMOD_PROGRAM`, which `cmod program` sets for each program it starts, and rejects with `connect() names its mod by CMOD_MOD, which cmod program sets for every program it starts, and CMOD_MOD is not set.` outside one.
 - It resolves once `cmod serve` answers on `serve.sock` in the cmod store, and connects again, and provides again, whenever `cmod serve` starts again.
+- `connect({ stdio: true })` connects the program to the program that started it instead, over its standard input and output, as an MCP server or a language server started with `--stdio` runs, so it works on a computer with no `cmod serve`. It speaks the same JSON-RPC 2.0 messages, one per line: it sends `$/provide` for each interface it provides, and the parent calls `<interface>.<method>`. The program writes only messages to its standard output, and the connection closes when the parent closes its standard input.
 - After it, the program imports `provide` and `providers` from `mod.js`. Every other import throws `<mod>'s program imports only provide and providers from @cmodjs/core/mod.js, because <import> belongs to a Claude Code session.`
 - `tell` is what `Provided`'s `tell` runs: it tells every `onE` listener on this program's provider of `name`.
 - `ask` is what `Provided`'s `ask` runs: it asks every `beforeE` listener on this program's provider of `name`, in a session or a program, on this computer or a device `cmod serve` reaches.

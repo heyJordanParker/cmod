@@ -1,4 +1,4 @@
-import type { Agent, AgentDefinition } from '../agent.js'
+import type { Agent, AgentDefinition, Folder } from '../agent.js'
 import type { CommandInfo } from '../mod.js'
 import type { Subscription } from '../utils/subscription.js'
 import type { Matcher } from '../utils/matcher.js'
@@ -267,6 +267,7 @@ export type LaunchIntent = {
   readonly args?: readonly string[]
   readonly disablesInstalledPlugins?: boolean
   readonly isBackground?: boolean
+  readonly trial?: { readonly settingsFrom: Folder }
 }
 
 export type LaunchSpec = { readonly program: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd: string; readonly isDetached?: boolean }

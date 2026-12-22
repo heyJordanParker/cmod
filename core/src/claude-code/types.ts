@@ -1,9 +1,10 @@
 import type { AgentSettings as ClaudeAgentSettings, CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
-import type { AgentDefinition, AgentRecord, File, Hook as HarnessHook, Listed, Project, SkillDefinition, Tool } from '../agent.js'
+import type { AgentDefinition, AgentRecord, File, Folder, Hook as HarnessHook, Listed, Project, SkillDefinition, Tool } from '../agent.js'
 import type { BoardAttachment, BoardBlockedBy, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
+import type { BoundKey, LinkedRules, Plugin, PluginChange, SettingChange, TextFile } from '../plugins.js'
 import type { Device } from '../session/context/turn/device.js'
-import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus } from '../session/session.js'
+import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus, Refusal } from '../session/session.js'
 import type { Attributes, Request } from '../telemetry.js'
 
 declare module 'claude-code' {
@@ -116,6 +117,20 @@ declare module 'claude-code' {
         exportSession(native: string, to: { path: string; since?: string; isAll?: boolean }): { cursor: string }
         importSession(from: { paths: string[]; cwd?: string; native?: string; title?: string }): { native: string }
         readExports(exports: string[], part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state', options?: { project?: string; task?: string; turn?: string; context?: number; after?: string; last?: number; around?: string; surrounding?: number; all?: true }): unknown
+        plugins(folder?: Folder): Plugin[]
+        changePlugin(change: PluginChange): Plugin | null
+        configurePlugin(plugin: Plugin, options: Record<string, string | null>): null
+        link(checkout: Folder): Plugin
+        unlink(checkout: Folder): boolean
+        validate(checkout: Folder, use: 'link' | 'release'): Refusal | null
+        test(checkout: Folder): Refusal | { hasTests: boolean }
+        types(checkout: Folder): TextFile[]
+        pluginFiles(checkout: Folder, use: 'link' | 'release'): TextFile[]
+        changeSettings(mod: Pick<Plugin, 'name'>, changes: SettingChange[]): File[]
+        hotkeys(): BoundKey[]
+        bindKeys(mod: Pick<Plugin, 'name'>, keys: BoundKey[]): { bound: BoundKey[]; kept: BoundKey[] }
+        linkRules(project: Project, mods: Plugin[]): LinkedRules[]
+        configRoot(): Folder
       }
       events: { Change: { readonly native: string; readonly part: 'discovered' | 'messages' | 'status' | 'ended' | 'running' } }
     }

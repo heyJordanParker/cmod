@@ -95,6 +95,20 @@ type Harness = {
   importSession(from: { paths: string[]; cwd?: string; native?: string; title?: string }): { native: string }
   readExports(exports: string[], part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state', options?: { task?: string; turn?: string; after?: string; around?: string; surrounding?: number; context?: number; last?: number; all?: true }): unknown
   list(): HarnessRunning[]
+  plugins(folder?: Folder): Plugin[]
+  changePlugin(change: PluginChange): Plugin | null
+  configurePlugin(plugin: Plugin, options: Record<string, string | null>): null
+  link(checkout: Folder): Plugin
+  unlink(checkout: Folder): boolean
+  validate(checkout: Folder, use: 'link' | 'release'): Refusal | null
+  test(checkout: Folder): Refusal | { hasTests: boolean }
+  types(checkout: Folder): TextFile[]
+  pluginFiles(checkout: Folder, use: 'link' | 'release'): TextFile[]
+  changeSettings(mod: { name: string }, changes: SettingChange[]): File[]
+  hotkeys(): BoundKey[]
+  bindKeys(mod: { name: string }, keys: BoundKey[]): { bound: BoundKey[]; kept: BoundKey[] }
+  linkRules(project: Project, mods: Plugin[]): LinkedRules[]
+  configRoot(): Folder
   events: { Change: { harness: string; native: string; part: 'discovered' | 'messages' | 'status' | 'running' | 'ended' } }
 }
 type HarnessSession = {
@@ -105,8 +119,18 @@ type HarnessSession = {
 }
 type Request = { model: string; kind: 'turn' | 'subagent' | 'compaction' | 'other'; input: number; output: number; cacheRead: number; cacheCreation: number; costUsd: number | null; durationMs: number | null }
 type HarnessRunning = { native: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; hasBackgroundWork: boolean; waitingFor?: { dialog: string }; cwd: string; title?: string; isHosted: boolean }
-type LaunchIntent = { kind: 'start' | 'resume'; native: string; cwd: string; prompt?: string; title?: string; model?: string; effort?: string; agentType?: string; agent?: { name: string; description: string; color: Color | null; tools: Tool[] | null; settings: AgentSettings }; instructions?: string; permissions?: { deny: string[]; ask: string[] }; telemetry?: { endpoint: string }; parent?: string; forkedFrom?: string; metadata?: JsonValue; color?: string; options?: Record<string, string>; isBackground?: boolean }
+type LaunchIntent = { kind: 'start' | 'resume'; native: string; cwd: string; prompt?: string; title?: string; model?: string; effort?: string; agentType?: string; agent?: { name: string; description: string; color: Color | null; tools: Tool[] | null; settings: AgentSettings }; instructions?: string; permissions?: { deny: string[]; ask: string[] }; telemetry?: { endpoint: string }; parent?: string; forkedFrom?: string; metadata?: JsonValue; color?: string; options?: Record<string, string>; isBackground?: boolean; trial?: { settingsFrom: Folder } }
 type LaunchSpec = { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
+type PluginSource = { type: 'github'; repository: string } | { type: 'folder'; folder: Folder }
+type Plugin = { id: string; name: string; version: string; origin: 'builtIn' | 'installed' | 'linked' | 'session'; source: PluginSource | null; folder: Folder | null; project: Project | null; isEnabled: boolean; isAutoUpdated: boolean; errors: string[]; unsatisfied: string[]; options: Record<string, JsonValue> }
+type PluginChange =
+  | { type: 'install'; source: PluginSource; name?: string }
+  | { type: 'install'; name: string; version?: string }
+  | { type: 'update' | 'remove' | 'enable' | 'disable' | 'autoUpdate'; plugin: Plugin }
+type TextFile = { path: string; text: string }
+type SettingChange = { key: string; value: JsonValue; in: 'user' | 'project' | 'local'; project: Project }
+type BoundKey = { combo: string; command: string }
+type LinkedRules = { mod: string; folder: Folder; rules: { name: string; isGlobal: boolean; text: string }[] }
 ```
 
 - A harness names every session by its own id, the `native` of each method and `Change`, and `cmod serve` turns it into the session's `SessionId`. `parent` and `forkedFrom` in a launch intent are `SessionId`s, which the harness hands to the new session's cmod plugin.
@@ -115,6 +139,17 @@ type LaunchSpec = { program: string; args: string[]; env: Record<string, string>
 - `fork` writes a copy of the session's conversation, whole or through the message `at` names, under the id `native` names or a new one, and answers the copy's id, which `cmod serve` then launches with `kind: 'resume'`. A start with an `id` and a `fork` passes that id as `native`.
 - `list` answers every process the harness runs now, as `docker ps` does, with the harness's own words already turned into `status`. `cmod serve` keeps that list in memory and reads it again after each `Change`, so no client reads a harness's files. `isHosted` is true for a process the harness hosts itself, such as a Claude Code background session, which `cmod serve` ends only through the harness's `end`, never by signal.
 - `end` ends the session's process and answers whether one ended.
+- `trial` asks for the command of a throwaway session, as `cmod try` starts one. The harness keeps the login and the model settings of `settingsFrom`, and leaves its own files as they were once the session ends.
+- `plugins` answers every plugin the harness holds as `folder` sees them: the ones built into it, the installed ones, the linked checkouts, and the ones only this session loads. `project` is the one project a copy loads in, and `null` means every project. `folder` is `null` for a built-in plugin. `unsatisfied` names each dependency whose version it lacks. `options` holds the person's values, and never a secret.
+- `changePlugin` changes one plugin and answers it as it is now, or `null` once it is removed. An `install` names a source, with `name` when the source lists several plugins, or a plugin the harness already knows, with `version` to hold it at one release. `update` puts a plugin held at one release back on its newest one. `autoUpdate` turns its updates on.
+- `configurePlugin` sets each option it names, and unsets each one given as `null`.
+- `link` loads a checkout as it is in its own folder, in place of the installed release there, and `unlink` puts the release back and answers whether the checkout was linked.
+- `validate` answers why the harness refuses the checkout, as a link or as a release, and `null` when it takes it. `test` runs the checkout's tests that use the harness's own test kit.
+- `pluginFiles` answers the text of each file the harness needs in a mod's folder, such as its manifest, and for a release its bundled code too. `types` answers the API types a mod's code compiles against. Both write nothing.
+- `changeSettings` changes the harness's settings for a mod and answers the file of each change, in order. With no changes it puts back every value the mod changed.
+- `bindKeys` gives a mod exactly the keys it names, and none with an empty list. `kept` lists each combo that already runs something else, which stays as it is. `hotkeys` answers every combo and the command it runs now.
+- `linkRules` makes a project load the rules of exactly the mods it names, and answers the rules it loads.
+- `configRoot` answers the folder that holds the person's own files for the harness.
 - A `cmod/HarnessSession` provider acts on the session it runs in, and the session's cmod plugin asks it, so none of these acts waits on the harness's program. A session with no such provider refuses them and names the mod to turn on. `abort` stops the running turn, as Esc does, or the turn of the subagent `task` names. `compact` compacts the conversation, keeping what `keep` names. `reload` reads again whatever the harness can reload in a running session, such as its plugins and skills. `callTool` runs a tool in the session and answers its output, and throws what the tool failed with.
 - A message to the session enters through its cmod plugin, never through the harness's mod: it starts a turn in an idle session and once a turn ends, and reaches a running turn at its next tool call.
 - `translate` names one telemetry record as a model request in the terms of OpenTelemetry's GenAI conventions, tokens as counts, and answers `null` for a record that is no request.
