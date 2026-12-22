@@ -111,7 +111,7 @@ type Board = {
   deleteChannel(as: string | null, path: string): Promise<{ ok: true }>
 }
 
-async function boardOn(options: { readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
+async function boardOn(options: { readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly compact?: () => void; readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
   const store = options.store ?? (await mkdtemp(join(tmpdir(), 'cmod-board-')))
   if (options.store === undefined) folders.push(store)
   const clock = options.clock ?? fakeClock()
@@ -145,6 +145,7 @@ async function boardOn(options: { readonly repository?: BoardRepository; readonl
     ...(options.ask === undefined ? {} : { ask: options.ask }),
     ...(options.repository === undefined ? {} : { repository: options.repository }),
     ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }),
+    ...(options.compact === undefined ? {} : { compact: options.compact }),
   })
   await served.opened
   return { board: served.implementation as unknown as Board, served, store, database, clock, wakes }
@@ -2365,7 +2366,9 @@ test('a picture full version more than a month old is deleted by the daily upkee
   expect([young, existsSync(join(store, 'attachments', posted.id)), await widthOf(opened.data)]).toEqual([true, false, 1000])
 })
 
-test('a picture stored in the database by an older cmod gets its full and small versions from the daily upkeep when its computer posted it, and only its small copy when another computer did, and its document stays', async () => {
+const withoutBytes = (database: Database, id: string) => (database.get<{ data?: string }>(`a/${id}`)?.body.data === undefined)
+
+test('a picture stored in the database by an older cmod gets its full and small versions from the daily upkeep, and its document loses the bytes only on the computer that posted it', async () => {
   const r2 = fakeR2()
   const { board, store, database, clock } = await boardOn({ repository: r2.repository })
   const old = async (id: string) => {
@@ -2379,12 +2382,71 @@ test('a picture stored in the database by an older cmod gets its full and small 
   await board.post(worker, 'dev', { text: 'old shots', attachments: [mine, theirs] })
 
   await clock.advance(10_000)
-  await until(() => r2.kept.has(`board/${mine}`) && r2.kept.has(`board/${theirs}`))
+  await until(() => r2.kept.has(`board/${mine}`) && r2.kept.has(`board/${theirs}`) && withoutBytes(database, mine))
 
   expect([await widthOf(r2.kept.get(`board/${mine}`) as Buffer), await widthOf(r2.kept.get(`board/${theirs}`) as Buffer)]).toEqual([1000, 1000])
   expect([await widthOf(await readFile(join(store, 'attachments', mine))), existsSync(join(store, 'attachments', theirs))]).toEqual([2576, false])
-  expect([database.get(`a/${mine}`) === null, database.get(`a/${theirs}`) === null]).toEqual([false, false])
+  expect([withoutBytes(database, mine), withoutBytes(database, theirs)]).toEqual([true, false])
+  expect(database.get<{ attachment: { type: string } }>(`a/${mine}`)?.body.attachment.type).toBe('image/webp')
+  expect(await widthOf((await board.download(lead, mine)).data)).toBe(2576)
   expect((await board.download(lead, theirs)).data).toBe(pictureOf(4000, 2500).toString('base64'))
+})
+
+test('an old picture document keeps its bytes when its small copy does not read back from R2, and the log names the picture', async () => {
+  const r2 = fakeR2()
+  const down: BoardRepository = { ...r2.repository, write: async () => Promise.reject(new Error('R2 is not there')), read: async () => Promise.reject(new Error('R2 is not there')) }
+  const reports: unknown[] = []
+  const { database, clock } = await boardOn({ repository: down, report: (error) => void reports.push(error) })
+  const id = '6649fe37-f00000000000000000000000000000003'
+  database.put({ id: `a/${id}`, body: { attachment: { id, name: 'old.png', type: 'image/png', size: 1 }, data: pictureOf(4000, 2500).toString('base64') }, base: null })
+
+  await clock.advance(10_000)
+  await until(() => reports.some((each) => String(each instanceof Error ? each.message : each).includes(id)))
+
+  expect(withoutBytes(database, id)).toBe(false)
+})
+
+test('one old picture document that R2 cannot read back keeps its bytes and the log names it, and the pictures after it still lose theirs', async () => {
+  const r2 = fakeR2()
+  const stuck = '6649fe37-f00000000000000000000000000000006'
+  const fine = '6649fe37-f00000000000000000000000000000007'
+  r2.kept.set(`board/${stuck}`, pictureOf(1000, 600))
+  const flaky: BoardRepository = { ...r2.repository, read: async (name, path) => (name.endsWith(stuck) ? Promise.reject(new Error('R2 timed out')) : r2.repository.read(name, path)) }
+  const reports: string[] = []
+  const { database, clock } = await boardOn({ repository: flaky, report: (error) => void reports.push(String(error instanceof Error ? error.message : error)) })
+  for (const id of [stuck, fine]) database.put({ id: `a/${id}`, body: { attachment: { id, name: 'old.png', type: 'image/png', size: 1 }, data: pictureOf(3000, 2000).toString('base64') }, base: null })
+
+  await clock.advance(10_000)
+  await until(() => withoutBytes(database, fine) && reports.length > 0)
+
+  expect([withoutBytes(database, stuck), reports.some((each) => each.includes(stuck))]).toEqual([false, true])
+})
+
+test('a picture document of more than a month ago loses its bytes once its small copy reads back from R2, and no full version is made', async () => {
+  const r2 = fakeR2()
+  const { board, store, database, clock } = await boardOn({ repository: r2.repository })
+  const id = '6649fe37-f00000000000000000000000000000004'
+  database.put({ id: `a/${id}`, body: { attachment: { id, name: 'old.png', type: 'image/png', size: 1 }, data: pictureOf(4000, 2500).toString('base64') }, base: null })
+  await board.post(worker, 'dev', { text: 'a month ago', attachments: [id] })
+
+  await clock.advance(32 * 86_400_000)
+  await until(() => withoutBytes(database, id))
+
+  expect(existsSync(join(store, 'attachments', id))).toBe(false)
+  expect(await widthOf((await board.download(lead, id)).data)).toBe(1000)
+})
+
+test('each upkeep ends by asking the database to compact, after the old pictures lost their bytes', async () => {
+  const r2 = fakeR2()
+  const { database, clock } = await boardOn({ repository: r2.repository, compact: () => void compacted.push(withoutBytes(database, id)) })
+  const compacted: boolean[] = []
+  const id = '6649fe37-f00000000000000000000000000000005'
+  database.put({ id: `a/${id}`, body: { attachment: { id, name: 'old.png', type: 'image/png', size: 1 }, data: pictureOf(3000, 2000).toString('base64') }, base: null })
+
+  await clock.advance(10_000)
+  await until(() => compacted.length > 0)
+
+  expect(compacted).toEqual([true])
 })
 
 test('a small copy that R2 did not take before cmod stopped is sent by the next start', async () => {

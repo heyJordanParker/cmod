@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ifMissing } from '../files.js'
+import type { Revision } from '@cmodjs/core/src/store.js'
 import { deviceKeyOf } from './ids.js'
 
 export type BoardRepository = {
@@ -10,7 +11,9 @@ export type BoardRepository = {
   readonly delete: (names: readonly string[]) => Promise<void>
 }
 
-export type PictureDocument = { readonly attachment: { readonly id: string; readonly type: string }; readonly data?: string; readonly at?: string }
+export type PictureAttachment = { readonly id: string; readonly name?: string; readonly type: string; readonly size?: number }
+
+export type PictureDocument = { readonly attachment: PictureAttachment; readonly data?: string; readonly at?: string }
 
 export type PicturesOptions = {
   readonly store: string
@@ -21,7 +24,9 @@ export type PicturesOptions = {
   readonly repository?: BoardRepository
   readonly fetchFull?: (device: string, id: string) => Promise<Buffer | undefined>
   readonly documentOf: (id: string) => PictureDocument | undefined
-  readonly legacy: (since: number, limit: number) => { readonly sequence: number; readonly id: string; readonly document: PictureDocument }[]
+  readonly legacy: (since: number, limit: number) => { readonly sequence: number; readonly id: string; readonly revision: Revision; readonly document: PictureDocument }[]
+  readonly drop: (id: string, revision: Revision, attachment: PictureAttachment) => void
+  readonly compact?: () => void
   readonly postedAt: (id: string) => number | undefined
   readonly cursor: { get: () => number; set: (sequence: number) => void }
 }
@@ -78,13 +83,67 @@ export function createPictures(options: PicturesOptions) {
     }
   }
 
+  const isPictureFile = async (bytes: Uint8Array) => {
+    try {
+      await new Bun.Image(new Uint8Array(bytes)).metadata()
+      return true
+    } catch (error) {
+      if (['ERR_IMAGE_UNKNOWN_FORMAT', 'ERR_IMAGE_DECODE_FAILED'].includes(String((error as { readonly code?: unknown }).code))) return false
+      throw error
+    }
+  }
+
+  const readSmall = async (id: string): Promise<Buffer | undefined> => {
+    if (repository === undefined || !(await repository.list(nameInRepository(id))).includes(nameInRepository(id))) return undefined
+    const into = join(folder, `${id}.opened`)
+    await mkdir(folder, { recursive: true })
+    try {
+      await repository.read(nameInRepository(id), into)
+      return await readFile(into)
+    } finally {
+      await rm(into, { force: true })
+    }
+  }
+
+  const isFresh = (id: string) => {
+    const posted = options.postedAt(id)
+    return posted !== undefined && now() - posted <= keptMs
+  }
+
+  const checked = async (id: string): Promise<number | undefined> => {
+    const small = await readSmall(id)
+    if (small === undefined || !(await isPictureFile(small))) return undefined
+    if (!own(id) || !isFresh(id)) return small.length
+    const full = await readFile(fullPath(id)).catch(ifMissing(undefined))
+    return full !== undefined && (await isPictureFile(full)) ? full.length : undefined
+  }
+
+  const release = async (id: string, document: PictureDocument & { readonly data: string }, revision: Revision): Promise<void> => {
+    if (!own(id) || (await checked(id)) === undefined) await mirror(id, Buffer.from(document.data, 'base64'))
+    if (!own(id)) return
+    const size = await checked(id)
+    if (size === undefined) {
+      report(new Error(`the old document of picture ${id} keeps its bytes, because its small copy does not read back from R2${isFresh(id) ? ' or its full version is not in attachments/' : ''}`))
+      return
+    }
+    options.drop(id, revision, { ...document.attachment, type: 'image/webp', size })
+  }
+
   const migrate = async () => {
+    let since = options.cursor.get()
+    const failed = { isStuck: false }
     for (;;) {
-      const found = options.legacy(options.cursor.get(), batch)
+      const found = options.legacy(since, batch)
       if (found.length === 0) return
-      for (const { sequence, id, document } of found) {
-        if (document.data !== undefined && isPictureType(document.attachment.type)) await mirror(id, Buffer.from(document.data, 'base64'))
-        options.cursor.set(sequence)
+      for (const { sequence, id, revision, document } of found) {
+        if (document.data !== undefined && isPictureType(document.attachment.type)) {
+          await release(id, { ...document, data: document.data }, revision).catch((error: unknown) => {
+            failed.isStuck = true
+            report(new Error(`the old document of picture ${id} keeps its bytes`, { cause: error }))
+          })
+        }
+        since = sequence
+        if (!failed.isStuck) options.cursor.set(sequence)
       }
     }
   }
@@ -92,9 +151,7 @@ export function createPictures(options: PicturesOptions) {
   const mirror = async (id: string, bytes: Uint8Array) => {
     const made = await madeOf(bytes)
     if (made === undefined) return
-    const posted = options.postedAt(id)
-    const isFresh = posted !== undefined && now() - posted <= keptMs
-    if (own(id) && isFresh) await keepFull(id, made.full)
+    if (own(id) && isFresh(id)) await keepFull(id, made.full)
     if (repository !== undefined && !(await repository.list(nameInRepository(id))).includes(nameInRepository(id))) {
       await keepSmall(id, made.small)
       await send(id)
@@ -113,6 +170,7 @@ export function createPictures(options: PicturesOptions) {
 
   const upkeep = async () => {
     for (const step of [sweep, sendWaiting, migrate]) await step().catch((error: unknown) => report(new Error('the daily upkeep of the Board pictures failed', { cause: error })))
+    options.compact?.()
   }
 
   const everyDay = () => {
@@ -132,16 +190,11 @@ export function createPictures(options: PicturesOptions) {
   const fromRepository = async (id: string): Promise<Buffer | undefined> => {
     const waiting = await readFile(smallPath(id)).catch(ifMissing(undefined))
     if (waiting !== undefined || repository === undefined) return waiting
-    const into = join(folder, `${id}.opened`)
-    await mkdir(folder, { recursive: true })
     try {
-      await repository.read(nameInRepository(id), into)
-      return await readFile(into)
+      return await readSmall(id)
     } catch (error) {
       report(new Error(`R2 gave no small copy of picture ${id}`, { cause: error }))
       return undefined
-    } finally {
-      await rm(into, { force: true })
     }
   }
 

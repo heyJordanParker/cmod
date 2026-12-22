@@ -9,6 +9,8 @@ import { ConflictError, isSameRevision, revisionText, winsOver, type Change, typ
 
 const defaultRevisionLimit = 1000
 
+const compactFreeBytes = 16_777_216
+
 const schema = `
 create table if not exists databases (name text primary key, isReplicated integer not null, revisionLimit integer not null, sequence integer not null);
 create table if not exists revisions (database text not null, id text not null, edits integer not null, hash text not null, parent text, isDeleted integer not null, body text, isLeaf integer not null, primary key (database, id, edits, hash));
@@ -31,6 +33,7 @@ export type Store = {
   create(options: { readonly name: string; readonly isReplicated: boolean; readonly filter?: Filter }): Database
   open(name: string): Database
   onChange(listener: (database: string, change: Change) => void): () => void
+  compact(): void
   close(): void
 }
 
@@ -230,6 +233,12 @@ export function openStore(path: string): Store {
     onChange: (listener) => {
       listeners.add(listener)
       return () => void listeners.delete(listener)
+    },
+    compact: () => {
+      const pragma = (name: string) => Object.values(sqlite.query<Record<string, number>, []>(`pragma ${name}`).get() ?? { 0: 0 })[0] ?? 0
+      if (pragma('freelist_count') * pragma('page_size') < compactFreeBytes) return
+      sqlite.exec('vacuum')
+      sqlite.exec('pragma wal_checkpoint(truncate)')
     },
     close: () => sqlite.close(),
   }

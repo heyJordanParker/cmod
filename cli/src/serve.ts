@@ -473,6 +473,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     changed: (change) => routing.interfaces.emit(boardInterface, 'Change', change),
     told: (event) => routing.interfaces.emit(boardInterface, 'Event', event),
     ask: (write) => routing.ask(boardInterface, 'Post', write, timers, SessionId.parse(write.session)),
+    compact: () => store.compact(),
     repository: {
       write: async (name, path) => void (await repositoryCall('write', [name, { path }])),
       read: async (name, path) => void (await repositoryCall('read', [name, { path }])),
