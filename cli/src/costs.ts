@@ -25,19 +25,25 @@ export type CostRow = {
 
 export type Commit = { readonly session: string; readonly at: string; readonly sha: string }
 
+export type HandedMail = { readonly at: string; readonly text: string; readonly from: string; readonly tasks: readonly string[] }
+
 export type CostSources = {
   openings(session: string, since: string): Promise<readonly Opening[]>
   tasksOfMail(id: number): readonly string[] | undefined
-  handedMail(session: string, prompt: { readonly at: string; readonly text: string }): { readonly from: string; readonly tasks: readonly string[] } | undefined
+  handedMails(session: string): readonly HandedMail[]
   startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }
   placeOf(session: string): Promise<{ readonly agent?: string; readonly project?: string }>
-  commits(since: string): readonly Commit[]
+  commits(since: string): readonly (Commit & { readonly turn: Turn | undefined })[]
   replies(within: { readonly since: string; readonly until: string }): Promise<readonly ReplyUsage[]>
 }
 
 export type MissedRequest = StoredRequest & { readonly isMissing: true }
 
-type Turn = { readonly session: string; readonly at: string; readonly tasks: readonly string[] }
+export type Turn = { readonly session: string; readonly at: string; readonly tasks: readonly string[] }
+
+export const otherWork = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+const openingsAtOnce = 100
 
 const mailTag = /<cmod-message (?:id="(\d+)"|from="([^"]+)")[^>]*>\n?([\s\S]*?)(?:<\/cmod-message>|$)/g
 
@@ -58,13 +64,28 @@ const lengthOfUnion = (spans: readonly (readonly [number, number])[]) => {
   return length
 }
 
-function createTurns(sources: CostSources, since: string) {
+export function createTurns(sources: CostSources, since: string) {
   const known = new Map<string, Promise<readonly Turn[]>>()
   const subagentOf = (session: string) => {
     const { parent, openedBy, openedAt } = sources.startOf(session)
     return parent === undefined || openedBy === undefined || openedAt === undefined ? undefined : { parent, openedAt }
   }
-  const turnIn = (turns: readonly Turn[], at: string) => turns.findLast((turn) => turn.at <= at)
+  const turnIn = (turns: readonly Turn[], at: string) => {
+    let [from, to] = [0, turns.length]
+    while (from < to) {
+      const middle = (from + to) >> 1
+      if ((turns[middle] as Turn).at <= at) from = middle + 1
+      else to = middle
+    }
+    return turns[from - 1]
+  }
+  const handed = new Map<string, readonly HandedMail[]>()
+  const handedIn = (session: string, { at, text }: { readonly at: string; readonly text: string }): HandedMail | undefined => {
+    const mails = handed.get(session) ?? sources.handedMails(session)
+    handed.set(session, mails)
+    const away = (mail: HandedMail) => Math.abs(Date.parse(mail.at) - Date.parse(at))
+    return mails.filter((mail) => text.includes(mail.text)).toSorted((one, other) => away(one) - away(other))[0]
+  }
   const tasksOf = ({ prompt, isFirst }: Opening['prompts'][number], session: string, earlier: readonly Turn[]): readonly string[] => {
     const start = isFirst ? sources.startOf(session) : {}
     if (start.task !== undefined) return [start.task]
@@ -72,8 +93,8 @@ function createTurns(sources: CostSources, since: string) {
       const child = from === undefined ? undefined : subagentOf(from)
       return named.length === 0 && child?.parent === session ? (turnIn(earlier, child.openedAt)?.tasks ?? []) : named
     }
-    const handed = prompt.from.type === 'session' ? sources.handedMail(session, prompt) : undefined
-    if (handed !== undefined) return orOfOpener(handed.tasks, handed.from)
+    const mail = prompt.from.type === 'session' ? handedIn(session, prompt) : undefined
+    if (mail !== undefined) return orOfOpener(mail.tasks, mail.from)
     const mails = [...prompt.text.matchAll(mailTag)]
     if (mails.length === 0) return prompt.from.type === Person && start.startedBy === undefined ? [] : contextOf(prompt.text).tasks
     return mails.flatMap(([, id, from, text = '']) => {
@@ -85,9 +106,12 @@ function createTurns(sources: CostSources, since: string) {
     const key = `${session} ${from}`
     const read =
       known.get(key) ??
-      sources.openings(session, from).then((openings) => {
+      sources.openings(session, from).then(async (openings) => {
         const turns: Turn[] = []
-        for (const { at, prompts } of openings) turns.push({ session, at, tasks: [...new Set(prompts.flatMap((each) => tasksOf(each, session, turns)).map(canonicalId))] })
+        for (const { at, prompts } of openings) {
+          turns.push({ session, at, tasks: [...new Set(prompts.flatMap((each) => tasksOf(each, session, turns)).map(canonicalId))] })
+          if (turns.length % openingsAtOnce === 0) await otherWork()
+        }
         return turns
       })
     known.set(key, read)
@@ -112,14 +136,15 @@ export function missedReplies(replies: readonly ReplyUsage[], requests: readonly
   })
 }
 
-export async function sumCosts(requests: readonly (StoredRequest | MissedRequest)[], filter: CostFilter, by: readonly CostKey[], sources: CostSources): Promise<readonly CostRow[]> {
-  const since = requests.reduce((earliest, { at }) => (at < earliest ? at : earliest), new Date().toISOString())
-  const turnAt = createTurns(sources, since)
-  const needsTurns = filter.task !== undefined || filter.commit !== undefined || by.includes('task') || by.includes('commit')
+export const needsTurns = (filter: CostFilter, by: readonly CostKey[]) => filter.task !== undefined || filter.commit !== undefined || by.includes('task') || by.includes('commit')
+
+type Sum = { readonly group: CostRow['group']; readonly spans: (readonly [number, number])[]; costUsd: number; isInferred: boolean; input: number; output: number; cacheRead: number; cacheCreation: number; requests: number; missing: number }
+
+export async function sumCosts(pages: AsyncIterable<readonly (StoredRequest | MissedRequest)[]>, filter: CostFilter, by: readonly CostKey[], sources: CostSources): Promise<readonly CostRow[]> {
   const committed = new Map<string, { readonly at: string; readonly label: string; readonly shas: string[] }[]>()
-  if (filter.commit !== undefined || by.includes('commit')) {
-    for (const { session, at, sha } of sources.commits(since)) {
-      const turn = await turnAt(session, at)
+  const isByCommit = filter.commit !== undefined || by.includes('commit')
+  if (isByCommit) {
+    for (const { turn, sha } of sources.commits(filter.since ?? new Date(0).toISOString())) {
       if (turn === undefined) continue
       const turns = committed.get(turn.session) ?? []
       const held = turns.find((each) => each.at === turn.at)
@@ -130,45 +155,41 @@ export async function sumCosts(requests: readonly (StoredRequest | MissedRequest
     for (const turns of committed.values()) turns.sort((one, other) => one.at.localeCompare(other.at))
   }
   const commitsOf = (turn: Turn | undefined): readonly string[] => (turn === undefined ? [] : (committed.get(turn.session)?.find((each) => each.at >= turn.at && each.label === turn.tasks.join())?.shas ?? []))
-  const places = new Map<string, ReturnType<CostSources['placeOf']>>()
-  const placeOf = (session: string) => {
-    const place = places.get(session) ?? sources.placeOf(session)
+  const isByPlace = filter.agent !== undefined || filter.project !== undefined || by.includes('agent') || by.includes('project')
+  const places = new Map<string, Awaited<ReturnType<CostSources['placeOf']>>>()
+  const placeOf = async (session: string) => {
+    const place = places.get(session) ?? (await sources.placeOf(session))
     places.set(session, place)
     return place
   }
   const task = filter.task === undefined ? undefined : canonicalId(filter.task)
-  type Group = { readonly group: CostRow['group']; readonly held: (StoredRequest | MissedRequest)[] }
-  const groups = new Map<string, Group>()
-  for (const request of requests) {
-    const turn = needsTurns ? await turnAt(request.session, request.at) : undefined
-    const { agent, project } = await placeOf(turn?.session ?? request.session)
-    const commits = commitsOf(turn)
-    if (task !== undefined && labelOf(turn?.tasks ?? []) !== task) continue
-    if (filter.agent !== undefined && agent !== filter.agent) continue
-    if (filter.project !== undefined && project !== filter.project) continue
-    if (filter.commit !== undefined && !commits.some((sha) => sha.startsWith(filter.commit as string))) continue
-    const labels: Readonly<Record<CostKey, string>> = { task: labelOf(turn?.tasks ?? []), agent: agent ?? 'none', project: project ?? 'none', commit: commits.join(', ') || 'none', session: request.session, model: request.model, kind: request.kind, day: dayOf(request.at) }
-    const group = Object.fromEntries(by.map((key) => [key, labels[key]]))
-    const key = JSON.stringify(group)
-    const found: Group = groups.get(key) ?? { group, held: [] }
-    found.held.push(request)
-    groups.set(key, found)
+  const sums = new Map<string, Sum>()
+  for await (const page of pages) {
+    for (const request of page) {
+      const { turn } = request
+      const { agent, project } = isByPlace ? await placeOf(turn?.session ?? request.session) : {}
+      const commits = isByCommit ? commitsOf(turn) : []
+      if (task !== undefined && labelOf(turn?.tasks ?? []) !== task) continue
+      if (filter.agent !== undefined && agent !== filter.agent) continue
+      if (filter.project !== undefined && project !== filter.project) continue
+      if (filter.commit !== undefined && !commits.some((sha) => sha.startsWith(filter.commit as string))) continue
+      const labels: Readonly<Record<CostKey, () => string>> = { task: () => labelOf(turn?.tasks ?? []), agent: () => agent ?? 'none', project: () => project ?? 'none', commit: () => commits.join(', ') || 'none', session: () => request.session, model: () => request.model, kind: () => request.kind, day: () => dayOf(request.at) }
+      const group = by.map((key) => [key, labels[key]()] as const)
+      const key = group.map(([, label]) => label).join('\0')
+      const sum: Sum = sums.get(key) ?? { group: Object.fromEntries(group), spans: [], costUsd: 0, isInferred: false, input: 0, output: 0, cacheRead: 0, cacheCreation: 0, requests: 0, missing: 0 }
+      sums.set(key, sum)
+      sum.costUsd += request.costUsd ?? 0
+      sum.isInferred ||= request.isInferred
+      sum.input += request.input
+      sum.output += request.output
+      sum.cacheRead += request.cacheRead
+      sum.cacheCreation += request.cacheCreation
+      if ('isMissing' in request) sum.missing += 1
+      else sum.requests += 1
+      if (request.durationMs !== null) sum.spans.push([Date.parse(request.at) - request.durationMs, Date.parse(request.at)])
+    }
   }
-  const total = (held: readonly StoredRequest[], count: (request: StoredRequest) => number) => held.reduce((sum, request) => sum + count(request), 0)
-  return [...groups.values()]
-    .map(({ group, held }) => ({
-      group,
-      costUsd: total(held, (each) => each.costUsd ?? 0),
-      isInferred: held.some((each) => each.isInferred),
-      input: total(held, (each) => each.input),
-      output: total(held, (each) => each.output),
-      cacheRead: total(held, (each) => each.cacheRead),
-      cacheCreation: total(held, (each) => each.cacheCreation),
-      requests: held.filter((each) => !('isMissing' in each)).length,
-      missing: held.filter((each) => 'isMissing' in each).length,
-      activeMs: lengthOfUnion(held.map((each) => [Date.parse(each.at) - (each.durationMs ?? 0), Date.parse(each.at)])),
-    }))
-    .toSorted((one, other) => other.costUsd - one.costUsd)
+  return [...sums.values()].map(({ spans, ...sum }) => ({ ...sum, activeMs: lengthOfUnion(spans) })).toSorted((one, other) => other.costUsd - one.costUsd)
 }
 
 export function mergedRows(rows: readonly CostRow[]): readonly CostRow[] {

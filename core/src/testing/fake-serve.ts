@@ -146,7 +146,7 @@ export function memoryMail(): Mailbox {
     agentSessions: (agent) => agentSessions.filter((each) => each.agent === agent && each.isBranch !== true).map((each) => each.session),
     queue: async (mail) => queue(mail),
     amend: async (id, fields) => change(id, fields),
-    handed: async (id, at) => change(id, { handedAt: at }),
+    handed: async (id, at, to) => change(id, { handedAt: at, ...(to === undefined ? {} : { handedTo: to }) }),
     keepStartedBy: async () => {},
     keepStart: async () => {},
     keepTask: async (task) => void tasks.set(task.child, { status: 'running', at: task.openedAt, round: 1, acknowledged: false, ...task }),

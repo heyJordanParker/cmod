@@ -183,6 +183,7 @@ export type Mail = {
   readonly context: MailContext
   readonly sentAt: string
   readonly handedAt?: string
+  readonly handedTo?: number
   readonly deliveredAt?: string
   readonly failure?: string
   readonly discarded?: string

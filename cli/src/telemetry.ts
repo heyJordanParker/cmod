@@ -7,7 +7,8 @@ import type { Attributes, Request as ModelRequest } from '@cmodjs/core/src/telem
 import type { Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
 import { passConnections } from './activation.js'
-import { costKeys, mergedRows, missedReplies, sumCosts, type CostFilter, type CostKey, type CostRow, type CostSources } from './costs.js'
+import { canonicalId } from './board/aliases.js'
+import { costKeys, createTurns, mergedRows, missedReplies, needsTurns, otherWork, sumCosts, type Turn, type CostFilter, type CostKey, type CostRow, type CostSources } from './costs.js'
 
 type Place = Pick<Device, 'id' | 'name'>
 
@@ -21,7 +22,7 @@ export const telemetryPort = (): number => Number(process.env['CMOD_TELEMETRY_PO
 
 export const telemetryEndpoint = (): string => `http://127.0.0.1:${telemetryPort()}`
 
-export type StoredRequest = ModelRequest & { readonly session: string; readonly at: string; readonly isInferred: boolean }
+export type StoredRequest = ModelRequest & { readonly session: string; readonly at: string; readonly isInferred: boolean; readonly turn?: Turn | undefined }
 
 export type Span = {
   readonly trace: string
@@ -52,6 +53,8 @@ create index if not exists spans_by_session on spans (session, start);
 create table if not exists requests (trace text not null, span text not null, session text not null, at integer not null, model text not null, kind text not null, input integer not null, output integer not null, cacheRead integer not null, cacheCreation integer not null, costUsd real, durationMs integer, isInferred integer not null default 0, primary key (trace, span));
 create index if not exists requests_by_at on requests (at);
 create index if not exists requests_by_session on requests (session, at);
+create table if not exists labelled (id integer primary key check (id = 1), at integer not null);
+insert or ignore into labelled values (1, 0);
 create table if not exists translated (id integer primary key check (id = 1), upto integer not null);
 insert or ignore into translated values (1, 0);
 `
@@ -62,12 +65,36 @@ const spanOf = (row: SpanRow): Span => ({ trace: row.trace, id: row.span, parent
 
 const translatedAtOnce = 1000
 
+const readAtOnce = 5000
+
+const labelledAtOnce = 1000
+
+const indexedWithinMs = 600_000
+
+type Window = { readonly since?: string; readonly until?: string; readonly sessions?: readonly string[] }
+
+type RequestRow = Omit<StoredRequest, 'at' | 'isInferred' | 'turn'> & { readonly row: number; readonly at: number; readonly isInferred: number; readonly turnSession: string | null; readonly turnAt: number | null; readonly tasks: string | null }
+
+const requestOf = ({ row: _row, turnSession, turnAt, tasks, at, isInferred, ...request }: RequestRow): StoredRequest => ({
+  ...request,
+  at: iso(at),
+  isInferred: isInferred === 1,
+  ...(turnSession === null || turnAt === null || tasks === null ? {} : { turn: turnOf(turnSession, turnAt, tasks) }),
+})
+
+const turnOf = (session: string, at: number, tasks: string): Turn => ({ session, at: iso(at), tasks: tasks === '' ? [] : tasks.split(',') })
+
+const windowOf = ({ since, until }: Window): [number, number] => [since === undefined ? 0 : Date.parse(since), until === undefined ? Number.MAX_SAFE_INTEGER : Date.parse(until)]
+
 export function openTelemetry(path: string) {
   const sqlite = new Sqlite(path, { create: true })
   sqlite.exec('pragma journal_mode = wal')
   sqlite.exec('pragma synchronous = normal')
   sqlite.exec(schema)
-  if (sqlite.query("select 1 from pragma_table_info('requests') where name = 'isInferred'").get() === null) sqlite.exec('alter table requests add column isInferred integer not null default 0')
+  const columns = new Set(sqlite.query<{ name: string }, []>("select name from pragma_table_info('requests')").all().map(({ name }) => name))
+  for (const [name, type] of [['isInferred', 'integer not null default 0'], ['turnSession', 'text'], ['turnAt', 'integer'], ['tasks', 'text']] as const) if (!columns.has(name)) sqlite.exec(`alter table requests add column ${name} ${type}`)
+  sqlite.exec('create index if not exists requests_by_tasks on requests (tasks, at)')
+  sqlite.exec('create index if not exists requests_unlabelled on requests (session, at) where tasks is null')
   const insert = sqlite.query('insert or replace into spans (trace, span, parent, name, session, start, end, attributes) values (?, ?, ?, ?, ?, ?, ?, ?)')
   const keepRequest = sqlite.query('insert or replace into requests (trace, span, session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, durationMs) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   return {
@@ -108,11 +135,49 @@ export function openTelemetry(path: string) {
       })()
       return [...new Set([...found.map((each) => each.session), ...(rows.length < translatedAtOnce ? [] : await this.translate(translated))])]
     },
-    requests({ since, until, sessions }: { readonly since?: string; readonly until?: string; readonly sessions?: readonly string[] }): StoredRequest[] {
-      return sqlite
-        .query<Omit<StoredRequest, 'at' | 'isInferred'> & { at: number; isInferred: number }, [number, number, string | null]>('select session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, durationMs, isInferred from requests where at >= ?1 and at < ?2 and (?3 is null or session in (select value from json_each(?3))) order by at')
-        .all(since === undefined ? 0 : Date.parse(since), until === undefined ? Number.MAX_SAFE_INTEGER : Date.parse(until), sessions === undefined ? null : JSON.stringify(sessions))
-        .map((row) => ({ ...row, at: iso(row.at), isInferred: row.isInferred === 1 }))
+    async *requests({ sessions, task, ...window }: Window & { readonly task?: string }): AsyncGenerator<readonly StoredRequest[]> {
+      const [since, until] = windowOf(window)
+      for (const session of sessions ?? [null]) {
+        const wanted = [...(session === null ? [] : ['session = $session']), ...(task === undefined ? [] : ['tasks = $task'])].join(' and ')
+        let [at, row] = [since, 0]
+        for (;;) {
+          const rows = sqlite
+            .query<RequestRow, [Record<string, string | number>]>(`select rowid as row, session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, durationMs, isInferred, turnSession, turnAt, tasks from requests where ${wanted === '' ? '' : `${wanted} and `}at >= $at and (at, rowid) > ($at, $row) and at < $until order by at, rowid limit ${readAtOnce}`)
+            .all({ $at: at, $row: row, $until: until, ...(session === null ? {} : { $session: session }), ...(task === undefined ? {} : { $task: task }) })
+          const last = rows.at(-1)
+          if (last === undefined) break
+          yield rows.map(requestOf)
+          if (rows.length < readAtOnce) break
+          ;[at, row] = [last.at, last.row]
+          await otherWork()
+        }
+      }
+    },
+    turnBefore(session: string, at: string): Turn | undefined {
+      const row = sqlite.query<{ turnSession: string; turnAt: number; tasks: string }, [string, number]>('select turnSession, turnAt, tasks from requests where session = ? and at <= ? and turnSession is not null order by at desc limit 1').get(session, Date.parse(at))
+      return row === null ? undefined : turnOf(row.turnSession, row.turnAt, row.tasks)
+    },
+    async label(window: Window, turnsOf: (since: string) => ReturnType<typeof createTurns>): Promise<void> {
+      const [since, until] = windowOf(window)
+      const before = sqlite.query<{ at: number }, []>('select at from labelled').get()?.at ?? 0
+      if (before > 0) sqlite.query('update requests set turnSession = null, turnAt = null, tasks = null where at >= ?').run(before - indexedWithinMs)
+      sqlite.query('update labelled set at = ?').run(Date.now())
+      const label = sqlite.query('update requests set turnSession = ?, turnAt = ?, tasks = ? where rowid = ?')
+      const unlabelled = sqlite.query<{ session: string; first: number }, [number, number]>('select session, min(at) as first from requests where tasks is null and at >= ? and at < ? group by session order by first').all(since, until).filter(({ session }) => window.sessions?.includes(session) !== false)
+      const [earliest] = unlabelled
+      if (earliest === undefined) return
+      const turnAt = turnsOf(iso(earliest.first))
+      for (const { session, first } of unlabelled) {
+        for (let from = first; ; ) {
+          const rows = sqlite.query<{ row: number; at: number }, [string, number, number]>(`select rowid as row, at from requests where session = ? and tasks is null and at >= ? and at < ? order by at limit ${labelledAtOnce}`).all(session, from, until)
+          const last = rows.at(-1)
+          if (last === undefined) break
+          const turns = await Promise.all(rows.map(({ at }) => turnAt(session, iso(at))))
+          sqlite.transaction(() => rows.forEach(({ row }, index) => label.run(turns[index]?.session ?? null, turns[index] === undefined ? null : Date.parse(turns[index].at), turns[index]?.tasks.join() ?? '', row)))()
+          from = last.at
+          await otherWork()
+        }
+      }
     },
     sessions: (): (string | null)[] => sqlite.query<{ session: string | null }, []>('select distinct session from spans').all().map((row) => row.session),
     prune(session: string | null, before: number): number {
@@ -222,6 +287,8 @@ const filterOf = (filter: unknown): TelemetryFilter => {
 
 const exportedWithinMs = 60_000
 
+const noFailure = () => undefined
+
 const costFields: readonly string[] = ['since', 'until', 'task', 'agent', 'project', 'commit']
 
 const costAskOf = (filter: unknown, options: unknown): { readonly filter: CostFilter; readonly by: readonly CostKey[]; readonly isEvery: boolean } => {
@@ -253,10 +320,22 @@ export function serveTelemetry(telemetry: Telemetry, { here, rolesOf, others, tr
         ),
       ),
     )
-  const missedBy = async ({ since = iso(0), until, sessions }: { readonly since: string | undefined; readonly until: string | undefined; readonly sessions: readonly string[] | undefined }) => {
+  const collected = async (pages: AsyncIterable<readonly StoredRequest[]>) => {
+    const found: StoredRequest[] = []
+    for await (const page of pages) found.push(...page)
+    return found
+  }
+  let labelling: Promise<void> = Promise.resolve()
+  const labelled = (window: Window) => (labelling = labelling.then(noFailure, noFailure).then(() => telemetry.label(window, (from) => createTurns(costs, from))))
+  const missedBy = async (isByTurn: boolean, { since = iso(0), until, sessions }: { readonly since: string | undefined; readonly until: string | undefined; readonly sessions: readonly string[] | undefined }) => {
     const exported = iso(Date.now() - exportedWithinMs)
     const replies = (await costs.replies({ since, until: until === undefined || until > exported ? exported : until })).filter(({ session }) => sessions?.includes(session) ?? true)
-    return missedReplies(replies, telemetry.requests({ since: iso(Math.max(0, Date.parse(since) - exportedWithinMs)), sessions: [...new Set(replies.map((reply) => reply.session))] }))
+    const [first] = replies
+    if (first === undefined) return []
+    const missed = missedReplies(replies, await collected(telemetry.requests({ since: iso(Date.parse(first.at) - exportedWithinMs), sessions: [...new Set(replies.map((reply) => reply.session))] })))
+    if (!isByTurn || missed[0] === undefined) return missed
+    const turnAt = createTurns(costs, missed[0].at)
+    return Promise.all(missed.map(async (each) => ({ ...each, turn: await turnAt(each.session, each.at) })))
   }
   return {
     sum: async (given: unknown, options?: unknown): Promise<CostPage> => {
@@ -264,11 +343,19 @@ export function serveTelemetry(telemetry: Telemetry, { here, rolesOf, others, tr
       await translated()
       const sessions = await sessionsWithin(filter)
       const { since, until } = filter
-      const requests = telemetry.requests({ ...(since === undefined ? {} : { since }), ...(until === undefined ? {} : { until }), ...(sessions === undefined ? {} : { sessions }) })
-      const rows = await sumCosts([...requests, ...(await missedBy({ since, until, sessions }))], filter, by, costs)
+      const window = { ...(since === undefined ? {} : { since }), ...(until === undefined ? {} : { until }), ...(sessions === undefined ? {} : { sessions }) }
+      const isByTurn = needsTurns(filter, by)
+      if (isByTurn) await labelled(window)
+      const task = filter.task === undefined ? undefined : canonicalId(filter.task)
+      const missed = await missedBy(isByTurn, { since, until, sessions })
+      const pages = async function* () {
+        yield* telemetry.requests({ ...window, ...(task === undefined ? {} : { task }) })
+        yield missed
+      }
+      const rows = await sumCosts(pages(), filter, by, costs)
       if (!isEvery) return { rows, unreached: [] }
-      const pages = await everywhere((other) => other.sum(filter, by))
-      return { rows: mergedRows([...rows, ...pages.flatMap((each) => ('page' in each ? each.page.rows : []))]), unreached: pages.flatMap((each) => ('unreached' in each ? [each.unreached] : [])) }
+      const others = await everywhere((other) => other.sum(filter, by))
+      return { rows: mergedRows([...rows, ...others.flatMap((each) => ('page' in each ? each.page.rows : []))]), unreached: others.flatMap((each) => ('unreached' in each ? [each.unreached] : [])) }
     },
     query: async (filter: unknown, options?: unknown): Promise<TelemetryPage> => {
       const asked = filterOf(filter)

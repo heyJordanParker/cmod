@@ -3114,7 +3114,7 @@ function heldBy(fetch: HttpFetch, session: string, act: (input: unknown, action:
     callers,
     plugin,
     hold: (acceptsMail = false, pid?: number) => plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', ...(acceptsMail ? { acceptsMail } : {}), ...(pid === undefined ? {} : { pid }) }),
-    holdTelling: () => plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', acceptsMail: true, tellsTook: true }),
+    holdTelling: (pid?: number) => plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', acceptsMail: true, tellsTook: true, ...(pid === undefined ? {} : { pid }) }),
     holdAsking: () => plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', acceptsMail: true, asksMail: true }),
     holdAsBefore12: () => plugin.request('$/hold', { session, project: '/work/app', cwd: '/work/app' }),
     messagedTimes: (count: number) => new Promise<void>((resolve) => (messaged.length >= count ? resolve() : (heardMessage = { count, resolve }))),
@@ -3352,6 +3352,57 @@ test("a busy session handed a prompt from a session of its own permission mode t
   const held = await read()
 
   expect([held.process?.status, held.waitingFor]).toEqual(['running', undefined])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test("a prompt handed to a session that restarts before it takes it is handed again to the restarted session, and never to the same process twice", async () => {
+  const watched = watchedMail()
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  const sender = heldBy(fetch, planner.session, undefined, () => null)
+  await worker.holdTelling(41)
+  await sender.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner })
+  await watched.deliveredTimes(1)
+  const reloaded = heldBy(fetch, 'worker')
+  await reloaded.holdTelling(41)
+  await send('worker', { type: 'note', text: 'The deploy key works.', from: planner })
+  await watched.deliveredTimes(2)
+  const afterReload = sender.messaged.length
+  const restarted = heldBy(fetch, 'worker')
+  await restarted.holdTelling(42)
+  await sender.messagedTimes(2)
+
+  expect(afterReload).toBe(1)
+  expect(sender.messaged).toEqual([{ to: 'worker', text: 'Rerun the deploy' }, { to: 'worker', text: 'Rerun the deploy' }])
+  await app.close()
+  await Promise.all([worker, reloaded, restarted, sender].map(({ plugin }) => plugin.close()))
+  serve.close()
+})
+
+test("two prompts handed to a busy session that reads them as one prompt are both delivered once it takes that prompt", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  const sender = heldBy(fetch, planner.session, undefined, () => null)
+  await worker.holdTelling()
+  await sender.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await send('worker', { type: 'prompt', text: 'Then the smoke test', from: planner })
+  await sender.messagedTimes(2)
+  await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner })
+  await watched.deliveredTimes(1)
+  await taken(worker, 'Rerun the deploy\n\nThen the smoke test')
+
+  expect((await computer.mail(SessionId.parse('worker'), {})).filter((mail) => mail.deliveredAt === undefined)).toEqual([])
   await app.close()
   await worker.plugin.close()
   await sender.plugin.close()

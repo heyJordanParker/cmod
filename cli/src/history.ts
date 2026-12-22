@@ -330,7 +330,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
   const readListSessions = sharing(readList)
   const listSessions: Asked<IndexReads>['listSessions'] = (given) => readListSessions(scoped(given))
   const readTitles = read('titlesOf', reads)
-  const readIndexedOpenings = read('readOpenings', reads, fresh)
+  const readIndexedOpenings = read('readOpenings', scans, fresh)
   const readGetSession = sharing(read('getSession', reads))
   const readIndexedSession = sharing(async (request: Parameters<typeof readGetSession>[0]) => {
     const found = await readGetSession(request)

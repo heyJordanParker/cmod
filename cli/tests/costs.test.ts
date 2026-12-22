@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { MessageId, SessionId } from '@cmodjs/core/src/ids.js'
 import type { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
-import { sumCosts, type CostSources } from '../src/costs.js'
+import { createTurns, sumCosts, type CostFilter, type CostKey, type CostSources } from '../src/costs.js'
 import type { StoredRequest } from '../src/telemetry.js'
 
 const checkout = 'th_aaaabbbbcccc'
@@ -22,14 +22,22 @@ const request = (session: string, minute: string, costUsd: number): StoredReques
 const sources = (openings: Readonly<Record<string, readonly ReturnType<typeof opening>[]>>, starts: Readonly<Record<string, ReturnType<CostSources['startOf']>>>): CostSources => ({
   openings: async (session) => openings[session] ?? [],
   tasksOfMail: () => undefined,
-  handedMail: () => undefined,
+  handedMails: () => [],
   startOf: (session) => starts[session] ?? {},
   placeOf: async () => ({}),
   commits: () => [],
   replies: async () => [],
 })
 
-const byTask = async (requests: readonly StoredRequest[], from: CostSources) => (await sumCosts(requests, {}, ['task'], from)).map(({ group, costUsd }) => [group.task, costUsd])
+const summed = (requests: readonly StoredRequest[], filter: CostFilter, by: readonly CostKey[], from: CostSources) => {
+  const turnAt = createTurns(from, at('00'))
+  const pages = async function* () {
+    yield await Promise.all(requests.map(async (each) => ({ ...each, turn: await turnAt(each.session, each.at) })))
+  }
+  return sumCosts(pages(), filter, by, from)
+}
+
+const byTask = async (requests: readonly StoredRequest[], from: CostSources) => (await summed(requests, {}, ['task'], from)).map(({ group, costUsd }) => [group.task, costUsd])
 
 test("a subagent's requests, and the turn its answer starts, count to the task of the turn that started it, even while the parent works on another", async () => {
   const from = sources(
@@ -63,12 +71,12 @@ test('the prompt an agent starts a session with counts to the thread it names, a
 test('a prompt that names two threads counts to several, and never to either', async () => {
   const from = sources({ [lead]: [opening(lead, '00', `Compare #${checkout} and #${search}`)] }, {})
 
-  expect([await byTask([request(lead, '01', 1)], from), (await sumCosts([request(lead, '01', 1)], { task: checkout }, [], from)).length]).toEqual([[['several', 1]], 0])
+  expect([await byTask([request(lead, '01', 1)], from), (await summed([request(lead, '01', 1)], { task: checkout }, [], from)).length]).toEqual([[['several', 1]], 0])
 })
 
 test('a sum that holds a request priced from its tokens is inferred, and one of only sent prices is not', async () => {
   const from = sources({ [lead]: [opening(lead, '00', `Build #${checkout}`), opening(lead, '10', `Answer #${search}`)] }, {})
-  const rows = await sumCosts([{ ...request(lead, '01', 1), isInferred: true }, request(lead, '02', 2), request(lead, '11', 4)], {}, ['task'], from)
+  const rows = await summed([{ ...request(lead, '01', 1), isInferred: true }, request(lead, '02', 2), request(lead, '11', 4)], {}, ['task'], from)
 
   expect(rows.map(({ group, costUsd, isInferred }) => [group.task, costUsd, isInferred])).toEqual([[search, 4, false], [checkout, 3, true]])
 })
@@ -77,7 +85,10 @@ test("a prompt another session hands over counts to the task its message was sen
   const handed = (minute: string, text: string) => [opening(lead, minute, `Another session sent a message:\n${text}`)].map((each) => ({ ...each, prompts: each.prompts.map(({ prompt, isFirst }) => ({ isFirst, prompt: { ...prompt, from: { type: 'session' } as const } })) }))[0]!
   const from: CostSources = {
     ...sources({ [lead]: [opening(lead, '00', `Build #${checkout}`), handed('10', 'Rerun the search tests'), handed('20', 'The review found nothing.')] }, { [reviewer]: { parent: lead, openedBy: 'toolu_1', openedAt: at('05') } }),
-    handedMail: (_session, { text }) => (text.includes('Rerun') ? { from: 'planner', tasks: [search] } : { from: reviewer, tasks: [] }),
+    handedMails: () => [
+      { at: at('10'), text: 'Rerun the search tests', from: 'planner', tasks: [search] },
+      { at: at('20'), text: 'The review found nothing.', from: reviewer, tasks: [] },
+    ],
   }
 
   expect(await byTask([request(lead, '11', 1), request(lead, '21', 2)], from)).toEqual([[checkout, 2], [search, 1]])

@@ -176,10 +176,30 @@ test('the requests an older cmod stored are kept, each with the price its harnes
   older.exec("create table requests (trace text not null, span text not null, session text not null, at integer not null, model text not null, kind text not null, input integer not null, output integer not null, cacheRead integer not null, cacheCreation integer not null, costUsd real, durationMs integer, primary key (trace, span)); insert into requests values ('t', 's', 'worker', 1797900000000, 'claude-opus-5-6', 'turn', 1, 2, 3, 4, 5, 1000)")
   older.close()
   const telemetry = openTelemetry(path)
-  const kept = telemetry.requests({})
+  const kept = await Array.fromAsync(telemetry.requests({}))
   telemetry.close()
 
-  expect(kept).toEqual([{ session: 'worker', at: '2026-12-22T00:40:00.000Z', model: 'claude-opus-5-6', kind: 'turn', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000, isInferred: false }])
+  expect(kept.flat()).toEqual([{ session: 'worker', at: '2026-12-22T00:40:00.000Z', model: 'claude-opus-5-6', kind: 'turn', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000, isInferred: false }])
+})
+
+test("a request keeps the turn it counts to, so each sum after the first reads no session's prompts again, and a sum of one task reads only its requests", async () => {
+  const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
+  const thread = 'th_aaaabbbbcccc'
+  const request = { model: 'claude-opus-5-6', kind: 'turn', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000 } as const
+  const span = (id: string, session: string, at: string) => ({ trace: 't1', id, parent: null, name: 'api_request', session, start: at, end: at, attributes: {} })
+  telemetry.record([span('s1', 'worker', '2026-12-20T10:00:05.000Z'), span('s2', 'worker', '2026-12-20T10:01:05.000Z'), span('s3', 'reviewer', '2026-12-20T10:02:05.000Z')])
+  await telemetry.translate(async () => request)
+  const read: string[] = []
+  const turns = () => async (session: string, at: string) => (read.push(session), session === 'worker' && at >= '2026-12-20T10:01' ? { session, at: '2026-12-20T10:01:00.000Z', tasks: [thread] } : undefined)
+  await telemetry.label({}, turns)
+  await telemetry.label({}, turns)
+  const ofTask = (await Array.fromAsync(telemetry.requests({ task: thread }))).flat()
+  const turn = telemetry.turnBefore('worker', '2026-12-20T10:03:00.000Z')
+  telemetry.close()
+
+  expect(read).toEqual(['worker', 'worker', 'reviewer'])
+  expect(ofTask.map(({ session, at, turn }) => [session, at, turn?.tasks])).toEqual([['worker', '2026-12-20T10:01:05.000Z', [thread]]])
+  expect(turn).toEqual({ session: 'worker', at: '2026-12-20T10:01:00.000Z', tasks: [thread] })
 })
 
 test('cmod telemetry sum counts each request to the thread its turn works on, a background report to the turn that started the work, a commit to the turns before it on its task, and one of a session that keeps no transcript to none', async () => {

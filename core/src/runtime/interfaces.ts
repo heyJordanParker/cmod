@@ -735,7 +735,7 @@ export type SessionComputer = {
   amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string; readonly type?: Mail['type'] }): Promise<void>
   queued(session: SessionId): Promise<readonly Mail[]>
   queuedSessions(): Promise<readonly SessionId[]>
-  handed(id: MailId, at: string): Promise<void>
+  handed(id: MailId, at: string, to?: number): Promise<void>
   delivered(id: MailId, at: string): Promise<void>
   failed(id: MailId, failure: string): Promise<void>
   discarded(id: MailId, reason: string, at: string): Promise<void>
@@ -2108,8 +2108,12 @@ export function routeSessions({
       for (const listed of queued) {
         let mail = listed
         if (mail.handedAt !== undefined) {
-          if (!handing.has(mail.id)) hand(mail, session, Date.parse(mail.handedAt))
-          continue
+          const pid = registrationOf(session)?.pid
+          if (pid === undefined || mail.handedTo === undefined || mail.handedTo === pid) {
+            if (!handing.has(mail.id)) hand(mail, session, Date.parse(mail.handedAt))
+            continue
+          }
+          handedOver(mail.id)
         }
         const registration = registrationOf(session)
         if (isDraining(registration)) break
@@ -2150,7 +2154,7 @@ export function routeSessions({
         }
         refused.delete(mail.id)
         if (isHanded) {
-          await computer.handed(mail.id, new Date(now()).toISOString())
+          await computer.handed(mail.id, new Date(now()).toISOString(), registrationOf(session)?.pid)
           hand(mail, session, now())
           after(acceptMs + 1, () => handing.has(mail.id) && changed({ session, part: 'status' }))
           changed({ session, part: 'mail' })
@@ -2168,13 +2172,15 @@ export function routeSessions({
 
   const took = (session: SessionId, text: string) =>
     inOrder(session, async () => {
-      const mail = (await computer.queued(session)).find((each) => each.handedAt !== undefined && text.includes(each.text))
-      if (mail === undefined) return
-      handedOver(mail.id)
-      const deliveredAt = new Date(now()).toISOString()
-      await computer.delivered(mail.id, deliveredAt)
-      heardMail({ ...mail, deliveredAt })
-      onIntake({ ...mail, deliveredAt })
+      const mails = (await computer.queued(session)).filter((each) => each.handedAt !== undefined && text.includes(each.text))
+      if (mails.length === 0) return
+      for (const mail of mails) {
+        handedOver(mail.id)
+        const deliveredAt = new Date(now()).toISOString()
+        await computer.delivered(mail.id, deliveredAt)
+        heardMail({ ...mail, deliveredAt })
+        onIntake({ ...mail, deliveredAt })
+      }
       if (registrationOf(session)?.asksMail === true) handedPrompt(session)
       changed({ session, part: 'mail' })
       changed({ session, part: 'status' })
@@ -2583,7 +2589,7 @@ export function routeSessions({
         else computer.agentOf(session, forkedFrom)
         const known = registrations.get(connection)
         for (const [each, registration] of registrations) if (registration.session === session && each !== connection) registrations.delete(each)
-        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(tellsTook === true ? { tellsTook } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
+        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(tellsTook === true ? { tellsTook } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
         for (const done of registeredWaits.get(session) ?? []) done()
         changed({ session, part: 'running' })
         relisted(session)
