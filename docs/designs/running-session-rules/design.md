@@ -33,19 +33,21 @@ Thread: #th_p6ordy5ykyao.
 
 ```diff
   - A mod can reach every other session through `cmod serve`, which the plugin keeps running as a service (`program` with `isService` in `mod.ts`).
-+ - A person's running session holds the current text of every rule of the cmod plugin and of each mod turned on, at its start, after each compaction, and at the prompt after a rule file changes (`heldRules` in `mod.ts`).
++ - A person's running session is told, at its next prompt, each rule of the cmod plugin and of each mod turned on that changed since the session loaded it (`followRules` in `mod.ts`).
 ```
 
 ### Precedent
 
-**Claude Code's instruction files**, as the engine's `prompt.context` hook hands them over and takes them back:
-`InstructionFile` has the path, the tier, and the text as loaded, and a list the hook returns is sent again for each
-file whose text differs. cmod already keeps a block current with it (`addKeptCurrent` in `core/src/jobs/prompt.ts`).
+**Claude Code's instruction files**, as the engine's `prompt.context` hook hands them over: `InstructionFile` has the
+path, the tier, and the text as loaded, from the files the engine read when it made the conversation's first message
+(at its start, after a compaction, and after a clear). The hook only reads them. cmod already hooks `prompt.context`
+(`addKeptCurrent` in `core/src/jobs/prompt.ts`). The note a rule change adds stays what it is today: a note at the
+end of the conversation, which `rulesNotes` in `src/mod.ts` builds.
 
 ```text
-prompt.context input.instructionFiles   -> what the session holds
+prompt.context input.instructionFiles   -> what the session holds (the baseline)
 cmod rules sync, on disk                -> what the installed mods say
-the hook's answer                       -> the files the session holds, with the installed text
+the note at the end                     -> the rules whose text differs between them
 ```
 
 No deviation.
@@ -56,8 +58,9 @@ none. `cmod rules sync` and its `--json` answer keep their shape.
 
 ### Depends on
 
-- Claude Code's `prompt.context` hook and `$.ui.invalidate("prompt.context")`, in the types of Claude Code 2.1.317.
+- Claude Code's `prompt.context` hook, read only, in the types of Claude Code 2.1.317.
 - The cmod program's `cmod rules sync`, as it is today.
+- `cmod sessions reload`, which loads a new plugin version into a running session.
 
 ## Overlaps
 
@@ -67,67 +70,68 @@ None.
 
 ```diff
   A rule of a mod changes while a session runs
--   a note "The <mod> mod changed these rules, which apply from now on" enters the session
-+   the session holds the new text of that rule after its next prompt, and no note appears
+    a note "The <mod> mod changed these rules, which apply from now on" enters the session at its end
++   and the note is made against the rules the session holds, never against the rules on disk when the plugin started
   A session holds rules older than the installed ones
 -   it keeps them until its Claude Code process restarts
-+   it holds the installed ones after its next prompt
++   its next prompt carries a note with the changed rules
 ```
 
 ## Architecture
 
-1. **One Precedent:** Claude Code's instruction files, whole, through their own hook. Nothing bespoke or from a second
-   system.
-2. **It still holds for the plugin**, which already answers the engine's hooks and keeps blocks current with them.
-3. **From first principles** a session needs the current text of each rule file it holds. Two facts give that: the
-   files it holds, which the engine states at `prompt.context`, and the text on disk, which `cmod rules sync` lists.
-   The text it must hold is worked out from them. Nothing is stored.
-4. **Today's Architecture works around it.** It stores what it told the session in the hooks module's memory and
-   assumes the session holds the rules on disk at the module's start. The memory goes.
+1. **One Precedent:** Claude Code's instruction files, read as the engine states them. Nothing bespoke or from a
+   second system.
+2. **It still holds for the plugin**, which already answers the engine's hooks.
+3. **From first principles** a session needs the rules it holds and the rules installed. The session's side comes
+   from the session. Today it comes from the plugin's memory, which starts as the rules on disk when the hooks module
+   starts, whatever the session loaded.
+4. **Today's Architecture works around it** at exactly that start. Only that line changes.
 
-What the hook does, at each `prompt.context`: for each `InstructionFile` whose path is a rule file of a mod that
-`cmod rules sync` linked, it compares the loaded text with the text on disk, trimmed of its frontmatter and edges.
+**What a rule change costs.** The head of the conversation is never rewritten. The hook returns `next(e)` as it
+received it, so no `prompt.context` answer changes the first message and no cached prefix is lost. A rule change
+costs what it costs today: one note at the end, as long as the rules that changed. After a release that touches one
+rule of 5,284 characters, that is about 1,300 tokens once per session, and a session whose rules did not change gets
+nothing.
 
-```text
-same text                  -> the file stays as it is
-different text             -> the file with the text on disk
-no rule of that name now   -> the file is dropped
-```
+**What the hook does.** At each `prompt.context` it keeps the instruction files whose path is under a rules folder
+that `cmod rules sync` linked (`<config>/rules/<mod>`, or the `rules` folder of a plugin copy in
+`~/.claude/plugins/cache`), as `applied`: the baseline. `applied` starts from them. A later change on disk is told as
+a note against them, as `rulesNotes` does today. When the engine lists none (`instructionFiles` undefined, because
+another hook rewrote the text), `applied` is unknown, and the next note holds every rule of the mod in full.
 
-A rule file is one whose folder is the link `<config>/rules/<mod>`, or the `rules` folder of any copy of that mod's
-plugin in `~/.claude/plugins/cache`, because a session that loaded an older copy holds that copy's path. Dent's old
-rules came from a copy under `Developer-linked/cmod/20.18.14-…/rules`.
+**How the sessions open today get it.** A running session runs the plugin it started with, so none of this is in it
+until it reloads. The release's installer runs `cmod sessions reload <session>` for each running orchestrator session,
+the Reload the plugin already offers a person after an update. The reloaded module has no baseline, so its first
+prompt carries the rules of each mod in full, once, at the end: about 5 KB (1,300 tokens) per session, a cost paid
+once for the release and never again. A compaction then makes a baseline from what the engine loaded.
 
-`prompt.context` fires when the conversation starts and after a compaction or a clear. Between them, the plugin's
-existing `beforePrompt` hook already runs `cmod rules sync` and knows when a rule file changed (`watched` mtimes).
-It then calls `$.ui.invalidate("prompt.context")`, so the engine asks the hook again before the next request.
-
-Deleted from `src/mod.ts`: `applied`, `rulesNotes`, and the note `rulesNote` returns. Kept: `followRules` runs the
-sync and places the links. Tests in `tests/mod.test.ts` that expect a note ("adds these rules", "no longer apply",
-"changed these rules") change to expect the hook's answer.
+Deleted from `src/mod.ts`: the line that starts `applied` from the rules on disk when the module starts. Tests in
+`tests/mod.test.ts` change to start `applied` from `instructionFiles`.
 
 ## Verification
 
 1. `tests/mod.test.ts`, red first. The test kit fires `prompt.context` with an `instructionFiles` list that holds an
-   older `replies.md` of the cmod plugin, and the sync answers the installed text. The hook's answer holds the
-   installed text. A file whose rule is gone is dropped, and an unchanged list comes back as given.
+   older `replies.md` of the cmod plugin, and the sync answers the installed text. The next prompt's note holds the
+   changed rule and no other. With `instructionFiles` undefined, the note holds every rule once.
    Command: `bun test tests/mod.test.ts -t instruction`. Expected: 3 pass.
-2. A rule file changes between two prompts: `$.ui.invalidate("prompt.context")` runs once, before the second prompt,
-   and not when nothing changed. Same file and command.
+2. The hook's answer equals its input: the test compares them. Expected: equal.
 3. Live, in a real Claude Code session: start a probe with `env -u CLAUDE_CODE_SESSION_ID cmod sessions start`,
-   change a rule file of a mod linked for it, send one prompt, and ask the probe to quote that rule. Expected: the
-   new text. Then leave a probe running across a `cmod update` and ask the same. Expected: the installed text.
-   Command: `cmod sessions read messages <probe> --last 2`.
+   change a rule file of a mod linked for it, send one prompt, and read what the next request cost. Command:
+   `cmod sessions read usage <probe>`. Expected: input tokens that were cached stay cached, and the new tokens are
+   about the note's length.
+4. Live: `cmod sessions reload <probe>` on a probe that started on the older plugin copy. Expected: its next prompt
+   carries the rules in full once, and the one after carries none.
 
 ## Done when
 
 - Each running orchestrator session holds the reply rules of the installed cmod after its next prompt:
-  `cmod sessions search "time tag" --session <session> --context <n>` finds no older text, and dent's next reply that
-  names a time uses the time tag.
-- No transcript holds the note "The <mod> mod changed these rules": `cmod sessions search "changed these rules"
-  --session <probe>` finds none after step 3 of Verification.
+  `cmod sessions search "#time:" --session <session>` finds the time tag line in a note or in its start, and dent's next
+  reply that names a time uses the time tag.
+- No session's cached prefix is lost: step 3 of Verification.
 
 ## Revisions
 
-1. Moved from the reply #th_p6ordy5ykyao-391qpj. Its content is the same. It adds the plugin's Capabilities line, the
-   rule-file matching, and the invalidation.
+1. Moved from the reply #th_p6ordy5ykyao-391qpj, with the plugin's Capabilities line and the rule-file matching.
+2. Round 1 of #th_p6ordy5ykyao-3a0qpj: the hook only reads, the note stays at the end so no head is rewritten and
+   the cost is stated, and open sessions get the new plugin through `cmod sessions reload`, which sends the rules in
+   full once.
