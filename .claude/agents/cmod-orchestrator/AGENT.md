@@ -5,7 +5,7 @@ description: |
   releases, hands each thread to a builder, and judges what returns.
 color: blue
 model: opus
-effort: high
+effort: medium
 metadata:
   totalrecall:
     memory: project

@@ -26,7 +26,12 @@ export type Steps = {
   hotkeys?: Hotkeys
   approve?: true
   permissions?: readonly string[]
+  agentSettings?: AgentSettingsDeclared
 }
+
+export type AgentSettingsDeclared = Readonly<Record<string, { readonly type: (typeof settingTypes)[number]; readonly enum?: readonly string[]; readonly description?: string }>>
+
+const settingTypes = ['string', 'number', 'boolean', 'array', 'object'] as const
 
 const listPermissions = ['network', 'run', 'files', 'config'] as const
 const flagPermissions = ['conversation', 'prompt', 'model', 'tasks', 'tools', 'approve'] as const
@@ -67,6 +72,10 @@ function xdgFolder(env: Record<string, string | undefined>, variable: 'XDG_DATA_
 export function storeFolder(env: Record<string, string | undefined>): string {
   return xdgFolder(env, 'XDG_DATA_HOME', '.local/share')
 }
+
+export const agentKeys: ReadonlySet<string> = new Set(['name', 'description', 'roles', 'model', 'effort', 'color', 'tools', 'metadata'])
+
+export const recordsFolder = (store: string): string => `${store}/records`
 
 export function recordPath(store: string, name: string): string {
   return `${store}/records/${checkedName(name)}.json`
@@ -198,6 +207,7 @@ export function readSteps(pkg: unknown): Steps | undefined {
     ...readCommand(steps, 'uninstall'),
     ...(program === undefined ? {} : { program }),
     ...readHotkeys(steps['hotkeys']),
+    ...readAgentSettings(steps['agentSettings']),
     ...(approve === true || permissions.includes('approve') ? { approve: true as const } : {}),
     ...(permissions.length === 0 ? {} : { permissions }),
   }
@@ -556,6 +566,17 @@ function readHotkeys(hotkeys: unknown): Steps {
   const fix = 'cmod check writes it from the hotkeys defineMod declares, so run cmod check.'
   if (!isObject(hotkeys) || !Object.values(hotkeys).every((each) => isObject(each) && typeof each['title'] === 'string' && (each['default'] === undefined || typeof each['default'] === 'string'))) throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`)
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
+}
+
+function readAgentSettings(declared: unknown): Steps {
+  if (declared === undefined) return {}
+  const example = 'such as "agentSettings": { "memory": { "type": "string", "enum": ["user", "project"] } }'
+  if (!isObject(declared)) throw new Error(`package.json "cmod.agentSettings" must be an object of settings, ${example}.`)
+  for (const [key, setting] of Object.entries(declared)) {
+    if (agentKeys.has(key)) throw new Error(`package.json "cmod.agentSettings" declares ${key}, which every agent already has. Rename it.`)
+    if (!isObject(setting) || !(settingTypes as readonly unknown[]).includes(setting['type'])) throw new Error(`package.json "cmod.agentSettings.${key}" needs a type, one of ${settingTypes.join(', ')}, ${example}.`)
+  }
+  return { agentSettings: declared as AgentSettingsDeclared }
 }
 
 export const coreVersion = '31.0.6'

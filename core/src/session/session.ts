@@ -1,3 +1,4 @@
+import type { Agent, AgentDefinition } from '../agent.js'
 import type { Subscription } from '../utils/subscription.js'
 import type { Matcher } from '../utils/matcher.js'
 import type { Sender } from './context/turn/message/sender.js'
@@ -247,6 +248,7 @@ export type LaunchIntent = {
   readonly model?: string
   readonly effort?: string
   readonly agentType?: string
+  readonly agent?: Pick<AgentDefinition, 'name' | 'description' | 'color' | 'tools' | 'settings'>
   readonly instructions?: string
   readonly permissions?: RolePermissions
   readonly telemetry?: { readonly endpoint: string }
@@ -289,7 +291,11 @@ type StartSettings = {
   readonly options?: Readonly<Record<string, string>>
 }
 
-export type SessionStart = StartSettings & { readonly id?: SessionId; readonly prompt?: string; readonly title?: string; readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId; readonly isForeground?: true; readonly task?: string; readonly fork?: { readonly source: SessionId; readonly at?: string }; readonly claims?: readonly string[]; readonly agent?: string; readonly asAgent?: boolean; readonly forkedFrom?: SessionId; readonly pluginDirs?: readonly string[]; readonly args?: readonly string[]; readonly disablesInstalledPlugins?: boolean }
+export type SessionStart = Omit<StartSettings, 'agentType'> & SessionPlace & { readonly agent?: Agent | AgentDefinition }
+
+export type SessionStartWire = StartSettings & SessionPlace & { readonly agent?: string; readonly definition?: AgentDefinition }
+
+type SessionPlace = { readonly id?: SessionId; readonly prompt?: string; readonly title?: string; readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId; readonly isForeground?: true; readonly task?: string; readonly fork?: { readonly source: SessionId; readonly at?: string }; readonly claims?: readonly string[]; readonly asAgent?: boolean; readonly forkedFrom?: SessionId; readonly pluginDirs?: readonly string[]; readonly args?: readonly string[]; readonly disablesInstalledPlugins?: boolean }
 
 export type TaskStartArgs = StartSettings & { readonly prompt: string; readonly title: string; readonly isBackground?: boolean } & (
     | { readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly fork?: never }

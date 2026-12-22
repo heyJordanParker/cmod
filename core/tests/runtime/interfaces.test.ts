@@ -9,7 +9,7 @@ import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, Subage
 import { claudeCodeHarness, isObject, type JsonValue } from '../../src/records.js'
 import { Reply } from '../../src/session/context/turn/message/reply.js'
 import type { SessionData } from '../../src/session/conversation.js'
-import type { Mail, SessionStart } from '../../src/session/session.js'
+import type { Mail, SessionStartWire } from '../../src/session/session.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 import { program, type Program } from '../../src/jobs/program.js'
@@ -1521,7 +1521,7 @@ test("a session started asAgent joins its parent's agent with no owner: the agen
 })
 
 test("a session started asAgent names its parent, so every client nests it under the session that started it, and its instance names the session it joined", async () => {
-  const launched: SessionStart[] = []
+  const launched: SessionStartWire[] = []
   const computer: Computer = { ...noSessions, session: (session) => sessionNamed(session, true), start: async (start) => (launched.push(start), { id: SessionId.parse('branch'), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-16T18:00:00.000Z' }) }
   const { serve, fetch } = servedComputer({}, {}, { computer })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })

@@ -1,6 +1,7 @@
 import type { CmodDependencies, CmodInterfaces, ConfigRow as ClaudeConfigRow, FsStatOptions, HookStream, HttpInit, HttpResponse, ModelCompleteOptions, ModelCompleteRequest, ModelCompleteResult, ModelTextBlock, ProcessRunInit, ProcessRunResult, ProcessSpawnChunk, ProcessSpawnRequest, ProcessSpawnResult, Settings } from './harness.js'
 import type { AskOptions } from './ui/types.js'
 export type {} from './claude-code/types.js'
+import type { Agent, AgentDefinition, Project } from './agent.js'
 import { checkHotkeys, type Hotkey, type HotkeyInit, type Hotkeys } from './hotkeys.js'
 import { checkSteps, type Step } from './installer.js'
 import { checkOptions, type Option, type Options, type OptionValues } from './options.js'
@@ -130,8 +131,6 @@ export type Span = {
 export type TelemetryFilter = { readonly since?: string; readonly sessions?: readonly SessionId[]; readonly roles?: readonly string[]; readonly name?: string; readonly attributes?: Readonly<Record<string, JsonValue>>; readonly limit?: number }
 
 export type TelemetryPage = { readonly spans: readonly Span[]; readonly unreached: readonly Pick<Device, 'id' | 'name'>[] }
-
-export type AgentType = { readonly name: string; readonly description: string; readonly roles: readonly Role[]; readonly instructions: string; readonly model?: string; readonly effort?: string; readonly color?: string; readonly metadata: Metadata }
 
 export type SkillInfo = { readonly name: string; readonly description: string; readonly path: string; readonly metadata: Metadata; readonly error?: string }
 
@@ -321,7 +320,12 @@ export type Imports = {
     readonly onRun: OnMethod<CommandRun>
   }
   readonly tools: { list(): Promise<ToolInfo[]>; onChange(listener: () => unknown): Subscription }
-  readonly agents: { list(): Promise<readonly AgentType[]>; onChange(listener: () => unknown): Subscription }
+  readonly agents: {
+    list(): Promise<readonly Agent[]>
+    get(name: string, project: Project | null): Promise<Agent | null>
+    register(agents: readonly AgentDefinition[]): Promise<void>
+    onChange(listener: () => unknown): Subscription
+  }
   readonly roles: { list(): Promise<readonly Role[]>; onChange(listener: () => unknown): Subscription }
   readonly skills: { list(): Promise<SkillInfo[]>; onChange(listener: () => unknown): Subscription }
   readonly config: { list(): Promise<ConfigRow[]> }
@@ -442,6 +446,8 @@ export const tools: Imports['tools'] = {
 
 export const agents: Imports['agents'] = {
   list: () => bound().agents.list(),
+  get: (name, project) => bound().agents.get(name, project),
+  register: (definitions) => bound().agents.register(definitions),
   onChange: (listener) => bound().agents.onChange(listener),
 }
 
@@ -663,7 +669,9 @@ export { AskUserQuestion, CommandOutput, ToolGroup, ToolProgress } from './ui/st
 export { AbovePrompt, BelowPrompt, Dashboard, TurnEnd, Working, type Area, type Widget, type WidgetContext, type WidgetInit } from './ui/areas.js'
 export type { Step } from './installer.js'
 export type { SlashCommand } from './jobs/slash-command.js'
-export type { Tool } from './jobs/tool.js'
+export type { AddedTool } from './jobs/tool.js'
+export { AgentFile, AgentFolder, type Agent, type AgentDefinition, type AgentMod, type Color, type Effort, type File, type Folder, type Instructions, type Project, type Tool } from './agent.js'
+export type { AgentSettings } from './harness.js'
 export { Session, type AnswerOptions, type BeforeMethods, type Surface, type Listener, type ListenerTime, type OnMethods, type ReadOptions, type RecordPart, type Refusal, type SearchOptions, type ListOptions, type JsonValue, type HarnessCapabilities, type HarnessChange, type HarnessRunning, type Model, type LaunchIntent, type LaunchSpec, type Mail, type SessionSend, type SendReceipt, type CommandRunsAt, type Sessions, type CurrentSession, type Placement, type ProjectSetup, type SessionStartAsked, type SessionStarted, type SessionEnded, type ModelChange, type CwdChange, type DirectoryAdd, type Worktree, type Notification, type Elicitation, type ElicitationResponse, type McpServer, type PermissionUpdate, type PermissionCheck, type PermissionRequest, type PermissionDenial, type BatchedCall, type ToolBatch, type Todo, type ReplyDisplay, type Offer, type SubagentOwner, type SessionStart, type ToolCallArgs, type Usage, type RateLimit, type CommandRun, type CommandRunAnswer, type ProcessStatus, type SessionProcess, type Job as SessionJob, type ProcessRunner, type ReleasePolicy, type SessionEvent, type SessionPart } from './session/session.js'
 export { AgentId, DeviceId, HarnessId, MailId, MessageId, NativeId, ProcessId, Sequence, SessionId, SubagentId, type HarnessRef } from './ids.js'
 export type { Attributes, Request } from './telemetry.js'

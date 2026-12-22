@@ -1,13 +1,21 @@
-import type { CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
-import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, SessionWire } from '../mod.js'
+import type { AgentSettings as ClaudeAgentSettings, CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
+import type { AgentDefinition, AgentRecord, Tool } from '../agent.js'
+import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { Device } from '../session/context/turn/device.js'
-import type { Job as SessionJob, SessionStart, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, Model, ProcessStatus } from '../session/session.js'
+import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, Model, ProcessStatus } from '../session/session.js'
 import type { Attributes, Request } from '../telemetry.js'
-import type { Tool } from '../jobs/tool.js'
 
 declare module 'claude-code' {
+  interface AgentSettings {}
   interface CmodInterfaces {
+    'cmod/Agents': {
+      methods: {
+        list(project: string): { agents: AgentRecord[]; roles: Role[]; errors: string[] }
+        register(mod: string, agents: AgentDefinition[]): null
+      }
+      events: { Change: Record<never, never> }
+    }
     'cmod/Board': {
       methods: {
         upload(as: string | null, file: { data: string; name: string; type?: string }): BoardAttachment
@@ -77,7 +85,7 @@ declare module 'claude-code' {
         abort(session: string, input: { turn?: string } | null, context?: { project?: string; caller?: string; task?: string }): void
         end(session: string, input: { message?: string } | null, context?: { project?: string; caller?: string }): void
         startTask(session: string, task: TaskStartArgs, context?: { project?: string; caller?: string }): { id: string; title: string; openedBy: string; openedAt: string; agentType?: string; model?: string; forkedFrom?: string; isBackground?: true }
-        start(task: SessionStart): ReturnType<CmodInterfaces['cmod/Sessions']['methods']['session']>
+        start(task: SessionStartWire): ReturnType<CmodInterfaces['cmod/Sessions']['methods']['session']>
         update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; repositoryUrl?: string | null; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null }, context?: { project?: string; caller?: string; task?: string }): void
         open(session: string, input?: null, context?: { project?: string; caller?: string }): { id: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; jobs: readonly SessionJob[]; hasBackgroundWork: boolean; runner: ProcessRunner; isOwned: boolean }
         release(session: string, input?: null, context?: { project?: string; caller?: string }): void
@@ -226,4 +234,5 @@ declare module 'claude-code' {
 declare module '../harness.js' {
   interface CmodDependencies extends ClaudeDependencies {}
   interface CmodInterfaces extends ClaudeInterfaces {}
+  interface AgentSettings extends ClaudeAgentSettings {}
 }

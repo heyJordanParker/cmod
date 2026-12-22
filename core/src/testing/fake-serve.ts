@@ -1,9 +1,12 @@
+import type { AgentDefinition } from '../agent.js'
+import { catalogOf, catalogPatterns, type CatalogFile } from '../runtime/agents.js'
+import { serveAgents } from '../runtime/serve-agents.js'
 import { agentIdOfName, MailId, mintAgentId, type SessionId } from '../ids.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import type { HttpInit, HttpResponse } from '../harness.js'
 import type { ModSession } from '../harness.js'
 import { callDeadline } from '../runtime/deadline.js'
-import { devicesInterface, filesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type ForwardedRequest, type Implementation, type KeptClaim, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
+import { agentsInterface, devicesInterface, filesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type ForwardedRequest, type Implementation, type KeptClaim, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
 import { bunYaml } from '../runtime/bun.js'
 import { serveFiles, type FileSystem } from '../runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '../runtime/watched-files.js'
@@ -37,6 +40,8 @@ export type FakeServe = {
 export type FakeRunning = { readonly mod: string; readonly program: string; readonly device?: Here; readonly fetch: (request: ForwardedRequest) => { readonly status: number; readonly text: string } | Promise<{ readonly status: number; readonly text: string }> }
 
 export const programSockets = '/test/programs/'
+
+export const fakeHome = '/test/home'
 
 export type ServeClock = { now(): number; after(ms: number, run: () => void): unknown }
 
@@ -290,6 +295,8 @@ export function fakeServe(
   }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly filesEvery?: ModSession['clock']['every']; readonly board?: Implementation; readonly report?: (error: unknown) => void },
 ): FakeServe {
   const adapters: FakeServe['adapters'] = new Map()
+  const registered = new Map<string, readonly AgentDefinition[]>()
+  const servedFiles = files === undefined ? undefined : serveFiles({ fs: files, yaml: bunYaml, warn: () => undefined })
   const kept: SessionComputer = { ...unfaked, ...memoryMail() }
   const answer = <Key extends keyof SessionComputer>(key: Key): SessionComputer[Key] => fakes()[key] ?? kept[key]
   const linked = new Map<string, FakeServe>()
@@ -333,8 +340,16 @@ export function fakeServe(
       return scanFiles().catch(report)
     },
     ...(terminals === undefined ? {} : { terminals }),
-    ...(files === undefined ? {} : { files: serveFiles({ fs: files, yaml: bunYaml, warn: () => undefined }) }),
+    ...(servedFiles === undefined ? {} : { files: servedFiles }),
     ...(board === undefined ? {} : { board }),
+    agents: serveAgents({
+      async catalog(project) {
+        const find = servedFiles?.['find'] as ((patterns: string[]) => Promise<CatalogFile[]>) | undefined
+        return catalogOf({ found: (await find?.(catalogPatterns(fakeHome, project))) ?? [], home: fakeHome, root: project, registered: [...registered].map(([mod, agents]) => ({ mod, agents })) })
+      },
+      keep: (mod, agents) => void registered.set(mod, agents),
+      changed: () => routing.interfaces.emit(agentsInterface, 'Change', {}),
+    }),
     programs: {
       store,
       files: { list: programs?.files?.list ?? (async () => []), read: instanceOf },

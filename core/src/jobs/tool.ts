@@ -9,7 +9,7 @@ import { withinDeadline } from './context.js'
 
 const toolName = /^[A-Za-z0-9_-]{1,64}$/
 
-export type Tool = { readonly name: string; remove(): void }
+export type AddedTool = { readonly name: string; remove(): void }
 
 export function tool<const Schema extends object = { type: 'object' }, State extends object = Record<never, never>>(options: {
   readonly name: string
@@ -17,7 +17,7 @@ export function tool<const Schema extends object = { type: 'object' }, State ext
   readonly inputSchema?: Schema
   readonly isDeferred?: boolean
   readonly execute: (input: Schema extends JSONSchema ? FromSchema<Schema> : never, mod: Mod<State>) => unknown
-}): Job<Tool, State> {
+}): Job<AddedTool, State> {
   const { name, description, inputSchema, isDeferred, execute } = options
   return (job) => {
     const { mod, announce, reserveName } = job

@@ -1,5 +1,7 @@
-import type { FileMatch, Imports, SkillInfo, ToolInfo } from '../mod.js'
-import { catalogOf, catalogPatterns, type Catalog } from './agents.js'
+import type { Agent, AgentRecord } from '../agent.js'
+import type { FileMatch, Imports, InterfaceProvider, SkillInfo, ToolInfo } from '../mod.js'
+import { catalogPatterns } from './agents.js'
+import type { agentsInterface } from './interfaces.js'
 import type { JsonValue } from '../session/session.js'
 import { developmentPath } from '../records.js'
 import { ifMissing } from '../utils/paths.js'
@@ -16,6 +18,8 @@ type Folder = { readonly source: string; readonly plugin?: string; readonly fold
 
 type Listener = () => unknown
 
+type AgentsServed = InterfaceProvider<typeof agentsInterface>
+
 export type Listing = Pick<Imports, 'tools' | 'agents' | 'roles' | 'skills'> & { changed(): void }
 
 type InstalledPlugins = { readonly plugins?: Readonly<Record<string, readonly { readonly installPath: string }[]>> }
@@ -30,6 +34,7 @@ const nameOf = ({ path, name }: FileMatch): string => name ?? path.split('/').at
 
 export function createListing({
   claude,
+  agents,
   files,
   places,
   watches,
@@ -37,6 +42,7 @@ export function createListing({
   report,
 }: {
   readonly claude: ModSession
+  readonly agents: () => AgentsServed
   readonly files: ModFiles
   readonly places: Places
   readonly watches: Watches
@@ -83,11 +89,27 @@ export function createListing({
     }
   }
 
-  const catalog = async (): Promise<Catalog> => {
-    const root = places.projectRoot()
-    const read = catalogOf(await files.find(catalogPatterns(places.home, root)), places.home, root)
+  const catalog = async (project = places.projectRoot()) => {
+    const read = await agents().list(project)
     for (const error of read.errors) report({ id: `agents:${error}`, message: 'An agent or role file was skipped', error: new Error(error) })
     return read
+  }
+
+  const agentOf = ({ instructions, ...record }: AgentRecord): Agent => {
+    const written = typeof instructions === 'string' ? [] : instructions
+    const paths = written.map(({ path }) => path)
+    return {
+      ...record,
+      instructions: {
+        files: written,
+        async read() {
+          if (typeof instructions === 'string') return instructions.trim()
+          const found = await files.find(paths)
+          return paths.map((path) => (found.find((file) => file.path === path)?.body ?? '').trim()).filter((text) => text !== '').join('\n\n')
+        },
+        onChange: (listener) => (paths.length === 0 ? subscribe('agents', listener) : watches.add(paths, () => run(listener))),
+      },
+    }
   }
 
   const usage = async () => (await claude.session.usage({ breakdown: 'summary' })).context.breakdown
@@ -112,8 +134,14 @@ export function createListing({
         watching[kind] = undefined
         if (listeners[kind].size === 0) return
         const root = places.projectRoot()
-        const patterns = catalogPatterns(places.home, root).map((pattern) => pattern.replace('/AGENT.md', '/*.md')).filter((pattern) => !pattern.endsWith('/INSTRUCTIONS.md'))
-        if (listeners[kind].size > 0) watching[kind] = watches.add(patterns, () => notify(kind))
+        const files = watches.add(catalogPatterns(places.home, root), () => notify(kind))
+        const registered = agents().onChange(() => notify(kind))
+        watching[kind] = {
+          remove() {
+            files.remove()
+            registered.remove()
+          },
+        }
       })
       .catch((error: unknown) => report({ id: `${kind}:onChange`, message: `Could not watch the ${kind} files`, error }))
   }
@@ -137,7 +165,14 @@ export function createListing({
       onChange: (listener) => subscribe('tools', listener),
     },
     agents: {
-      list: async () => (await catalog()).agentTypes,
+      list: async () => (await catalog()).agents.map(agentOf),
+      async get(name, project) {
+        const found = (await catalog(project?.path ?? '')).agents.find((agent) => agent.name === name)
+        return found === undefined ? null : agentOf(found)
+      },
+      async register(definitions) {
+        await agents().register(claude.plugin.name, [...definitions])
+      },
       onChange: (listener) => subscribe('agents', listener),
     },
     roles: {

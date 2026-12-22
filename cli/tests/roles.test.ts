@@ -1,8 +1,8 @@
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
 import { SessionId, NativeId } from '@cmodjs/core/src/ids.js'
-import { withAgentType, withRoles } from '../src/agents.js'
-import { cmod, deleteTemporaryHomes, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
+import { agentCatalogs } from '../src/agents.js'
+import { cmod, deleteTemporaryHomes, startCmod, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -19,34 +19,38 @@ const roleFiles = {
   '.agents/agents/builder/INSTRUCTIONS.md': 'Build from the brief.\n',
 }
 
-test('cmod roles lists the roles and agent types of every project and of the folder it reads', async () => {
+const { withAgent, withRoles } = agentCatalogs({ registered: () => [], definedFor: () => undefined })
+
+test('cmod roles lists the roles and agents of every project and of the folder it reads', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { ...roleFiles, 'app/.git/HEAD': 'ref: refs/heads/main\n', 'app/.agents/roles/reviewer.md': '---\ndescription: Reviews the app\n---\nReview it.\n' })
 
+  await startCmod(home, 'serve').firstLine()
   const listed = await cmod(home, 'roles', '--cwd', join(home, 'app'), '--json')
 
   expect(listed.exitCode).toBe(0)
-  const { roles, agentTypes } = JSON.parse(listed.stdout) as { roles: { name: string }[]; agentTypes: { name: string; roles: { name: string }[] }[] }
-  expect([roles.map((role) => role.name), agentTypes.map((agentType) => [agentType.name, agentType.roles.map((role) => role.name)])]).toEqual([['default', 'engineer', 'reviewer'], [['builder', ['engineer']]]])
+  const { roles, agents } = JSON.parse(listed.stdout) as { roles: { name: string }[]; agents: { name: string; roles: { name: string }[] }[] }
+  expect([roles.map((role) => role.name), agents.map((agent) => [agent.name, agent.roles.map((role) => role.name)])]).toEqual([['default', 'engineer', 'reviewer'], [['builder', ['engineer']]]])
 })
 
-test('cmod roles lists the folder agent types beside a file in the agents folder, such as a Claude Code one-file agent, which it skips', async () => {
+test('cmod roles lists a one-file agent beside an agent folder', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { ...roleFiles, '.agents/agents/cto.md': '---\nname: cto\ndescription: Researches first\n---\nYou are the CTO.\n' })
 
+  await startCmod(home, 'serve').firstLine()
   const listed = await cmod(home, 'roles', '--cwd', home, '--json')
 
-  expect([listed.exitCode, listed.stderr, (JSON.parse(listed.stdout || '{}') as { agentTypes?: { name: string }[] }).agentTypes?.map((agentType) => agentType.name)]).toEqual([0, '', ['builder']])
+  expect([listed.exitCode, listed.stderr, (JSON.parse(listed.stdout || '{}') as { agents?: { name: string }[] }).agents?.map((agent) => agent.name)]).toEqual([0, '', ['builder', 'cto']])
 })
 
-test("a launch hands the harness its agent type's composed instructions, its roles' permissions, and the agent type's model", async () => {
+test("a launch hands the harness its agent, the composed instructions, its roles' permissions, and the agent's model", async () => {
   const home = await temporaryHome()
   await writeFiles(home, { ...roleFiles, 'app/.git/HEAD': 'ref: refs/heads/main\n' })
   process.env['HOME'] = home
 
-  const intent = withAgentType({ kind: 'start', native: NativeId.parse('n1'), cwd: join(home, 'app'), agentType: 'builder' })
+  const intent = withAgent({ kind: 'start', native: NativeId.parse('n1'), cwd: join(home, 'app'), agentType: 'builder' }, SessionId.parse('n1'))
 
-  expect([intent.instructions, intent.permissions, intent.model]).toEqual(['You write code.\n\nBuild from the brief.', { deny: ['Bash(git push --force:*)'], ask: [] }, 'sonnet'])
+  expect([intent.instructions, intent.permissions, intent.model, intent.agent]).toEqual(['You write code.\n\nBuild from the brief.', { deny: ['Bash(git push --force:*)'], ask: [] }, 'sonnet', { name: 'builder', description: 'Builds', color: null, tools: null, settings: {} }])
 })
 
 test("a session's record carries its agent type's roles and their settings, and a session with no agent type the default role", async () => {
@@ -58,4 +62,31 @@ test("a session's record carries its agent type's roles and their settings, and 
   const [builder, plain] = withRoles([{ id: SessionId.parse('b'), agentType: 'builder', project: app, cwd: app }, { id: SessionId.parse('p'), project: app, cwd: app }])
 
   expect([builder?.roles?.map((role) => role.name), builder?.roleSettings, plain?.roles?.map((role) => role.name), plain?.roleSettings]).toEqual([['engineer'], { anyhost: { backup: { keep: '7d' } } }, ['default'], { anyhost: { backup: { keep: '30d' } } }])
+})
+
+test("a session started on an agent defined in the call launches with that agent's instructions, though no list holds it", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, roleFiles)
+  process.env['HOME'] = home
+  const probe = { name: 'probe', description: 'Answers one question', roles: [], instructions: 'Answer in one word.', model: { name: 'haiku' }, effort: null, color: null, tools: null, project: null, settings: {} }
+  const defining = agentCatalogs({ registered: () => [], definedFor: () => probe })
+
+  const intent = defining.withAgent({ kind: 'start', native: NativeId.parse('n1'), cwd: home, agentType: 'probe' }, SessionId.parse('n1'))
+
+  expect([intent.instructions, intent.model, intent.agent?.name, defining.catalogFor(home).agents.map((agent) => agent.name)]).toEqual(['Answer in one word.', 'haiku', 'probe', ['builder']])
+})
+
+test("an agent's own frontmatter key reaches the mod whose package.json declares it", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    ...roleFiles,
+    '.agents/agents/lead.md': '---\ndescription: Leads\nmemory: project\n---\nLead the app.\n',
+    'mods/recall/package.json': JSON.stringify({ name: 'recall', cmod: { agentSettings: { memory: { type: 'string' } } } }),
+    '.local/share/cmod/records/recall.json': JSON.stringify({ name: 'recall', root: join(home, 'mods/recall') }),
+  })
+  process.env['HOME'] = home
+
+  const [lead] = withRoles([{ id: SessionId.parse('l'), agentType: 'lead', project: home, cwd: home }])
+
+  expect(lead?.roleSettings).toEqual({ anyhost: { backup: { keep: '30d' } }, recall: { memory: 'project' } })
 })

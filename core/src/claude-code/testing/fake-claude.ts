@@ -12,7 +12,7 @@ import { untagged } from '../../session/context/turn/message/note.js'
 import { elements } from './fake-elements.js'
 import { fakeFiles } from '../../testing/fake-files.js'
 import type { FileSystem } from '../../runtime/files.js'
-import { fakeServe, programSockets, type FakeServe } from '../../testing/fake-serve.js'
+import { fakeHome, fakeServe, programSockets, type FakeServe } from '../../testing/fake-serve.js'
 import type { Implementation, SessionComputer } from '../../runtime/interfaces.js'
 import { abortedWith, ownDispatch } from '../../testing/dispatch.js'
 
@@ -343,7 +343,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
       }),
     },
     env: {
-      home: async () => '/test/home',
+      home: async () => fakeHome,
       dataHome: async () => undefined,
       cacheHome: async () => undefined,
       configHome: async () => undefined,

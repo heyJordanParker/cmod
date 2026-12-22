@@ -206,7 +206,7 @@ import { agents, clipboard, commands, config, device, fs, http, metadata, model,
 
 - `sessions` is the conversations: the one the mod runs in, every other one, and search across them. Everything that happens in a session, from a prompt to a permission dialog, is a method on it ([session.md](session.md)).
 - `commands` is every slash command: it lists them, runs one, and hears or changes each run.
-- `tools`, `agents`, and `skills` list what the session has, each with the file's metadata for an agent type or a Skill, and tell a change.
+- `tools`, `agents`, and `skills` list what the session has, each Skill with its file's metadata, and tell a change.
 - `settings` is Claude Code's `settings.json` files: the person's, the project's, and the project's local one.
 - `config` is the rows of Claude Code's `/config` menu.
 - `model` asks a model one question, outside the conversation.
@@ -389,24 +389,51 @@ type ToolInfo = { readonly name: string; readonly description: string; readonly 
 ## agents and roles: who an agent is and what it may do
 
 ```ts
-agents.list(): Promise<readonly AgentType[]>
+agents.list(): Promise<readonly Agent[]>
+agents.get(name: string, project: Project | null): Promise<Agent | null>
+agents.register(agents: readonly AgentDefinition[]): Promise<void>
 agents.onChange(listener: () => unknown): Subscription
 roles.list(): Promise<readonly Role[]>
 roles.onChange(listener: () => unknown): Subscription
 
-type AgentType = { readonly name: string; readonly description: string; readonly roles: readonly Role[]; readonly instructions: string; readonly model?: string; readonly effort?: string; readonly color?: string; readonly metadata: Metadata }
+type AgentDefinition = {
+  readonly name: string
+  readonly description: string
+  readonly roles: readonly Role[]
+  readonly instructions: readonly File[] | string
+  readonly model: Model | null
+  readonly effort: Effort | null
+  readonly color: Color | null
+  readonly tools: readonly Tool[] | null
+  readonly project: Project | null
+  readonly settings: AgentSettings
+}
+type Agent = Omit<AgentDefinition, 'instructions'> & { readonly instructions: Instructions; readonly definedBy: AgentFile | AgentFolder | AgentMod }
+type Instructions = { readonly files: readonly File[]; read(): Promise<string>; onChange(listener: () => unknown): Subscription }
+type Tool = { readonly name: string; readonly pattern: string | null }
 type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly metadata: Metadata }
 type RolePermissions = { readonly deny: readonly string[]; readonly ask: readonly string[] }
 ```
 
-Roles copy Ansible's roles: an agent type lists its roles in order, as a playbook does, each role holds instructions and settings every agent type with it shares, and a later value replaces an earlier one.
+`Model`, `Effort`, and `Color` are `{ name }`. `File`, `Folder`, and `Project` are `{ path }`, a whole path.
+
+Roles copy Ansible's roles: an agent lists its roles in order, as a playbook does, each role holds instructions and settings every agent with it shares, and a later value replaces an earlier one.
 
 - A role is one Markdown file, `~/.agents/roles/<role>.md` for every project or `<project>/.agents/roles/<role>.md`, which replaces the role of the same name for that project. Its frontmatter holds `description`, `color`, `permissions` (`deny` and `ask`, in Claude Code's permission rule form) and `metadata`, each system's settings under its own key. Its body is its `instructions`.
-- An agent type is a folder, `~/.agents/agents/<agent>/` or `<project>/.agents/agents/<agent>/`, which replaces the one of the same name. Its `AGENT.md` frontmatter holds `description`, `roles` as a list, `model`, `effort`, `color`, and `metadata`, and its `INSTRUCTIONS.md` holds its own `instructions`.
-- `metadata` is every system's value, such as `{ anyhost: { backup: { keep: '30d' } }, totalrecall: { memory: 'project' } }`. A session reads its merged value with `session.settings(system)`.
-- A role an agent type lists that no file holds is skipped, and the Log names it.
-- `onChange` runs when a role file or an agent folder changes, is added, or goes.
-- `cmod roles` prints the roles and agent types a session in a folder reads.
+- An agent is one file, `.agents/agents/<agent>.md`, whose frontmatter holds `description`, `roles` as a list, `model`, `effort`, `color`, and `tools`, and whose body is its instructions. It can also be a folder, `.agents/agents/<agent>/`, with the same file as `AGENT.md` and more instructions in `instructions/*.md`, read in the order of their names. Both live in `~` for every project or in a project for that one.
+- Every other frontmatter key is a setting, at the top level: `memory: project`. A mod declares the ones it reads in its `package.json`, and reads them with `session.settings('<mod>')`:
+
+  ```json
+  { "cmod": { "agentSettings": { "memory": { "type": "string", "enum": ["user", "project"] } } } }
+  ```
+
+  When two mods declare one key, the first by name reads it, and the Log names both. A mod types its keys by adding to `AgentSettings` in `'claude-code'` in its own types file.
+- `register` replaces every agent this mod registered before, so `register([])` removes them. An agent with a `project` lists only there, and one whose `project` is `null` lists in every project.
+- One name is one agent. The project's own files come first, then agents registered for the project, then the person's own files, then agents registered for every project.
+- `instructions.read()` reads the files again at each call, so an edit shows with no new `list`.
+- A role an agent lists that no file holds is skipped, and the Log names it.
+- `onChange` runs when a role file or an agent changes, is added, or goes.
+- `cmod roles` prints the roles and agents a session in a folder reads.
 
 ## skills: the session's Skills
 

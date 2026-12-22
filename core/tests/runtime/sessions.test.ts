@@ -308,7 +308,7 @@ test('a session sessions.start started in a folder reads the agent type it was s
   const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }))
   await tested.start()
 
-  const started = await sessions.start({ cwd: '/work/app', title: 'Review the release', agentType: 'cto' })
+  const started = await sessions.start({ cwd: '/work/app', title: 'Review the release', agent: { name: 'cto', description: '', roles: [], instructions: '', model: null, effort: null, color: null, tools: null, project: null, settings: {} } })
 
   expect((await sessions.get(started.id)).agentType).toBe('cto')
 })
@@ -317,7 +317,7 @@ test('a fork sessions.start starts as an agent type with a model reads both back
   const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }))
   await tested.start()
 
-  const started = await sessions.start({ fork: { source: sessions.current.id }, title: 'Answer the probe', agentType: 'recallprobe', model: 'claude-haiku-5-5' })
+  const started = await sessions.start({ fork: { source: sessions.current.id }, title: 'Answer the probe', agent: { name: 'recallprobe', description: '', roles: [], instructions: '', model: null, effort: null, color: null, tools: null, project: null, settings: {} }, model: 'claude-haiku-5-5' })
   const read = await sessions.get(started.id)
 
   expect({ agentType: read.agentType, model: read.model, forkedFrom: read.forkedFrom }).toEqual({ agentType: 'recallprobe', model: 'claude-haiku-5-5', forkedFrom: sessions.current.id })

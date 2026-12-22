@@ -9,7 +9,7 @@ import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Reply } from '../session/context/turn/message/reply.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import type { SubagentStatus } from '../session/subagent.js'
-import { waitConditions, type EndReason, type ExportOptions, type SessionExport, type ListOptions, type ProcessStatus, type SendReceipt, type SessionEnd, type SessionPart, type SessionProcess, type SessionStart, type WaitCondition } from '../session/session.js'
+import { waitConditions, type EndReason, type ExportOptions, type SessionExport, type ListOptions, type ProcessStatus, type SendReceipt, type SessionEnd, type SessionPart, type SessionProcess, type SessionStartWire, type WaitCondition } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
@@ -139,6 +139,8 @@ export const databaseInterface = 'cmod/Database'
 export const moveInterface = 'cmod/Move'
 
 export const telemetryInterface = 'cmod/Telemetry'
+
+export const agentsInterface = 'cmod/Agents'
 
 export const storeParts = ['plugins', 'widgets', 'buildFailures', 'preferences', 'links', 'pluginsOff'] as const
 
@@ -705,7 +707,7 @@ export type SessionComputer = {
   restart(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   askHarness(session: SessionId, act: HarnessAct, args: readonly unknown[]): Promise<unknown>
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf, prompt?: string): Promise<SessionProcess>
-  start(task: SessionStart): Promise<TaskData>
+  start(task: SessionStartWire): Promise<TaskData>
   release(session: SessionId, end: SessionEnd): Promise<void>
   keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): Promise<void>
   choose(session: SessionId, chosen: ChosenSettings, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<{ readonly note: string } | null>
@@ -848,6 +850,7 @@ export function routeSessions({
   database,
   board,
   telemetry,
+  agents,
   onProvidersChange = () => undefined,
   onIntake = () => undefined,
   onTurn = () => undefined,
@@ -868,6 +871,7 @@ export function routeSessions({
   readonly board?: Implementation
   readonly database?: Implementation
   readonly telemetry?: Implementation
+  readonly agents?: Implementation
   readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
   readonly onIntake?: (mail: Mail) => void
   readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void
@@ -1143,7 +1147,7 @@ export function routeSessions({
     }
   }
 
-  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface) || (database !== undefined && name === databaseInterface) || (telemetry !== undefined && name === telemetryInterface)
+  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface) || (database !== undefined && name === databaseInterface) || (telemetry !== undefined && name === telemetryInterface) || (agents !== undefined && name === agentsInterface)
 
   const endOf = (reason: EndReason, by?: string, message?: string): SessionEnd => sessionEnd(reason, now(), by, message)
 
@@ -1698,7 +1702,7 @@ export function routeSessions({
       const sent = held === undefined ? here : copiesOn(mine.id) ? { ...typedAs(held), ...here, cwd: held.data.project, harness: held.data.harness } : await forkedStart(here, held)
       const branch = parent !== undefined && asAgent ? SessionId.parse(typeof sent['id'] === 'string' ? sent['id'] : globalThis.crypto.randomUUID()) : undefined
       if (branch !== undefined && parent !== undefined) computer.joinBranch(branch, parent)
-      const given = { ...sent, ...(branch === undefined ? {} : { id: branch, asAgent: true }), ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStart
+      const given = { ...sent, ...(branch === undefined ? {} : { id: branch, asAgent: true }), ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStartWire
       const started = await computer.start(typeof movedAgent === 'string' && Array.isArray(given.claims) ? { ...given, agent: movedAgent } : given)
       const session = SessionId.parse(started.id)
       if (typeof movedAgent === 'string') computer.adoptAgent(session, movedAgent)
@@ -2488,7 +2492,7 @@ export function routeSessions({
     },
     initialOf: async (listening) =>
       names.includes(listening.interface) && listening.event === 'Change' ? (await Promise.all(await listSessions(listening.initial))).map((data) => ({ args: [data.id], payload: { session: data.id, part: 'running', sequence: latestOf(data.id), data } satisfies SequencedChange })) : [],
-    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(database === undefined ? {} : { [databaseInterface]: database }), ...(telemetry === undefined ? {} : { [telemetryInterface]: telemetry }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
+    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(database === undefined ? {} : { [databaseInterface]: database }), ...(telemetry === undefined ? {} : { [telemetryInterface]: telemetry }), ...(agents === undefined ? {} : { [agentsInterface]: agents }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
     onHeld: (listening) => (listening.interface === filesInterface ? onFilesWatched() : undefined),
     onListen: (_connection, listening) => {
       if (listening.interface === uiInterface) {
@@ -3877,6 +3881,7 @@ export function serveProviders({
       const call = asked as Partial<ProvidedCall>
       if (method !== interfaceMethods.provided || call.program === undefined || call.mod === undefined) return undefined
       if (call.interface === programsInterface && call.method !== 'changed' && caller !== undefined && caller !== cmodPluginName && Array.isArray(call.args) && call.args[0] !== caller) return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} reaches only its own programs, so it cannot reach ${String(call.args[0])}'s.`))
+      if (call.interface === agentsInterface && call.method === 'register' && caller !== undefined && Array.isArray(call.args) && call.args[0] !== caller) return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} registers only its own agents, so it cannot register ${String(call.args[0])}'s.`))
       return beforeDeadline({ after }, callDeadline, methodName(String(call.interface), String(call.method)), (signal) => serve.request(providerActs.call, call, signal))
     },
     provide(name, methods) {

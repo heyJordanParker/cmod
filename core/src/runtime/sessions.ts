@@ -19,7 +19,7 @@ import { claudeCodeHarness, updateOf, withMetadataEntry, type Metadata, type Ses
 import type { ModSession } from '../harness.js'
 import { processOf } from './claude-code-process.js'
 import { defaultReleasePolicy } from './release-policy.js'
-import type { SessionEndRequest, SessionProcess, WaitOptions } from '../session/session.js'
+import type { SessionEndRequest, SessionProcess, SessionStart, SessionStartWire, WaitOptions } from '../session/session.js'
 import { cmodPluginName, whileCmodInstalls } from './dependencies.js'
 import { messageOf } from '../utils/text.js'
 import { callDeadline, listenerOf, PassedTimeout, withinTime, type ListenOptions, type ListenTime } from './deadline.js'
@@ -800,7 +800,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       },
       list: async (options: ListOptions = {}) => (await call<SessionData[]>(conversationMethods.sessions, options)).map(listed),
       harnesses: () => call<string[]>(conversationMethods.harnesses, {}),
-      start: async (start) => listed(await call<SessionData>(conversationMethods.start, start.metadata === undefined ? start : { ...start, metadata: withMetadataEntry({}, name, start.metadata) }).catch((error: unknown) => Promise.reject(new Error(`${name}: ${messageOf(error)}`)))),
+      start: async (start) => listed(await call<SessionData>(conversationMethods.start, { ...startWireOf(start), ...(start.metadata === undefined ? {} : { metadata: withMetadataEntry({}, name, start.metadata) }) }).catch((error: unknown) => Promise.reject(new Error(`${name}: ${messageOf(error)}`)))),
       get: async (id: string) => listed(await call<SessionData>(conversationMethods.session, { session: id })),
       search: (text, matcher, options = {}) => searched({ text, ...searchOptionsOf(options) }, matcher),
     },
@@ -933,6 +933,11 @@ const processFields: { readonly [Name in ProcessFieldsName]: (input: HookFields)
   TodoCreate: todoOf,
   TodoComplete: todoOf,
   ReplyDisplay: (input) => ({ replyId: input['message_id'], index: input['index'], isLast: input['final'], text: input['delta'] }),
+}
+
+export function startWireOf({ agent, ...start }: SessionStart): SessionStartWire {
+  if (agent === undefined) return start
+  return { ...start, agentType: agent.name, ...('definedBy' in agent ? {} : { definition: agent }) }
 }
 
 export async function spawnTask(claude: Pick<ModSession, 'agent'>, task: TaskStartArgs, forkedFrom?: SessionId): Promise<TaskData> {

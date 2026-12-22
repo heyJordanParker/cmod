@@ -9,11 +9,13 @@ import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
 import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, MessageId, mintAgentId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { boardInterface, databaseInterface, telemetryInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { definitionOf, serveAgents } from '@cmodjs/core/src/runtime/serve-agents.js'
+import type { AgentDefinition } from '@cmodjs/core/src/agent.js'
+import { agentsInterface, boardInterface, databaseInterface, telemetryInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { EndReason, HarnessChange, ReleasePolicy, SessionEnd, SessionProcess, SessionStart } from '@cmodjs/core/src/session/session.js'
+import type { EndReason, HarnessChange, ReleasePolicy, SessionEnd, SessionProcess, SessionStartWire } from '@cmodjs/core/src/session/session.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
 import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import { isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
@@ -42,11 +44,11 @@ import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
 import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, type TelemetryFilter, type TelemetryPage } from './telemetry.js'
-import { catalogFor, withRoles } from './agents.js'
+import { agentCatalogs } from './agents.js'
 import { openStore, serveDatabase } from './database.js'
 import { boardDatabase } from './board/stream.js'
 import { sessionRecords, sessionsDatabase } from './session-records.js'
-import { resolve as resolveAgentType } from '@cmodjs/core/src/runtime/agents.js'
+import { resolve as resolveAgent, type RegisteredAgents } from '@cmodjs/core/src/runtime/agents.js'
 
 export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
 
@@ -107,6 +109,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   const records = sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }))
   const telemetry = openTelemetry(join(storeFolder(process.env), 'telemetry.sqlite'))
 
+  const { catalogFor, withRoles, withAgent } = agentCatalogs({ registered: () => mail.registeredAgents(), definedFor: (session) => mail.definedAgent(session) })
+
   const checkoutsOf = async (found: IndexedSession | undefined) => (found?.repository === undefined ? [] : await index.checkoutsOf(found.repository))
 
   const keepKey = async (session: SessionId, found: Repository) => {
@@ -146,7 +150,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const harness = found?.harness ?? claudeCodeHarness
     const cwd = found?.cwd || project || process.cwd()
     const checkouts = await checkoutsOf(found)
-    if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...chosenFor(session, found), ...(owner === undefined ? {} : { owner }), ...(mail.computer.isBranch(session) ? { isBranch: true } : {}) }, pidSettled)))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
+    if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...chosenFor(session, found), ...(owner === undefined ? {} : { owner }), ...(mail.computer.isBranch(session) ? { isBranch: true } : {}) }, pidSettled, withAgent)))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
     return { session }
   }
 
@@ -280,7 +284,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   const withDeadTasks = (tasks: readonly TaskData[], died: string | undefined): TaskData[] =>
     tasks.map((task) => (died === undefined || task.closedAt !== undefined || task.isBackground === true || task.openedAt > died ? task : { ...task, closedAt: died, status: 'killed' }))
 
-  const startOn = async (here: { readonly name: string }, task: SessionStart & { readonly startedBy?: SessionId }, cwd: string | undefined, parent?: SessionId, id?: SessionId) => {
+  const startOn = async (here: { readonly name: string }, task: SessionStartWire & { readonly startedBy?: SessionId }, cwd: string | undefined, parent?: SessionId, id?: SessionId) => {
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = { ...task.options, ...Object.fromEntries(Object.entries(task as Readonly<Record<string, unknown>>).flatMap(([key, value]) => (startKeys.has(key) || value === undefined || typeof value === 'object' ? [] : [[key, String(value)]]))) }
@@ -289,13 +293,17 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const openedAt = new Date().toISOString()
     const forkedFrom = task.forkedFrom ?? task.fork?.source
     const data: SessionData = { id: session, title: task.title ?? '', project: cwd, cwd, model: fields['model'] ?? '', ...metadataOf({}), metadata: isObject(task.metadata) ? task.metadata : {}, harness: HarnessId.parse(harness), startedAt: openedAt, lastAt: openedAt, isRunning: true, ...(parent === undefined ? {} : { parent }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(forkedFrom === undefined ? {} : { forkedFrom: SessionId.parse(forkedFrom) }) }
+    if (task.definition !== undefined) mail.defineAgent(session, definitionOf(task.definition))
     let started: TaskData = { id: session, title: task.title ?? '', openedBy: '', openedAt, isBackground: true }
     await launch(session, { harness, cwd }, async () => {
-      const ran = await startSession(localHarnesses, { harness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, id: session, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.asAgent === true ? { isBranch: true } : {}), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled)
+      const ran = await startSession(localHarnesses, { harness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, id: session, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.asAgent === true ? { isBranch: true } : {}), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled, withAgent)
       started = ran.started
       return ran.terminal
     }, data)
-    if (started.id !== session) mail.moveLaunch(session, SessionId.parse(started.id))
+    if (started.id !== session) {
+      mail.moveLaunch(session, SessionId.parse(started.id))
+      if (task.definition !== undefined) mail.defineAgent(SessionId.parse(started.id), task.definition)
+    }
     if (fields['agentType'] !== undefined) records.chooseAgentType(SessionId.parse(started.id), fields['agentType'])
     if (task.startedBy !== undefined) await mail.computer.keepStartedBy(SessionId.parse(started.id), task.startedBy)
     return started
@@ -506,7 +514,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const found = await index.getSession({ session: id, project: '', held: [], harnessRunning: runningSessions(), by: 'telemetry' })
     if (found === undefined) return undefined
     const { agentType } = chosenFor(id, found)
-    return withRoles([{ ...(agentType === undefined ? {} : { agentType }), project: found.project, cwd: found.cwd }])[0]
+    return withRoles([{ id, ...(agentType === undefined ? {} : { agentType }), project: found.project, cwd: found.cwd }])[0]
   }
   const chosenFor = (session: SessionId, found?: IndexedSession) => {
     const agentType = records.agentTypeOf(session)
@@ -540,7 +548,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
           ...(owner === undefined ? {} : { owner }),
           ...(mail.computer.isBranch(session) ? { isBranch: true } : {}),
           ...(prompt === undefined ? {} : { prompt }),
-        }, pidSettled)
+        }, pidSettled, withAgent)
         const carried = carriedLabels.get(session)
         carriedLabels.delete(session)
         if (terminal !== undefined && carried !== undefined) await labelTerminal(terminal, carried)
@@ -610,6 +618,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     terminalRecords: (session) => words.get(session),
     files: serveFiles({ fs: nodeFiles, yaml: bunYaml, warn: (message) => report('skipped a file while it found files for a mod', new Error(message), 'warning') }),
     database: serveDatabase(store),
+    agents: serveAgents({ catalog: catalogFor, keep: (mod, agents) => mail.registerAgents(mod, agents), changed: () => routing.interfaces.emit(agentsInterface, 'Change', {}) }),
     telemetry: serveTelemetry(telemetry, {
       here: async () => (await device).device ?? { id: noDevice, name: '' },
       rolesOf: async (session) => (await placedRoles(session))?.roles?.map((role) => role.name) ?? [],
@@ -727,7 +736,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       },
       async unheld(session, action, input, context, registeredSession) {
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
-        if (named !== undefined) return startOn(named, input as SessionStart & { readonly startedBy?: SessionId }, (input as SessionStart).cwd ?? projectOf(session, context, registeredSession), session)
+        if (named !== undefined) return startOn(named, input as SessionStartWire & { readonly startedBy?: SessionId }, (input as SessionStartWire).cwd ?? projectOf(session, context, registeredSession), session)
         if (action === 'end' && (await stopped(session, sessionEnd('end', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined, isObject(input) && typeof input['message'] === 'string' && input['message'] !== '' ? input['message'] : undefined)))) return { ends: 'now' }
         const harness = newestRunning(session)?.native.harness
         if (action === 'reload' && harness !== undefined && harness !== claudeCodeHarness) throw new Error(`The ${harness} harness cannot reload a running session.`)
@@ -853,7 +862,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
           delete visits[session]
         })
       },
-      isSingleInstance: (agentType, cwd) => resolveAgentType(catalogFor(cwd), agentType).settings['cmod']?.['singleInstance'] === true,
+      isSingleInstance: (agentType, cwd) => resolveAgent(catalogFor(cwd), agentType).settings['cmod']?.['singleInstance'] === true,
       ranOn: (session) => records.ranOn(session),
       ran: async (session) => {
         const here = (await device).device
@@ -1614,6 +1623,10 @@ pragma user_version = 31;`
 const mailChoices = `create table choices (session text primary key, title text, model text, effort text, agentType text);
 pragma user_version = 32;`
 
+const mailAgentDefinitions = `create table registered_agents (mod text primary key, agents text not null);
+create table defined_agents (session text primary key, agent text not null);
+pragma user_version = 33;`
+
 const mailMarks = `alter table agents add column pinned integer not null default 0;
 alter table agents add column resting integer not null default 0;
 pragma user_version = 25;`
@@ -1691,7 +1704,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'keepStartedBy' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly startedBy: ReadonlyMap<SessionId, SessionId>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; keepChoice(session: SessionId, chosen: ChosenSettings): void; choiceOf(session: SessionId): ChosenSettings | undefined; choices(): readonly (readonly [SessionId, ChosenSettings])[]; forgetChoice(session: SessionId): void; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; moveLaunch(from: SessionId, to: SessionId): void; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'keepStartedBy' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly startedBy: ReadonlyMap<SessionId, SessionId>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; keepChoice(session: SessionId, chosen: ChosenSettings): void; choiceOf(session: SessionId): ChosenSettings | undefined; choices(): readonly (readonly [SessionId, ChosenSettings])[]; forgetChoice(session: SessionId): void; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; moveLaunch(from: SessionId, to: SessionId): void; registerAgents(mod: string, agents: readonly AgentDefinition[]): void; registeredAgents(): readonly RegisteredAgents[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1742,6 +1755,8 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 29) db.transaction(() => db.exec(mailForeground))()
   if (version() === 30) db.transaction(() => db.exec(mailPost))()
   if (version() === 31) db.transaction(() => db.exec(mailChoices))()
+  if (version() === 32) db.transaction(() => db.exec(mailAgentDefinitions))()
+  const carryDefinition = (to: SessionId, from: SessionId) => void db.query('insert or ignore into defined_agents (session, agent) select ?1, agent from defined_agents where session = ?2').run(to, from)
   const launchOf = (session: SessionId): Launch | undefined => {
     const row = db.query<LaunchRow, [string]>('select * from launches where session = ? and openedAt is not null').get(session)
     return row === null ? undefined : launchOfRow(row)
@@ -1751,6 +1766,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       const known = db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(session)
       if (known !== null) return known.agent
       const source = forkedFrom === undefined ? null : agentOf(forkedFrom)
+      if (forkedFrom !== undefined) carryDefinition(session, forkedFrom)
       const agent = mintAgentId()
       const at = new Date().toISOString()
       db.query('insert into agents (id, createdAt, forkedFrom) values (?, ?, ?)').run(agent, at, source)
@@ -1760,6 +1776,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   const joinAgent = (session: SessionId, previous: SessionId): string =>
     db.transaction(() => {
       const agent = agentOf(previous)
+      carryDefinition(session, previous)
       db.query('insert into agent_sessions (session, agent, at) values (?1, ?2, ?3) on conflict (session) do update set agent = ?2, at = ?3').run(session, agent, new Date().toISOString())
       return agent
     })()
@@ -1996,7 +2013,15 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
         db.query('delete from launches where session = ?').run(session)
         db.query('delete from started where session = ?').run(session)
         db.query('delete from choices where session = ?').run(session)
+        db.query('delete from defined_agents where session = ?').run(session)
       })(),
+    registerAgents: (mod, agents) => void (agents.length === 0 ? db.query('delete from registered_agents where mod = ?').run(mod) : db.query('insert into registered_agents (mod, agents) values (?1, ?2) on conflict (mod) do update set agents = ?2').run(mod, JSON.stringify(agents))),
+    registeredAgents: () => db.query<{ mod: string; agents: string }, []>('select mod, agents from registered_agents order by mod').all().map(({ mod, agents }) => ({ mod, agents: JSON.parse(agents) as AgentDefinition[] })),
+    defineAgent: (session, agent) => void db.query('insert into defined_agents (session, agent) values (?1, ?2) on conflict (session) do update set agent = ?2').run(session, JSON.stringify(agent)),
+    definedAgent: (session) => {
+      const row = db.query<{ agent: string }, [string]>('select agent from defined_agents where session = ?').get(session)
+      return row === null ? undefined : (JSON.parse(row.agent) as AgentDefinition)
+    },
     keepRepository: (session, found) => void db.query('insert into repositories (session, repository, repository_url, root) values (?, ?, ?, ?) on conflict (session) do update set repository = excluded.repository, repository_url = excluded.repository_url, root = excluded.root').run(session, found.repository, found.repositoryUrl, found.root ?? null),
     forgetRepository: (session) => void db.query('delete from repositories where session = ?').run(session),
     repositories: () => db.query<{ session: string; repository: string; repositoryUrl: string; root: string | null }, []>('select session, repository, repository_url as repositoryUrl, root from repositories').all().map(({ root, ...kept }) => ({ ...kept, ...(root === null ? {} : { root }) })),

@@ -1,42 +1,70 @@
 import { expect, test } from 'bun:test'
 import { defineMod, SessionId, sessions } from '../../src/mod.js'
-import { catalogOf, instructionsOf, permissionsOfRoles, resolve, type CatalogFile } from '../../src/runtime/agents.js'
+import { catalogOf, instructionsOf, permissionsOfRoles, resolve, toolsOf, type CatalogFile } from '../../src/runtime/agents.js'
 import type { JsonValue } from '../../src/records.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 
 const roleFile = (path: string, data: Record<string, JsonValue>, body: string): CatalogFile => ({ path, data, body, ...(typeof data['description'] === 'string' ? { description: data['description'] } : {}) })
 
-const catalog = catalogOf(
-  [
+const catalog = catalogOf({
+  found: [
     roleFile('/home/.agents/roles/default.md', { description: 'Every session', metadata: { anyhost: { backup: { keep: '30d' } }, cmod: { mail: { keep: '1d' } } } }, 'Be brief.'),
     roleFile('/home/.agents/roles/orchestrator.md', { description: 'Owns triage', permissions: { deny: ['Bash(git push --force:*)'] }, metadata: { anyhost: { backup: { keep: '90d' } } } }, 'You orchestrate.'),
     roleFile('/home/.agents/roles/reviewer.md', { description: 'Reviews', permissions: { deny: ['Bash(git push --force:*)'], ask: ['Edit'] }, metadata: { cmod: { telemetry: { keep: '14d' } } } }, 'You review.'),
-    roleFile('/home/.agents/agents/lead/AGENT.md', { description: 'Leads', roles: ['orchestrator', 'reviewer'], metadata: { anyhost: { backup: { keep: '60d' } } } }, ''),
-    roleFile('/home/.agents/agents/lead/INSTRUCTIONS.md', {}, 'Lead the app.'),
+    roleFile('/home/.agents/agents/lead.md', { description: 'Leads', roles: ['orchestrator', 'reviewer'], backup: { keep: '60d' }, icon: 'star' }, 'Lead the app.'),
   ],
-  '/home',
-  '/work/app',
-)
+  home: '/home',
+  root: '/work/app',
+  declared: [{ mod: 'anyhost', keys: ['backup'] }],
+})
 
-test("an agent type's settings layer the default role, then each of its roles in order, then the agent type, and the last value wins", () => {
+const settings = {} as const
+const plain = { roles: [], model: null, effort: null, color: null, tools: null, project: null, settings }
+
+test("an agent's settings layer the default role, then each of its roles in order, then the agent's own keys under the mod that declares each, and the last value wins", () => {
   const resolved = resolve(catalog, 'lead')
 
   expect(resolved.roles.map((role) => role.name)).toEqual(['orchestrator', 'reviewer'])
   expect(resolved.settings).toEqual({ anyhost: { backup: { keep: '60d' } }, cmod: { mail: { keep: '1d' }, telemetry: { keep: '14d' } } })
 })
 
-test('a session with no agent type gets the default role, its instructions, and its settings', () => {
+test('a session with no agent gets the default role, its instructions, and its settings', () => {
   const resolved = resolve(catalog, undefined)
 
-  expect([resolved.agentType, resolved.roles.map((role) => role.name), instructionsOf(resolved), resolved.settings['anyhost']]).toEqual([null, ['default'], 'Be brief.', { backup: { keep: '30d' } }])
+  expect([resolved.agent, resolved.roles.map((role) => role.name), instructionsOf(resolved.roles, ''), resolved.settings['anyhost']]).toEqual([null, ['default'], 'Be brief.', { backup: { keep: '30d' } }])
 })
 
-test("an agent type's instructions are its roles' instructions in order, then its own, and its permissions join every role's", () => {
+test("a session's instructions are its roles' in order, then its agent's own, and its permissions join every role's", () => {
   const resolved = resolve(catalog, 'lead')
 
-  expect(instructionsOf(resolved)).toBe('You orchestrate.\n\nYou review.\n\nLead the app.')
+  expect(instructionsOf(resolved.roles, 'Lead the app.\n')).toBe('You orchestrate.\n\nYou review.\n\nLead the app.')
   expect(permissionsOfRoles(resolved.roles)).toEqual({ deny: ['Bash(git push --force:*)'], ask: ['Edit'] })
+})
+
+test('a setting two mods declare goes to the first, and the catalog names both mods and the key', () => {
+  const read = catalogOf({ found: [roleFile('/home/.agents/agents/lead.md', { description: 'Leads', memory: 'project' }, '')], home: '/home', declared: [{ mod: 'totalrecall', keys: ['memory'] }, { mod: 'notes', keys: ['memory'] }] })
+
+  expect([resolve(read, 'lead').settings, read.errors]).toEqual([{ totalrecall: { memory: 'project' } }, ['totalrecall and notes both declare the agent setting memory, so only totalrecall reads it. Rename it in one of their package.json files, under cmod.agentSettings.']])
+})
+
+test("an agent is read from the project's own files, then the agents mods register for the project, then the person's own files, then the agents mods register everywhere", () => {
+  const found = [roleFile('/work/app/.agents/agents/one.md', { description: 'project file' }, ''), roleFile('/home/.agents/agents/one.md', { description: 'user file' }, ''), roleFile('/home/.agents/agents/two.md', { description: 'user file' }, ''), roleFile('/home/.agents/agents/three.md', { description: 'user file' }, '')]
+  const everywhere = ['one', 'two', 'three', 'four'].map((name) => ({ ...plain, name, description: 'registered', instructions: '' }))
+  const inProject = ['one', 'two'].map((name) => ({ ...plain, name, description: 'registered for the project', instructions: '', project: { path: '/work/app' } }))
+
+  const listed = (root: string) => catalogOf({ found, home: '/home', root, registered: [{ mod: 'adapter', agents: [...everywhere, ...inProject] }] }).agents.map((agent) => [agent.name, agent.description])
+
+  expect(listed('/work/app')).toEqual([['four', 'registered'], ['one', 'project file'], ['three', 'user file'], ['two', 'registered for the project']])
+  expect(listed('/work/other')).toEqual([['four', 'registered'], ['one', 'user file'], ['three', 'user file'], ['two', 'user file']])
+})
+
+test("an agent's tools read as names, each with the pattern it is limited to", () => {
+  expect([toolsOf('Read, Bash(git *), mcp__board__post'), toolsOf(['Edit', 'Bash(bun test:*)']), toolsOf(undefined)]).toEqual([
+    [{ name: 'Read', pattern: null }, { name: 'Bash', pattern: 'git *' }, { name: 'mcp__board__post', pattern: null }],
+    [{ name: 'Edit', pattern: null }, { name: 'Bash', pattern: 'bun test:*' }],
+    null,
+  ])
 })
 
 test("a session reads the roles and settings cmod serve resolved for it", async () => {

@@ -36,7 +36,7 @@ import { createState } from './state.js'
 import { createToaster, type Failure, type ShownToast, type Toaster } from './toaster.js'
 import { toolCalls } from './tool-calls.js'
 import { createHotkeys } from './hotkeys.js'
-import { boardInterface, createProviders, devicesInterface, filesInterface, sessionsInterface, telemetryInterface, type Registering, type SequencedChange } from './interfaces.js'
+import { agentsInterface, boardInterface, createProviders, devicesInterface, filesInterface, sessionsInterface, telemetryInterface, type Registering, type SequencedChange } from './interfaces.js'
 import { drawnParts, type DrawnParts, type Parts } from './parts.js'
 import { createWatches, type FilesWatcher } from './watches.js'
 import { createUi, openLink, partMethods, stalePress, styledAt, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
@@ -967,6 +967,7 @@ async function createMod<State extends object, Declared extends Options>(definit
   const watches = createWatches(() => provided.serveProvider(filesInterface) as unknown as FilesWatcher, report)
   const listing = createListing({
     claude,
+    agents: () => provided.serveProvider(agentsInterface) as InterfaceProvider<typeof agentsInterface>,
     files,
     places,
     watches,

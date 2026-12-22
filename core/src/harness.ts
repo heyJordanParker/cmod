@@ -176,6 +176,8 @@ export interface CmodDependencies {}
 
 export interface CmodInterfaces {}
 
+export interface AgentSettings {}
+
 export type HarnessSession = {
   readonly plugin: { readonly name: string; readonly root: string }
   readonly process: {

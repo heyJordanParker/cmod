@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { agents, defineMod, roles, skills, tools } from '../../src/mod.js'
+import { agents, defineMod, fs, Mod, roles, skills, tools } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 
@@ -35,21 +35,67 @@ async function started(options: Parameters<typeof testMod>[1], breakdown: Breakd
 
 const role = (description: string, lines: readonly string[], body: string) => ['---', `description: ${description}`, ...lines, '---', body, ''].join('\n')
 
-test("agents.list() answers each agent folder with its roles in order, its own instructions, and every system's metadata", async () => {
+const orchestratorFile = role('Owns triage', ['color: blue', 'permissions:', '  deny: ["Bash(git push --force:*)"]'], 'You orchestrate.')
+const orchestratorRole = { name: 'orchestrator', description: 'Owns triage', color: 'blue', instructions: 'You orchestrate.', permissions: { deny: ['Bash(git push --force:*)'], ask: [] }, metadata: {} }
+
+test('agents.list() answers a one-file agent and a folder agent, each with its roles, its own keys as settings, and its instructions', async () => {
+  const folder = '/work/app/.agents/agents/app-orchestrator'
   await started({
     projectRoot: '/work/app',
     files: {
-      '/test/home/.agents/roles/orchestrator.md': role('Owns triage', ['color: blue', 'permissions:', '  deny: ["Bash(git push --force:*)"]', 'metadata:', '  anyhost:', '    backup: { keep: 30d }'], 'You orchestrate.'),
-      '/test/home/.agents/roles/reviewer.md': role('Reviews designs', [], 'You review.'),
-      '/work/app/.agents/agents/app-orchestrator/AGENT.md': ['---', 'description: The app orchestrator', 'roles: [orchestrator, reviewer]', 'model: opus', 'metadata:', '  totalrecall: { memory: project }', '---', ''].join('\n'),
-      '/work/app/.agents/agents/app-orchestrator/INSTRUCTIONS.md': 'Ship the app.\n',
+      '/test/home/.agents/roles/orchestrator.md': orchestratorFile,
+      '/test/home/.agents/agents/cto.md': role('Researches first', ['model: inherit', 'color: red', 'tools: Read, Bash(git *)', 'readonly: true'], 'You are the CTO.'),
+      [`${folder}/AGENT.md`]: role('The app orchestrator', ['roles: [orchestrator]', 'model: opus', 'effort: high', 'memory: project'], 'Ship the app.'),
+      [`${folder}/instructions/release.md`]: 'Release on Friday.\n',
+      [`${folder}/instructions/facts.md`]: 'The app is a shop.\n',
     },
   })
 
-  const orchestrator = { name: 'orchestrator', description: 'Owns triage', color: 'blue', instructions: 'You orchestrate.', permissions: { deny: ['Bash(git push --force:*)'], ask: [] }, metadata: { anyhost: { backup: { keep: '30d' } } } }
-  const reviewer = { name: 'reviewer', description: 'Reviews designs', color: '', instructions: 'You review.', permissions: { deny: [], ask: [] }, metadata: {} }
-  expect(await agents.list()).toEqual([{ name: 'app-orchestrator', description: 'The app orchestrator', roles: [orchestrator, reviewer], instructions: 'Ship the app.', model: 'opus', metadata: { totalrecall: { memory: 'project' } } }])
-  expect(await roles.list()).toEqual([orchestrator, reviewer])
+  const listed = await agents.list()
+  expect(listed.map(({ instructions: _instructions, ...agent }) => agent)).toEqual([
+    { name: 'app-orchestrator', description: 'The app orchestrator', roles: [orchestratorRole], model: { name: 'opus' }, effort: { name: 'high' }, color: null, tools: null, project: null, settings: { memory: 'project' }, definedBy: { type: 'agentFolder', folder: { path: folder } } },
+    { name: 'cto', description: 'Researches first', roles: [], model: null, effort: null, color: { name: 'red' }, tools: [{ name: 'Read', pattern: null }, { name: 'Bash', pattern: 'git *' }], project: null, settings: { readonly: true }, definedBy: { type: 'agentFile', file: { path: '/test/home/.agents/agents/cto.md' } } },
+  ])
+  expect(await Promise.all(listed.map((agent) => agent.instructions.read()))).toEqual(['Ship the app.\n\nThe app is a shop.\n\nRelease on Friday.', 'You are the CTO.'])
+  expect(await roles.list()).toEqual([orchestratorRole])
+})
+
+test('an agent folder whose AGENT.md has no body reads its instructions from the INSTRUCTIONS.md beside it', async () => {
+  const folder = '/test/home/.agents/agents/lead'
+  await started({ files: { [`${folder}/AGENT.md`]: '---\ndescription: Leads\n---\n', [`${folder}/INSTRUCTIONS.md`]: 'Lead the app.\n' } })
+
+  const lead = await agents.get('lead', null)
+
+  expect([lead?.instructions.files, await lead?.instructions.read()]).toEqual([[{ path: `${folder}/INSTRUCTIONS.md` }], 'Lead the app.'])
+})
+
+test("an agent's instructions are read from its files each time, so an edit shows with no new list", async () => {
+  const path = '/test/home/.agents/agents/lead.md'
+  await started({ files: { [path]: role('Leads', [], 'Lead the app.') } })
+  const lead = await agents.get('lead', null)
+
+  await fs.write(path, role('Leads', [], 'Lead the shop.'))
+
+  expect(await lead?.instructions.read()).toBe('Lead the shop.')
+})
+
+test('agents.register adds a mod\'s agents, each in its own project or in every one, and a later call replaces them', async () => {
+  await started({ projectRoot: '/work/app' })
+  const explorer = { name: 'explorer', description: 'Maps the code', roles: [], instructions: 'Read, never write.', model: { name: 'haiku' }, effort: null, color: null, tools: [{ name: 'Read', pattern: null }], project: null, settings: {} }
+
+  await agents.register([explorer, { ...explorer, name: 'shop', project: { path: '/work/shop' } }])
+
+  const [listed, ...others] = await agents.list()
+  expect<unknown>([others, listed?.name, listed?.model, listed?.definedBy, await listed?.instructions.read()]).toEqual([[], 'explorer', { name: 'haiku' }, { type: Mod, name: 'demo' }, 'Read, never write.'])
+  expect((await agents.get('shop', { path: '/work/shop' }))?.name).toBe('shop')
+  await agents.register([])
+  expect(await agents.list()).toEqual([])
+})
+
+test('agents.register refuses an agent it cannot keep and names the field', async () => {
+  await started({})
+
+  expect(agents.register([{ name: 'explorer', description: 'Maps the code', roles: [], instructions: [{ path: 'relative.md' }], model: null, effort: null, color: null, tools: null, project: null, settings: {} }])).rejects.toThrow('The agent explorer has instructions [{"path":"relative.md"}], and instructions takes the text, or a list of files, each { path } as a whole path.')
 })
 
 test("a project's role replaces the user role of the same name, and an agent listing a missing role keeps the rest", async () => {

@@ -114,7 +114,7 @@ A program the mod needs lives as source in `cli/`. `cmod publish` builds it and 
 | How does my mod read and follow this conversation, its tasks, or earlier ones, search them, or start a task? | [session.md](session.md) |
 | How does my mod hear a prompt, a tool call, a permission dialog, or a model switch, and change or refuse it? | [session.md](session.md#listen-to-a-record), [session.md](session.md#the-session-s-own-events) |
 | How does my mod hear, change, or run any slash command, a built-in such as `/compact` included? | [mod.md](mod.md#commands-slash-commands) |
-| How does my mod list the session's tools, agent types, and Skills, with each file's metadata, and hear a change? | [mod.md](mod.md#tools-the-session-s-tools), [mod.md](mod.md#agents-the-session-s-agent-types), [mod.md](mod.md#skills-the-session-s-skills) |
+| How does my mod list the session's tools, agents, and Skills, and hear a change? | [mod.md](mod.md#tools-the-session-s-tools), [mod.md](mod.md#agents-and-roles-who-an-agent-is-and-what-it-may-do), [mod.md](mod.md#skills-the-session-s-skills) |
 | How do I draw a view beside the session, a page, a pane, change how Claude Code draws a row, or ask the person something? | [ui.md](ui.md) |
 | How does an app list, draw, and press every session's widgets, views, and pages? | [ui.md](ui.md#every-app-reaches-them-through-cmod-ui) |
 | How do I show a status, such as the branch or a CI result, by the prompt, while Claude works, after each turn, or on the Dashboard? | [ui.md](ui.md#widgets) |

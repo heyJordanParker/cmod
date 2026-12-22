@@ -7,9 +7,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Added
 
 - A `cmod/Harness` provider answers `prompt`, `abort`, `compact`, `reload`, `callTool`, `models`, and `translate`, typed by `Model`, `Attributes`, and `Request` from `@cmodjs/core`. `prompt` takes the text the model reads, and `mailLineOf(text)` from `@cmodjs/core` gives the one line a person reads for it.
+- An agent is one Markdown file, `.agents/agents/<name>.md`, or a folder that holds the same file as `AGENT.md` with more instructions in `instructions/*.md`.
+- `agents.register` adds a mod's own agents, for one project or for every one, and `agents.get` reads one agent by name.
+- An agent's `instructions.read()` reads its files again at each call, and `instructions.onChange` tells an edit.
+- `sessions.start({ agent })` starts a session on an agent `agents.list()` answers, or on one defined in the call, which no list shows.
+- A mod declares the agent settings it reads under `cmod.agentSettings` in its `package.json`.
 
 ### Changed
 
+- An agent's settings are top-level keys in its frontmatter, such as `memory: project`. A `metadata` block in an agent file reaches no mod, and the Log names the file. A role's `metadata` stays as it is.
+- `agents.list()` answers `Agent` instead of `AgentType`: `model`, `effort`, and `color` are `{ name }` or `null`, `instructions` is an object with `read()`, and `settings` replaces `metadata`.
+- A mod starts a session with `sessions.start({ agent })` instead of `agentType`. The command keeps `--agent-type <name>`.
+- `cmod roles --json` prints `agents` in place of `agentTypes`.
+- The type `mod.tools.add` answers is `AddedTool`. `Tool` is now a tool an agent may use, `{ name, pattern }`.
 - `cmod sessions reload [<session>]` reloads a session's plugins and skills. It replaces `cmod sessions reload-plugins` and `cmod sessions reload-skills`.
 - A mod calls a session's `reload()` instead of `reloadPlugins()` and `reloadSkills()`.
 - Reload on the `Plugins changed` toast reloads the session's skills with its plugins.
