@@ -17,7 +17,11 @@ Raise the version in all three files to the same new version.
 
 IF a commit since the last release changes or removes anything a mod author writes: an export, a `Mod` member, a `ModDefinition` key, a `package.json` `cmod` key, a `cmod` command or flag, or what a hook answer does:
 ### Raise the major version, and mark the commit breaking
-Type the commit with `!`, such as `feat!:`, and end its body with a `BREAKING CHANGE:` paragraph, before the file tree, naming what the author changes, in one paragraph with no blank line: `BREAKING CHANGE: mod.history moved to the sessions import. Read sessions.current.messages() for mod.history.messages().`
+End the commit's body with a `BREAKING CHANGE:` paragraph, before the file tree, naming what the author changes, in one paragraph with no blank line: `BREAKING CHANGE: mod.history moved to the sessions import. Read sessions.current.messages() for mod.history.messages().`
+
+### Push a breaking commit to `main` only with the major release that ships it
+Until then it stays in your worktree, and a mod that builds on it reads it there. `main` always holds what a patch can release, so a fix someone waits for ships the hour it is built.
+Never: a breaking commit on `main` that waits for another mod's release.
 
 ## 2. Write the version's section of CHANGELOG.md
 
