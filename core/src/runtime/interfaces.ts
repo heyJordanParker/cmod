@@ -2152,7 +2152,7 @@ export function routeSessions({
   }
 
   const returnMail = async (mail: Mail, reason: string) => {
-    const back = mail.via.at(-1)
+    const back = mail.via.includes(mail.session) ? undefined : mail.via.at(-1)
     if (back === undefined) return refuseMail(mail, reason)
     const returned: Mail = { ...mail, session: back, via: [...mail.via, mail.session] }
     await computer.amend(mail.id, { session: back, via: returned.via })

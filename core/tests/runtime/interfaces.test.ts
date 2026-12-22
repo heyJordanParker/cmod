@@ -3977,6 +3977,37 @@ test('a message that wakes a session which reads it and ends within a minute sta
   serve.close()
 })
 
+test('a mail whose two sessions both do not start fails once and tells its sender, and never goes between them', async () => {
+  const watched = watchedMail()
+  let moves = 0
+  let isMoved: () => void = () => undefined
+  const moved = new Promise<void>((resolve) => void (isMoved = resolve))
+  const amend: typeof watched.mailbox.amend = async (...change) => {
+    moves += 1
+    if (moves > 3) throw new Error('the mail goes between its two sessions')
+    await watched.mailbox.amend(...change)
+    isMoved()
+  }
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, amend } })
+  const sender = heldBy(fetch, planner.session)
+  const orchestrator = heldBy(fetch, 'orchestrator', (_input, action) => (action === 'askMail' ? { session: 'fork' } : null))
+  await sender.hold()
+  await orchestrator.holdAsking()
+  const { app, send } = appOn(fetch)
+
+  await send('orchestrator', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await moved
+  await orchestrator.plugin.close()
+  for (const id of ['orchestrator', 'fork']) await app.request('cmod/Sessions.start', [{ id, title: 'Rerun the deploy' }]).catch(String)
+  await watched.failedTimes(1)
+
+  expect(await computer.mail(SessionId.parse('orchestrator'), {})).toMatchObject([{ id: 1, via: ['orchestrator', 'fork'], failure: expect.stringContaining('did not start') }])
+  expect(reported.map(String).filter((each) => each.includes('went back'))).toHaveLength(1)
+  await app.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
 test('a mail redirected to a session that does not start goes back to the session that redirected it, which gets it', async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })

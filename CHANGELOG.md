@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A message whose two sessions both do not start fails and tells its sender. Since 33.10.0 cmod serve handed it from one to the other without end, which held a processor and took 14 GB of memory.
+
 ## [33.11.0] - 2026-12-22
 
 ### Added
@@ -574,7 +578,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - A prompt whose sender's Claude Code holds it past 30 s, as a sender in the middle of a turn does, stays handed until its receiver takes it, and no longer bounces to the sender with "Send it again", which made the sender send a duplicate.
 - Linking a program no longer deletes the `cmod` launcher the program link points at, or any other file in the program's `bin` folder: it deletes only older version folders, and keeps the version it links, the one it replaced, the one running, and the two newest.
-
 
 ## [27.12.0] - 2026-12-20
 
