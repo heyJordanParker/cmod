@@ -27,6 +27,7 @@ const sources = (openings: Readonly<Record<string, readonly ReturnType<typeof op
   placeOf: async () => ({}),
   commits: () => [],
   replies: async () => [],
+  readEverySession: async () => undefined,
 })
 
 const summed = (requests: readonly StoredRequest[], filter: CostFilter, by: readonly CostKey[], from: CostSources) => {

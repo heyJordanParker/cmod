@@ -751,6 +751,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         },
         commits: (since) => commitsIn(telemetry, since).map((commit) => ({ ...commit, turn: telemetry.turnBefore(commit.session, commit.at) })),
         replies: async (within) => index.readReplies({ ...within, device: device.device?.id ?? noDevice }),
+        readEverySession: async () => {
+          await index.indexSessions()
+          await index.backfillReplies()
+        },
       },
     }),
     programs: {

@@ -9,7 +9,9 @@ import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
 import { passConnections } from './activation.js'
 import { lockWaitMs } from './shards.js'
 import { canonicalId } from './board/aliases.js'
-import { costKeys, createTurns, mergedRows, missedReplies, needsTurns, otherWork, sumCosts, type Turn, type CostFilter, type CostKey, type CostRow, type CostSources } from './costs.js'
+import { pastCostUsd } from './past-costs.js'
+import type { ReplyUsage } from './history.js'
+import { costKeys, createTurns, kindOfReply, mergedRows, missedReplies, needsTurns, otherWork, sumCosts, type Turn, type CostFilter, type CostKey, type CostRow, type CostSources } from './costs.js'
 
 type Place = Pick<Device, 'id' | 'name'>
 
@@ -58,6 +60,7 @@ create table if not exists labelled (id integer primary key check (id = 1), at i
 insert or ignore into labelled values (1, 0);
 create table if not exists translated (id integer primary key check (id = 1), upto integer not null);
 insert or ignore into translated values (1, 0);
+create table if not exists imported (id integer primary key check (id = 1), upto integer not null);
 `
 
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -99,7 +102,24 @@ export function openTelemetry(path: string) {
   sqlite.exec('create index if not exists requests_unlabelled on requests (session, at) where tasks is null')
   const insert = sqlite.query('insert or replace into spans (trace, span, parent, name, session, start, end, attributes) values (?, ?, ?, ?, ?, ?, ?, ?)')
   const keepRequest = sqlite.query('insert or replace into requests (trace, span, session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, durationMs) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  const keepPast = sqlite.query("insert or ignore into requests (trace, span, session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, isInferred) values ('inferred', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)")
   return {
+    importedUpto(): string | undefined {
+      const row = sqlite.query<{ upto: number }, []>('select upto from imported').get()
+      return row === null ? undefined : iso(row.upto)
+    },
+    firstReceived(): string | undefined {
+      const row = sqlite.query<{ at: number }, []>("select at from requests where trace <> 'inferred' order by at limit 1").get()
+      return row === null ? undefined : iso(row.at)
+    },
+    importReplies(replies: readonly ReplyUsage[]): void {
+      sqlite.transaction(() => {
+        for (const reply of replies) keepPast.run(reply.id, reply.session, Date.parse(reply.at), reply.model, kindOfReply(reply.task), reply.input, reply.output, reply.cacheRead, reply.cacheCreation, pastCostUsd(reply))
+      })()
+    },
+    keepImported(upto: string): void {
+      sqlite.query('insert or replace into imported values (1, ?)').run(Date.parse(upto))
+    },
     record(spans: readonly Span[]): void {
       sqlite.transaction(() => {
         for (const span of spans) insert.run(span.trace, span.id, span.parent, span.name, span.session, Date.parse(span.start), Date.parse(span.end), JSON.stringify(span.attributes))
@@ -182,6 +202,7 @@ export function openTelemetry(path: string) {
       }
     },
     sessions: (): (string | null)[] => sqlite.query<{ session: string | null }, []>('select distinct session from spans').all().map((row) => row.session),
+    requestSessions: (): string[] => sqlite.query<{ session: string }, []>('select distinct session from requests').all().map((row) => row.session),
     prune(session: string | null, before: number): number {
       sqlite.query('delete from requests where session is ? and at < ?').run(session, before)
       return sqlite.query('delete from spans where session is ? and end < ?').run(session, before).changes
@@ -291,6 +312,8 @@ const exportedWithinMs = 60_000
 
 const noFailure = () => undefined
 
+const importedAtOnce = 5000
+
 const costFields: readonly string[] = ['since', 'until', 'task', 'agent', 'project', 'commit']
 
 const costAskOf = (filter: unknown, options: unknown): { readonly filter: CostFilter; readonly by: readonly CostKey[]; readonly isEvery: boolean } => {
@@ -305,9 +328,10 @@ const costAskOf = (filter: unknown, options: unknown): { readonly filter: CostFi
 type OtherDevice = { readonly device: Place; readonly query: (filter: TelemetryFilter) => Promise<TelemetryPage>; readonly sum: (filter: CostFilter, by: readonly CostKey[]) => Promise<CostPage> }
 
 export function serveTelemetry(telemetry: Telemetry, { here, rolesOf, others, translated, costs }: { readonly here: () => Promise<Place>; readonly rolesOf: (session: string) => Promise<readonly string[]>; readonly others: () => Promise<readonly OtherDevice[]>; readonly translated: () => Promise<void>; readonly costs: CostSources }): Implementation {
-  const sessionsWithin = async ({ roles, sessions }: { readonly roles?: readonly string[]; readonly sessions?: readonly string[] }) => {
+  const sessionsWithin = async ({ roles, sessions }: { readonly roles?: readonly string[]; readonly sessions?: readonly string[] }, costed: () => readonly string[] = () => []) => {
     if (roles === undefined) return sessions
-    const held = (await Promise.all(telemetry.sessions().map(async (session) => (session !== null && (await rolesOf(session)).some((role) => roles.includes(role)) ? [session] : [])))).flat()
+    const known = [...new Set([...telemetry.sessions(), ...costed()])]
+    const held = (await Promise.all(known.map(async (session) => (session !== null && (await rolesOf(session)).some((role) => roles.includes(role)) ? [session] : [])))).flat()
     return held.filter((session) => sessions?.includes(session) ?? true)
   }
   const everywhere = async <Page>(ask: (other: OtherDevice) => Promise<Page>): Promise<readonly ({ readonly page: Page } | { readonly unreached: Place })[]> =>
@@ -329,9 +353,30 @@ export function serveTelemetry(telemetry: Telemetry, { here, rolesOf, others, tr
   }
   let labelling: Promise<void> = Promise.resolve()
   const labelled = (window: Window) => (labelling = labelling.then(noFailure, noFailure).then(() => telemetry.label(window, (from) => createTurns(costs, from))))
-  const missedBy = async (isByTurn: boolean, { since = iso(0), until, sessions }: { readonly since: string | undefined; readonly until: string | undefined; readonly sessions: readonly string[] | undefined }) => {
+  const importPast = async () => {
+    if (telemetry.importedUpto() !== undefined) return
+    await costs.readEverySession()
+    const received = telemetry.firstReceived()
+    const upto = iso((received === undefined ? Date.now() : Date.parse(received)) - exportedWithinMs)
+    for (let since = iso(0); ; ) {
+      const replies = await costs.replies({ since, until: upto, limit: importedAtOnce })
+      telemetry.importReplies(replies)
+      const last = replies.at(-1)
+      if (replies.length < importedAtOnce || last === undefined) break
+      since = last.at
+      await otherWork()
+    }
+    telemetry.keepImported(upto)
+  }
+  let importing: Promise<void> = Promise.resolve()
+  const imported = () => (importing = importing.then(noFailure, noFailure).then(importPast))
+  const repliesWithin = async ({ since = iso(0), until }: { readonly since?: string; readonly until?: string }) => {
     const exported = iso(Date.now() - exportedWithinMs)
-    const replies = (await costs.replies({ since, until: until === undefined || until > exported ? exported : until })).filter(({ session }) => sessions?.includes(session) ?? true)
+    const from = telemetry.importedUpto() ?? since
+    return costs.replies({ since: from > since ? from : since, until: until === undefined || until > exported ? exported : until })
+  }
+  const missedBy = async (isByTurn: boolean, every: readonly ReplyUsage[], sessions: readonly string[] | undefined) => {
+    const replies = every.filter(({ session }) => sessions?.includes(session) ?? true)
     const [first] = replies
     if (first === undefined) return []
     const missed = missedReplies(replies, await collected(telemetry.requests({ since: iso(Date.parse(first.at) - exportedWithinMs), sessions: [...new Set(replies.map((reply) => reply.session))] })))
@@ -343,13 +388,15 @@ export function serveTelemetry(telemetry: Telemetry, { here, rolesOf, others, tr
     sum: async (given: unknown, options?: unknown): Promise<CostPage> => {
       const { filter, by, isEvery } = costAskOf(given, options)
       await translated()
-      const sessions = await sessionsWithin(filter)
+      await imported()
       const { since, until } = filter
+      const replies = await repliesWithin(filter)
+      const sessions = await sessionsWithin(filter, () => [...telemetry.requestSessions(), ...replies.map((reply) => reply.session)])
       const window = { ...(since === undefined ? {} : { since }), ...(until === undefined ? {} : { until }), ...(sessions === undefined ? {} : { sessions }) }
       const isByTurn = needsTurns(filter, by)
       if (isByTurn) await labelled(window)
       const task = filter.task === undefined ? undefined : canonicalId(filter.task)
-      const missed = await missedBy(isByTurn, { since, until, sessions })
+      const missed = await missedBy(isByTurn, replies, sessions)
       const pages = async function* () {
         yield* telemetry.requests({ ...window, ...(task === undefined ? {} : { task }) })
         yield missed

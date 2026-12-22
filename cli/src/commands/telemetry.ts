@@ -33,7 +33,9 @@ prompt names. A prompt that names several counts to several, and one that names
 none, or that a person typed, counts to none. The prompt an agent starts a
 session with counts to the thread it names. A commit's cost holds every turn on
 its task since the session's commit before it. A cost with a ~ before it holds
-requests priced from their tokens, because their session sent no price.
+replies from before this device received telemetry, priced from their tokens
+with a public price table. The first sum on a device reads them from every
+session, which takes minutes on a long history.
 
 query prints each span and event, oldest first, with its device, session, name
 and duration. --session, --role, --name and --attribute narrow it, --since

@@ -5,7 +5,7 @@ import { appendFile, readFile, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { AgentId, NativeId, SessionId } from '@cmodjs/core/src/ids.js'
-import { folderOf, getSession, indexSessions, listSessions, openHistory, openIndex, readSession, readTasks, type History } from '../src/history.js'
+import { backfillReplies, folderOf, getSession, indexSessions, listSessions, openHistory, openIndex, readSession, readTasks, type History } from '../src/history.js'
 import { openFromLastCompaction } from './claude-code/adapter.js'
 import { weekOf } from '../src/shards.js'
 import { deleteTemporaryHomes, serveChanges, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
@@ -374,6 +374,8 @@ test('an index of the previous version opens at the new one in place, with every
       for (const table of ['sessions', 'turns', 'contexts', 'tasks']) older.catalog.exec(`alter table ${table} drop column built`)
       for (const column of ['repository_root', 'model_choice', 'effort_choice', 'agent_choice']) older.catalog.exec(`alter table sessions drop column ${column}`)
       older.catalog.exec('drop table replies')
+      older.catalog.exec('drop table reply_backfill')
+      older.catalog.exec('drop index turns_by_time')
       older.catalog.exec('pragma user_version = 25')
       older.close()
 
@@ -383,12 +385,30 @@ test('an index of the previous version opens at the new one in place, with every
       const isRead = readSession(opened, transcripts)
       opened.close()
 
-      expect([version, tasks, isRead]).toEqual([31, ['a7'], false])
+      expect([version, tasks, isRead]).toEqual([32, ['a7'], false])
     })
   } finally {
     if (before === undefined) delete process.env['XDG_DATA_HOME']
     else process.env['XDG_DATA_HOME'] = before
   }
+})
+
+test('the replies an older index skipped are read in slices, and each is kept once', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const path = join(home, `${projectFolder(project)}/s1.jsonl`)
+  const reply = (id: string, second: number) => ({ type: 'assistant', uuid: id, timestamp: at(second), cwd: project, message: { id, role: 'assistant', model: 'claude-opus-5-5', content: [], usage: { input_tokens: second, output_tokens: 1 } } })
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([reply('a1', 1), reply('a2', 2), reply('a3', 3)]) })
+  const history = openHistory({ isInMemory: true })
+  readSession(history, [{ path, folder: dirname(path), session: s1, task: undefined }])
+  history.catalog.exec('delete from replies; insert into reply_backfill (file) select id from files')
+
+  let slices = 1
+  while (!backfillReplies(history, 0)) slices += 1
+
+  expect(history.catalog.query<{ id: string; input: number }, []>('select id, input from replies order by at').all()).toEqual([{ id: 'a1', input: 1 }, { id: 'a2', input: 2 }, { id: 'a3', input: 3 }])
+  expect(slices).toBeGreaterThan(1)
+  history.close()
 })
 
 test("a read by a message id or a turn seeks that id or turn, so a session with hundreds of thousands of messages costs it no walk of its rows", async () => {

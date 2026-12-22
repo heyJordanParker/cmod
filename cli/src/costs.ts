@@ -34,7 +34,8 @@ export type CostSources = {
   startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }
   placeOf(session: string): Promise<{ readonly agent?: string; readonly project?: string }>
   commits(since: string): readonly (Commit & { readonly turn: Turn | undefined })[]
-  replies(within: { readonly since: string; readonly until: string }): Promise<readonly ReplyUsage[]>
+  replies(within: { readonly since: string; readonly until: string; readonly limit?: number }): Promise<readonly ReplyUsage[]>
+  readEverySession(): Promise<unknown>
 }
 
 export type MissedRequest = StoredRequest & { readonly isMissing: true }
@@ -125,6 +126,8 @@ export function createTurns(sources: CostSources, since: string) {
   return turnAt
 }
 
+export const kindOfReply = (task: string) => (task === '' ? 'turn' : 'subagent')
+
 export function missedReplies(replies: readonly ReplyUsage[], requests: readonly StoredRequest[]): readonly MissedRequest[] {
   const keyOf = ({ session, model, input, output, cacheRead, cacheCreation }: ReplyUsage | StoredRequest) => [session, model, input, output, cacheRead, cacheCreation].join(' ')
   const sent = new Map<string, number>()
@@ -132,7 +135,7 @@ export function missedReplies(replies: readonly ReplyUsage[], requests: readonly
   return replies.flatMap(({ task, ...reply }) => {
     const left = sent.get(keyOf({ task, ...reply })) ?? 0
     sent.set(keyOf({ task, ...reply }), left - 1)
-    return left > 0 ? [] : [{ ...reply, kind: task === '' ? 'turn' : 'subagent', costUsd: null, durationMs: null, isInferred: false, isMissing: true }]
+    return left > 0 ? [] : [{ ...reply, kind: kindOfReply(task), costUsd: null, durationMs: null, isInferred: false, isMissing: true }]
   })
 }
 

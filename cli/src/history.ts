@@ -53,23 +53,26 @@ export type Scope = { readonly project: string; readonly everyProject: boolean; 
 export type IndexedSession = SessionData & { readonly transcriptPath: string; readonly settings?: Metadata; readonly chosen?: { readonly model?: string; readonly effort?: string; readonly agentType?: string } }
 
 const repliesTable = `
-create table replies (session text not null, id text not null, task text not null, device text, at text not null, model text not null, input integer not null, output integer not null, cacheRead integer not null, cacheCreation integer not null, primary key (session, id)) without rowid;
+create table replies (session text not null, id text not null, task text not null, device text, at text not null, model text not null, input integer not null, output integer not null, cacheRead integer not null, cacheCreation integer not null, cacheCreationHour integer not null, isFast integer not null, primary key (session, id)) without rowid;
 create index replies_by_at on replies (at);
 `
 
-const schema = `${repliesTable}create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
+const replyBackfillTable = 'create table reply_backfill (file integer primary key, reached integer not null default 0);\n'
+const turnsByTimeIndex = 'create index turns_by_time on turns (session, task, opened_at);\n'
+
+const schema = `${repliesTable}${replyBackfillTable}create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
 create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text, indexed_by integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text, built integer not null default 0, repository_root text, model_choice text, effort_choice text, agent_choice text);
 create table folders (id integer primary key, path text not null unique);
 create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
 create table about (device text not null);
 create table turns (session text not null, task text not null, prompt text not null, context integer not null, opened_at text not null, closed_at text, device text, built integer not null default 0, primary key (session, prompt));
-create table contexts (session text not null, task text not null default '', number integer not null, opened_at text not null, closed_at text, built integer not null default 0, primary key (session, task, number));
+${turnsByTimeIndex}create table contexts (session text not null, task text not null default '', number integer not null, opened_at text not null, closed_at text, built integer not null default 0, primary key (session, task, number));
 create table tasks (session text not null, id text not null, title text not null, agent_type text, forked_from text, model text, opened_by text not null, opened_at text not null, closed_at text, status text, parent text, context integer not null, built integer not null default 0, primary key (session, id));
 `
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 31
+const indexVersion = 32
 
 const parseVersion = 4
 
@@ -82,6 +85,7 @@ const migrations: Readonly<Record<number, string>> = {
   29: "update sessions set model = '', indexed_by = 0 where model = '<synthetic>';",
   30: 'alter table sessions add column agent_choice text;',
   31: repliesTable,
+  32: `drop table replies;\n${repliesTable}${replyBackfillTable}insert into reply_backfill (file) select id from files;\n${turnsByTimeIndex}`,
 }
 
 const syntheticModel = '<synthetic>'
@@ -181,7 +185,7 @@ type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] exte
 
 type SessionAsk = (request: Parameters<IndexReads['getSession']>[1] & { readonly by?: string }) => Promise<ReturnType<IndexReads['getSession']>>
 
-export type HistoryIndex = Omit<Asked<Omit<IndexReads, 'isIndexed'>>, 'getSession' | 'titlesOf'> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories'> & { getSession: SessionAsk; findSession: SessionAsk; titles(sessions: readonly string[]): Promise<readonly { readonly id: string; readonly title: string }[]>; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+export type HistoryIndex = Omit<Asked<Omit<IndexReads, 'isIndexed'>>, 'getSession' | 'titlesOf'> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories'> & { getSession: SessionAsk; findSession: SessionAsk; titles(sessions: readonly string[]): Promise<readonly { readonly id: string; readonly title: string }[]>; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; backfillReplies(): Promise<void>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
 export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number; readonly toWorkerMs?: number; readonly backMs?: number; readonly peak?: number; readonly by?: Readonly<Record<string, number>> }
 
@@ -298,6 +302,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     }
   }
   const sweep = written('sweepSessions')
+  const backfill = written('backfillReplies')
   const healed = async <Value>(read: () => Promise<Value>, refreshed?: { readonly session: SessionId; readonly project: string }): Promise<Value> => {
     if (refreshed !== undefined) await refresh(refreshed.session, refreshed.project)
     try {
@@ -346,6 +351,9 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
         changed.push(...step.changed)
         if (step.isDone) return told(changed)
       }
+    },
+    async backfillReplies() {
+      while (!(await backfill(sweepStepMs))) continue
     },
     onIndexed(listener) {
       listeners.add(listener)
@@ -583,6 +591,28 @@ export function sweepSessions(history: History, budgetMs: number): { readonly ch
   if (sweep.queue.length > 0) return { changed: sweep.changed.splice(0), isDone: false }
   sweeps.delete(history)
   return { changed: [...sweep.changed, ...checkForks(history, sweep.folders)], isDone: true }
+}
+
+export function backfillReplies(history: History, budgetMs: number): boolean {
+  const { catalog } = history
+  const deadline = Date.now() + budgetMs
+  const files = catalog.query<{ id: number; path: string; session: string; task: string; offset: number; reached: number }, []>('select f.id, f.path, f.session, f.task, f.offset, b.reached from reply_backfill b join files f on f.id = b.file').all()
+  for (const file of files) {
+    catalog.transaction(() => {
+      const keep = replyKeeper(catalog, SessionId.parse(file.session), true)
+      const stop = { isOutOfTime: false }
+      const reached = readLines(file.path, file.reached, file.offset, (line) => {
+        const raw = line.bytes.includes('"usage"') ? parsedRow(line.bytes.toString('utf8')) : undefined
+        if (raw !== undefined) keep(file.task, raw, [])
+        stop.isOutOfTime = Date.now() >= deadline
+        return !stop.isOutOfTime
+      })
+      if (stop.isOutOfTime && reached < file.offset) catalog.query('update reply_backfill set reached = ? where file = ?').run(reached, file.id)
+      else catalog.query('delete from reply_backfill where file = ?').run(file.id)
+    })()
+    if (Date.now() >= deadline) return false
+  }
+  return true
 }
 
 function startSweep(history: History): Sweep {
@@ -1480,10 +1510,10 @@ export function readTurns(history: History, request: { readonly session: Session
   })
 }
 
-export type ReplyUsage = Pick<Request, 'model' | 'input' | 'output' | 'cacheRead' | 'cacheCreation'> & { readonly session: string; readonly task: string; readonly at: string }
+export type ReplyUsage = Pick<Request, 'model' | 'input' | 'output' | 'cacheRead' | 'cacheCreation'> & { readonly id: string; readonly session: string; readonly task: string; readonly at: string; readonly cacheCreationHour: number; readonly isFast: number }
 
-function replyKeeper(catalog: Database, session: SessionId): (task: string, raw: Raw, changes: readonly SessionChange[]) => void {
-  const keep = catalog.query('insert or replace into replies (session, id, task, device, at, model, input, output, cacheRead, cacheCreation) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+function replyKeeper(catalog: Database, session: SessionId, isBackfill = false): (task: string, raw: Raw, changes: readonly SessionChange[]) => void {
+  const keep = catalog.query('insert or replace into replies (session, id, task, device, at, model, input, output, cacheRead, cacheCreation, cacheCreationHour, isFast) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const ranOn = new Map<string, string | null>()
   const deviceOf = (task: string) => {
     const device = ranOn.get(task) ?? catalog.query<{ device: string | null }, [string, string]>("select json_extract(device, '$.id') as device from turns where session = ? and task = ? order by opened_at desc limit 1").get(session, task)?.device ?? null
@@ -1495,12 +1525,13 @@ function replyKeeper(catalog: Database, session: SessionId): (task: string, raw:
     const counts = countsOfRow(raw)
     const message = raw['message']
     if (counts === undefined || raw['forkedFrom'] !== undefined || !isObject(message) || typeof message['id'] !== 'string' || typeof raw['timestamp'] !== 'string') return
-    keep.run(session, message['id'], task, deviceOf(task), raw['timestamp'], counts.model, counts.input, counts.output, counts.cacheRead, counts.cacheCreation)
+    const ran = isBackfill ? catalog.query<{ device: string | null }, [string, string, string]>("select json_extract(device, '$.id') as device from turns where session = ? and task = ? and opened_at <= ? order by opened_at desc limit 1").get(session, task, raw['timestamp'])?.device ?? null : deviceOf(task)
+    keep.run(session, message['id'], task, ran, raw['timestamp'], counts.model, counts.input, counts.output, counts.cacheRead, counts.cacheCreation, counts.cacheCreationHour, counts.isFast)
   }
 }
 
-export function readReplies(history: History, { since, until, device }: { readonly since: string; readonly until: string; readonly device: string }): ReplyUsage[] {
-  return history.catalog.query<ReplyUsage, [string, string, string]>('select session, task, at, model, input, output, cacheRead, cacheCreation from replies where at >= ? and at < ? and (device is null or device = ?) order by at').all(since, until, device)
+export function readReplies(history: History, { since, until, device, limit = -1 }: { readonly since: string; readonly until: string; readonly device: string; readonly limit?: number }): ReplyUsage[] {
+  return history.catalog.query<ReplyUsage, [string, string, string, number]>('select id, session, task, at, model, input, output, cacheRead, cacheCreation, cacheCreationHour, isFast from replies where at >= ? and at < ? and (device is null or device = ?) order by at limit ?').all(since, until, device, limit)
 }
 
 export type Opening = { readonly at: string; readonly prompts: readonly { readonly prompt: Prompt; readonly isFirst: boolean }[] }
@@ -1655,12 +1686,13 @@ export function readUsage(request: { readonly session: SessionId; readonly proje
   return usage ?? { model: '', contextWindow: {} }
 }
 
-function countsOfRow(raw: Raw | undefined): Pick<ReplyUsage, 'model' | 'input' | 'output' | 'cacheRead' | 'cacheCreation'> | undefined {
+function countsOfRow(raw: Raw | undefined): Pick<ReplyUsage, 'model' | 'input' | 'output' | 'cacheRead' | 'cacheCreation' | 'cacheCreationHour' | 'isFast'> | undefined {
   const message = raw?.['type'] === 'assistant' && isObject(raw['message']) ? raw['message'] : undefined
   const counts = message !== undefined && isObject(message['usage']) ? message['usage'] : undefined
   if (message === undefined || counts === undefined || typeof message['model'] !== 'string' || message['model'] === syntheticModel) return undefined
-  const count = (key: string) => (typeof counts[key] === 'number' ? counts[key] : 0)
-  return { model: message['model'], input: count('input_tokens'), output: count('output_tokens'), cacheRead: count('cache_read_input_tokens'), cacheCreation: count('cache_creation_input_tokens') }
+  const count = (key: string, of = counts) => (typeof of[key] === 'number' ? of[key] : 0)
+  const written = isObject(counts['cache_creation']) ? counts['cache_creation'] : {}
+  return { model: message['model'], input: count('input_tokens'), output: count('output_tokens'), cacheRead: count('cache_read_input_tokens'), cacheCreation: count('cache_creation_input_tokens'), cacheCreationHour: count('ephemeral_1h_input_tokens', written), isFast: counts['speed'] === 'fast' ? 1 : 0 }
 }
 
 export function usageOfRow(raw: Raw | undefined): Usage | undefined {

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { commitHooks } from '../src/commits.js'
 import { capture, run } from '../src/process.js'
 import { openTelemetry } from '../src/telemetry.js'
-import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 import { deviceHome, listsDevices, stopAll } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -168,6 +168,45 @@ test('cmod telemetry sum counts each reply that has no request, with its tokens,
   const { rows } = JSON.parse((await cmod(mac.home, 'telemetry', 'sum', '--json', '--by', 'task')).stdout) as { readonly rows: readonly object[] }
 
   expect(rows).toEqual([{ group: { task: thread }, costUsd: 1, isInferred: false, input: 2, output: 6, cacheRead: 200, cacheCreation: 20, requests: 1, missing: 1, activeMs: 1000 }])
+})
+
+const repliesIn = (cwd: string, replies: readonly { readonly id: string; readonly at: string; readonly usage: Readonly<Record<string, unknown>> }[]) =>
+  [{ type: 'user', uuid: 'u1', sessionId: 'worker', timestamp: replies[0]?.at, cwd, message: { role: 'user', content: 'Go' } }, ...replies.map(({ id, at, usage }) => ({ type: 'assistant', uuid: id, sessionId: 'worker', timestamp: at, cwd, message: { id: `msg_${id}`, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text: 'Done' }], usage } }))].map((row) => `${JSON.stringify(row)}\n`).join('')
+
+const summedByDay = async (home: string, ...args: string[]) => (JSON.parse((await cmod(home, 'telemetry', 'sum', '--json', '--by', 'day', ...args)).stdout) as { readonly rows: readonly { readonly group: { readonly day: string }; readonly costUsd: number; readonly isInferred: boolean; readonly input: number; readonly requests: number; readonly missing: number }[] }).rows.map(({ group, costUsd, isInferred, input, requests, missing }) => [group.day, costUsd, isInferred, input, requests, missing]).toSorted()
+
+const sentAt = (at: string, session = 'worker') => requestsOf(session, [{ at, costUsd: 1, tokens: { input_tokens: 9 } }])
+
+test('cmod telemetry sum counts missing the replies an older index read without keeping them', async () => {
+  const port = freePort()
+  const env = { CMOD_TELEMETRY_PORT: port }
+  const home = await temporaryHome()
+  const cwd = join(home, 'work')
+  await writeFiles(home, { '.agents/roles/default.md': '---\ndescription: Every session\n---\n', 'work/.keep': '', [`.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: repliesIn(cwd, [{ id: 'a1', at: '2026-12-21T12:00:00.000Z', usage: { input_tokens: 3, output_tokens: 1 } }]) })
+  await cmodWith(home, env, 'sessions', 'index')
+  const older = new Database(join(home, '.local/share/cmod/history.sqlite'))
+  older.exec('delete from replies; drop table reply_backfill; drop index turns_by_time; pragma user_version = 31')
+  older.close()
+  await startCmodWith(home, env, 'serve').firstLine()
+  await exported(port, '/v1/logs', sentAt('2026-12-20T12:00:00.000Z', 'planner'))
+
+  expect(await summedByDay(home)).toEqual([['2026-12-20', 1, false, 9, 1, 0], ['2026-12-21', 0, false, 3, 0, 1]])
+  expect(await summedByDay(home, '--role', 'default', '--session', 'worker')).toEqual([['2026-12-21', 0, false, 3, 0, 1]])
+})
+
+test('cmod telemetry sum prices the replies from before this device received telemetry from a public table, once, and only the later ones are missing', async () => {
+  const port = freePort()
+  const usage = { input_tokens: 1_000_000, output_tokens: 100_000, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 200_000, cache_creation: { ephemeral_5m_input_tokens: 100_000, ephemeral_1h_input_tokens: 100_000 } }
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', (home) => ({
+    '.agents/roles/default.md': '---\ndescription: Every session\n---\n',
+    'work/.keep': '',
+    [`.claude/projects/${join(home, 'work').replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: repliesIn(join(home, 'work'), [{ id: 'a1', at: '2026-12-10T12:00:00.000Z', usage }, { id: 'a2', at: '2026-12-21T12:00:00.000Z', usage: { input_tokens: 3, output_tokens: 1 } }]),
+  }), { CMOD_TELEMETRY_PORT: port })
+  await exported(port, '/v1/logs', sentAt('2026-12-20T12:00:00.000Z'))
+  const days = [['2026-12-10', 7.5, true, 1_000_000, 1, 0], ['2026-12-20', 1, false, 9, 1, 0], ['2026-12-21', 0, false, 3, 0, 1]]
+
+  expect(await summedByDay(mac.home)).toEqual(days)
+  expect(await summedByDay(mac.home, '--role', 'default')).toEqual(days)
 })
 
 test('the requests an older cmod stored are kept, each with the price its harness sent', async () => {
