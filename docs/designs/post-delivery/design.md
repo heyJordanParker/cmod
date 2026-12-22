@@ -159,9 +159,13 @@ mark while the agent works elsewhere. Two minutes without a sign of life from th
 **The red line.** A person's post lists an agent in `undelivered` when its mail row failed, or still waits 2 minutes
 after it was sent. It leaves the list when the row is delivered, or when that agent answers the post.
 
-**An answer** is a post by that agent that stands under the person's post, at any depth of `replyTo`, or that tags the
-person after it. A post to another agent elsewhere in the thread answers nothing. Of the 24 posts Jordan lost on 12-22,
-the agent posted later in the thread of 23, and a reply stands under 13. The other 11 stay red.
+**An answer** is a post by that agent, in the thread, that stands under any post of the person, at any depth of
+`replyTo`, or that tags the person. It answers every earlier post of that person in the thread, because a person often
+writes twice and gets one answer. A post to another agent answers nothing. An answer to Jordan tags him since
+#time:2026-12-22T17:13Z, by the rulebook, so one in the main thread counts too.
+
+Tried on the 24 posts Jordan lost on 12-22: 19 have an answer by this rule, and 5 stay red. None of the 5 agents wrote
+to him in that thread afterwards.
 
 ```text
 mail row (post, agent)  waits > 2 min or fails --> Board entry delivery.changed --> every computer's copy
@@ -175,14 +179,15 @@ mail row (post, agent)  waits > 2 min or fails --> Board entry delivery.changed 
   day with their entries, and writes what differs.
 - **A post handed on inside an agent**, as totalrecall does, keeps `to` as the agent.
 - **"Send again"** clears the failure on the same row and delivers it. It is refused for a post that is delivered, still
-  waits, or has that agent's answer. So an agent never gets a post twice.
+  waits, or has that agent's answer, by the rule above. So an agent never gets a post twice.
 
 The system is pushed first. The web app's line follows in its own release.
 
 ## Verification
 
 1. `cli/tests/board.test.ts`, red first: an agent at work in thread A takes a person's post in B, and both show it
-   thinking. Its answer to that post ends B only, and its post to another agent in B does not. An agent's post in B shows nothing in B.
+   thinking. Two posts by the person in B and one answer under the first end
+   B's mark. The agent's post to another agent in B does not. An agent's post in B shows nothing in B.
 2. The same file: the end of the turn, and 2 minutes of silence, end both marks.
 3. The same file: a person's post to a session that does not start lists the agent with its reason. The agent's reply
    under the post empties the list, and its reply to another agent does not. A post that waits 2 minutes lists it with `isTrying`, and its delivery empties it.
@@ -207,3 +212,4 @@ The system is pushed first. The web app's line follows in its own release.
    there while it works elsewhere. The red line covers a post that waits, and ends with the agent's answer.
 4. Only an answer to the person's post ends the mark and the red line. The change to the approved one-thread rule is
    stated.
+5. One answer covers every earlier post of the person in the thread, so no mark stands under a finished answer.
