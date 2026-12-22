@@ -206,6 +206,49 @@ test('a rule taken out of a mod that stays linked is withdrawn by a note, and it
   expect(appendedNotes(tested)).toEqual([])
 })
 
+const demoRules = (text: string) => ({ linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', rules: [{ name: 'tests', isGlobal: true, text }] }], placed: [], removed: [], watched })
+
+const startedAfterReload = async (tested: ReturnType<typeof testMod>) => ((await claudeCodeOf(tested).fire('SessionStart', { source: 'resume' })) as { readonly additionalContext?: readonly string[] }).additionalContext
+
+test('a session tells the rules it holds from what Claude Code loaded, so a changed rule reaches a session that started on an older copy, and the hook answers what it was given', async () => {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  answerRules(tested, [demoRules('Write a test before each fix.')])
+  startsAt(tested, startedAt)
+  const files = [{ path: '/test/home/.claude/rules/demo/tests.md', kind: 'user', content: 'Write a test first.' }] as const
+  const given = { blocks: [], instructionFiles: files }
+
+  const answered = await claudeCodeOf(tested).fire('prompt.context', given as never, given as never)
+  const started = await startedAfterReload(tested)
+
+  expect(answered).toEqual(given as never)
+  expect(started).toEqual([cmodNote(`${testDeviceNote}\n\nThe demo mod changed these rules, which apply from now on:\n\nWrite a test before each fix.`)])
+})
+
+test('a reload of the plugin tells nothing again, because the rules the session holds are saved with the conversation', async () => {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  await tested.start()
+  tested.state.session.rules = { demo: { tests: 'Write a test before each fix.' } }
+  answerRules(tested, [demoRules('Write a test before each fix.')])
+  startsAt(tested, startedAt)
+
+  const started = await startedAfterReload(tested)
+
+  expect(started).toEqual([cmodNote(testDeviceNote)])
+})
+
+test('a session that holds no record of its rules is told every rule of a mod once, and the next prompt tells nothing', async () => {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  answerRules(tested, [demoRules('Write a test before each fix.')])
+  startsAt(tested, startedAt)
+
+  const started = await startedAfterReload(tested)
+  await changeSettings(tested)
+  const noted = await prompt(tested, 'hello')
+
+  expect(started).toEqual([cmodNote(`${testDeviceNote}\n\nThe demo mod adds these rules from now on:\n\nWrite a test before each fix.`)])
+  expect(noted).toEqual([])
+})
+
 const settled = () => Bun.sleep(0)
 
 const ready = { type: 'success', message: 'Installed', description: 'Adds the cmod program, the Sidebar pane, the History view, the Settings view, /mods and /history.\nInstalled the cmod program.\nBinds meta+0 to Show or hide the Sidebar.\nBinds meta+m to Show or hide Settings.\nBinds meta+h to Show or hide History.' } as const

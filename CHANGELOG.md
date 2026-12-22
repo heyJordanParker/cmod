@@ -14,6 +14,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A running session is told a changed rule of a mod, such as a new line in cmod's reply rules, even when it started on an older copy of the rules. The cmod plugin took the rules on disk when it started for the rules the session holds. It now takes them from what Claude Code loaded, and saves them with the conversation, so a reload of the plugin sends nothing twice. A session with no record of its rules is told every rule of a mod once.
 - A reaction to a post settles the thread's row in your Activity, as a reply does. The row stayed unread.
 - A pane that shows a sleeping session stays open when cmod updates, and the session opens in it. The pane ended with `The connection closed`.
 - A thread's title is its first line of words. It held tag code and Markdown marks, such as `@[person+ag_b6jsagi5gben] **A prototype`.
