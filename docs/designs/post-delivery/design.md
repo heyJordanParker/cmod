@@ -161,8 +161,8 @@ withdrawn  its writer took it back          its writer                        no
   error, it goes on from that number. The post and the agent are the row's key, so doing one twice adds nothing.
 - **A person's post always has a reader. The rule only adds.** Everyone who hears a post today still does: whoever is tagged, is
   answered, follows the thread or its channel, has the task, or is named by the `wake` label. When that leaves nobody, the agent
-  the task is for gets it, or else the thread's writer. A new thread of his keeps today's readers, and one that has none goes to
-  the orchestrator of its channel's project.
+  the task is for gets it, or else the thread's writer. A new thread of his keeps today's readers. None of his in
+  these two days had nobody.
 - **The times of #th_3knsmjd2x6br come with it.** Each try records when the session was asked and when it had the post.
 
 **The 32 rows that stand as handed** are from before. The move to the new states marks each `withdrawn` when its session has it or
@@ -199,3 +199,4 @@ Each check stops the real program at one arrow of the picture, in `cli/tests/del
 7. The delivery itself, from a review of every state.
 8. Who writes each state and what ends it, and every check runs before the release.
 9. A session at work holds a post, a thread is the unit of order, tries and other computers are in the table, and an alarm files a task.
+10. A new thread keeps today's readers, with no rule of its own.
