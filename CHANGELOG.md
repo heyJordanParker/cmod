@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.10.1] - 2026-12-22
+
 ### Fixed
 
 - An agent that replies in a thread no longer shows as `thinking` there. A reply in a thread it was not in, or a label it set right after its reply, showed it under its own finished answer.
