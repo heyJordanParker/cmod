@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A person's reply under an agent's post wakes that agent with no tag, also once the agent has ended or its thread is finished.
+
 ## [33.11.2] - 2026-12-22
 
 ### Fixed

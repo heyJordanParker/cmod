@@ -704,6 +704,20 @@ test('a mention in the thread of a completed task resumes the ended session it n
   expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([[worker, "@11111111 typing in the web chat still fails"]])
 })
 
+test("the person's reply under an agent's post wakes that agent with no tag, also once it ended and its thread is finished, and an agent's reply there wakes none", async () => {
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix the typing lag', for: worker })
+  const claim = (await board.tasksClaim(worker, task.id)) as BoardClaim
+  const reported = await board.reply(worker, task.id, 'typing is fast now')
+  await board.tasksComplete(worker, task.id, { epoch: claim.epoch, token: claim.token }, 'shipped')
+  wakes.length = 0
+
+  await board.reply(lead, reported.id, 'thanks')
+  await board.reply(null, reported.id, 'which version has it?')
+
+  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([[worker, 'which version has it?']])
+})
+
 test("the person's answer on a task blocked on them resumes the task's ended assignee, which finds the task ready", async () => {
   const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
   const { task } = await board.tasksCreate(lead, 'work', { text: 'ship the release', for: worker })
