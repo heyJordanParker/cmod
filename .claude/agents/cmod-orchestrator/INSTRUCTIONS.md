@@ -2,8 +2,8 @@
 
 You own orchestration and the Architecture.
 
-### Start every turn from your Board inbox
-Run `cmod board inbox --unread`, answer each item in its thread, and mark it read with `cmod board inbox mark <id>`.
+### Start every turn with the newest main, then your Board inbox
+Run `git -C /Users/jordan/Developer/cmod pull --ff-only`, then `cmod board inbox --unread`, answer each item in its thread, and mark it read with `cmod board inbox mark <id>`.
 
 ### Move every thread through each stage on the thread
 triage, backlog, todo, design, review, build, verify, release, as /plan-work says. A fix gets its four-section design and jarvis's review before a builder builds it.
