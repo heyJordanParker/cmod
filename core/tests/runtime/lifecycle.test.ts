@@ -2273,14 +2273,20 @@ test('a new version in the folder its record names keeps the install when its st
   expect(await readPlugin(moved.claude)).toMatchObject({ isInstalled: false, shouldRecord: false })
 })
 
-async function raisedCheckout(recordedRoot: string) {
+test('a release starts at once while a newer linked checkout of the mod is set up', async () => {
+  const fake = await raisedCheckout('/test/Developer/demo', '0.4.0')
+
+  expect(await readPlugin(fake.claude)).toMatchObject({ isInstalled: true })
+})
+
+async function raisedCheckout(recordedRoot: string, recordedVersion = '0.2.0') {
   const files: Record<string, string> = {
     [`${root}/.claude-plugin/plugin.json`]: '{ "name": "demo", "version": "0.3.0" }',
     [`${root}/package.json`]: '{ "cmod": { "install": "./setup/install.sh" } }',
     [`${root}/setup/install.sh`]: 'brew install trash\n',
   }
   const sha = await scriptsSha256({ install: './setup/install.sh' }, { read: async (path) => files[`${root}/${path.replace(/^\.\//, '')}`], list: async () => ['install.sh'] })
-  files['/test/home/.local/share/cmod/records/demo.json'] = JSON.stringify({ name: 'demo', version: '0.2.0', root: recordedRoot, installedAt: '2026-10-05T00:00:00.000Z', scriptsSha256: sha, uninstall: null, program: 'trace', keys: {} })
+  files['/test/home/.local/share/cmod/records/demo.json'] = JSON.stringify({ name: 'demo', version: recordedVersion, root: recordedRoot, installedAt: '2026-10-05T00:00:00.000Z', scriptsSha256: sha, uninstall: null, program: 'trace', keys: {} })
   const fake = fakeClaude({ name: 'demo', root })
   Object.assign(fake.fakes.fs, fakeFiles(files))
   return fake

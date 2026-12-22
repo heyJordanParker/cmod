@@ -1,7 +1,7 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { chmod, readdir, readFile, readlink, rm, stat, symlink } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { readRecord } from '@cmodjs/core/src/records.js'
 import { readText } from '../src/files.js'
 import { cmodBinary } from './cmod-binary.js'
@@ -300,6 +300,38 @@ test('setup of a published copy a session loaded sets up the linked checkout ins
   expect(result.stdout).toEndWith('done demo 0.1.0\n')
   expect(await readRecord(readText, join(home, '.local/share/cmod'), 'demo')).toMatchObject({ version: '0.1.0', root })
 })
+
+for (const { linkedVersion, releasedVersion, kept } of [
+  { linkedVersion: '0.2.0', releasedVersion: '0.2.0', kept: 'checkout' },
+  { linkedVersion: '0.3.0', releasedVersion: '0.2.0', kept: 'checkout' },
+  { linkedVersion: '0.2.0', releasedVersion: '0.3.0', kept: 'release' },
+] as const) {
+  test(`with a checkout linked at ${linkedVersion} and ${releasedVersion} released, sessions in and outside the checkout in turn keep the ${kept} set up`, async () => {
+    const home = await temporaryHome()
+    const checkout = await createMod(join(home, 'Developer'))
+    const released = await createMod(join(home, 'cache'))
+    await writeFiles(checkout, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: linkedVersion }) })
+    await writeFiles(released, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: releasedVersion }) })
+    await writeLinked(home, checkout)
+    const listed = (isInside: boolean) => [
+      ...cmodPluginListed,
+      listedCopy('demo@demo', released, releasedVersion, !isInside),
+      { ...listedCopy(`demo@${basename(dirname(checkout))}-linked`, '/cache/demo/0.1.0', '0.1.0', isInside), scope: 'local', projectPath: checkout },
+    ]
+    await writeFiles(home, { 'bin/claude-inside': claudeAnswering(listed(true)), 'bin/claude-outside': claudeAnswering(listed(false)), 'bin/claude': `#!/bin/sh\ncase "$PWD" in *"${checkout}"*) exec "$HOME/bin/claude-inside" "$@" ;; *) exec "$HOME/bin/claude-outside" "$@" ;; esac\n` })
+    await Promise.all(['claude-inside', 'claude-outside'].map((name) => chmod(join(home, 'bin', name), 0o755)))
+    const setupFrom = async (cwd: string, root: string) => spawned([cmodBinary, 'setup', root, '--events'], { cwd, env: environment(home), stdout: 'ignore' }).exited
+    const root = kept === 'checkout' ? checkout : released
+
+    const roots: string[] = []
+    for (const [cwd, copy] of [[checkout, checkout], [home, released], [checkout, checkout], [home, released]] as const) {
+      await setupFrom(cwd, copy)
+      roots.push((await readRecord(readText, join(home, '.local/share/cmod'), 'demo'))?.root ?? 'none')
+    }
+
+    expect(roots).toEqual([root, root, root, root])
+  })
+}
 
 test('the record names the session and the process that asked for the setup', async () => {
   const home = await temporaryHome()

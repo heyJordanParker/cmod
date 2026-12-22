@@ -2,14 +2,14 @@ import { existsSync } from 'node:fs'
 import { copyFile, mkdir, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { formatEvent, hotkeyBindings, hotkeyCommand, isProgramNewer, marketplaceOf, programModifiedMs, readRecord, recordPath, scriptPaths, scriptsSha256, storeFolder, writeRecord, type RunnerEvent } from '@cmodjs/core/src/records.js'
+import { formatEvent, hotkeyBindings, hotkeyCommand, isAtLeast, isProgramNewer, marketplaceOf, programModifiedMs, readRecord, recordPath, scriptPaths, scriptsSha256, storeFolder, writeRecord, type RunnerEvent } from '@cmodjs/core/src/records.js'
 import type { Hotkeys } from '@cmodjs/core/src/hotkeys.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
 import { listPlugins, relinkPluginFolders, type InstalledPlugin } from '../claude.js'
 import { readPlugin, type Plugin } from '../plugin.js'
 import { runStep } from '../process.js'
 import { DownloadFailed, fetchProgram, folderEnvironment, moveDownloads, programOf, programsFolder, programSteps, refuseThisMachine, removeData, removeProgram, restoreProgram } from '../program.js'
-import { ifMissing, listFiles, readLink, readText, writeAtomically } from '../files.js'
+import { home, ifMissing, listFiles, readLink, readText, writeAtomically } from '../files.js'
 import { startProgress, type Progress } from '../progress.js'
 import { bindKeys, isAccountsOwn, isLinked, keybindingsPath, modBindings, turnOnUpdates, unbindKeys, updatesToTurnOnFor } from '../settings.js'
 import { approvals, approve, modLock, revokeApprovals, storePath, takeLock } from '../store.js'
@@ -78,7 +78,7 @@ export async function run(argv: string[]): Promise<number> {
 
 async function copyToSetUp(folder: string): Promise<Plugin> {
   const given = await readPlugin(folder)
-  const copies = await listPlugins()
+  const copies = await listPlugins(home())
   const root = installedOf(copies, given.name)
   if (root !== undefined) return readPlugin(root)
   const bindsForSession = copies.some((copy) => copy.name === given.name && copy.scope === 'session') && !isAccountsOwn(keybindingsPath())
@@ -86,12 +86,15 @@ async function copyToSetUp(folder: string): Promise<Plugin> {
 }
 
 export async function installedCopyOf(name: string): Promise<string | undefined> {
-  return installedOf(await listPlugins(), name)
+  return installedOf(await listPlugins(home()), name)
 }
+
+const newestThenLinked = (one: InstalledPlugin, other: InstalledPlugin) => (one.version === other.version ? Number(other.isLinked) - Number(one.isLinked) : isAtLeast(one.version, other.version) ? -1 : 1)
 
 function installedOf(copies: readonly InstalledPlugin[], name: string): string | undefined {
   const installed = copies.filter((copy) => copy.name === name && copy.scope !== 'session')
-  return (installed.find((copy) => copy.enabled) ?? installed[0])?.installPath
+  const used = installed.filter((copy) => copy.enabled || copy.projectPath !== undefined)
+  return (used.length === 0 ? installed : used).toSorted(newestThenLinked)[0]?.installPath
 }
 
 async function setupWithEvents(folder: string): Promise<number> {

@@ -218,7 +218,7 @@ export async function readPlugin(claude: ModSession): Promise<Plugin> {
     list: (folder) => filesBelow(claude, `${root}/${folder}`),
   })
   if (version === undefined || record?.scriptsSha256 !== scripts) return { ...plugin, isInstalled: false, shouldRecord: false }
-  const isInstalled = record.version === version || record.root === root
+  const isInstalled = record.root === root || isAtLeast(record.version, version)
   const modifiedMs = await programModifiedMs(async (path) => (await claude.fs.stat(path).catch(ifMissing(undefined)))?.mtimeMs, store, record)
   return { ...plugin, isInstalled, shouldRecord: isInstalled && (record.version !== version || isProgramNewer(record, modifiedMs)) }
 }
