@@ -61,7 +61,7 @@ Docker Engine and its OCI runtimes, the Module's recorded Precedent (`cli/src/ha
 - The launcher replaces the file only when it is missing or older than the pin.
 - cmod-claude-code's setup replaces it only when it is older than its own version, so an older plugin never puts an older program back.
 - A replaced file stops the running copy, and `cmod serve` starts the new one, as `cmod setup` does for every mod's program today.
-- At one version, the build of a checkout linked with `cmod link` wins over the release. A newer release replaces it.
+- Which build runs while a checkout is linked is #th_2gbjvaujbor7, a fix of its own that ships before step 3.
 
 **The methods `cmod/Harness` gains.** Plugins:
 
@@ -129,7 +129,7 @@ An install never fails in the swap: until step 3 cmod runs its own code, and fro
 - The commands: `bun test` in `cli/` passes with every plugin command run on the fake harness, and no test starts `claude`.
 - The adapter: in cmod-claude-code, the moved tests pass on the program, `install`, `link`, `check`, `options`, `hotkeys`, `rules`, `try`, and `publish` each.
 - The install: on a new home with only the cmod plugin, `cmod install heyJordanParker/roles` downloads both programs, then installs, and `cmod list` with the network off shows roles.
-- One program: on a home whose cmod-claude-code is older than the pin, the install replaces its program, and `cmod sessions harnesses` and `cmod list` answer from the same version.
+- One program: on a home where `cmod serve` runs an older cmod-claude-code, the install replaces its program. The older process then ends without a restart of `cmod serve`, and its replacement answers `cmod sessions harnesses` with the pinned version, as `cmod list` does.
 - No `cmod serve`: `cmod publish --dry-run` passes in the release workflow.
 - The same result: `cmod list --json` prints the same bytes before and after step 3 on this Mac.
 
