@@ -39,6 +39,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- An end asked while a prompt or a Board mention enters a session waits for the turn it starts, instead of stopping the session with the prompt unanswered.
+- A `cmod/Sessions` provider tells `Change` with `part: 'running'` and `data: null` for a session it no longer answers, so each other device's list drops it. A session told that way is not deleted.
 - `cmod sessions start --harness <name>` right after that harness's mod starts waits for the mod to name its harness, instead of failing with `No cmod/Harness provider on this computer runs the harness <name>`.
 - `cmod sessions end ""` and every other session command refuses an empty id. It took the empty id as the session that ran the command, and ended it.
 - `cmod sessions start --fork` with no prompt, or with `--attach`, is refused. It started a new session with no conversation.

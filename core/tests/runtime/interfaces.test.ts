@@ -1879,6 +1879,27 @@ test("a sessions list of another device answers from this computer's copy of tha
   await devices.close()
 })
 
+test("a session another device's provider tells with null data leaves this computer's copy of that provider's sessions, and its other sessions stay", async () => {
+  const devices = linkedDevices()
+  const program = devices.connect(devices.devbox, 'anyhost', { mod: 'anyhost', program: 'anyhost' })
+  const held = program.served.provide(sessionsInterface, { sessions: () => [listedSession('moved', 'mac'), listedSession('stays', 'devbox')] })
+  await program.client.request(providerActs.providers, { interface: sessionsInterface })
+  const app = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  await app.client.request(providerActs.providers, { interface: sessionsInterface })
+  const listed = async () => (await app.client.request<readonly SessionData[]>(providerActs.call, { interface: sessionsInterface, method: 'sessions', args: [{ everyProject: true }], mod: 'anyhost', program: 'anyhost', device: devboxDevice })).map((each) => String(each.id)).sort()
+  const before = await listed()
+  const carried = devices.carried(devboxDevice.id, (message) => sessionChangeOf(message, 'moved') !== undefined)
+
+  held.tell('Change', { session: 'moved', part: 'running', data: null })
+  await carried
+  await devices.settled()
+
+  expect(before).toEqual(['moved', 'stays'])
+  expect(await listed()).toEqual(['stays'])
+  await devices.close()
+})
+
 test("a sessions list of a device that answers nothing waits deviceWaitMs once, then answers at once that it is unreached until it answers", async () => {
   const devices = linkedDevices({ ...noSessions, sessions: () => [{ ...sessionNamed('there', true), device: devboxDevice }] })
   const app = devices.connect(devices.mac, 'boat')
@@ -4868,7 +4889,7 @@ test("a subscriber that applies every Change holds what get answers after each s
     serve.changed({ session: SessionId.parse('s1'), part })
     await subscriber.heardAll(subscriber.heard.length + 1)
     const change = subscriber.heard.at(-1) as SessionsChange
-    if (change.data !== undefined) held = change.data
+    if (change.data !== undefined && change.data !== null) held = change.data
     else if (change.status !== undefined) held = { ...(Object.fromEntries(Object.entries(held).filter(([key]) => !['process', 'waitingFor', 'contextPercent', 'lastTurn', 'openCall'].includes(key))) as SessionData), ...change.status }
     return [held, await get()] as [SessionData, SessionData]
   }

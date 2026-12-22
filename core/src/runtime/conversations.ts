@@ -259,7 +259,18 @@ export function serveConversations({
   const openCalls = new Map<string, ToolCallArgs>()
   const intoTurn: SessionSend[] = []
   const undelivered = (error: unknown) => report('send', 'Could not deliver a message to this session', error)
-  const promptWith = (message: SessionSend) => askHarness('prompt', message).catch(undelivered)
+  let enteringPrompts = 0
+  const whileEntering = async <Entered>(entered: () => Promise<Entered>): Promise<Entered> => {
+    enteringPrompts += 1
+    try {
+      return await entered()
+    } finally {
+      enteringPrompts -= 1
+      if (endsAfterTurn && !hasTurnToRun()) endSoon()
+    }
+  }
+  const hasTurnToRun = () => engineTurns.has('') || enteringPrompts > 0 || intoTurn.length > 0
+  const promptWith = (message: SessionSend) => whileEntering(() => askHarness('prompt', message)).catch(undelivered)
   type BackgroundTaskSummary = NonNullable<EventInput<'classic.Stop'>['background_tasks']>[number]
   const reportedJobs = new Map<string, readonly Job[]>()
   const heldJobs = new Map<string, Job>()
@@ -1250,7 +1261,7 @@ export function serveConversations({
 
   router.add('prompt.submit', async (e, next) => {
     if (e.origin.kind === 'peer' && session !== '') local.client.notify(sessionActs.took, { session, text: e.text })
-    return next(e)
+    return whileEntering(() => next(e))
   })
 
   router.add('session.receive', async (e, next) => {
@@ -1290,7 +1301,8 @@ export function serveConversations({
 
   let endMessage: string | undefined
   const exitNow = async () => {
-    endsAfterTurn = false
+    endsAfterTurn = hasTurnToRun()
+    if (endsAfterTurn) return
     const { isStopped } = await local.client.request<{ readonly isStopped: boolean }>(sessionActs.stop, { session, ...(endMessage === undefined ? {} : { message: endMessage }) })
     if (!isStopped) throw new Error(`cmod serve stopped no process of session ${session}, so it still runs.`)
   }
@@ -1325,7 +1337,7 @@ export function serveConversations({
     if (action === 'update') return update(caller, input)
     if (action === 'end') {
       endMessage = isObject(input) && typeof input['message'] === 'string' ? input['message'] : undefined
-      if (engineTurns.has('')) {
+      if (hasTurnToRun()) {
         endsAfterTurn = true
         return { ends: 'afterTurn' }
       }
@@ -1367,7 +1379,7 @@ export function serveConversations({
       const entering: SessionSend = { type, text, ...(as === Person ? { as } : {}) }
       if (as === Person) void promptWith(entering)
       else if (engineTurns.has('')) intoTurn.push(entering)
-      else void isReady.then(async () => modsStarted(await mailDeciders())).then(() => promptWith(entering), undelivered)
+      else void whileEntering(() => isReady.then(async () => modsStarted(await mailDeciders())).then(() => promptWith(entering), undelivered))
       return null
     }
     if (action === 'askMail' || action === 'askMails') {

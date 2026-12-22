@@ -15,7 +15,7 @@ export function applyChange(rows: Map<string, SessionData>, change: unknown): st
   if (!isObject(change) || typeof change['session'] !== 'string') return undefined
   const session = change['session']
   if ([...rows.values()].some((row) => row.branches?.some((branch) => branch === session) === true)) return undefined
-  if (change['part'] === 'deleted') rows.delete(session)
+  if (change['part'] === 'deleted' || change['data'] === null) rows.delete(session)
   else if (isObject(change['data'])) rows.set(session, change['data'] as SessionData)
   else if (isObject(change['status']) && rows.has(session)) rows.set(session, withStatus(rows.get(session) as Row, change['status']) as SessionData)
   else return undefined
@@ -44,7 +44,7 @@ const toldOf = (message: RpcMessage): Told | undefined => {
 }
 
 const mergedPayload = (older: Row, newer: Row): Row | undefined => {
-  if (isObject(newer['data'])) return newer
+  if (isObject(newer['data']) || newer['data'] === null) return newer
   if (!isObject(newer['status'])) return undefined
   if (isObject(older['data'])) return { ...newer, data: withStatus(older['data'], newer['status']) }
   return isObject(older['status']) ? newer : undefined

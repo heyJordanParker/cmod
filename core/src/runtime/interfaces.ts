@@ -124,7 +124,7 @@ export type SessionStatusData = Pick<SessionData, 'process' | 'waitingFor' | 'co
 
 export type TerminalRecord = { readonly state: string; readonly msg?: string; readonly at: number }
 
-export type SessionsChange = { readonly session: SessionId; readonly part: SessionPart; readonly sequence?: Sequence; readonly data?: SessionData; readonly status?: SessionStatusData }
+export type SessionsChange = { readonly session: SessionId; readonly part: SessionPart; readonly sequence?: Sequence; readonly data?: SessionData | null; readonly status?: SessionStatusData }
 
 export type SequencedChange = SessionsChange & { readonly sequence: Sequence }
 
@@ -961,7 +961,7 @@ export function routeSessions({
     const count = Sequence.countOf(change.sequence)
     if (change.status !== undefined) latestStatus.set(change.session, { count, status: change.status })
     const newer = latestStatus.get(change.session)
-    if (change.data !== undefined && newer !== undefined && newer.count > count) change = { ...change, data: withStatusFields(change.data, newer.status) as SessionData }
+    if (change.data !== undefined && change.data !== null && newer !== undefined && newer.count > count) change = { ...change, data: withStatusFields(change.data, newer.status) as SessionData }
     kept.set(change.session, [...(kept.get(change.session) ?? []), change].slice(-keptChanges))
     for (const name of names) interfaces.emit(name, 'Change', change, [change.session])
   }

@@ -956,7 +956,7 @@ test('cmod serve migrates a version 26 mail.sqlite in place, delivering a wake m
   await first.child.exited
   const old = new Database(path)
   old.query(`insert into queue (session, type, text, asUser, sentAt, handedAt, task) values ('planner', 'prompt', 'Task api (API) [answered]:\nDone.', 0, '2026-12-19T04:00:00.000Z', '2026-12-19T04:00:01.000Z', 'api'), ('planner', 'prompt', 'Task ui (UI) [answered]:\nDone.', 0, '2026-12-19T04:00:00.000Z', null, 'ui'), ('planner', 'prompt', 'Hello', 0, '2026-12-19T04:00:00.000Z', '2026-12-19T04:00:01.000Z', null)`).run()
-  old.exec('alter table launches add column agentType text; drop table started; alter table sessions drop column isForeground; alter table queue drop column post; drop table choices; drop table registered_agents; drop table defined_agents; pragma user_version = 26')
+  old.exec('alter table launches add column agentType text; drop table started; alter table sessions drop column isForeground; alter table queue drop column post; drop table choices; drop table registered; drop table defined_agents; pragma user_version = 26')
   old.close()
 
   const second = startCmodWith(home, { PATH: homePath(home) }, 'serve')

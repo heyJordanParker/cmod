@@ -1526,6 +1526,37 @@ test('a turn stopped with Esc ends the turn, so an end waiting on it stops the s
   expect(idle).toEqual({ value: { ends: 'now' } })
 })
 
+test('an end asked while a prompt enters, before its turn starts, waits for that turn to end, and an end after a dropped prompt stops the session at once', async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  const stops: string[] = []
+  fake.fakes.serve.stop = async (session) => (stops.push(session), true)
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  const end = () => served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'end', input: null }, caller: 'demo' })
+  const prompt = { text: 'Review the Plan', origin: { kind: 'peer' }, wait: false }
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+
+  let entering: unknown
+  await router.dispatch('prompt.submit', prompt as never, async () => {
+    entering = await end()
+    await router.dispatch('turn.start', { text: 'Review the Plan', turnId: 'turn-1' }, async () => ({}) as never)
+    return { text: 'Review the Plan' } as never
+  })
+  await fake.settle()
+  const duringTurn = [...stops]
+  await router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Accepted.' } as never, async () => ({}))
+  await fake.settle()
+  const afterTurn = [...stops]
+  await router.dispatch('prompt.submit', prompt as never, async () => ({ drop: 'Refused.' }) as never)
+  const dropped = await end()
+
+  expect(entering).toEqual({ value: { ends: 'afterTurn' } })
+  expect(duringTurn).toEqual([])
+  expect(afterTurn).toEqual(['test-session'])
+  expect(dropped).toEqual({ value: { ends: 'now' } })
+})
+
 test('an end with a message asks cmod serve to stop the session with that message, which it prints in the terminal once the process ended', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
