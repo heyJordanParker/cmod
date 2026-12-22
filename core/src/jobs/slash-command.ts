@@ -40,7 +40,7 @@ export function slashCommand<State extends object = Record<never, never>>(option
       },
     )
     announce(`/${name}`)
-    const replies = serveCommandReplies({ claude, router, name: mod.name, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast, markdownIn, keepReplies })
+    const replies = serveCommandReplies({ claude, router, name: mod.name, data: mod.dataFolder, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast, markdownIn, keepReplies })
 
     const answering = router.add('command.run', async (e, next) => {
       if (e.command !== registered) return next(e)

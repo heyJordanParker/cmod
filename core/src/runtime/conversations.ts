@@ -23,7 +23,7 @@ import { beforeDeadline, callDeadline, deviceWaitMs, listenerMs, longestMs } fro
 import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, whileInstalling } from './dependencies.js'
 import { MissingMachineId } from './device.js'
 import { findSession, harnessInterface, harnessSessionInterface, interfaceListeners, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, uiInterface, type HarnessAct, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
-import { sessionKeyOf } from './state.js'
+import { sessionFiles } from './session-files.js'
 import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
@@ -497,25 +497,25 @@ export function serveConversations({
       report('compact', 'Could not compact the conversation', error)
     }
   }
-  const draftKey = () => sessionKeyOf(cmodPluginName, 'draft', session)
+  const values = sessionFiles(claude, folder)
   const restart = async () => {
     const { text } = await claude.prompt.read()
     if (text !== '') {
-      await claude.store.set(draftKey(), text)
+      await values.set(session, 'draft', text)
       await claude.prompt.fill({ text: '', mode: 'replace' })
     }
     try {
       await local.client.request(sessionActs.restart, { session })
     } catch (error) {
-      if (text !== '') await Promise.all([claude.prompt.fill({ text, mode: 'replace' }), claude.store.delete(draftKey())])
+      if (text !== '') await Promise.all([claude.prompt.fill({ text, mode: 'replace' }), values.set(session, 'draft', undefined)])
       throw error
     }
   }
   const restoreDraft = async () => {
-    const text = await claude.store.get(draftKey())
+    const text = await values.get(session, 'draft')
     if (typeof text !== 'string') return
     await claude.prompt.fill({ text, mode: 'replace' })
-    await claude.store.delete(draftKey())
+    await values.set(session, 'draft', undefined)
   }
   let isRestarting = false
   const runCommand = async (command: DevCommand) => {

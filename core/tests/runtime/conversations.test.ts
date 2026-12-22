@@ -291,11 +291,11 @@ test('a session asked for its hooks answers the times of the cmod plugin and of 
 })
 
 test("a session asked to restart with a draft in its box asks cmod serve to restart it with an empty box, and the cmod plugin that starts after it puts the draft back, unsent", async () => {
-  const kept = new Map<string, unknown>()
   const restarted: { readonly session: string; readonly box: string }[] = []
   let boxOf: () => Promise<string> = async () => ''
   const serve = fakeServe(() => ({ restart: async (session) => void restarted.push({ session, box: await boxOf() }) }), { device: async () => testDevice })
-  const sharedStore = (fake: FakeClaude) => void Object.assign(fake.claude.store, { get: async (key: string) => kept.get(key), set: async (key: string, value: unknown) => void kept.set(key, value), delete: async (key: string) => void kept.delete(key) })
+  const sharedDisk = fakeFiles({})
+  const sharedStore = (fake: FakeClaude) => void Object.assign(fake.fakes.fs, sharedDisk)
   const before = await connected(serve, 'test-session', { configure: sharedStore })
   boxOf = async () => (await before.fake.claude.prompt.read()).text
   await before.fake.claude.prompt.fill({ text: 'half typed draft about the parser' })

@@ -943,7 +943,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     area.changed(key)
     runtime.installer.changed()
   }
-  const modState = createState<State>({ name: definition.name, initial: definition.state ?? {}, session, root, claude, report, changed: stateChanged, forkParent })
+  const modState = createState<State>({ name: definition.name, initial: definition.state ?? {}, session, root, claude, report, changed: stateChanged, forkParent, data: runtime.dataFolder, runningSessions: async () => (await client.sessions.list({ running: true })).map(({ id }) => String(id)) })
   const modOptions = createOptions({ name: definition.name, declared: definition.options ?? {}, fromClaude: runtime.options, claude, report, changed: modState.changed })
   const hookOn = <H extends Hook>(hook: H, listener: HookListener<H>, failed?: (input: ClassicHookInputs[H], error: Error) => HookFields | undefined): Subscription =>
     router.add(`classic.${hook}`, classicHook(hook, listener, report), failed === undefined ? undefined : classicFailure(failed))

@@ -2,6 +2,7 @@ import type { Subscription } from '../utils/subscription.js'
 import { messageOf } from '../utils/text.js'
 import type { ClassicHookInputs, ModSession } from '../harness.js'
 import { heldLock } from './held.js'
+import { sessionFiles } from './session-files.js'
 import type { Failure } from './toaster.js'
 
 type Lifetime = 'memory' | 'session' | 'project' | 'global'
@@ -19,6 +20,8 @@ export type StateOptions = {
   readonly report: (failure: Failure) => void
   readonly changed: (key?: string) => void
   readonly forkParent: () => Promise<string | undefined>
+  readonly data: string
+  readonly runningSessions: () => Promise<readonly string[]>
 }
 
 export type ModState<State extends object> = {
@@ -68,12 +71,14 @@ export function readsOf<Result>(run: () => Result): readonly [Result, ReadonlySe
   }
 }
 
-export function createState<State extends object>({ name, initial, session, root, claude, report, changed: redraw, forkParent }: StateOptions): ModState<State> {
+export function createState<State extends object>({ name, initial, session, root, claude, report, changed: redraw, forkParent, data, runningSessions }: StateOptions): ModState<State> {
   const changed = (key?: string) => {
     redraw(key)
     for (const listener of listeners.get(state) ?? []) listener()
   }
+  const files = sessionFiles(claude, data)
   const declared = declaredGroups(name, initial)
+  const hasSession = Object.keys(declared.session).length > 0
   const current = copied(declared)
   let projectRoot = root
   let sessionId = session
@@ -85,13 +90,14 @@ export function createState<State extends object>({ name, initial, session, root
     return run
   }
 
-  const ownersKey = (lifetime: Exclude<SavedLifetime, 'global'>, key: string) => (lifetime === 'project' ? `${name}.${key}.projects.` : sessionKeyOf(name, key, ''))
+  const ownersKey = (key: string) => `${name}.${key}.projects.`
 
-  const storeKey = (lifetime: SavedLifetime, key: string, owner: string) => (lifetime === 'global' ? `${name}.${key}` : `${ownersKey(lifetime, key)}${owner}`)
+  const storeKey = (lifetime: SavedLifetime, key: string, owner: string) => (lifetime === 'global' ? `${name}.${key}` : lifetime === 'project' ? `${ownersKey(key)}${owner}` : sessionKeyOf(name, key, owner))
 
-  const read = (lifetime: SavedLifetime, key: string, owner: string) => claude.store.get(storeKey(lifetime, key, owner))
+  const read = (lifetime: 'project' | 'global', key: string, owner: string) => claude.store.get(storeKey(lifetime, key, owner))
 
   const write = async (lifetime: SavedLifetime, key: string, value: unknown, owner: string, seen: Seen) => {
+    if (lifetime === 'session') return files.set(owner, key, value)
     const stored = storeKey(lifetime, key, owner)
     const before = await claude.store.get(stored)
     if (seen.value !== unread && JSON.stringify(before) !== JSON.stringify(seen.value)) return
@@ -100,9 +106,9 @@ export function createState<State extends object>({ name, initial, session, root
       if (JSON.stringify(before) === JSON.stringify(value)) return
       return claude.store.set(stored, value)
     }
-    await claude.store.delete(storeKey(lifetime, key, owner))
-    await claude.store.set(storeKey(lifetime, key, owner), value)
-    const owners = (await claude.store.keys()).filter((stored) => stored.startsWith(ownersKey(lifetime, key)))
+    await claude.store.delete(stored)
+    await claude.store.set(stored, value)
+    const owners = (await claude.store.keys()).filter((each) => each.startsWith(ownersKey(key)))
     for (const oldest of owners.slice(0, -keptProjects)) await claude.store.delete(oldest)
   }
 
@@ -138,25 +144,46 @@ export function createState<State extends object>({ name, initial, session, root
   const transcriptsKey = `${name}.$transcripts.`
   let recordedSession: string | undefined
 
-  const forgetEndedSessions = async (current: string) => {
+  let forgetting: Promise<void> = Promise.resolve()
+
+  const takeOld = async (owner: string, isMoved: boolean, stored?: readonly string[]) => {
+    const suffix = `.sessions.${owner}`
+    const transcriptKey = `${transcriptsKey}${owner}`
+    const keys = (stored ?? (await claude.store.keys())).filter((key) => (key.startsWith(`${name}.`) && key.endsWith(suffix)) || key === transcriptKey).sort((one, other) => Number(one === transcriptKey) - Number(other === transcriptKey))
+    const values: Record<string, unknown> = {}
+    let transcript: unknown
+    for (const key of keys) {
+      const value = await claude.store.get(key)
+      if (key.startsWith(transcriptsKey)) transcript = value
+      else values[key.slice(name.length + 1, -suffix.length)] = value
+    }
+    if (keys.length === 0) return undefined
+    if (isMoved) {
+      await files.update(owner, (record) => (record === undefined ? { ...(typeof transcript === 'string' ? { transcript } : {}), values } : undefined))
+      forgetting = forgetting.then(async () => {
+        for (const key of keys) await claude.store.delete(key).catch(failed)
+      })
+    }
+    return values
+  }
+
+  const readSession = async (owner: string) => (await files.read(owner))?.values ?? takeOld(owner, true)
+
+  const failed = (error: unknown) => report({ id: 'state:move', message: 'Could not move old values', error })
+
+  const moveOldSessions = async (current: string) => {
     const stored = await claude.store.keys()
-    const ended = async (recorded: string) => {
-      const transcript = await claude.store.get(recorded)
-      return typeof transcript !== 'string' || !(await claude.fs.exists(transcript))
-    }
-    const owners = stored.filter((key) => key.startsWith(transcriptsKey) && key !== `${transcriptsKey}${current}`)
-    for (const recorded of owners) {
-      if (!(await ended(recorded))) continue
-      const owner = recorded.slice(transcriptsKey.length)
-      for (const value of stored.filter((key) => key.startsWith(`${name}.`) && key.endsWith(`.sessions.${owner}`))) await claude.store.delete(value)
-      await claude.store.delete(recorded)
-    }
+    const owners = stored.flatMap((key) => (key.startsWith(transcriptsKey) && key !== `${transcriptsKey}${current}` ? [key.slice(transcriptsKey.length)] : []))
+    if (owners.length === 0) return
+    const running = await runningSessions()
+    for (const owner of owners.filter((each) => !running.includes(each)).slice(0, 5)) await takeOld(owner, true, stored)
   }
 
   const loadGroups = async (only: readonly Lifetime[], next: { readonly root: string; readonly session: string }) => {
     const loaded: [Lifetime, string, unknown][] = []
+    const saved = only.includes('session') && hasSession ? ((await readSession(next.session)) ?? {}) : {}
     for (const lifetime of only) {
-      for (const key of Object.keys(declared[lifetime])) loaded.push([lifetime, key, lifetime === 'memory' ? undefined : await read(lifetime, key, lifetime === 'project' ? next.root : next.session)])
+      for (const key of Object.keys(declared[lifetime])) loaded.push([lifetime, key, lifetime === 'memory' ? undefined : lifetime === 'session' ? saved[key] : await read(lifetime, key, next.root)])
     }
     projectRoot = next.root
     sessionId = next.session
@@ -165,13 +192,11 @@ export function createState<State extends object>({ name, initial, session, root
   }
 
   const copySession = async (from: string, to: string) => {
-    for (const key of Object.keys(declared.session)) {
-      const saved = await read('session', key, from)
-      if (saved !== undefined) await write('session', key, saved, to, { value: unread })
-    }
+    if (!hasSession) return
+    const saved = (await files.read(from))?.values ?? (await takeOld(from, false)) ?? {}
+    const values = Object.fromEntries(Object.entries(saved).filter(([key, value]) => value !== undefined && Object.hasOwn(declared.session, key)))
+    if (Object.keys(values).length > 0) await files.update(to, (record) => (record === undefined ? { values } : undefined))
   }
-
-  const hasSaved = async (owner: string) => (await claude.store.keys()).some((key) => key.startsWith(`${name}.`) && key.endsWith(`.sessions.${owner}`))
 
   const group = (lifetime: Lifetime) =>
     new Proxy(current[lifetime], {
@@ -203,7 +228,7 @@ export function createState<State extends object>({ name, initial, session, root
     changed,
     load: () =>
       inTurn(async () => {
-        if (Object.keys(declared.session).length > 0 && !(await hasSaved(sessionId))) {
+        if (hasSession && (await readSession(sessionId)) === undefined) {
           const parent = await forkParent()
           if (parent !== undefined) await copySession(parent, sessionId)
         }
@@ -212,13 +237,14 @@ export function createState<State extends object>({ name, initial, session, root
     moveTo: (nextRoot) => inTurn(async () => (nextRoot === projectRoot ? undefined : loadGroups(['project'], { root: nextRoot, session: sessionId }))),
     switchSession: (nextSession, source, transcript) =>
       inTurn(async () => {
-        if (Object.keys(declared.session).length > 0 && nextSession !== recordedSession) {
-          await claude.store.set(`${transcriptsKey}${nextSession}`, transcript)
+        if (nextSession !== sessionId && source === 'fork') await copySession(sessionId, nextSession)
+        if (hasSession && nextSession !== recordedSession) {
+          if (nextSession !== sessionId) await readSession(nextSession)
+          await files.update(nextSession, (record) => ({ transcript, values: record?.values ?? {} }))
           recordedSession = nextSession
-          void forgetEndedSessions(nextSession).catch((error: unknown) => report({ id: 'state:sessions', message: 'Could not forget the session values of ended sessions', error }))
+          void moveOldSessions(nextSession).catch(failed)
         }
         if (nextSession === sessionId) return
-        if (source === 'fork') await copySession(sessionId, nextSession)
         return loadGroups(['memory', 'session'], { root: projectRoot, session: nextSession })
       }),
     async end() {

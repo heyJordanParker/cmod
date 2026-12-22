@@ -188,6 +188,7 @@ export type HarnessSession = {
   readonly fs: {
     read(path: string): Promise<string>
     write(path: string, text: string): Promise<void>
+    rename(from: string, to: string): Promise<void>
     list(path?: string): Promise<FsEntry[]>
     exists(path: string): Promise<boolean>
     stat(path: string, options?: FsStatOptions): Promise<FsStat>

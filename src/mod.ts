@@ -15,6 +15,7 @@ import { failedMethod, type LoggedFailure } from '../node_modules/@cmodjs/core/r
 import { cmodError, isHeld, runCmod } from '../node_modules/@cmodjs/core/runtime/programs.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
 import { formatExit } from '../node_modules/@cmodjs/core/utils/text.js'
+import { sessionFiles } from '../node_modules/@cmodjs/core/runtime/session-files.js'
 import { sessionKeyOf } from '../node_modules/@cmodjs/core/runtime/state.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { configRootOf, failureLog, readJson, refreshPreferences, setUpMods, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
@@ -257,7 +258,7 @@ export const cmodPlugin = defineMod({
       const plugins = JSON.stringify([marked.command, pluginsFile === undefined ? '' : await fs.read(pluginsFile).catch(ifMissing('')), (await settings.user.read())['enabledPlugins'] ?? null])
       return { plugins, linked: marked.linked }
     }
-    const hidingReloadKey = async () => sessionKeyOf(mod.name, 'hidingReload', await claude.session.id())
+    const sessionValues = sessionFiles(claude, mod.dataFolder)
     const forgetOldReloadKeys = async () => {
       for (const key of await claude.store.keys()) if (oldReloadKey.test(key)) await claude.store.delete(key)
     }
@@ -415,12 +416,12 @@ export const cmodPlugin = defineMod({
       withdrawOffer()
       try {
         const state = await pluginsState()
-        await claude.store.set(await hidingReloadKey(), reloadOutputs)
+        await sessionValues.set(await claude.session.id(), 'hidingReload', reloadOutputs)
         await engineOf(mod).reloadSession()
         reloaded(state)
         await loading
       } catch (error) {
-        await claude.store.delete(await hidingReloadKey())
+        await sessionValues.set(await claude.session.id(), 'hidingReload', undefined)
         if (!messageOf(error).includes(heldInput)) throw error
         isReloadDue = true
         return
@@ -452,8 +453,8 @@ export const cmodPlugin = defineMod({
       if (e.door !== 'command' || e.message.isMeta === true) return next(e)
       const text = JSON.stringify(e.message.content)
       const isReloadEcho = text.includes(reloadEcho)
-      const hidingReload = await hidingReloadKey()
-      const hiddenOutputs = Number((await claude.store.get(hidingReload)) ?? 0)
+      const hidingSession = await claude.session.id()
+      const hiddenOutputs = Number((await sessionValues.get(hidingSession, 'hidingReload')) ?? 0)
       const isOwnReload = (isReloadEcho || text.includes(skillsEcho)) && e.origin.kind === 'plugin' && hiddenOutputs > 0
       if (isReloadEcho && !isOwnReload) {
         void pluginsState()
@@ -466,7 +467,7 @@ export const cmodPlugin = defineMod({
       if (hiddenOutputs === 0) return next(e)
       if (!isOwnReload) {
         const left = e.message.type === 'system' ? hiddenOutputs - 1 : 0
-        await (left === 0 ? claude.store.delete(hidingReload) : claude.store.set(hidingReload, left)).catch((error: unknown) => claude.ui.warn('reload:hide', `cmod: kept hiding /reload-plugins rows, because Claude Code's store refused the change: ${messageOf(error)}`))
+        await (left === 0 ? sessionValues.set(hidingSession, 'hidingReload', undefined) : sessionValues.set(hidingSession, 'hidingReload', left)).catch((error: unknown) => claude.ui.warn('reload:hide', `cmod: kept hiding /reload-plugins rows, because Claude Code's store refused the change: ${messageOf(error)}`))
         if (e.message.type !== 'system') return next(e)
       }
       return next({ ...e, message: { ...e.message, content: [{ type: 'text', text: reloadNote }] } })
@@ -676,9 +677,6 @@ export const cmodPlugin = defineMod({
       const tip = await tipOf(mod)
       if (tip === previous) return
       mod.state.session.tip = tip
-      const current = await claude.session.id()
-      if (previous !== null) await claude.store.delete(tipKeyOf(mod.name, previous, current))
-      if (tip !== null) await claude.store.set(tipKeyOf(mod.name, tip, current), true)
     })
 
     const logFailure = failureLog(mod)
@@ -689,6 +687,12 @@ export const cmodPlugin = defineMod({
         const tip = await tipOf(mod)
         if (tip === null) return null
         const current = await claude.session.id()
+        const sessionsFolder = `${mod.dataFolder}/sessions`
+        const files = (await claude.fs.list(sessionsFolder).catch(ifMissing([]))).filter((file) => file.name.endsWith('.json')).toSorted((one, other) => other.mtimeMs - one.mtimeMs)
+        for (const file of files) {
+          const session = file.name.slice(0, -'.json'.length)
+          if (session !== current && (await sessionValues.get(session, 'tip')) === tip) return session
+        }
         const owners = tipKeyOf(mod.name, tip, '')
         return (await claude.store.keys()).flatMap((key) => (key.startsWith(owners) ? [key.slice(owners.length)] : [])).find((session) => session !== current) ?? null
       },

@@ -35,6 +35,7 @@ import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, killTerminal, outputOfTerminal, watchTerminals, exitOfTerminal, removeTerminal, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
 import { hasOldPane } from './old-panes.js'
 import { sharedPass, waitAtMost } from './passes.js'
+import { forgetEndedSessionFiles } from './session-files.js'
 import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSession, type Harness, type StartedAs } from './launch.js'
 import { lockWaitMs, switchToWal } from './shards.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
@@ -1396,6 +1397,9 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const otlp = serveOtlp(telemetry, otlpFd === undefined ? { port: telemetryPort() } : { fd: otlpFd, path: join(storeFolder(process.env), `otlp.sock.${process.pid}`) }, { recorded: (sessions) => { void translated().catch((error: unknown) => report('read the model requests in telemetry', error)); return pruneTelemetry(sessions).catch((error: unknown) => report('pruned telemetry', error)) }, report: (error) => report('listened for OpenTelemetry', error) })
   const pruning = setInterval(() => void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error)), telemetryPruneMs)
   void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error))
+  const forgetEnded = () => void forgetEndedSessionFiles(storeFolder(process.env), Date.now()).catch((error: unknown) => report('forgot the session files of ended sessions', error))
+  const forgettingFirst = setTimeout(forgetEnded, forgetEndedFirstMs).unref()
+  const forgetting = setInterval(forgetEnded, forgetEndedEveryMs)
   const releasing = setInterval(() => {
     for (const session of unreached(Date.now(), [...new Set(runningSessions())], (each) => routing.registeredSession(each) !== undefined)) report(`sees session ${session} run with no cmod plugin reaching it for ${unreachedGraceMs / 60_000} minutes, so it takes no mail and no Board wake until /reload-plugins runs in it`, new Error('Its cmod plugin stopped polling cmod serve and did not connect again.'), 'warning')
     releaseIdle({
@@ -1459,6 +1463,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       updating.abort()
       clearInterval(releasing)
       clearInterval(pruning)
+      clearTimeout(forgettingFirst)
+      clearInterval(forgetting)
       otlp?.stop()
       telemetry.close()
       clearInterval(developmentMods)
@@ -1476,6 +1482,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
 const releaseCheckMs = 30_000
 
 const telemetryPruneMs = 60 * 60_000
+const forgetEndedFirstMs = 30_000
+const forgetEndedEveryMs = 86_400_000
 
 const runningBatchMs = 25
 

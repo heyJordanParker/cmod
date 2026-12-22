@@ -22,7 +22,7 @@ export type TestCall = {
 
 export type Fakes = {
   process: { run?: ModSession['process']['run']; spawn?: ModSession['process']['spawn']; hookEnv?: ModSession['process']['hookEnv'] }
-  fs: { read?: ModSession['fs']['read']; write?: ModSession['fs']['write']; list?: ModSession['fs']['list']; exists?: ModSession['fs']['exists']; stat?: ModSession['fs']['stat'] }
+  fs: { read?: ModSession['fs']['read']; write?: ModSession['fs']['write']; rename?: ModSession['fs']['rename']; list?: ModSession['fs']['list']; exists?: ModSession['fs']['exists']; stat?: ModSession['fs']['stat'] }
   http: { fetch?: ModSession['http']['fetch'] }
   settings: { read?: ModSession['settings']['read'] }
   config: { list?: ModSession['config']['list'] }
@@ -255,6 +255,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
     fs: {
       read: rejected('fs.read', () => fakes.fs.read ?? emptyDisk.read),
       write: rejected('fs.write', () => fakes.fs.write ?? emptyDisk.write),
+      rename: rejected('fs.rename', () => fakes.fs.rename ?? emptyDisk.rename),
       list: rejected('fs.list', () => fakes.fs.list ?? emptyDisk.list),
       exists: rejected('fs.exists', () => fakes.fs.exists ?? emptyDisk.exists),
       stat: rejected('fs.stat', () => fakes.fs.stat ?? emptyDisk.stat),

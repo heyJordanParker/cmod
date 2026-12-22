@@ -47,6 +47,7 @@ function claudeCodeOf($: EngineInterface, isInteractive: boolean | undefined): C
     fs: {
       read: (path) => $.fs.read(path),
       write: (path, text) => $.fs.write(path, text),
+      rename: (from, to) => $.fs.rename(from, to),
       list: (path) => $.fs.list(path),
       exists: (path) => $.fs.exists(path),
       stat: (path, options) => $.fs.stat(path, options),

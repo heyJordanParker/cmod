@@ -35,6 +35,17 @@ export function fakeFiles(files: Readonly<Record<string, string>>, links: Readon
       writes += 1
       modified.set(realPath, writes)
     },
+    rename: async (from, to) => {
+      const source = realPathOf(from)
+      const text = contents.get(source)
+      if (text === undefined) throw new Error(`ENOENT: no such file, rename '${from}'`)
+      contents.delete(source)
+      modified.delete(source)
+      const target = realPathOf(to)
+      contents.set(target, text)
+      writes += 1
+      modified.set(target, writes)
+    },
     list: async (path) => {
       if (path === undefined) throw new Error('fs.list() lists the working folder, which the fake files do not know. Name the folder, such as fs.list(sessions.current.cwd).')
       const folder = realPathOf(path)

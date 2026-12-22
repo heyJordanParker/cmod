@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 import { slashCommand } from '../../src/jobs/slash-command.js'
 import { CommandOutput, defineMod } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf, storeOf } from '../../src/claude-code/testing/claude-code.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
+import { fakeFiles } from '../../src/testing/fake-files.js'
 import { textOf } from '../../src/claude-code/testing/fake-elements.js'
 import { Markdown, Text } from '../../src/ui/elements.js'
 import { List } from '../../src/ui/markdown.js'
@@ -27,10 +28,12 @@ test("a command's element reply stores readable text in its row, and the mod dra
 })
 
 test("a restarted mod draws a command row from the element the session kept, so the row never shows the stored text once the mod runs, as a Slack client draws a message's blocks over its text", async () => {
+  const disk = fakeFiles({})
   const before = testMod(progress())
+  Object.assign(before.fakes.fs, disk)
   await before.type('/progress')
   const after = testMod(progress())
-  for (const [key, value] of storeOf(before)) storeOf(after).set(key, value)
+  Object.assign(after.fakes.fs, disk)
 
   await after.start()
 

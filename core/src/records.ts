@@ -111,6 +111,10 @@ export function dataFolder(store: string, name: string): string {
   return `${store}/data/${checkedName(name)}`
 }
 
+export function sessionStatePath(data: string, session: string): string {
+  return `${data}/sessions/${session}.json`
+}
+
 export function cacheFolder(env: Record<string, string | undefined>, name: string): string {
   return `${xdgFolder(env, 'XDG_CACHE_HOME', '.cache')}/${checkedName(name)}`
 }

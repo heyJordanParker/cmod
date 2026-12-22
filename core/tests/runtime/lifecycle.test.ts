@@ -16,7 +16,6 @@ import type { RoutedEvent } from '../../src/runtime/hooks.js'
 import { engineOf } from '../../src/runtime/engine.js'
 import { createLifecycle, readPlugin, type Lifecycle, type Plugin } from '../../src/runtime/lifecycle.js'
 import { permissionRoutes } from '../../src/runtime/permission-check.js'
-import { sessionKeyOf } from '../../src/runtime/state.js'
 import { installFix, oldestCmodVersion, readSteps, scriptsSha256, secretFix } from '../../src/records.js'
 import { runCmod } from '../../src/runtime/programs.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
@@ -1190,24 +1189,6 @@ test('a listener failure in an installed mod that is not linked goes to the Log,
     },
   ])
   expect(fake.shown.debug).toContain('demo: The onSessionStart listener failed: the trash folder is missing')
-})
-
-test("a session start forgets every value an ended session kept under its session key, once the ended session's transcript is gone, and keeps the live ones", async () => {
-  const fake = fakeClaude({ name: 'demo', root })
-  Object.assign(fake.fakes.fs, fakeFiles({ ...manifestOnly, '/transcripts/live.jsonl': '' }))
-  fake.store.set('cmod:announced', { version: '0.2.0', added: [] })
-  fake.store.set('demo.$transcripts.ended', '/transcripts/ended.jsonl')
-  fake.store.set(sessionKeyOf('demo', 'count', 'ended'), 3)
-  fake.store.set(sessionKeyOf('demo', 'hidingReload', 'ended'), true)
-  fake.store.set('demo.$transcripts.live', '/transcripts/live.jsonl')
-  fake.store.set(sessionKeyOf('demo', 'count', 'live'), 5)
-  const lifecycle = createLifecycle(defineMod({ name: 'demo', state: { session: { count: 0 } }, setup: () => undefined }))
-  await lifecycle.start(fake.claude, given({ ...pending, isInstalled: true }))
-
-  await fire(lifecycle, 'classic.SessionStart', sessionStart('startup'), {})
-  await fake.settle()
-
-  expect([...fake.store.keys()].filter((key) => key.startsWith('demo.')).toSorted()).toEqual(['demo.$transcripts.live', 'demo.$transcripts.test-session', sessionKeyOf('demo', 'count', 'live')])
 })
 
 test("a warning cmod writes for a mod reaches the cmod plugin's Log as a warning with the mod's versions, and never shows a toast", async () => {

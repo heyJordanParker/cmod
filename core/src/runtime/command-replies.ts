@@ -5,7 +5,7 @@ import { drawWith, elementData, elementOf, Markdown, type MarkdownProps } from '
 import { isObject } from '../records.js'
 import type { ModSession } from '../harness.js'
 import type { Router } from './router.js'
-import { sessionKeyOf } from './state.js'
+import { sessionFiles } from './session-files.js'
 import type { StyledAt } from '../ui/styles.js'
 import { styledAt } from './ui.js'
 
@@ -22,7 +22,7 @@ function repliesIn(row: string): string[] {
   return row.split(': ').map((_part, index, parts) => parts.slice(index).join(': '))
 }
 
-export function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast, markdownIn, keepReplies }: { readonly claude: ModSession; readonly router: Router; readonly name: string; readonly command: string; readonly registered: () => string | undefined; readonly isImmediate: boolean; readonly toast: Toast; readonly markdownIn: (table: ElementTable, at: StyledAt) => ((props: MarkdownProps) => RenderElement) | undefined; readonly keepReplies: (held: (text: string) => Promise<unknown>) => void }): CommandReplies {
+export function serveCommandReplies({ claude, router, name, data, command, registered, isImmediate, toast, markdownIn, keepReplies }: { readonly claude: ModSession; readonly router: Router; readonly name: string; readonly data: string; readonly command: string; readonly registered: () => string | undefined; readonly isImmediate: boolean; readonly toast: Toast; readonly markdownIn: (table: ElementTable, at: StyledAt) => ((props: MarkdownProps) => RenderElement) | undefined; readonly keepReplies: (held: (text: string) => Promise<unknown>) => void }): CommandReplies {
   const held = new Map<string, unknown>()
   const toastId = `command:${command}`
   let isTurnRunning = false
@@ -32,12 +32,12 @@ export function serveCommandReplies({ claude, router, name, command, registered,
     toasted = undefined
     toast.dismiss(toastId)
   }
-  const storeKey = async () => sessionKeyOf(name, 'commandReplies', await claude.session.id())
+  const values = sessionFiles(claude, data)
   const kept = async (row: string): Promise<unknown> => {
     const replies = repliesIn(row)
     const reply = replies.find((each) => held.has(each))
     if (reply !== undefined) return held.get(reply)
-    const stored = await claude.store.get(await storeKey())
+    const stored = await values.get(await claude.session.id(), 'commandReplies')
     if (!isObject(stored)) return undefined
     for (const each of replies) {
       const data = stored[await hashOf(each)]
@@ -72,11 +72,11 @@ export function serveCommandReplies({ claude, router, name, command, registered,
       if (element === undefined) return
       const data = elementData(element, () => -1)
       held.set(text, data)
-      const key = await storeKey()
-      const stored = await claude.store.get(key)
+      const session = await claude.session.id()
+      const stored = await values.get(session, 'commandReplies')
       const hash = await hashOf(text)
       const others = Object.entries(isObject(stored) ? stored : {}).filter(([each]) => each !== hash)
-      await claude.store.set(key, Object.fromEntries([...others, [hash, data]].slice(-keptReplies)))
+      await values.set(session, 'commandReplies', Object.fromEntries([...others, [hash, data]].slice(-keptReplies)))
     },
   }
 }

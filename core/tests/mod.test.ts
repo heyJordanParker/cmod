@@ -13,7 +13,7 @@ import { installRetryMs } from '../src/runtime/dependencies.js'
 import { installView } from '../src/runtime/installer.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type FakeSession, type TestedMod } from '../src/testing.js'
-import { claudeCodeOf } from '../src/claude-code/testing/claude-code.js'
+import { claudeCodeOf, storeOf } from '../src/claude-code/testing/claude-code.js'
 import { calledAnswer, fakeClaude, type TestCall } from '../src/claude-code/testing/fake-claude.js'
 import { findElement, textOf } from '../src/claude-code/testing/fake-elements.js'
 import { Progress } from '../src/ui/components.js'
@@ -962,17 +962,6 @@ test('a session value comes back on resume however many sessions ran since', asy
   expect(tested.state.session.draft).toBe('buy milk')
 })
 
-test('a session value is deleted once Claude Code deletes the session transcript', async () => {
-  const tested = testMod(notes)
-  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', session_id: 'gone', transcript_path: '/test/transcripts/gone.jsonl' })
-  tested.state.session.draft = 'buy milk'
-  await claudeCodeOf(tested).fire('SessionStart', { source: 'clear', session_id: 'second' })
-
-  await claudeCodeOf(tested).fire('SessionStart', { source: 'resume', session_id: 'gone', transcript_path: '/test/transcripts/gone.jsonl' })
-
-  expect(tested.state.session.draft).toBe('')
-})
-
 test("a compaction reads no other session's record from the store, so its SessionStart waits on no store call", async () => {
   const kept = ['earlier-1', 'earlier-2', 'earlier-3']
   const tested = testMod(notes, { files: Object.fromEntries(['now', ...kept].map((session) => [`/test/transcripts/${session}.jsonl`, '{}'])) })
@@ -988,32 +977,91 @@ test("a compaction reads no other session's record from the store, so its Sessio
   expect(tested.state.session.draft).toBe('buy milk')
 })
 
-test("a session start checks the transcripts of the sessions a mod kept one at a time, so a hook's store call waits on one check, not on all of them", async () => {
-  const kept = ['earlier-1', 'earlier-2', 'earlier-3']
-  const tested = testMod(notes)
-  let checking = 0
-  const most: number[] = []
-  const checked: string[] = []
-  let allChecked = () => {}
-  tested.fakes.fs.exists = async (path) => {
-    checking += 1
-    most.push(checking)
-    await Promise.resolve()
-    checking -= 1
-    checked.push(path)
-    if (kept.every((session) => checked.includes(`/test/transcripts/${session}.jsonl`))) allChecked()
-    return true
+const sessionFile = (session: string) => `/test/home/.local/share/cmod/data/demo/sessions/${session}.json`
+
+const savedAs = (draft: string, transcript = '/t') => JSON.stringify({ transcript, values: { draft } })
+
+const startedAs = (session: string) => ({ source: 'startup' as const, session_id: session, transcript_path: `/test/transcripts/${session}.jsonl` })
+
+test('a start makes the same number of store and file calls with 3,000 sessions kept as with 3, and writes no session value to the store', async () => {
+  const startedWith = async (kept: number) => {
+    const files = Object.fromEntries(Array.from({ length: kept }, (_, index) => [sessionFile(`earlier-${index}`), savedAs(`draft ${index}`)]))
+    const tested = testMod(notes, { files })
+    await claudeCodeOf(tested).fire('SessionStart', startedAs('now'))
+    tested.state.session.draft = 'buy milk'
+    await tested.settle()
+    return { calls: tested.calls.filter(({ call }) => call.startsWith('store.') || call.startsWith('fs.')).length, stored: tested.calls.filter(({ call }) => call === 'store.set').length }
   }
-  for (const session of kept) await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', session_id: session, transcript_path: `/test/transcripts/${session}.jsonl` })
+
+  expect(await startedWith(3000)).toEqual(await startedWith(3))
+  expect((await startedWith(3)).stored).toBe(0)
+})
+
+test('a session keeps its values in its own file, and a write in one session changes no other session file', async () => {
+  const tested = testMod(notes, { files: { [sessionFile('other')]: savedAs('call mum') } })
+  await claudeCodeOf(tested).fire('SessionStart', startedAs('now'))
+  tested.state.session.draft = 'buy milk'
   await tested.settle()
-  most.length = 0
-  checked.length = 0
-  const isChecked = new Promise<void>((resolve) => (allChecked = resolve))
 
-  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', session_id: 'now', transcript_path: '/test/transcripts/now.jsonl' })
-  await isChecked
+  expect([JSON.parse(await tested.fakes.fs.read?.(sessionFile('now')) ?? ''), await tested.fakes.fs.read?.(sessionFile('other'))]).toEqual([{ transcript: '/test/transcripts/now.jsonl', values: { draft: 'buy milk' } }, savedAs('call mum')])
+})
 
-  expect(Math.max(...most)).toBe(1)
+test('a session with values in the store and no file keeps them, moves them to its file, and leaves no key behind', async () => {
+  const tested = testMod(notes)
+  storeOf(tested).set('demo.draft.sessions.now', 'buy milk')
+  storeOf(tested).set('demo.$transcripts.now', '/test/transcripts/now.jsonl')
+
+  await claudeCodeOf(tested).fire('SessionStart', startedAs('now'))
+  await tested.settle()
+
+  expect([tested.state.session.draft, JSON.parse((await tested.fakes.fs.read?.(sessionFile('now'))) ?? ''), [...storeOf(tested).keys()].filter((key) => key.startsWith('demo.'))]).toEqual(['buy milk', { transcript: '/test/transcripts/now.jsonl', values: { draft: 'buy milk' } }, []])
+})
+
+test('a session with a file and values in the store keeps the file, also after a stop between the file and the deletes', async () => {
+  const tested = testMod(notes, { files: { [sessionFile('now')]: savedAs('newer') } })
+  storeOf(tested).set('demo.draft.sessions.now', 'older')
+
+  await claudeCodeOf(tested).fire('SessionStart', startedAs('now'))
+  await tested.settle()
+
+  expect(tested.state.session.draft).toBe('newer')
+})
+
+test("a branch of a session whose values are still in the store starts with them, and the parent's keys stay for the parent", async () => {
+  const tested = testMod(notes)
+  await tested.start()
+  storeOf(tested).set('demo.draft.sessions.test-session', 'buy milk')
+
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'fork', session_id: 'branch' })
+
+  expect([tested.state.session.draft, storeOf(tested).get('demo.draft.sessions.test-session')]).toEqual(['buy milk', 'buy milk'])
+})
+
+test('each start moves the five oldest sessions that do not run from the store to their files, and leaves the ones that run', async () => {
+  const tested = testMod(notes, { sessions: [{ id: 'old-3', isRunning: true }] })
+  for (let session = 1; session <= 8; session += 1) {
+    storeOf(tested).set(`demo.$transcripts.old-${session}`, `/test/transcripts/old-${session}.jsonl`)
+    storeOf(tested).set(`demo.draft.sessions.old-${session}`, `draft ${session}`)
+  }
+
+  await claudeCodeOf(tested).fire('SessionStart', startedAs('now'))
+  await tested.settle()
+
+  const left = [...storeOf(tested).keys()].filter((key) => key.startsWith('demo.draft.sessions.')).map((key) => key.slice('demo.draft.sessions.'.length))
+  expect(left.toSorted()).toEqual(['old-3', 'old-7', 'old-8'])
+  expect(JSON.parse((await tested.fakes.fs.read?.(sessionFile('old-1'))) ?? '')).toEqual({ transcript: '/test/transcripts/old-1.jsonl', values: { draft: 'draft 1' } })
+})
+
+test('a start that cmod serve does not answer moves no session from the store', async () => {
+  const tested = testMod(notes)
+  tested.fakes.cmod.call = async () => Promise.reject(new Error('cmod serve does not answer'))
+  storeOf(tested).set('demo.$transcripts.old-1', '/test/transcripts/old-1.jsonl')
+  storeOf(tested).set('demo.draft.sessions.old-1', 'draft 1')
+
+  await claudeCodeOf(tested).fire('SessionStart', startedAs('now'))
+  await tested.settle()
+
+  expect(storeOf(tested).get('demo.draft.sessions.old-1')).toBe('draft 1')
 })
 
 const gitChanges = defineMod({ name: 'demo', state: { memory: { changed: [] as string[] }, session: { touched: [] as string[] } }, setup() {} })
