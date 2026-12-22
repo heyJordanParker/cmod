@@ -35,7 +35,7 @@ Pick the one command for the job:
 
 ## 5. Check and publish
 
-`cmod check` runs every check a release needs, Claude Code's validator, the type check, the lint, and the tests, each failure with its fix. `cmod publish` builds the release from the version's `CHANGELOG.md` section, tags it, and publishes it on GitHub.
+`cmod check` runs every check a release needs, Claude Code's validator, the type check, the lint, and the tests, each failure with its fix. It runs `bun test` itself, so a mod it passes has passed its tests. Run `bun test` while you write the mod, and `cmod check` when the change is done. `cmod publish` builds the release from the version's `CHANGELOG.md` section, tags it, and publishes it on GitHub.
 
 ### Write the CHANGELOG section first
 `cmod publish` refuses a version without its `## [<version>] - <date>` section, which becomes the release notes.

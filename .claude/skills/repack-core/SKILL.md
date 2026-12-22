@@ -55,12 +55,14 @@ From the repository root, every command passes:
     bun run --cwd cli check
     env -C . bun x tsc --noEmit
     env OXLINT_TSGOLINT_PATH=lint/node_modules/.bin/tsgolint lint/node_modules/.bin/oxlint --type-aware --deny-warnings src hooks setup tests
-    env -C <folder> bun test <each test file the change touched>
+    env -C core bun test
+    env -C <folder> bun test <each other test file the change touched>
     env HOME=<scratch home> bun run cli/src/main.ts check <mod>      (a mod on the tarball)
 
-### Leave the whole suites to CI
+### Leave the whole lint, cli, and root suites to CI
 The release workflow runs every suite on GitHub's runner before it publishes, and publishes nothing when one fails. The whole cli suite saturates the computer the person works on for minutes, and every session on it stalls meanwhile.
-Never: the lint, core, cli, or root suite whole on the person's machine as a release step.
+The core suite runs whole here, because it finishes in about a minute and every mod runs that package.
+Never: the lint, cli, or root suite whole on the person's machine as a release step.
 
 ### Count `cmod check` as the gate's only run of Claude Code's validator
 `cmod check` runs `claude plugin validate --strict`, which nothing else in the gate runs. It is also the only way a build-mode Agent reaches the validator, because the Harness refuses `claude` itself in build mode.

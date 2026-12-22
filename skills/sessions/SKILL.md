@@ -32,6 +32,8 @@ Example: `cmod sessions send 4b1e… "The parser tests fail on main since a3f2c1
 
 ### Give a fresh session the whole task in its prompt
 A started session knows nothing of this conversation. A fork knows the conversation it copies, so its prompt names only the new task.
+Name the goal and the check that proves it done, such as a command and its result, and let the session choose the steps.
+Example: `cmod sessions start "The parser drops a trailing comma. Fix it. Done when bun test tests/parser.test.ts passes with a test for that comma." --title "Trailing comma"`
 
 ### Wait for the wake, never poll
 A session you start wakes you with a message when it answers, asks the person something, fails, or ends. So never poll it or sleep waiting for it. Reading its finished answer yourself with `cmod sessions read messages <id>` before the wake arrives cancels the wake. A message to a finished task starts a new round that wakes you again.
