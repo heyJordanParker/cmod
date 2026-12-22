@@ -1609,7 +1609,8 @@ export function readState(history: History, request: { readonly session: Session
   stepThrough(conversation, transcripts, isRewritten ? new Map() : indexed, () => undefined)
   const { state } = conversation
   const goal = savedGoal(request.session)
-  return goal === undefined ? state : { ...state, goal }
+  const chosen = catalog.query<{ agentType: string | null }, [string]>('select agent_choice as agentType from sessions where id = ?').get(request.session)?.agentType ?? undefined
+  return { ...state, ...(chosen === undefined ? {} : { agentType: chosen }), ...(goal === undefined ? {} : { goal }) }
 }
 
 export function taskOf(options: Readonly<Record<string, unknown>>): { readonly task?: SubagentId } {

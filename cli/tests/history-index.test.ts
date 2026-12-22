@@ -168,6 +168,17 @@ test('sessions read state of a session with no transcript on this computer says 
   expect([state.exitCode, state.stderr]).toEqual([1, 'cmod sessions: cmod sessions read state reads what a conversation on this computer resumes from, and session elsewhere has no transcript on this computer. cmod sessions read turns elsewhere reads it on any device.\n'])
 })
 
+test('sessions read state names the agent a session was changed to, as sessions list does, also once its next start wrote the older one again', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  await appendFile(join(home, `${projectFolder(project)}/s1.jsonl`), lines([{ type: 'agent-setting', agentSetting: 'cto', sessionId: 's1' }, { type: 'cmod-settings', agentType: 'jarvis', sessionId: 's1' }, { type: 'agent-setting', agentSetting: 'cto', sessionId: 's1' }]))
+
+  const listed = (await json(home, 'list', '--project', project)) as readonly { readonly id: string; readonly agentType?: string }[]
+  const state = (await json(home, 'read', 'state', 's1', '--project', project)) as { readonly agentType?: string }
+
+  expect([listed.find(({ id }) => id === 's1')?.agentType, state.agentType]).toEqual(['jarvis', 'jarvis'])
+})
+
 test('sessions read state takes the start of a session id, as every other cmod sessions command does', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
