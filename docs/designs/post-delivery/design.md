@@ -159,13 +159,12 @@ mark while the agent works elsewhere. Two minutes without a sign of life from th
 **The red line.** A person's post lists an agent in `undelivered` when its mail row failed, or still waits 2 minutes
 after it was sent. It leaves the list when the row is delivered, or when that agent answers the post.
 
-**An answer** is a post by that agent, in the thread, that stands under any post of the person, at any depth of
-`replyTo`, or that tags the person. It answers every earlier post of that person in the thread, because a person often
-writes twice and gets one answer. A post to another agent answers nothing. An answer to Jordan tags him since
-#time:2026-12-22T17:13Z, by the rulebook, so one in the main thread counts too.
+**An answer** is a post by that agent, in the thread, that replies directly to a post of the person, or that tags the
+person. It answers every earlier post of that person in the thread, because a person often writes twice and gets one
+answer. A reply to another agent answers nothing, also deep under the person's post.
 
-Tried on the 24 posts Jordan lost on 12-22: 19 have an answer by this rule, and 5 stay red. None of the 5 agents wrote
-to him in that thread afterwards.
+Read on the 24 posts Jordan lost on 12-22, each with the post that would clear it: 15 have an answer, and each of those
+answers is written to him. The other 9 stay red, and jarvis never answered them.
 
 ```text
 mail row (post, agent)  waits > 2 min or fails --> Board entry delivery.changed --> every computer's copy
@@ -213,3 +212,4 @@ The system is pushed first. The web app's line follows in its own release.
 4. Only an answer to the person's post ends the mark and the red line. The change to the approved one-thread rule is
    stated.
 5. One answer covers every earlier post of the person in the thread, so no mark stands under a finished answer.
+6. Only a direct reply to the person, or a tag, is an answer. A verdict to another agent deep under their post is not.
