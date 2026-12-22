@@ -52,17 +52,16 @@ Its copies on other computers follow CouchDB, as the Board's do, in the replicat
 ```ts
 type Pane = { id: string } & (
   | { session: string }
-  | { terminal: string; computer: string; folder: string }
+  | { shell: { computer: string; folder: string } }
   | { page: { mod: string; id: string; props: JsonObject } })
-type Split = { direction: 'row' | 'column'; sizes: number[]; children: (Split | Pane)[] }
+type Split = { id: string; direction: 'row' | 'column'; sizes: number[]; children: (Split | Pane)[] }
 type Tab = { id: string; space: string; order: number; name: string; tiling: string; root: Split | Pane }
 type Space = { id: string; name: string; order: number; folder: string; computer: string; mode: string }
 ```
 
 ```diff
 + cmod/Workspace  get(): { spaces, tabs }, each with its revision
-+                 put({ spaces?, tabs? }), each with the revision it was drawn from: the new revisions
-+                 close(panes)
++                 change({ id, operations }): the new revisions, and each operation it skipped
 +                 events: Change { spaces, tabs, removed }, each with its revision
 + cmod/Archive    archive(session), unarchive(session), archived(): sessions
 +                 events: Change { session, isArchived }
@@ -73,14 +72,27 @@ type Space = { id: string; name: string; order: number; folder: string; computer
 +   tab, right, down: a change of the Workspace. focus, peek, and hide stay the app's
 ```
 
-- **`put` is all or nothing.** It refuses a tab or space whose revision is not the newest, and answers the
-  newest.
-- **`put` never loses a pane.** It refuses a change after which a pane is in no tab. Only `close` removes one.
-- **The app makes each id**, a UUID, at the split and before `put`. So a `put` sent twice adds nothing.
-- **An app skips its own echo.** It holds a `Change` of a tab while its own `put` of that tab is unanswered.
-  Then it drops the `Change` when the revision is the one `put` answered.
-- **Closing a tab is one `close` with all its panes**, and closing a space is one with all of its tabs'.
-  A tab or space left empty goes in the same write.
+```ts
+type Operation =
+  | { type: 'addSpace'; space: Space }
+  | { type: 'addTab'; tab: Tab }
+  | { type: 'split'; pane: Pane; beside: string; direction: 'row' | 'column'; isBefore: boolean }
+  | { type: 'move'; pane: string; to: { beside: string; direction: 'row' | 'column'; isBefore: boolean } | { tab: Tab } }
+  | { type: 'resize'; split: string; sizes: number[] }
+  | { type: 'update'; id: string; name?: string; order?: number; space?: string; tiling?: string }
+  | { type: 'close'; panes: string[] }
+```
+
+- **An app sends what the person did, and never a whole tab.** This is tmux's way: each operation applies to
+  the newest layout, so an old one is never refused, and two at once both count.
+- **An operation on a pane that is gone is skipped**, and the answer names it. The app draws the Workspace
+  again.
+- **Only `close` removes a pane.** A tab or space left empty goes in the same write. Closing a tab is one
+  `close` with all its panes.
+- **The app makes each id**, a UUID, before it sends. `cmod serve` keeps the id of each app's last change, so
+  one sent twice applies once.
+- **An app skips its own echo.** It holds a `Change` while its own change is unanswered, then drops it when
+  its revision is the one the answer named.
 - **anyhost provides `cmod/Archive`**, because the archive is its own. With no provider, `close` ends the
   session and archives nothing.
 
@@ -109,7 +121,7 @@ It provides `cmod/Archive`. It deletes `windows/<device>.json`, `placeTerminal`,
 
 Depends on `cmod/Workspace`, and on the Herdr release that no longer reads the file and the labels.
 
-**Release order:** anyhost's `cmod/Archive`, cmod, cmod-herdr-ui with its first `put` on each Mac, and then
+**Release order:** anyhost's `cmod/Archive`, cmod, cmod-herdr-ui with its first `change` on each Mac, and then
 anyhost's deletions.
 
 ## Overlaps
@@ -131,6 +143,9 @@ Which computer a session lives on is the session record's. A pane never holds it
   Herdr on a second Mac
 -   shows that Mac's own spaces
 +   shows the same Workspace
+  Two Macs change one tab while cut off from each other
+-   each keeps its own
++   one version stays, and the other is a tab beside it, named after its Mac
 ```
 
 Closing a pane still archives its session. Jordan confirmed the first two on 12-22. The third follows from
@@ -142,12 +157,15 @@ the second, and he has not seen it yet.
 
 | Fact | Store | Its one writer |
 | --- | --- | --- |
-| each space | `workspace` database, `space/<id>` | the `cmod serve` a person's app is connected to |
-| each tab, with its splits, sizes, and panes | `workspace` database, `tab/<id>` | the same |
+| each space | `workspace` database, `space/<id>` | the `cmod serve` of the space's `computer` |
+| each tab, with its splits, sizes, and panes | `workspace` database, `tab/<id>` | the `cmod serve` of its space's `computer` |
+| which terminal runs a shell's pane | the terminal's label `cmod.pane` in herdr-core | the app that opened it |
 | focus, zoom, scroll | the app | the app |
 | whether a session runs, and where | its session record | #th_d6ejx74gt74p |
 
-A tab is one document, so two Macs that change two tabs never conflict.
+**Every tab has one writer.** The other computers send their changes to it, as they do for a Board thread, and
+it applies them in turn. `cmod/Terminal.show` goes the same way. When that computer is off, a computer
+writes its own copy, and only then can two versions exist. The operation for that is below.
 
 ### The states of a pane
 
@@ -168,8 +186,11 @@ nothing about that is stored in the pane:
 
 | Step | Written | Killed here |
 | --- | --- | --- |
-| 1 | the app draws the change at once | the app draws the Workspace again when it starts, without the change |
-| 2 | `put`, one write of every tab it touched | nothing to do |
+| 1 | the app draws it at once, and keeps the operation in its `docs.json` | the app sends it when it starts |
+| 2 | `change`, one write of every tab it touched | sent again, and applied once |
+| 3 | the app drops the operation from `docs.json` | the same |
+
+The same three steps hold while `cmod serve` is away: the operations wait in `docs.json`, in order.
 
 **Close**
 
@@ -186,30 +207,27 @@ its panes go the same way.
 
 **A session stops, starts again, crashes, or moves to another computer:** nothing is written here.
 
-**A shell ends:** its pane leaves, as in tmux. After a restart of the computer herdr-core brings the shell
-back under the same name. After a wipe the pane opens a new shell in its folder.
+**A shell ends:** its pane leaves, as in tmux, when herdr-core kept the shell's exit. A pane whose shell is
+simply gone, as after a restart of the computer or a wipe, opens a new shell in its folder and labels it with
+the pane's id. The pane never names a terminal, so it cannot point at nothing.
 
 **The app starts:** it reads `get()` and draws it. **It quits:** nothing is written.
 
-**`cmod serve` is away while a person arranges panes**
-
-| Step | Written | Killed here |
-| --- | --- | --- |
-| 1 | the app keeps the change, a close too, in its `docs.json`, with the revision it was drawn from | it is still there |
-| 2 | `put` or `close`, when `cmod serve` answers again | sent again, and the same revision is refused as already done |
-
-**Two Macs change one tab while cut off from each other**
+**Two computers change one tab while its writer is off or they are cut off from each other**
 
 | Step | Written | Killed here |
 | --- | --- | --- |
 | 1 | CouchDB's rule picks the same version on both | picked again |
-| 2 | a session that only the other version showed gets a tab beside it | added again under the same tab id |
+| 2 | the other version becomes a tab beside it, named `<name> (from <computer>)`, with its splits and sizes. Its id comes from the revision, so it is added once | added again under the same id |
+
+This is Dropbox's conflicted copy. Nothing a person arranged is lost, and closing the extra tab archives no
+session the first one shows.
 
 **The first start after the release**
 
 | Step | Written | Killed here |
 | --- | --- | --- |
-| 1 | the database `workspace` is empty, so Herdr turns its `docs.json` into spaces and tabs, naming each pane's session, with each tab's tiling from anyhost's `windows/<device>.json`, and sends them in one `put` | the database is still empty, so it runs again |
+| 1 | the database `workspace` is empty, so Herdr turns its `docs.json` into spaces and tabs, naming each pane's session, with each tab's tiling from anyhost's `windows/<device>.json`, and sends them in one `change` | the database is still empty, so it runs again |
 
 The first Mac to do so sets the Workspace. A second one adds only the spaces it alone has.
 
@@ -220,7 +238,8 @@ The first Mac to do so sets the Workspace. A second one adds only the spaces it 
 2. In a test Herdr with two splits of different sizes: force quit cmod, then Herdr, then both, and end and
    start a session. A shot after each equals the shot before.
 3. With the relay refused, close a tab of two sessions. Both are archived and ended, and the tab is gone.
-4. Two test computers: change two tabs at once, then one tab while cut off. No session is missing.
+4. Two test computers: change two tabs at once, then one tab at once, 20 times. Every operation is in the
+   result. Then change that tab on both while cut off. Both arrangements are there.
 5. Live: kill every cmod process and Herdr on Jordan's Mac. `cmod workspace --json` and a shot are the same
    before and after.
 
