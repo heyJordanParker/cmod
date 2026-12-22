@@ -14,7 +14,7 @@ import { ifMissing, readJson, readText, tilde, writeAtomically } from '../files.
 import { observe, type Observer } from '../observer.js'
 import { capture, readLines, spawn, whenParentEnds } from '../process.js'
 import { folderEnvironment, killMs, programsFolder, stopCopy } from '../program.js'
-import { removeService, serviceNames, startService } from '../service.js'
+import { holdsPort, removeService, serviceNames, startService } from '../service.js'
 import { modLock, startTime, takeLock } from '../store.js'
 import { telemetryPort } from '../telemetry.js'
 import { hasTailnetChanged, readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
@@ -401,11 +401,15 @@ function portsOf(isWebApp: boolean, tailnet: string | undefined, target: string 
   return { tailnet: port, target: target === undefined ? port : numbered('--target-port', target) }
 }
 
-async function holderOf(port: number): Promise<string | undefined> {
-  if (Bun.which('lsof') === null) return undefined
+async function holdersOf(port: number): Promise<readonly { readonly program: string; readonly pid: string }[]> {
+  if (Bun.which('lsof') === null) return []
   const { stdout } = await capture(['lsof', '-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpc'])
-  const pid = /^p(\d+)$/m.exec(stdout)?.[1]
-  return pid === undefined ? undefined : `${/^c(.+)$/m.exec(stdout)?.[1] ?? 'a process'} (pid ${pid})`
+  return [...stdout.matchAll(/^p(\d+)$(?:\nc(.+)$)?/gm)].map(([, pid = '', program = 'a process']) => ({ program, pid }))
+}
+
+async function holderOf(port: number): Promise<string | undefined> {
+  const [holder] = await holdersOf(port)
+  return holder === undefined ? undefined : `${holder.program} (pid ${holder.pid})`
 }
 
 async function judgeRun(mod: string, file: string, log: string, executable: string, isFailed: boolean): Promise<void> {
@@ -430,8 +434,9 @@ async function socketsOf(mod: string, program: string, socket: string | undefine
   const listeners: SocketAddress = { name: listenersSocket, path: socket }
   const port = telemetryPort()
   if (socket !== serveSocketPath(storeFolder(process.env)) || port === 0) return [listeners]
-  const taken = await holderOf(port)
-  if (taken === undefined || taken.startsWith('cmod ')) return [listeners, { name: otlpSocket, port }]
+  const holders = await holdersOf(port)
+  if (holders.length === 0 || holders.some((holder) => holder.program === 'cmod') || (await holdsPort(mod, program, port))) return [listeners, { name: otlpSocket, port }]
+  const taken = holders.map((holder) => `${holder.program} (pid ${holder.pid})`).join(' and ')
   await writeProgramLog(mod, program, { mod, id: `service:${program}:otlp`, level: 'error', message: `cmod records no telemetry on this device, because ${taken} holds 127.0.0.1:${port}. Free it, and the next session's start takes it.`, details: `lsof -nP -iTCP:${port} -sTCP:LISTEN shows it.`, at: new Date().toISOString() })
   return [listeners]
 }

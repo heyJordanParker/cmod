@@ -65,6 +65,13 @@ export async function startService(mod: string, command: readonly string[], vari
   }
 }
 
+export async function holdsPort(mod: string, executable: string, port: number): Promise<boolean> {
+  const label = await serviceLabel(mod, executable, storeFolder(process.env))
+  const unit = manager.unit(label)
+  const path = manager.companion?.(unit, []).path
+  return path !== undefined && ((await readText(path)) ?? '').includes(`ListenStream=127.0.0.1:${port}\n`) && (await manager.loadedUnit(label)) === unit
+}
+
 export async function serviceLabel(mod: string, executable: string, store: string): Promise<string> {
   const base = `com.claudemodmanager.${mod}.${executable}`
   return store === storeFolder({ HOME: await accountHome() }) ? base : `${base}@${createHash('sha256').update(store).digest('hex').slice(0, 8)}`

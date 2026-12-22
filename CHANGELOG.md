@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A session start on Linux restarts `cmod serve` no more. systemd holds the telemetry port together with `cmod serve`, and cmod read systemd as another program, so each start took the port out of the service and the next put it back, up to 4 restarts in 15 seconds.
+- A session started on Linux from a terminal keeps the metadata and settings its start gave. Claude Code refuses a mod's read of `/proc/<pid>/environ`, and that refusal dropped both.
+
 ## [33.12.0] - 2026-12-22
 
 ### Added

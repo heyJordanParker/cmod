@@ -662,7 +662,8 @@ export function serveConversations({
     return typeof record['procStart'] !== 'string' || record['procStart'].replace(/\s+/g, ' ') === processes.get(pid)?.startedAt ? record['sessionId'] : undefined
   }
   const carrierOf = async (pid: number) => {
-    const environ = await claude.fs.read(`/proc/${pid}/environ`).catch(ifMissing(undefined))
+    const listed = await claude.process.run(['/bin/cat', `/proc/${pid}/environ`])
+    const environ = listed.exitCode === 0 ? listed.stdout : undefined
     const shown = environ === undefined ? await claude.process.run(['/bin/ps', '-E', '-ww', '-o', 'command=', '-p', String(pid)]) : undefined
     if (shown !== undefined && shown.exitCode !== 0) {
       claude.ui.warn('parent:env', `cmod reads no environment of session ${session}, because ps exited ${shown.exitCode}: ${shown.stderr.trim()}`)
@@ -1188,7 +1189,7 @@ export function serveConversations({
     const started = startedMetadata(env, !isInteractive)
     const isUnwritten = !isStateUnread && conversation.state.metadata === undefined && (started.parent !== undefined || Object.keys(started.metadata).length > 0)
     if (isNew || isUnwritten || (started.forkedFrom !== undefined && (await heldMetadata()).forkedFrom !== started.forkedFrom)) {
-      const parent = started.parent ?? (await parentOf(id))
+      const parent = started.parent ?? (await parentOf(id).catch((error: unknown) => (report('metadata', `Could not find which session started session ${id}`, error), undefined)))
       if (session === id) await describe(() => ({ ...started, ...(parent === undefined ? {} : { parent }) }))
       const color = startedColor(env)
       if (session === id && color !== undefined) await claude.command.run({ command: settingCommands.color, args: color })

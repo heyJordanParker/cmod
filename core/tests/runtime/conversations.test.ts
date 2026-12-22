@@ -1912,6 +1912,34 @@ test("a session Claude Code forks from another records its own start, so it neve
   expect(rows).toEqual([{ harness: claudeCodeHarness, isHeadless: true, metadata: {} }])
 })
 
+test('a session started on Linux with metadata and no parent writes its metadata down, and reads its carrier through /proc', async () => {
+  const startedRow = async (environ: { readonly exitCode: number; readonly stdout: string } | Error) => {
+    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+    const router = createRouter()
+    fake.fakes.fs = fakeFiles({ '/test/home/.claude/sessions/300.json': JSON.stringify({ pid: 300, sessionId: 'agent', procStart: 'Mon Dec  7 10:00:00 2026' }) })
+    fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: '', title: 'Upgrade', openedBy: '', openedAt: '2026-12-22T20:00:00.000Z', metadata: { probe: 1 } }) } })
+    fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
+    fake.fakes.process.spawn = () => printed('[]')
+    fake.fakes.process.hookEnv = async () => ({ CLAUDE_PID: '100' })
+    const processes = ['  100   200 Mon Dec  7 11:00:00 2026', '  200     1 Mon Dec  7 10:30:00 2026', '  300     1 Mon Dec  7 10:00:00 2026'].join('\n')
+    fake.fakes.process.run = async (argv) => {
+      if (argv[0] === '/bin/cat' && argv[1] === '/proc/100/environ') {
+        if (environ instanceof Error) throw environ
+        return { ...environ, stderr: '' } as never
+      }
+      return { exitCode: 0, stdout: argv[1] === '-A' ? processes : 'herdr-core hold', stderr: '' } as never
+    }
+    serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+    await router.dispatch('classic.SessionStart', { session_id: 'probe', source: 'startup' } as never, async () => ({}))
+    await fake.settle()
+    return fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text))).map((row) => [row?.parent, row?.metadata])
+  }
+
+  expect(await startedRow({ exitCode: 0, stdout: 'HOME=/root\0TERM=xterm\0' })).toEqual([[undefined, { probe: 1 }]])
+  expect(await startedRow({ exitCode: 0, stdout: 'HOME=/root\0CLAUDE_CODE_SESSION_ID=agent\0CLAUDE_PID=300\0' })).toEqual([[SessionId.parse('agent'), { probe: 1 }]])
+  expect(await startedRow(new Error('$.process.run failed'))).toEqual([[undefined, { probe: 1 }]])
+})
+
 test('a session resumed before its first process wrote down its parent and metadata writes down the ones its start named', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()

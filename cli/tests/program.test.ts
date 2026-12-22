@@ -594,6 +594,30 @@ test.concurrent("cmod serve's service holds serve.sock even when the session tha
   expect(written).toContain(isMac ? `<string>${socket}</string>` : `ListenStream=${socket}`)
 })
 
+test.concurrent("every session's start keeps the telemetry port in cmod serve's service while systemd holds the port with cmod, so no start restarts cmod serve", async () => {
+  const home = await temporaryHome()
+  await writeExecutables(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
+  const unit = unitOf(home, 'cmod', 'cmod')
+  const held = isMac ? unit : unit.replace(/\.service$/, '.socket')
+  const env = { CMOD_TELEMETRY_PORT: '45318' }
+  const start = async (lsof: string) => {
+    await writeExecutables(home, { 'bin/lsof': `#!/bin/sh\nprintf '${lsof}'\n` })
+    expect((await cmodWith(home, env, 'program', 'cmod', '--service', '--', 'cmod', 'serve')).exitCode).toBe(0)
+    return readFileSync(held, 'utf8')
+  }
+
+  const first = await start('')
+  const later = await start('p882\\ncsystemd\\nf42\\np900\\nccmod\\nf4\\n')
+  const whileStopped = isMac ? first : await start('p882\\ncsystemd\\nf42\\n')
+  const foreign = await start('p77\\ncotelcol\\nf4\\n')
+  expect((await cmod(home, 'program', 'cmod', '--remove-service', '--', 'cmod')).exitCode).toBe(0)
+
+  expect(first).toContain('45318')
+  expect(later).toBe(first)
+  expect(whileStopped).toBe(first)
+  if (isMac) expect(foreign).not.toContain('45318')
+})
+
 test.concurrent('a holder whose socket path no longer names its socket starts cmod serve on its own socket, logs why, and calls are answered', async () => {
   const home = await temporaryHome()
   await writeExecutables(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
