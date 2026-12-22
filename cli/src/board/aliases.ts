@@ -31,7 +31,7 @@ export type Aliases = {
   readonly in: <Value>(value: Value) => Value
 }
 
-export function createAliases(messageOf: (id: string) => Message | undefined, rootsOf: () => Iterable<string>): Aliases {
+export function createAliases(messageOf: (id: string) => Message | undefined, rootsOf: () => Iterable<string>, repliesOf: (root: string) => readonly string[]): Aliases {
   return {
     out: <Value>(value: Value) =>
       mapped(value, (text) => {
@@ -49,7 +49,9 @@ export function createAliases(messageOf: (id: string) => Message | undefined, ro
         roots ??= new Map(Array.from(rootsOf(), (each) => [aliasOfRoot(each), each]))
         const root = roots.get(found[1] as string)
         if (root === undefined) return text
-        return found[2] === undefined ? root : `${root.slice(0, root.lastIndexOf('-'))}-${found[2]}`
+        if (found[2] === undefined) return root
+        const beside = `${root.slice(0, root.lastIndexOf('-'))}-${found[2]}`
+        return messageOf(beside) === undefined ? (repliesOf(root).find((reply) => suffixOf(reply) === found[2]) ?? beside) : beside
       }) as Value
     },
   }

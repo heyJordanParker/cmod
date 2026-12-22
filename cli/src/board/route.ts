@@ -345,6 +345,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     function* () {
       for (const holder of engine.holders()) for (const message of engine.logOf(holder)?.messages.values() ?? []) if (message.re === null && !isThreadId(message.id)) yield message.id
     },
+    (root) => engine.logFor(root)?.threads.get(root) ?? [],
   )
 
   const isUnreached = (error: unknown) => isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided)

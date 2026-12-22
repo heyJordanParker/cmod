@@ -262,6 +262,24 @@ test('a thread made before th_ ids shows as a th_ id, and its old id and its th_
 
 
 
+test("a reply to a reply works by the id the Board lists, in a thread whose root a session's own board stored and whose replies this computer stored", async () => {
+  const first = await boardOn()
+  const made = await first.board.post(worker, 'dev', 'Checkout times out')
+  await first.board.reply(lead, made.id, 'on it')
+  const root = 'b441c43e-d144-414e-861c-2704c8612d6c-1'
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-old-'))
+  folders.push(store)
+  await mkdir(join(store, 'board', 'dev'), { recursive: true })
+  await writeFile(join(store, 'board', 'dev', `${root}.jsonl`), linesOf(first.database).replaceAll(`${made.id}-`, '6649fe37-').replaceAll(made.id, root))
+  const { board } = await boardOn({ store })
+  const [listed] = (await board.thread(null, aliasOfRoot(root))).replies
+
+  const answer = await board.reply(worker, listed?.id ?? '', 'found it')
+
+  expect(answer.replyTo).toBe(listed?.id ?? '')
+  expect((await board.thread(null, aliasOfRoot(root))).replies.map((reply) => reply.text)).toEqual(['on it', 'found it'])
+})
+
 test("a post that names a thread stored under an old id by its th_ id labels the reference with that thread's first line", async () => {
   const first = await boardOn()
   const made = await first.board.post(worker, 'dev', 'Checkout times out\nit takes 40 s')
