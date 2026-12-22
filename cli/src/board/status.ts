@@ -4,7 +4,7 @@ export const statusTimeoutMs = 120_000
 
 type Focus = { readonly thread: string; readonly actor: string; readonly since: string }
 
-type Working = { focus?: Focus | undefined; until: number }
+type Working = { focus?: Focus | undefined; answered?: string | undefined; until: number }
 
 export type Statuses = {
   readonly answering: (thread: string, actor: string, session: string) => void
@@ -52,15 +52,21 @@ export function createStatuses({ now, after, told }: { readonly now: () => numbe
   return {
     answering: (thread, actor, id) => {
       const session = refresh(id)
-      if (session.focus === undefined) focusOn(session, focusOf(thread, actor))
+      if (session.focus !== undefined) return
+      session.answered = undefined
+      focusOn(session, focusOf(thread, actor))
     },
     wrote: (thread, actor, id) => {
       const session = working.get(id)
-      if (session !== undefined && session.focus?.thread !== thread) focusOn(session, focusOf(thread, actor))
+      if (session === undefined || session.focus?.thread === thread || session.answered === thread) return
+      session.answered = undefined
+      focusOn(session, focusOf(thread, actor))
     },
-    replied: (thread, actor, id) => {
+    replied: (thread, _actor, id) => {
       const session = working.get(id)
-      if (session?.focus !== undefined) focusOn(session, session.focus.thread === thread ? undefined : focusOf(thread, actor))
+      if (session === undefined) return
+      session.answered = thread
+      focusOn(session, undefined)
     },
     refresh: (id) => void refresh(id),
     turnEnded: end,
