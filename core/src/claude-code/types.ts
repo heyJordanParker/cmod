@@ -95,7 +95,7 @@ declare module 'claude-code' {
         capabilities(): { harness: string; canFork: boolean; canResume: boolean }
         end(session: SessionWire): { isEnded: boolean }
         prompt(mail: Mail): void
-        abort(session: SessionWire): void
+        abort(session: SessionWire, options?: { task?: string }): void
         compact(session: SessionWire, options?: { keep?: string }): void
         reload(session: SessionWire): void
         callTool(session: SessionWire, tool: Pick<Tool, 'name'>, input: JsonValue): JsonValue

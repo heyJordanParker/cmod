@@ -1404,6 +1404,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     onServeUnreached: (listener) => conversations?.onUnreached(listener),
     onStoreChange: (listener) => conversations?.onStoreChange(listener),
     storeChanged: (part) => conversations?.tellStore(part),
+    reloadSession: async () => conversations?.reloadSession(),
     onReload: (reload) => conversations?.onReload(reload),
     holdMailUntil: (started) => conversations?.holdMailUntil(started),
     ...(servedParts === undefined ? {} : { parts: servedParts }),

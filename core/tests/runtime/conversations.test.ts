@@ -180,7 +180,7 @@ test('the cmod plugin aborts the engine turn that is running', async () => {
   await claudeCodeOf(tested).fire('session.append', appended as never, appended as never)
   await claudeCodeOf(tested).fire('turn.start', { text: 'Deploy', turnId: 'turn-7' } as never)
   expect(await abort('demo')).toEqual({ value: null })
-  expect(tested.calls.filter((call) => call.call === 'turn.abort').map((call) => call.args[0])).toEqual([{ turnId: 'turn-7' }])
+  expect(tested.calls.filter((call) => call.call === 'harness.abort').map((call) => call.args)).toEqual([['test-session']])
 })
 
 test('a session asked to compact compacts once its turn ends, keeping what it was asked to keep, and submits no prompt', async () => {
@@ -202,12 +202,10 @@ test('a session asked to compact compacts once its turn ends, keeping what it wa
 })
 
 test("a compaction a mod's beforeContextEnd refused sends no prompt that the conversation was compacted, and reports the refusal to the Log", async () => {
-  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  let compact: () => Promise<unknown> = async () => null
+  const serve = fakeServe(() => ({ askHarness: () => compact() }), { device: async () => testDevice })
   const plugin = await connected(serve, 'test-session')
-  plugin.fake.fakes.command.run = async () => {
-    await plugin.router.dispatch('session.compact', { trigger: 'manual', messages: [] } as never, async () => ({ skip: 'totalrecall: its program is unreachable' }))
-    return undefined as never
-  }
+  compact = async () => plugin.router.dispatch('session.compact', { trigger: 'manual', messages: [] } as never, async () => ({ skip: 'totalrecall: its program is unreachable' }))
   await plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'compact', input: {} }, caller: 'cmod' })
   await settled(plugin)
 
@@ -653,7 +651,7 @@ test('an abort of a turn that ended aborts nothing, while a later turn runs', as
 
   expect(await abort('p1')).toEqual({ deny: 'turn p1 has ended, so there is nothing to stop.' })
   expect(await abort('p2')).toEqual({ value: null })
-  expect(tested.calls.filter((call) => call.call === 'turn.abort').map((call) => call.args[0])).toEqual([{ turnId: 'turn-2' }])
+  expect(tested.calls.filter((call) => call.call === 'harness.abort').map((call) => call.args)).toEqual([['test-session']])
 })
 
 test("a turn ends at Stop with Claude's answer, stays open while a mod refuses the stop, and ends with its failure at StopFailure", async () => {
@@ -1838,6 +1836,7 @@ test('a relayed act names an action of @cmodjs/core 4.0.0 or 4.1.0, which this c
 test("a tool another session runs in this one reaches the cmod plugin from inside the call, as the tool does in Claude's own turn", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   tested.fakes.tool.call = async () => ({ result: await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'probe' } as never) })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
   const text = `<cmod-relay>${JSON.stringify({ kind: 'act', id: 'other:1', from: 'other', caller: 'probe', action: 'callTool', input: { name: 'mcp__probe__find', input: {} } })}</cmod-relay>`
   await claudeCodeOf(tested).fire('session.receive', { origin: { kind: 'peer', plugin: 'cmod' }, text } as never, { text } as never)
   await tested.settle()
@@ -3007,9 +3006,10 @@ test("the cmod plugin answers cmod serve's update of parent: null with one metad
   plugin.close()
 })
 
-test("session.update runs /color in that session and hands its title, model, and effort to cmod serve, which writes them, and compact() runs /compact with what to keep", async () => {
+test("session.update runs /color in that session and hands its title, model, and effort to cmod serve, which writes them, and compact() asks its harness to compact with what to keep", async () => {
   const toServe: unknown[] = []
-  const plugin = await heldByStub({ [`${sessionsInterface}.read`]: () => [], [`${sessionsInterface}.update`]: (params: unknown) => (toServe.push(params), null) })
+  const toHarness: unknown[] = []
+  const plugin = await heldByStub({ [`${sessionsInterface}.read`]: () => [], [`${sessionsInterface}.update`]: (params: unknown) => (toServe.push(params), null), [sessionActs.harness]: (params: unknown) => (toHarness.push(params), null) })
   const session = plugin.sessions.current
 
   await session.update({ title: 'Port the parser', color: 'blue' })
@@ -3020,8 +3020,8 @@ test("session.update runs /color in that session and hands its title, model, and
 
   expect(plugin.fake.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])).toEqual([
     { command: 'color', args: 'blue' },
-    { command: 'compact', args: 'the parser plan' },
   ])
+  expect(toHarness).toEqual([{ act: 'compact', args: [{ keep: 'the parser plan' }] }])
   expect(toServe.map((params) => (params as readonly unknown[]).slice(0, 2))).toEqual([
     ['test-session', { title: 'Port the parser' }],
     ['test-session', { model: 'opus', effort: 'low' }],
@@ -3624,4 +3624,29 @@ test("the cmod plugin reads its folder's Git remote and checkout top level in th
   expect(runs).toEqual(['/work/a rev-parse --is-inside-work-tree --is-bare-repository', '/work/a config --get remote.origin.url', '/work/a rev-parse --show-toplevel'])
   expect(statuses.filter((message) => message.method === '$/status').at(-1)?.params).toMatchObject({ repositoryUrl: 'git@github.com:alice/dent.git', repositoryRoot: '/work/a' })
   expect(registered.find((message) => message.method === '$/registerSession')?.params).not.toHaveProperty('repositoryUrl')
+})
+
+test('a tool the harness could not run answers a mod with its failure, and a session its harness does not reach refuses the call with the reason', async () => {
+  let refusal: Error = new Error('Read: /work/app/gone.ts does not exist')
+  const serve = fakeServe(() => ({ askHarness: () => Promise.reject(refusal) }), { device: async () => testDevice })
+  const plugin = await connected(serve, 'test-session')
+  const call = () => plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'callTool', input: { name: 'Read', input: { file_path: 'gone.ts' } } }, caller: 'demo' })
+
+  const failed = await call()
+  refusal = new RpcError(rpcCodes.notHeld, 'cmod-codex does not run in session test-session')
+  const refused = await call()
+
+  expect(failed).toMatchObject({ value: { type: 'toolResult', name: 'Read', output: 'Read: /work/app/gone.ts does not exist', isError: true } })
+  expect(refused).toEqual({ deny: 'cmod-codex does not run in session test-session' })
+})
+
+test("a stop of a subagent's turn names the subagent to the harness", async () => {
+  const asked: unknown[] = []
+  const serve = fakeServe(() => ({ askHarness: async (session, act, args) => void asked.push([session, act, ...args]) }), { device: async () => testDevice })
+  const plugin = await connected(serve, 'test-session')
+  await plugin.router.dispatch('turn.start', { text: 'Find the parser', turnId: 'turn-1', agentId: 'agent-1' } as never, async () => ({ turnId: 'turn-1' }))
+
+  await plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'abort', input: null, task: 'agent-1' }, caller: 'demo' })
+
+  expect(asked).toEqual([['test-session', 'abort', { task: 'agent-1' }]])
 })

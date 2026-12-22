@@ -1,7 +1,7 @@
 import { hookTimes, recordAsk } from './hook-times.js'
 import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import type { EventInput, EventAnswer } from '../harness.js'
-import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, hookTimesMethod, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
+import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, hookTimesMethod, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type JsonValue, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
@@ -22,7 +22,7 @@ import type { ToldWire } from './claude-code-process.js'
 import { beforeDeadline, callDeadline, deviceWaitMs, listenerMs, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, whileInstalling } from './dependencies.js'
 import { MissingMachineId } from './device.js'
-import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, uiInterface, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
+import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, uiInterface, type HarnessAct, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
@@ -146,6 +146,7 @@ export type Conversations = {
   onMetadata(listener: (told: ToldMetadata) => void): void
   onUnreached(listener: () => void): void
   onStoreChange(listener: (part: StorePart | undefined) => void): void
+  readonly reloadSession: () => Promise<void>
   onReload(reload: () => Promise<void>): void
   holdMailUntil(started: (deciders: ReadonlySet<string>) => Promise<void>): void
   ready(): void
@@ -228,10 +229,11 @@ export function serveConversations({
   let compactsAfterTurn: { readonly keep?: string } | undefined
   const commandsAfterTurn = new Set<DevCommand>()
   const settingsAfterTurn = new Map<string, string>()
-  let reload = async () => {
-    await claude.command.run({ command: 'reload-skills' })
-    await claude.command.run({ command: 'reload-plugins' })
+  const askHarness = <Answer = null>(act: HarnessAct, ...args: readonly unknown[]) => local.client.request<Answer>(sessionActs.harness, { act, args })
+  const reloadSession = async (): Promise<void> => {
+    await askHarness('reload')
   }
+  let reload = reloadSession
   let markReady = () => {}
   const isReady = new Promise<void>((resolve) => (markReady = resolve))
   let modsStarted: (deciders: ReadonlySet<string>) => Promise<void> = async () => undefined
@@ -440,7 +442,7 @@ export function serveConversations({
     if (asked === undefined) return
     compaction.refused = undefined
     try {
-      await claude.command.run({ command: 'compact', ...(asked.keep === undefined ? {} : { args: asked.keep }) })
+      await askHarness('compact', asked)
       const refusal = refusedBy()
       if (refusal !== undefined) throw new Error(refusal)
     } catch (error) {
@@ -1412,16 +1414,18 @@ export function serveConversations({
     }
     if (action === 'visit' || action === 'delete') return actOn(session, action, input, { caller })
     const { name, input: toolInput } = input as ToolCallArgs
-    return resultOf(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await claude.agent.call({ tool: name, input: toolInput }))
+    return resultOf(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await askHarness<JsonValue>('callTool', { name }, toolInput).then((result) => ({ result }), (error: unknown) => {
+      if (error instanceof RpcError && error.code === rpcCodes.internal) return { deny: error.message }
+      throw error
+    }))
   }
 
   const abortTurn = async (input: unknown, task: string | undefined) => {
-    const turnId = engineTurns.get(task ?? '')
-    if (turnId === undefined) throw new Error(`no turn is running in ${task === undefined ? `session ${session}` : `task ${task}`}.`)
+    if (!engineTurns.has(task ?? '')) throw new Error(`no turn is running in ${task === undefined ? `session ${session}` : `task ${task}`}.`)
     const asked = isObject(input) ? input['turn'] : undefined
     const open = task === undefined ? conversation.state.turn : conversation.state.taskTurns[task]
     if (asked !== undefined && open?.prompt.id !== asked) throw new Error(`turn ${String(asked)} has ended, so there is nothing to stop.`)
-    await claude.turn.abort({ turnId })
+    await askHarness('abort', ...(task === undefined ? [] : [{ task }]))
     return null
   }
 
@@ -1694,6 +1698,7 @@ export function serveConversations({
     onStoreChange(listener) {
       storeChanged = listener
     },
+    reloadSession,
     onReload(asked) {
       reload = asked
     },

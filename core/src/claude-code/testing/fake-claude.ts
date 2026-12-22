@@ -86,6 +86,26 @@ export function uncloneableIn(value: unknown, path: string): string | undefined 
   return Object.entries(value).map(([field, item]) => uncloneableIn(item, `${path}.${field}`)).find((found) => found !== undefined)
 }
 
+export function fakeHarness({ claude, calls }: Pick<FakeClaude, 'claude' | 'calls'>): SessionComputer['askHarness'] {
+  return async (session, act, args) => {
+    calls.push({ call: `harness.${act}`, args: [session, ...args] })
+    if (act === 'abort') return null
+    if (act === 'compact') {
+      const { keep } = (args[0] ?? {}) as { readonly keep?: string }
+      await claude.command.run({ command: 'compact', ...(keep === undefined ? {} : { args: keep }) })
+      return null
+    }
+    if (act === 'reload') {
+      for (const command of ['reload-skills', 'reload-plugins']) await claude.command.run({ command })
+      return null
+    }
+    const [{ name }, input] = args as [{ readonly name: string }, Readonly<Record<string, unknown>>]
+    const answered = await claude.agent.call({ tool: name, input })
+    if (answered.deny !== undefined || answered.isError === true) throw new Error(String(answered.deny ?? answered.result ?? answered.text))
+    return answered.result ?? answered.text
+  }
+}
+
 export function fakeClaude(plugin: { readonly name: string; readonly root: string }, served: { readonly board?: Implementation } = {}): FakeClaude {
   const calls: TestCall[] = []
   const fakes: Fakes = { process: {}, fs: {}, http: {}, settings: {}, config: {}, command: {}, ui: {}, session: {}, prompt: {}, model: {}, agent: {}, clock: {}, cmod: {}, tool: {}, device: {}, serve: {} }
@@ -100,7 +120,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
     list: (path) => (fakes.fs.list ?? emptyDisk.list)(path),
     stat: (path, options) => (fakes.fs.stat ?? emptyDisk.stat)(path, options),
   }
-  const serve = fakeServe(() => fakes.serve, {
+  const serve = fakeServe(() => ({ askHarness: (...asked) => fakeHarness({ claude, calls })(...asked), ...fakes.serve }), {
     ...served,
     files: disk,
     filesEvery: (ms, run) => (fakes.clock.every ?? idleInterval)(ms, run),

@@ -91,7 +91,7 @@ type Harness = {
   fork(source: string, options?: { at?: string; native?: string }): string
   end(session: SessionWire): { isEnded: boolean }
   prompt(mail: Mail): void
-  abort(session: SessionWire): void
+  abort(session: SessionWire, options?: { task?: string }): void
   compact(session: SessionWire, options?: { keep?: string }): void
   reload(session: SessionWire): void
   callTool(session: SessionWire, tool: { name: string }, input: JsonValue): JsonValue
@@ -115,7 +115,7 @@ type LaunchSpec = { program: string; args: string[]; env: Record<string, string>
 - `model`, `effort`, and `agentType` reach every harness. `options` holds every other field of the task, which the harness takes or refuses by name. Claude Code takes `compactAt`.
 - `fork` writes a copy of the session's conversation, whole or through the message `at` names, under the id `native` names or a new one, and answers the copy's id, which `cmod serve` then launches with `kind: 'resume'`. A start with an `id` and a `fork` passes that id as `native`.
 - `list` answers every process the harness runs now, as `docker ps` does, with the harness's own words already turned into `status`. `cmod serve` keeps that list in memory and reads it again after each `Change`, so no client reads a harness's files. `isHosted` is true for a process the harness hosts itself, such as a Claude Code background session, which `cmod serve` ends only through the harness's `end`, never by signal.
-- `end` ends the session's process and answers whether one ended. `abort` stops its running turn, as Esc does. `compact` compacts its conversation, keeping what `keep` names. `reload` reads again whatever the harness can reload in a running session, such as its plugins and skills. `callTool` runs a tool in the session and answers its result. `models` lists the models the harness offers.
+- `end` ends the session's process and answers whether one ended. `abort` stops its running turn, as Esc does, or the turn of the subagent `task` names. `compact` compacts its conversation, keeping what `keep` names. `reload` reads again whatever the harness can reload in a running session, such as its plugins and skills. `callTool` runs a tool in the session and answers its output, and throws what the tool failed with. `models` lists the models the harness offers.
 - `prompt` starts a turn with a message. `cmod serve` calls it for an idle session, and for a message still waiting once a turn ends. A message that reaches a running turn enters at its next tool call through the session's cmod plugin.
 - `translate` names one telemetry record as a model request in the terms of OpenTelemetry's GenAI conventions, tokens as counts, and answers `null` for a record that is no request.
 - `instructions` is the session's agent type composed by `cmod serve`: each of its roles' instructions in the listed order, then its `INSTRUCTIONS.md`, or the `default` role's for a session with no agent type. `permissions` joins every role's `deny` and `ask` rules. The harness gives both to its program at every launch and resume, so a compaction keeps them: Claude Code takes them as `--append-system-prompt` and the `permissions` of `--settings`. `cmod serve` fills `model` and `effort` from the agent type when the start names none.
