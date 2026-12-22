@@ -6591,6 +6591,23 @@ const forkedStarts = () => {
   return { started, start }
 }
 
+test("a fork on its source's own computer runs on its source's model, unless the start names another", async () => {
+  const { started, start } = forkedStarts()
+  const origin = { ...sessionNamed('origin', false), model: 'claude-haiku-5-5' }
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, start, session: (id: string) => (id === 'origin' ? origin : undefined) } })
+  const { app } = appOn(fetch)
+
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Kept', prompt: 'Go on.', fork: { source: 'origin' } }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Named', prompt: 'Go on.', fork: { source: 'origin' }, model: 'claude-opus-5-6' }])
+
+  expect(started.map((task) => [(task as { readonly title: string }).title, (task as { readonly model?: string }).model])).toEqual([
+    ['Kept', 'claude-haiku-5-5'],
+    ['Named', 'claude-opus-5-6'],
+  ])
+  await app.close()
+  serve.close()
+})
+
 test("a fork runs as its source's agent type, here and on another device, unless the start names another", async () => {
   const { started, start } = forkedStarts()
   const origin = { ...sessionNamed('origin', false), agentType: 'jarvis' }

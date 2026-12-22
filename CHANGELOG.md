@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session forked on its own computer runs on its source's model. It ran on the default model, which costs more and finds no cache.
 - A message handed to a session that does not start goes back to the session that handed it over. It stayed queued forever, and nobody saw it.
 - A message that wakes a session which then does not start reads as failed, and its sender is told, the poster of a Board post too. It read as delivered.
 - `cmod telemetry sum` counts under `missing` the replies from before cmod 33.2.0 that have no request. It left them out, so a day read as if telemetry missed nothing. `--role` counts the missing replies of a session that never sent telemetry too.

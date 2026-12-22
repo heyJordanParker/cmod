@@ -1714,14 +1714,14 @@ export function routeSessions({
     throw new RpcError(rpcCodes.notHeld, `No device holds session ${source}, so its fork starts nowhere. cmod sessions list names each session's device.`)
   }
 
-  const typedAs = (held: HeldSource) => (held.data.agentType === undefined ? {} : { agentType: held.data.agentType })
+  const ranAs = ({ data }: HeldSource) => ({ ...(data.model === '' ? {} : { model: data.model }), ...(data.agentType === undefined ? {} : { agentType: data.agentType }) })
 
   const forkedStart = async (task: Record<string, unknown>, held: HeldSource): Promise<Record<string, unknown>> => {
     const { fork, ...rest } = task
     if (!isObject(fork) || typeof task['prompt'] !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a prompt with a fork, because the fork's first prompt carries the conversation.`)
     const source = SessionId.parse(fork['source'])
     const spoken = spokenIn((await held.messages()) as Message[], typeof fork['at'] === 'string' ? fork['at'] : undefined)
-    return { ...(held.data.model === '' ? {} : { model: held.data.model }), harness: held.data.harness, cwd: held.data.cwd, ...typedAs(held), ...rest, prompt: historyPrompt({ source, spoken, prompt: task['prompt'] }), forkedFrom: source }
+    return { harness: held.data.harness, cwd: held.data.cwd, ...ranAs(held), ...rest, prompt: historyPrompt({ source, spoken, prompt: task['prompt'] }), forkedFrom: source }
   }
 
   const begin = async (task: unknown): Promise<SessionData> => {
@@ -1741,7 +1741,7 @@ export function routeSessions({
     const held = isObject(fork) ? await sourceOf(SessionId.parse(fork['source'])) : undefined
     const copiesOn = (target: string) => held === undefined || (held.data.device?.id ?? mine.id) === target
     if (named === undefined || named === mine.name || named === mine.id) {
-      const sent = held === undefined ? here : copiesOn(mine.id) ? { ...typedAs(held), ...here, cwd: held.data.project, harness: held.data.harness } : await forkedStart(here, held)
+      const sent = held === undefined ? here : copiesOn(mine.id) ? { ...ranAs(held), ...here, cwd: held.data.project, harness: held.data.harness } : await forkedStart(here, held)
       const branch = parent !== undefined && asAgent ? SessionId.parse(typeof sent['id'] === 'string' ? sent['id'] : globalThis.crypto.randomUUID()) : undefined
       if (branch !== undefined && parent !== undefined) {
         computer.joinBranch(branch, parent)
@@ -1771,7 +1771,7 @@ export function routeSessions({
     }
     for (const runner of runners) {
       try {
-        const sent = held === undefined ? here : copiesOn(String(runner.device?.id)) ? { ...typedAs(held), ...here } : await forkedStart(here, held)
+        const sent = held === undefined ? here : copiesOn(String(runner.device?.id)) ? { ...ranAs(held), ...here } : await forkedStart(here, held)
         return await keep((await providers.call({ interface: sessionsInterface, method: 'start', args: [{ ...(parent === undefined ? sent : { ...sent, parentDevice: mine.id }), ...(movedAgent === undefined ? {} : { agent: movedAgent }) }], ...runner })) as SessionData, runner)
       } catch (error) {
         if (!isNotHeld(error)) throw error
