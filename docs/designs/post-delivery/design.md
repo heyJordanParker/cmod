@@ -62,10 +62,14 @@ visibility timeout, and a receiver that dies lets it show again. So it arrives a
 SendMessage                     -> the Board puts a post in the queue
 ReceiveMessage                  -> cmod serve gives it to a session, and it is hidden from other tries
 visibility timeout              -> 30 s, the limit cmod already has for a session to take a message
-ChangeMessageVisibility         -> a session that is still starting keeps it hidden
+ChangeMessageVisibility         -> a session that holds it, or still starts, keeps it hidden while its program runs
 DeleteMessage                   -> the session says it is in the conversation
-FIFO queue, MessageGroupId      -> one agent's posts enter in the order they were sent
+FIFO queue, MessageGroupId      -> the thread: its posts enter in order, and wait on no other thread
 MessageDeduplicationId          -> the post and the agent, so one post enters once
+a queue in each region          -> each computer's queue: a post for another computer is stored there first, and
+                                   deleted here after that
+alarm on the age of the oldest  -> a post that waits 5 minutes files one task with cmod's orchestrator
+  message, in CloudWatch
 ```
 
 - Deviation: no dead-letter queue and no retention limit <- both end a message nobody read, which is the fault to remove
@@ -77,7 +81,7 @@ Vercel Board stays the Precedent of the Board itself.
 ```diff
   the state of a mail, in `sessions read mail`
 -   queued, delivered, failed
-+   queued, sent, taken, withdrawn
++   queued, sent, held, taken, withdrawn
 ```
 
 `failed` stays for a message that was wrong when it was written, such as a command the session does not have. Its writer reads
@@ -124,24 +128,29 @@ none. The red line, "Send again", and the second thinking row of revision 6 are 
    gives a post an end that nobody reached.
 
 ```text
-             a try starts                    the session says it has it
-  queued ------------------> sent ---------------------------------> taken
-     ^                         |
-     |   30 s without a word,  |
-     +-------------------------+      queued or sent --> withdrawn, by its writer or because its task ended
-         or the session ended
+state      it means                         written by, alone                 what ends it
+---------  -------------------------------  --------------------------------  ----------------------------------------
+queued     nobody has it                    the Board's reader, or cmod       a try
+                                            serve when a try ended
+sent       a session was asked, or started  cmod serve                        the session holds it, or 30 s without a
+                                                                              word, or its program is gone
+held       a session has it, and it enters  the session, through cmod serve   it entered the conversation, or that
+           at its next chance                                                 session's program is gone
+taken      it is in the conversation        the session, through cmod serve   nothing, it is the end
+withdrawn  its writer took it back          its writer                        nothing, it is the end
 ```
 
-```text
-state       written by, alone                   what ends it
-queued      the Board's reader, or cmod serve   a try
-            when a try ran out
-sent        cmod serve                          the session's word, or 30 s without it
-taken       the session, through cmod serve     nothing, it is the end
-withdrawn   its writer, or the task's end       nothing, it is the end
-```
-
-- **One row, one state.** `sent` holds the session, its process, and until when it is hidden. Every step is a write to the
+- **An agent at work holds a post,** for as long as its command or answer runs. That is no failed try, and no other session is asked
+  while its program runs. 194 of 543 messages waited so for over 30 seconds.
+- **`withdrawn` is for a message an agent wrote, and a task's own wake.** Nothing withdraws a post of a person. A post that waits while
+  its task is completed still arrives.
+- **Each try is on the row too:** its number, the session, whether a mod chose that session, and when the next one is due.
+  `cmod serve` alone writes them.
+- **A post for an agent of another computer** is queued by the computer he wrote it on. It goes to the other computer's queue under the
+  same key, and leaves this one only once that one answered that it is stored. A second copy adds nothing there.
+- **A post that nobody can take is found by us.** After 5 minutes in `queued`, `cmod serve` files one task with cmod's orchestrator that
+  names the agent and why its sessions do not start. Jordan sees nothing.
+- **One row, one state.** Every step is a write to the
   database first, so a restart goes on from there. `handing`, `unstarted`, and `checkWoken` are deleted.
 - **Only the session ends it.** A session reports the ids of the messages that entered its conversation, for a start and a running
   session alike. The report comes again when it connects, from the ids it keeps, so a report lost with a connection is no loss.
@@ -150,8 +159,10 @@ withdrawn   its writer, or the task's end       nothing, it is the end
   either, the post stays queued, is tried again after 1, 2, 4, and then every 5 minutes, and at once when any session of the agent runs.
 - **The Board and the queue can't disagree.** `cmod serve` keeps the number of the last post it queued. At its start, and after an
   error, it goes on from that number. The post and the agent are the row's key, so doing one twice adds nothing.
-- **A person's post always has a reader.** The tagged agents, else the agent it answers, else the one the task is for, else the
-  thread's writer. A finished task changes nothing. A post of an agent keeps today's rule.
+- **A person's post always has a reader. The rule only adds.** Everyone who hears a post today still does: whoever is tagged, is
+  answered, follows the thread or its channel, has the task, or is named by the `wake` label. When that leaves nobody, the agent
+  the task is for gets it, or else the thread's writer. A new thread of his keeps today's readers, and one that has none goes to
+  the orchestrator of its channel's project.
 - **The times of #th_3knsmjd2x6br come with it.** Each try records when the session was asked and when it had the post.
 
 **The 32 rows that stand as handed** are from before. The move to the new states marks each `withdrawn` when its session has it or
@@ -168,7 +179,12 @@ Each check stops the real program at one arrow of the picture, in `cli/tests/del
 - The session killed after it was sent the post, and a session that never starts while the agent's own one runs. Both posts arrive.
 - The mail database locked for 60 s while a person posts. The post arrives after it.
 - 500 posts to 10 agents while `cmod serve` and random sessions are killed. Every post is in its conversation once, in order.
-- An untagged reply of a person in a completed thread reaches the agent the task is for.
+- An untagged reply of a person in a completed thread reaches the agent the task is for. A new thread with no tag, and a reply that
+  three sessions follow, reach the same ones as today.
+- A post to a session inside a 5 minute command is `held` for all of it and enters once, with a copy of the agent running beside it.
+- One copy of an agent that never starts holds up no post of another thread.
+- An agent on devbox, with the connection cut before and after devbox stored the post. It arrives once.
+- An agent whose sessions can't start. One task is filed within 6 minutes, and the post arrives when one can.
 
 ## Done when
 
@@ -182,3 +198,4 @@ Each check stops the real program at one arrow of the picture, in `cli/tests/del
 1. to 6. A red line under a post that did not arrive, and a second thinking row. Jordan rejected both.
 7. The delivery itself, from a review of every state.
 8. Who writes each state and what ends it, and every check runs before the release.
+9. A session at work holds a post, a thread is the unit of order, tries and other computers are in the table, and an alarm files a task.
