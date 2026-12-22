@@ -134,6 +134,9 @@ the record. `process.status` keeps
 
 - herdr-core, which keeps a terminal and its program alive with no cmod running.
 - cmod's Database, for the record.
+- Tailscale, through `isOnline` of anyhost's `cmod/Devices`. `cli/src/harness` reads it before a move from the
+  backup. Without Tailscale nothing tells a stalled computer from one that is off, and the person's answer is
+  the only guard, as it is in Proxmox.
 - anyhost, for everything that leaves the computer: it copies the `sessions` database between computers,
   backs up each conversation to R2, and restores one on a new home.
   - Its journal in R2 is the backup today. #th_ofzlchejknpd moves it to restic, and deletes a journal only
@@ -210,6 +213,14 @@ the new one. Until then it asks through `cmod serve`, as today.
   A session whose Claude Code crashes
 -   stays closed
 +   starts again in its pane, at most 3 times in 5 minutes
+  Moving a session off a computer that does not answer
+-   fails
++   a person is asked `Is Jordans-M2-MBP off? Its session would run twice.`, and yes moves it from the backup
++   an agent is refused, and is told the command for the person
++   while that computer is known to be on, everyone is refused and told so
+  A computer that wakes or starts
+-   its sessions take a prompt at once
++   a prompt cmod delivers waits until the other computers answered, at most 10 seconds. Typing never waits
 ```
 
 - **Opening a session on another computer shows it from its home**, as today. It never moves it.
@@ -333,7 +344,7 @@ decides, and a move needs the two computers and nothing in Cloudflare.
   agent's call is refused and names the command for the person.
 
 A computer that slept or was off starts no turn and takes no prompt from cmod until it has heard the other
-computers' records, or found that it has no network.
+computers' records, for at most 10 s, today's `deviceWaitMs`.
 
 This is the one case where two computers can write one record: the old home may have written while it was
 cut off. **The version with the higher `moves` wins**, whatever CouchDB's own rule picks. Each `cmod serve`
