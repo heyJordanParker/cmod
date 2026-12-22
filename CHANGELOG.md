@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.6.1] - 2026-12-22
+
+### Fixed
+
+- A message to a sleeping session starts it in its open pane again. The pane closed with `JSON Parse error: Unterminated string` when the session's start command was over 8,192 bytes.
+
 ## [33.6.0] - 2026-12-22
 
 ### Added
