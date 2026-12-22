@@ -564,7 +564,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.5.0";
+var coreVersion = "33.5.1";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -12464,7 +12464,7 @@ ${target}`;
     [conversationMethods.session]: (request, caller) => sessionNamed(String(request["session"]), caller),
     async[conversationMethods.subscribeSession](request) {
       const id = String(request["session"]);
-      const holders = [{ peer: local.client }, ...await otherProviders()];
+      const holders = [{ peer: local.client }, ...(await otherProviders()).filter(({ identity }) => identity.mod === cmodPluginName)];
       const subscribed = await firstHolding(holders, async ({ peer, identity }) => ({
         ...await peer.request(`${sessionsInterface}.subscribe`, [id, ...request["after"] === undefined ? [] : [request["after"]]]),
         ...identity === undefined ? {} : { provider: identity }
@@ -13430,7 +13430,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XhO03n/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-teNeru/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13865,7 +13865,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XhO03n/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-teNeru/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14055,7 +14055,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XhO03n/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-teNeru/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14404,7 +14404,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XhO03n/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-teNeru/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15068,7 +15068,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-XhO03n/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-teNeru/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
