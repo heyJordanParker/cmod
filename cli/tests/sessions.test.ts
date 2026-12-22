@@ -5,7 +5,8 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeRunning, recordedRunning, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmodBinary } from './cmod-binary.js'
+import { cmodWith, deleteTemporaryHomes, environment, endOf, fakeHarness, fakeRunning, recordedRunning, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -912,4 +913,62 @@ test("an export its caller abandons stops copying within one chunk, so the harne
 
   expect(received).toBeGreaterThan(0)
   expect(received).toBeLessThan(size / 2)
+})
+
+const exportToStdout = 'rm -f "$3"; mkfifo "$3"; { "$1" sessions export "$2" --output "$3" >&2 || { : 1<>"$3"; exit 1; }; } & cat "$3"; wait $!'
+
+const endsWithin = (ms: number, done: Promise<unknown>) => Promise.race([done.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))])
+
+async function exportedSession(): Promise<{ home: string; session: string }> {
+  const home = await temporaryHome()
+  const session = '7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19'
+  const project = join(home, 'work/app')
+  const folder = project.replace(/[^A-Za-z0-9]/g, '-')
+  const row = (text: string) => `${JSON.stringify({ type: 'user', uuid: 'u1', sessionId: session, timestamp: '2026-12-09T10:00:00.000Z', cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: text } })}\n`
+  await writeFiles(home, {
+    [`.claude/projects/${folder}/${session}.jsonl`]: `${row('Fix the cart')}${row('x'.repeat(24 * 1024 * 1024))}`,
+  })
+  return { home, session }
+}
+
+async function exportInFlight(kill: (home: string, serving: ReturnType<typeof startCmod>) => Promise<void>): Promise<boolean> {
+  const { home, session } = await exportedSession()
+  const serving = startCmod(home, 'serve')
+  await serving.firstLine()
+  const exporting = Bun.spawn(['sh', '-c', exportToStdout, 'sh', cmodBinary, session, join(home, 'pipe')], { cwd: home, env: { ...environment(home), ...outside }, stdout: 'pipe', stderr: 'pipe' })
+  const output = exporting.stdout.getReader()
+  await output.read()
+
+  await kill(home, serving)
+  const drained = (async () => {
+    while (!(await output.read()).done);
+  })()
+  const ended = await endsWithin(5000, Promise.all([drained, exporting.exited]))
+  exporting.kill()
+  return ended
+}
+
+test('an export ends within 5 s with its answer or an error when cmod serve is killed and starts again during it', async () => {
+  let restarted: ReturnType<typeof startCmod> | undefined
+  const ended = await exportInFlight(async (home, serving) => {
+    serving.child.kill('SIGKILL')
+    await serving.child.exited
+    restarted = startCmod(home, 'serve')
+    await restarted.firstLine()
+  })
+  restarted?.child.kill()
+
+  expect(ended).toBe(true)
+})
+
+test('an export ends within 5 s with its answer or an error when the program that provides cmod/Harness is killed during it', async () => {
+  let serving: ReturnType<typeof startCmod> | undefined
+  const ended = await exportInFlight(async (home, served) => {
+    serving = served
+    const { pid } = JSON.parse(await readFile(join(home, '.local/share/cmod/instances/cmod-claude-code/cmod-claude-code.json'), 'utf8')) as { pid: number }
+    process.kill(pid, 'SIGKILL')
+  })
+  serving?.child.kill()
+
+  expect(ended).toBe(true)
 })
