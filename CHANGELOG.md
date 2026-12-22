@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [32.1.0] - 2026-12-22
+
 ### Added
 
 - `cmod sessions send --task <board task>` and `session.send({ task })` count a message to a Board task, and `mail.context.tasks` names the tasks a message counts to: the one it was sent on, a Board event's thread, or each thread its text names.
