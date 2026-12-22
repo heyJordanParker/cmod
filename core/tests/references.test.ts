@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { defineMod, describe, open, references } from '../src/mod.js'
-import { threadLabel } from '../src/references.js'
+import { threadLabel, timeLabel } from '../src/references.js'
 import { testMod } from '../src/testing.js'
 
 const threadMessage = (text: string) => ({ message: { id: 'm', text }, replies: [], cursor: '' }) as never
@@ -140,4 +140,69 @@ test("a thread's title is its first line of words, with no tag code and no Markd
     'Ask about #th_wqt4qei6rmkf',
     '@[person+ag_b6jsagi5gben]',
   ])
+})
+
+declare const Bun: { readonly env: Record<string, string | undefined> }
+
+const env = Bun.env
+
+const inZone = (zone: string, run: () => void) => {
+  const before = env['TZ']
+  env['TZ'] = zone
+  try {
+    run()
+  } finally {
+    if (before === undefined) delete env['TZ']
+    else env['TZ'] = before
+  }
+}
+
+const labelsOf = (at: string, now: string) => [timeLabel(at, { now: new Date(now) }), timeLabel(at, { now: new Date(now), format: 'clock' })]
+
+test('timeLabel reads each time of the table relative by default and as a 24-hour clock time on request, in Europe/Helsinki', () => {
+  const now = '2026-12-22T12:30:00Z'
+
+  inZone('Europe/Helsinki', () => {
+    expect(labelsOf('2026-12-22T12:30:30Z', now)).toEqual(['now', '14:30'])
+    expect(labelsOf('2026-12-22T12:25:00Z', now)).toEqual(['5m ago', '14:25'])
+    expect(labelsOf('2026-12-22T14:30:00Z', now)).toEqual(['in 2h', '16:30'])
+    expect(labelsOf('2026-12-21T16:30:00Z', now)).toEqual(['20h ago', 'yesterday 18:30'])
+    expect(labelsOf('2026-12-19T12:30:00Z', now)).toEqual(['3d ago', 'Sat 19 Dec 14:30'])
+    expect(labelsOf('2026-11-02T12:30:00Z', now)).toEqual(['2 Nov', '2 Nov 14:30'])
+    expect(labelsOf('2025-11-02T12:30:00Z', now)).toEqual(['2 Nov 2025', '2 Nov 2025 14:30'])
+    expect(labelsOf('2026-12-24T12:30:00Z', now)).toEqual(['in 2d', 'Thu 24 Dec 14:30'])
+  })
+})
+
+test('timeLabel shows the clock time of the reader zone, so the same time reads differently in UTC', () => {
+  inZone('UTC', () => {
+    expect(labelsOf('2026-12-21T16:30:00Z', '2026-12-22T12:30:00Z')).toEqual(['20h ago', 'yesterday 16:30'])
+    expect(labelsOf('2026-12-22T14:30:00Z', '2026-12-22T12:30:00Z')).toEqual(['in 2h', '14:30'])
+  })
+})
+
+test('timeLabel counts a day by the calendar of the reader zone on each side of midnight and of a daylight saving change', () => {
+  inZone('Europe/Helsinki', () => {
+    expect(labelsOf('2026-12-21T21:50:00Z', '2026-12-21T22:10:00Z')).toEqual(['20m ago', 'yesterday 23:50'])
+    expect(labelsOf('2026-10-24T21:30:00Z', '2026-10-25T12:00:00Z')).toEqual(['14h ago', '00:30'])
+    expect(labelsOf('2026-10-25T21:30:00Z', '2026-10-26T12:00:00Z')).toEqual(['14h ago', 'yesterday 23:30'])
+  })
+})
+
+test('timeLabel never writes AM or PM, and never the date of a time from today', () => {
+  inZone('America/New_York', () => {
+    const clock = timeLabel('2026-12-22T18:45:00Z', { now: new Date('2026-12-22T20:00:00Z'), format: 'clock' })
+
+    expect(clock).toBe('13:45')
+  })
+})
+
+test('timeLabel answers a text that is no time as it was given', () => {
+  expect(timeLabel('soon', { now: new Date('2026-12-22T12:30:00Z') })).toBe('soon')
+})
+
+test('timeLabel reads a time of a #time reference written to the minute', () => {
+  inZone('UTC', () => {
+    expect(timeLabel('2026-12-22T12:25Z', { now: new Date('2026-12-22T12:30:00Z') })).toBe('5m ago')
+  })
 })

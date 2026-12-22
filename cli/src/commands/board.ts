@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { BoardAttachment, BoardBlocker, BoardChannel, BoardChannelRule, BoardCheck, BoardEvent, BoardInboxItem, BoardMessage, BoardThread, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import { timeLabel } from '@cmodjs/core/src/references.js'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
@@ -204,11 +205,6 @@ async function textOf(given: string | undefined, file: string | undefined, requi
   return given
 }
 
-const ago = (iso: string) => {
-  const secondsAgo = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000))
-  return secondsAgo < 60 ? `${secondsAgo}s` : secondsAgo < 3600 ? `${Math.floor(secondsAgo / 60)}m` : secondsAgo < 86_400 ? `${Math.floor(secondsAgo / 3600)}h` : `${Math.floor(secondsAgo / 86_400)}d`
-}
-
 const labelText = (message: BoardMessage) => {
   const entries = Object.entries(message.labels)
   return entries.length === 0 ? '' : `  [${entries.map(([key, value]) => `${key}=${value}`).join(' ')}]`
@@ -297,7 +293,7 @@ const threadText = ({ message, replies }: Pick<BoardThread, 'message' | 'replies
 const messageText = (message: BoardMessage, depth = 0, answers?: string) => {
   const pad = depth === 0 ? '      ' : '    '.repeat(depth)
   const schedule = (message as BoardMessage & { schedule?: { readonly id: string } }).schedule
-  const head = `${depth === 0 ? '' : `${'    '.repeat(depth - 1)}  ↳ `}#${message.id}  ${message.author.name} · ${ago(message.createdAt)}${message.deleted ? ' (deleted)' : ''}${message.editedAt === null ? '' : ' (edited)'}${schedule === undefined ? '' : ` · scheduled ${schedule.id}`}${labelText(message)}${answers === undefined ? '' : ` · answers #${answers}`}`
+  const head = `${depth === 0 ? '' : `${'    '.repeat(depth - 1)}  ↳ `}#${message.id}  ${message.author.name} · ${timeLabel(message.createdAt)}${message.deleted ? ' (deleted)' : ''}${message.editedAt === null ? '' : ' (edited)'}${schedule === undefined ? '' : ` · scheduled ${schedule.id}`}${labelText(message)}${answers === undefined ? '' : ` · answers #${answers}`}`
   const reacted = Object.entries(message.reactions).map(([emoji, actors]) => `${emoji} ${(actors as string[]).length}`)
   return [head, ...message.text.split('\n').map((line) => `${pad}${line}`), ...message.attachments.map((file) => `${pad}${attachmentText(file)}`), ...taskLine(message), ...(reacted.length === 0 ? [] : [`${pad}${reacted.join('   ')}`])].join('\n')
 }
@@ -346,7 +342,7 @@ function filtersOf(values: Values, channel: string | undefined): Record<string, 
 
 
 const channelText = (row: BoardChannel) => {
-  const last = row.lastIndex === undefined ? '' : ` · last ${ago(new Date(row.lastIndex).toISOString())} ago`
+  const last = row.lastIndex === undefined ? '' : ` · last ${timeLabel(new Date(row.lastIndex).toISOString())}`
   return row.rules === undefined ? `${row.path}  ${row.threads ?? 0} threads · ${row.messages ?? 0} messages${last}` : `${row.path}  view of ${JSON.stringify(row.rules)}${last}`
 }
 
@@ -467,7 +463,7 @@ export async function run(argv: string[]): Promise<number> {
           return 0
         }
         const page = await board.threads(as, { ...given, ...filtersOf(values, first), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }), ...(values.before === undefined ? {} : { before: values.before }) })
-        const lines = page.threads.map(({ message, replies, last }) => [`#${message.id}  ${message.channel}  ${message.author.name} · ${ago(message.createdAt)}${labelText(message)}`, `      ${firstLine(message)}`, ...(last === null ? [] : [`      ${replies} ${replies === 1 ? 'reply' : 'replies'} · last #${last.id} ${last.author.name} · ${ago(last.createdAt)}`])].join('\n'))
+        const lines = page.threads.map(({ message, replies, last }) => [`#${message.id}  ${message.channel}  ${message.author.name} · ${timeLabel(message.createdAt)}${labelText(message)}`, `      ${firstLine(message)}`, ...(last === null ? [] : [`      ${replies} ${replies === 1 ? 'reply' : 'replies'} · last #${last.id} ${last.author.name} · ${timeLabel(last.createdAt)}`])].join('\n'))
         out(page, [...lines, ...(page.older === null ? [] : [`older: cmod board read${first === undefined ? '' : ` ${first}`} --before ${page.older}`])].join('\n') || 'no threads')
         return 0
       }
@@ -503,7 +499,7 @@ export async function run(argv: string[]): Promise<number> {
       case 'versions': {
         if (first === undefined) throw new Error('cmod board versions takes the id of a message.')
         const versions = await board.versions(first)
-        out(versions, versions.map((each, at) => `${at + 1}  ${each.author.name} · ${ago(each.at)}${at === versions.length - 1 ? ' · current' : ''}\n${each.text.split('\n').map((line) => `   ${line}`).join('\n')}`).join('\n') || `#${first} was deleted, so it has no versions.`)
+        out(versions, versions.map((each, at) => `${at + 1}  ${each.author.name} · ${timeLabel(each.at)}${at === versions.length - 1 ? ' · current' : ''}\n${each.text.split('\n').map((line) => `   ${line}`).join('\n')}`).join('\n') || `#${first} was deleted, so it has no versions.`)
         return 0
       }
       case 'move': {

@@ -2568,7 +2568,8 @@ test("cmod board read prints each reply under the post it answers, three levels 
 
   const all = await unread('--limit', '1')
   const rest = await unread('--limit', '1')
-  const printed = (await as(worker)('read', root)).split('\n').flatMap((line) => {
+  const text = await as(worker)('read', root)
+  const printed = text.split('\n').flatMap((line) => {
     const head = /^( *(?:↳ )?)#(\S+).*?( · answers #\S+)?$/.exec(line)
     return head === null ? [] : [`${head[1]}#${head[2]}${head[3] ?? ''}`]
   })
@@ -2577,6 +2578,7 @@ test("cmod board read prints each reply under the post it answers, three levels 
   serving.child.kill()
   await serving.child.exited
 
+  expect(text).toContain(' · now')
   expect([all, rest, left]).toEqual([[root, a, b, c, d, e], [a, b, c, d], []])
   expect(printed).toEqual([`#${root}`, `  ↳ #${a}`, `      ↳ #${b}`, `          ↳ #${c}`, `          ↳ #${d} · answers #${c}`, `  ↳ #${e}`])
   expect(row.items.map((item) => item.id)).toEqual([root])

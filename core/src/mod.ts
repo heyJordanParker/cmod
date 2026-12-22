@@ -761,7 +761,7 @@ export { AttachedFile, type AttachmentType } from './session/context/turn/messag
 export { Notice } from './session/context/turn/message/notice.js'
 export { Channel, Engine, Person, Schedule, Sdk, type Sender, type SenderType } from './session/context/turn/message/sender.js'
 export { Subagent, type SubagentStatus } from './session/subagent.js'
-export { describe, open, references, type FoundReference, type Opened, type Reference, type ReferenceKind } from './references.js'
+export { describe, open, references, timeLabel, type FoundReference, type Opened, type Reference, type ReferenceKind } from './references.js'
 export { longestMs } from './runtime/deadline.js'
 export { notInstalled } from './runtime/dependencies.js'
 export { messageOf } from './utils/text.js'

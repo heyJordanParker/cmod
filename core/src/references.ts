@@ -58,3 +58,40 @@ export async function open(reference: Reference): Promise<Opened | undefined> {
   }
   return undefined
 }
+
+export type TimeLabelOptions = { readonly now?: Date; readonly format?: 'relative' | 'clock' }
+
+const monthLength = 30 * 86_400_000
+
+const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+const weekdayNames = ['Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Wed']
+
+const zonePartsOf = (time: Date) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).formatToParts(time).map((part) => [part.type, part.value]))
+  const [year, month, day] = [Number(parts['year']), Number(parts['month']), Number(parts['day'])]
+  const dayNumber = Date.UTC(year, month - 1, day) / 86_400_000
+  return { year, day, month: monthNames[month - 1] ?? '', weekday: weekdayNames[dayNumber % 7] ?? '', clock: `${parts['hour']}:${parts['minute']}`, dayNumber }
+}
+
+export function timeLabel(at: string, options: TimeLabelOptions = {}): string {
+  const time = new Date(at)
+  if (Number.isNaN(time.getTime())) return at
+  const now = options.now ?? new Date()
+  const apart = time.getTime() - now.getTime()
+  const [there, here] = [zonePartsOf(time), zonePartsOf(now)]
+  const date = `${there.day} ${there.month}${there.year === here.year ? '' : ` ${there.year}`}`
+  const isFar = Math.abs(apart) >= monthLength
+  if (options.format === 'clock') {
+    const days = there.dayNumber - here.dayNumber
+    if (days === 0) return there.clock
+    if (days === -1) return `yesterday ${there.clock}`
+    if (days === 1) return `tomorrow ${there.clock}`
+    return isFar ? `${date} ${there.clock}` : `${there.weekday} ${there.day} ${there.month} ${there.clock}`
+  }
+  if (isFar) return date
+  const seconds = Math.abs(apart) / 1000
+  if (seconds < 60) return 'now'
+  const [count, unit] = seconds < 3600 ? [Math.floor(seconds / 60), 'm'] : seconds < 86_400 ? [Math.floor(seconds / 3600), 'h'] : [Math.floor(seconds / 86_400), 'd']
+  return apart < 0 ? `${count}${unit} ago` : `in ${count}${unit}`
+}

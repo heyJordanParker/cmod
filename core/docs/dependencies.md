@@ -405,18 +405,20 @@ A reply or a Board post names an agent, a person, a thread, a channel, a project
 - project: `#project:<owner>/<name>`
 - time: `#time:<UTC time ending in Z>`, such as `#time:2026-12-20T03:30Z` or `#time:2026-12-20T03:30:15Z`, with its id the time as written, so an app draws it in the reader's own zone. A date alone, a time with no `Z`, and a value that is no real time stay plain text, and `describe` answers a time's id as its label.
 
-`references`, `describe`, and `open` are imported from `mod.js`, so a mod that draws replies finds each reference, names it, and opens it with no knowledge of the app that shows it, as VS Code's `env.openExternal` routes a link to the extension that claimed it:
+`references`, `describe`, `open`, and `timeLabel` are imported from `mod.js`, so a mod that draws replies finds each reference, names it, and opens it with no knowledge of the app that shows it, as VS Code's `env.openExternal` routes a link to the extension that claimed it:
 
 ```ts
-import { describe, open, references } from '@cmodjs/core/mod.js'
+import { describe, open, references, timeLabel } from '@cmodjs/core/mod.js'
 
 const found = references(reply.text)
 const labels = await describe(found)
 const opened = await open(found[0])
+const when = timeLabel(found[0].id)
 ```
 
 - `references(text)` answers each reference in the text as `{ kind, id, start, end }`, in order, where `text.slice(start, end)` is the written form. A thread id is `<8 hex>-<name>` or `th_<12 letters or digits>` with an optional `-<reply>`, and counts only after a `#` with no word character before it, so a bare or backticked `th_` id stays plain text. The `id` omits the `#`, and the punctuation after it is not part of the id.
 - `describe(found)` answers one label per reference, in order: an agent's session title, a thread's first line of words with no tag and no Markdown marks, cut to 80 characters, a channel's path, a project's `<owner>/<name>`, and `person` for the person, whose name the Board's own `references` carry. A session or thread it cannot read answers the first 8 characters of the session id, or the thread id, and `describe` never throws.
+- `timeLabel(at, { now, format })` answers a time as every app of cmod shows it, in the reader's own zone. `at` is an ISO time, such as a `time` reference's `id`, and a text that is no time answers itself. `format` is `'relative'` by default and `'clock'` on request. Relative reads `now`, `5m ago`, `in 2h`, `3d ago`, and a date from 30 days away, such as `2 Nov`, or `2 Nov 2025` in another year. A clock time is 24-hour and never shows the date of a time from today: `14:30`, `yesterday 18:30`, `Sat 19 Dec 14:30`, `2 Nov 14:30`.
 - `open(reference)` asks each `cmod/Opener` provider whose `kinds()` lists the reference's kind, and answers the first `{ href }` or `{ isOpened: true }`. It answers `undefined` when no provider lists the kind, so a mod draws the tag as plain text then.
 
 A mod or program that opens a kind provides `cmod/Opener` ([interfaces](#interfaces-several-mods-answer-one-name)):
