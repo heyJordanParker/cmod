@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.3.1] - 2026-12-22
+
+### Fixed
+
+- `cmod telemetry sum --by task` counts the turn that a message from another session starts: to the thread of its `--task`, and a subagent's report to the turn that started the subagent. Both counted to `none`.
+- A message sent right after `cmod sessions restart` reaches the restarted session. It was lost, and read as delivered.
+
 ## [33.3.0] - 2026-12-22
 
 ### Added

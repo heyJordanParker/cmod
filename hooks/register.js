@@ -564,7 +564,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.3.0";
+var coreVersion = "33.3.1";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -11313,7 +11313,18 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     await claude.prompt.fill({ text, mode: "replace" });
     await claude.store.delete(draftKey());
   };
-  const runCommand = (command) => command === "reload" ? reload() : restart();
+  let isRestarting = false;
+  const runCommand = async (command) => {
+    if (command === "reload")
+      return reload();
+    isRestarting = true;
+    try {
+      await restart();
+    } catch (error) {
+      isRestarting = false;
+      throw error;
+    }
+  };
   const changeSettings = async () => {
     const asked = [...settingsAfterTurn];
     settingsAfterTurn.clear();
@@ -12228,10 +12239,13 @@ ${target}`;
         commandsAfterTurn.add(action);
         return { runs: "afterTurn" };
       }
+      isRestarting = action === "restart";
       claude.clock.after(0, () => void runCommand(action).catch((error) => report("command", unrun(action), error)));
       return { runs: "now" };
     }
     if (action === "send") {
+      if (isRestarting)
+        throw new RpcError(rpcCodes.closed, `session ${session} restarts, so it takes no message until it runs again.`);
       const { type, text, as } = input;
       if (as === Session)
         throw new Error(`session ${session} cannot send as itself to itself.`);
@@ -13414,7 +13428,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-GTvlke/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-WdVgqC/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13849,7 +13863,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-GTvlke/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-WdVgqC/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14039,7 +14053,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-GTvlke/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-WdVgqC/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14388,7 +14402,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-GTvlke/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-WdVgqC/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15052,7 +15066,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-GTvlke/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-WdVgqC/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
