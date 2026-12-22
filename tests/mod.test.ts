@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test'
 import { DeviceId, Prompt, providers, Reply, SessionId, ToolCall, ToolResult, type Subprocess } from '../node_modules/@cmodjs/core/mod.js'
-import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
+import { claudeCodeOf, storeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { elements, findElement } from '../node_modules/@cmodjs/core/testing/fake-elements.js'
 import { readDevice } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
@@ -2259,6 +2259,25 @@ test("forkParent reads one list of the store's keys and no stored value, however
 
   expect(await tested.fire('cmod.call', { to: 'cmod', method: 'forkParent', input: null })).toEqual({ value: 'test-session' })
   expect(tested.calls.filter((call) => call.call === 'store.get').length).toBe(readsBefore)
+})
+
+test("forkParent finds a parent still on an older version by its tip key in the store, and a newer parent by the tip in its file", async () => {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  tested.fakes.session.messages = async () => [
+    { role: 'user' as const, text: 'fix the failing test', toolUses: [] },
+    { role: 'assistant' as const, text: 'Fixed it.', toolUses: [] },
+  ]
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await prompt(tested, 'hello')
+  await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
+  while (tested.state.session.tip === null) await settled()
+  const tip = tested.state.session.tip
+  storeOf(tested).set(`cmod.tips.${tip}.sessions.old-parent`, true)
+  const forkParent = () => tested.fire('cmod.call', { to: 'cmod', method: 'forkParent', input: null })
+
+  expect(await forkParent()).toEqual({ value: 'old-parent' })
+  await tested.fakes.fs.write?.('/test/home/.local/share/cmod/data/cmod/sessions/new-parent.json', JSON.stringify({ values: { tip } }))
+  expect(await forkParent()).toEqual({ value: 'new-parent' })
 })
 
 function watchedStore(tested: ReturnType<typeof testMod>) {
