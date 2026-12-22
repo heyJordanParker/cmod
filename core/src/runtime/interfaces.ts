@@ -3882,7 +3882,7 @@ export function serveProviders({
       const call = asked as Partial<ProvidedCall>
       if (method !== interfaceMethods.provided || call.program === undefined || call.mod === undefined) return undefined
       if (call.interface === programsInterface && call.method !== 'changed' && caller !== undefined && caller !== cmodPluginName && Array.isArray(call.args) && call.args[0] !== caller) return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} reaches only its own programs, so it cannot reach ${String(call.args[0])}'s.`))
-      if (call.interface === agentsInterface && call.method === 'register' && caller !== undefined && Array.isArray(call.args) && call.args[0] !== caller) return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} registers only its own agents, so it cannot register ${String(call.args[0])}'s.`))
+      if (call.interface === agentsInterface && call.method?.startsWith('register') === true && caller !== undefined && Array.isArray(call.args) && call.args[0] !== caller) return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} registers only what it adds itself, so it cannot register for ${String(call.args[0])}.`))
       return beforeDeadline({ after }, callDeadline, methodName(String(call.interface), String(call.method)), (signal) => serve.request(providerActs.call, call, signal))
     },
     provide(name, methods) {

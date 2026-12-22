@@ -104,7 +104,7 @@ export function harnessThrough(mod: string, call: (method: string, args: readonl
   }
 }
 
-export async function startSession(harnesses: () => Promise<readonly Harness[]>, start: SessionStart, pidOf: PidOf, withAgent: AgentCatalogs['withAgent']): Promise<{ readonly started: TaskData; readonly terminal?: string }> {
+export async function startSession(harnesses: (name: string) => Promise<readonly Harness[]>, start: SessionStart, pidOf: PidOf, withAgent: AgentCatalogs['withAgent']): Promise<{ readonly started: TaskData; readonly terminal?: string }> {
   const harness = await harnessNamed(harnesses, start.harness)
   const harnessId = HarnessId.parse(start.harness)
   const fields = start.fields ?? {}
@@ -162,8 +162,8 @@ async function importInto(harness: Harness, native: NativeId, checkout: string):
   }
 }
 
-export async function harnessNamed(harnesses: () => Promise<readonly Harness[]>, name: string): Promise<Harness> {
-  const named = await Promise.all((await harnesses()).map(async (harness) => ({ harness, name: (await harness.capabilities()).harness })))
+export async function harnessNamed(harnesses: (name: string) => Promise<readonly Harness[]>, name: string): Promise<Harness> {
+  const named = await Promise.all((await harnesses(name)).map(async (harness) => ({ harness, name: (await harness.capabilities()).harness })))
   const found = named.find((each) => each.name === name)
   if (found === undefined) throw new Error(`No ${harnessInterface} provider on this computer runs the harness ${name}. It runs ${named.map((each) => each.name).join(', ') || 'none'}.`)
   return found.harness

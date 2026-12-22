@@ -1,6 +1,6 @@
 import type { AgentSettings } from './harness.js'
 import type { Mod, Role } from './mod.js'
-import type { Model } from './session/session.js'
+import type { CurrentSession, Model } from './session/session.js'
 import type { Subscription } from './utils/subscription.js'
 
 export type File = { readonly path: string }
@@ -48,3 +48,17 @@ export type Agent = Omit<AgentDefinition, 'instructions'> & {
 }
 
 export type AgentRecord = AgentDefinition & Pick<Agent, 'definedBy'>
+
+export type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder; readonly project: Project | null }
+
+export type HookCommand = { readonly line: string }
+
+export type HookEvent = Extract<keyof CurrentSession, `on${Capitalize<string>}` | `before${Capitalize<string>}`>
+
+export type Hook = {
+  readonly event: HookEvent
+  readonly tools: readonly Tool[] | null
+  readonly run: HookCommand
+  readonly definedIn: File
+  readonly project: Project | null
+}

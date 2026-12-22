@@ -6,7 +6,7 @@ import type { SessionId } from '@cmodjs/core/src/ids.js'
 import { readSteps, recordsFolder, storeFolder } from '@cmodjs/core/src/records.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { LaunchIntent } from '@cmodjs/core/src/session/session.js'
-import { catalogOf, instructionsOf, permissionsOfRoles, resolve, type Catalog, type CatalogFile, type DeclaredSettings, type RegisteredAgents } from '@cmodjs/core/src/runtime/agents.js'
+import { agentsFilesOf, catalogOf, instructionsOf, permissionsOfRoles, resolve, type Catalog, type CatalogFile, type DeclaredSettings, type Registered } from '@cmodjs/core/src/runtime/agents.js'
 import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { formatOf, readMetadata } from '@cmodjs/core/src/utils/metadata.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
@@ -89,7 +89,7 @@ export type AgentCatalogs = {
 
 const instructionsText = ({ instructions }: AgentDefinition): string => (typeof instructions === 'string' ? instructions : instructions.map(({ path }) => (fileAt(path)?.body ?? '').trim()).filter((text) => text !== '').join('\n\n'))
 
-export function agentCatalogs({ registered, definedFor }: { readonly registered: () => readonly RegisteredAgents[]; readonly definedFor: (session: SessionId) => AgentDefinition | undefined }): AgentCatalogs {
+export function agentCatalogs({ registered, definedFor }: { readonly registered: () => readonly Registered[]; readonly definedFor: (session: SessionId) => AgentDefinition | undefined }): AgentCatalogs {
   const definitionOf = (session: SessionId, agentType: string | undefined) => {
     const defined = definedFor(session)
     return defined?.name === agentType ? defined : undefined
@@ -97,7 +97,7 @@ export function agentCatalogs({ registered, definedFor }: { readonly registered:
   const catalogFor = (folder: string | undefined): Catalog => {
     const home = homeOf()
     const root = folder === undefined || folder === '' ? undefined : projectRootOf(folder)
-    return catalogOf({ found: [...new Set([home, root])].flatMap((base) => (base === undefined ? [] : filesUnder(base))), home, ...(root === undefined ? {} : { root }), registered: registered(), declared: declaredSettings() })
+    return catalogOf({ found: [...new Set([home, root])].flatMap((base) => (base === undefined ? [] : filesUnder(base))).concat(agentsFilesOf(home, root).flatMap((path) => fileAt(path) ?? [])), home, ...(root === undefined ? {} : { root }), registered: registered(), declared: declaredSettings() })
   }
   return {
     catalogFor,

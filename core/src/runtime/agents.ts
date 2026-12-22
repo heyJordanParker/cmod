@@ -1,4 +1,4 @@
-import { AgentFile, AgentFolder, type AgentDefinition, type AgentRecord, type File, type Tool } from '../agent.js'
+import { AgentFile, AgentFolder, type AgentDefinition, type AgentRecord, type File, type Hook, type Project, type SkillDefinition, type Tool } from '../agent.js'
 import type { FileMatch, Metadata, Role, RolePermissions } from '../mod.js'
 import { agentKeys } from '../records.js'
 import type { JsonValue } from '../session/session.js'
@@ -7,9 +7,16 @@ export const defaultRole = 'default'
 
 export type DeclaredSettings = { readonly mod: string; readonly keys: readonly string[] }
 
-export type RegisteredAgents = { readonly mod: string; readonly agents: readonly AgentDefinition[] }
+export type Registered = { readonly mod: string } & (
+  | { readonly kind: 'agents'; readonly items: readonly AgentDefinition[] }
+  | { readonly kind: 'skills'; readonly items: readonly SkillDefinition[] }
+  | { readonly kind: 'hooks'; readonly items: readonly Hook[] }
+  | { readonly kind: 'instructions'; readonly project: Project | null; readonly items: readonly File[] }
+)
 
-export type Catalog = { readonly agents: readonly AgentRecord[]; readonly roles: readonly Role[]; readonly declared: readonly DeclaredSettings[]; readonly errors: readonly string[] }
+export const registeredProject = (registered: Registered): string => (registered.kind === 'instructions' ? (registered.project?.path ?? '') : '')
+
+export type Catalog = { readonly agents: readonly AgentRecord[]; readonly roles: readonly Role[]; readonly skills: readonly SkillDefinition[]; readonly hooks: readonly Hook[]; readonly instructions: readonly File[]; readonly declared: readonly DeclaredSettings[]; readonly errors: readonly string[] }
 
 export type Resolved = { readonly agent: AgentRecord | null; readonly roles: readonly Role[]; readonly settings: Readonly<Record<string, Metadata>> }
 
@@ -19,7 +26,7 @@ export type CatalogSources = {
   readonly found: readonly CatalogFile[]
   readonly home?: string
   readonly root?: string
-  readonly registered?: readonly RegisteredAgents[]
+  readonly registered?: readonly Registered[]
   readonly declared?: readonly DeclaredSettings[]
 }
 
@@ -28,7 +35,13 @@ type AgentParts = { file?: CatalogFile; agent?: CatalogFile; older?: CatalogFile
 const inheritedModel = 'inherit'
 
 export function catalogPatterns(home: string | undefined, root: string | undefined): string[] {
-  return basesOf(home, root).flatMap((base) => [`${base}/.agents/roles/*.md`, ...['*.md', '*/AGENT.md', '*/INSTRUCTIONS.md', '*/instructions/*.md'].map((pattern) => `${base}/.agents/agents/${pattern}`)])
+  return [...agentsFilesOf(home, root), ...basesOf(home, root).flatMap((base) => [`${base}/.agents/roles/*.md`, ...['*.md', '*/AGENT.md', '*/INSTRUCTIONS.md', '*/instructions/*.md'].map((pattern) => `${base}/.agents/agents/${pattern}`)])]
+}
+
+export function agentsFilesOf(home: string | undefined, root: string | undefined): string[] {
+  const folders: string[] = []
+  for (let at = root ?? ''; at !== ''; at = at.slice(0, at.lastIndexOf('/'))) folders.unshift(at)
+  return [...(home === undefined || home === '' ? [] : [`${home}/.agents/AGENTS.md`]), ...folders.map((folder) => `${folder}/AGENTS.md`)]
 }
 
 const basesOf = (home: string | undefined, root: string | undefined): string[] => [...new Set([root, home].filter((base): base is string => base !== undefined && base !== ''))]
@@ -86,10 +99,19 @@ export function catalogOf({ found, home, root, registered = [], declared = [] }:
       const agent = agentOf(base, name, parts, roles, errors)
       if (agent !== undefined) add(agent)
     }
-    for (const { mod, agents: definitions } of registered) {
-      for (const definition of definitions) if ((definition.project?.path ?? home) === base) add({ ...definition, definedBy: { type: 'mod', name: mod } })
+    for (const { mod, kind, items } of registered) {
+      if (kind !== 'agents') continue
+      for (const definition of items) if ((definition.project?.path ?? home) === base) add({ ...definition, definedBy: { type: 'mod', name: mod } })
     }
   }
+
+  const isHere = ({ project }: { readonly project: Project | null }) => project === null || project.path === root
+  const projectFirst = (one: { readonly project: Project | null }, other: { readonly project: Project | null }) => Number(one.project === null) - Number(other.project === null)
+  const skills = new Map<string, SkillDefinition>()
+  for (const skill of registered.flatMap((each) => (each.kind === 'skills' ? each.items : [])).filter(isHere).toSorted(projectFirst)) if (!skills.has(skill.name)) skills.set(skill.name, skill)
+  const hooks = registered.flatMap((each) => (each.kind === 'hooks' ? each.items : [])).filter(isHere)
+  const written = new Set(found.map((file) => file.path))
+  const instructions = new Set([...agentsFilesOf(home, root).filter((path) => written.has(path)), ...registered.flatMap((each) => (each.kind === 'instructions' ? [each] : [])).filter(isHere).toSorted((one, other) => projectFirst(other, one)).flatMap(({ items }) => items.map(({ path }) => path))])
 
   const owners = new Map<string, string>()
   for (const { mod, keys } of declared) {
@@ -99,7 +121,7 @@ export function catalogOf({ found, home, root, registered = [], declared = [] }:
       else owners.set(key, mod)
     }
   }
-  return { agents: [...agents.values()].sort(byName), roles: [...roles.values()].sort(byName), declared, errors }
+  return { agents: [...agents.values()].sort(byName), roles: [...roles.values()].sort(byName), skills: [...skills.values()].sort(byName), hooks, instructions: [...instructions].map((path) => ({ path })), declared, errors }
 }
 
 function nameUnder(folder: string, path: string, pattern: RegExp): string | undefined {

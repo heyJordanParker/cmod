@@ -201,12 +201,12 @@ type Mod<State, Options, Hotkeys> = {
 Everything that is Claude Code's or the computer's rather than the mod's is an import from `mod.js`, so a function in any file calls it without being handed `mod`:
 
 ```ts
-import { agents, clipboard, commands, config, device, fs, http, metadata, model, process, providers, sessions, settings, skills, tools } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, clipboard, commands, config, device, fs, hooks, http, instructions, metadata, model, process, providers, sessions, settings, skills, tools } from '../node_modules/@cmodjs/core/mod.js'
 ```
 
 - `sessions` is the conversations: the one the mod runs in, every other one, and search across them. Everything that happens in a session, from a prompt to a permission dialog, is a method on it ([session.md](session.md)).
 - `commands` is every slash command: it lists them, runs one, and hears or changes each run.
-- `tools`, `agents`, and `skills` list what the session has, each Skill with its file's metadata, and tell a change.
+- `tools` lists the session's tools, and `agents`, `roles`, `skills`, `hooks`, and `instructions` list what a project's sessions have, whichever harness runs them. Each tells a change.
 - `settings` is Claude Code's `settings.json` files: the person's, the project's, and the project's local one.
 - `config` is the rows of Claude Code's `/config` menu.
 - `model` asks a model one question, outside the conversation.
@@ -435,18 +435,26 @@ Roles copy Ansible's roles: an agent lists its roles in order, as a playbook doe
 - `onChange` runs when a role file or an agent changes, is added, or goes.
 - `cmod roles` prints the roles and agents a session in a folder reads.
 
-## skills: the session's Skills
+## skills, hooks, and instructions: what a harness reads
 
 ```ts
-skills.list(): Promise<SkillInfo[]>
-skills.onChange(listener: () => unknown): Subscription
+skills.list(): Promise<readonly SkillDefinition[]>
+skills.register(skills: readonly SkillDefinition[]): Promise<void>
+hooks.list(): Promise<readonly Hook[]>
+hooks.register(hooks: readonly Hook[]): Promise<void>
+instructions.list(): Promise<readonly File[]>
+instructions.register(project: Project | null, files: readonly File[]): Promise<void>
 
-type SkillInfo = { readonly name: string; readonly description: string; readonly path: string; readonly metadata: Metadata; readonly error?: string }
+type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder; readonly project: Project | null }
+type Hook = { readonly event: HookEvent; readonly tools: readonly Tool[] | null; readonly run: HookCommand; readonly definedIn: File; readonly project: Project | null }
+type HookCommand = { readonly line: string }
 ```
 
-- `list` answers every Skill Claude Code lists for the session that a `SKILL.md` file defines, from the person's `skills` folder, the project's `.claude/skills` folder, and each plugin's `skills` folder. A built-in Skill has no file, so it is not listed.
-- `path` is the Skill's file. `description` is its `description`, `metadata` is this mod's own value from the file, as `fs.find` answers it ([`metadata`](#metadata-a-file-s-own-value)), and `error` is the file's `FileMatch.error`.
-- `onChange` runs when Claude Code rebuilds its tools, and when Claude Code reports a Skill file changed, was added, or went.
+Each has `onChange(listener)` too. A harness's mod registers what its harness reads, such as cmod-claude-code for Claude Code, and any mod lists it. `list` answers for the project the mod runs in, and an item whose `project` is `null` lists in every project. Each `register` replaces what this mod registered before, so an empty list removes it, and cmod keeps it across restarts.
+
+- `skills` lists every Skill the harness reads. `folder` is the folder that holds its `SKILL.md`. A project's Skill comes before one of the same name for every project.
+- `hooks` lists the hooks a person or a project set in the harness's own settings. They keep running there. `event` is a method of `sessions.current` that hears the same event, such as `beforeToolCall`, `tools` the tools the hook matches, or `null` for every one, and `definedIn` the settings file.
+- `instructions` lists the files a session's instructions come from. cmod reads `~/.agents/AGENTS.md`, then the `AGENTS.md` of each folder from the outermost down to the project. A harness adds its own files, such as `CLAUDE.md`, and `register` replaces them for the one project it names.
 
 ## settings: Claude Code's settings files
 

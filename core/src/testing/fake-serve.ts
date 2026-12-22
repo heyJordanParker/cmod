@@ -1,5 +1,4 @@
-import type { AgentDefinition } from '../agent.js'
-import { catalogOf, catalogPatterns, type CatalogFile } from '../runtime/agents.js'
+import { catalogOf, catalogPatterns, registeredProject, type CatalogFile, type Registered } from '../runtime/agents.js'
 import { serveAgents } from '../runtime/serve-agents.js'
 import { agentIdOfName, MailId, mintAgentId, type SessionId } from '../ids.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
@@ -295,7 +294,7 @@ export function fakeServe(
   }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly filesEvery?: ModSession['clock']['every']; readonly board?: Implementation; readonly report?: (error: unknown) => void },
 ): FakeServe {
   const adapters: FakeServe['adapters'] = new Map()
-  const registered = new Map<string, readonly AgentDefinition[]>()
+  const registered = new Map<string, Registered>()
   const servedFiles = files === undefined ? undefined : serveFiles({ fs: files, yaml: bunYaml, warn: () => undefined })
   const kept: SessionComputer = { ...unfaked, ...memoryMail() }
   const answer = <Key extends keyof SessionComputer>(key: Key): SessionComputer[Key] => fakes()[key] ?? kept[key]
@@ -345,9 +344,9 @@ export function fakeServe(
     agents: serveAgents({
       async catalog(project) {
         const find = servedFiles?.['find'] as ((patterns: string[]) => Promise<CatalogFile[]>) | undefined
-        return catalogOf({ found: (await find?.(catalogPatterns(fakeHome, project))) ?? [], home: fakeHome, root: project, registered: [...registered].map(([mod, agents]) => ({ mod, agents })) })
+        return catalogOf({ found: (await find?.(catalogPatterns(fakeHome, project))) ?? [], home: fakeHome, root: project, registered: [...registered.values()] })
       },
-      keep: (mod, agents) => void registered.set(mod, agents),
+      keep: (each) => void registered.set(JSON.stringify([each.mod, each.kind, registeredProject(each)]), each),
       changed: () => routing.interfaces.emit(agentsInterface, 'Change', {}),
     }),
     programs: {

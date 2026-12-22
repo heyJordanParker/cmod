@@ -53,7 +53,7 @@ test("an agent is read from the project's own files, then the agents mods regist
   const everywhere = ['one', 'two', 'three', 'four'].map((name) => ({ ...plain, name, description: 'registered', instructions: '' }))
   const inProject = ['one', 'two'].map((name) => ({ ...plain, name, description: 'registered for the project', instructions: '', project: { path: '/work/app' } }))
 
-  const listed = (root: string) => catalogOf({ found, home: '/home', root, registered: [{ mod: 'adapter', agents: [...everywhere, ...inProject] }] }).agents.map((agent) => [agent.name, agent.description])
+  const listed = (root: string) => catalogOf({ found, home: '/home', root, registered: [{ mod: 'adapter', kind: 'agents', items: [...everywhere, ...inProject] }] }).agents.map((agent) => [agent.name, agent.description])
 
   expect(listed('/work/app')).toEqual([['four', 'registered'], ['one', 'project file'], ['three', 'user file'], ['two', 'registered for the project']])
   expect(listed('/work/other')).toEqual([['four', 'registered'], ['one', 'user file'], ['three', 'user file'], ['two', 'user file']])

@@ -1,33 +1,16 @@
 import { expect, test } from 'bun:test'
-import { agents, defineMod, fs, Mod, roles, skills, tools } from '../../src/mod.js'
+import { agents, defineMod, fs, hooks, instructions, Mod, roles, skills, tools } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 
-const file = (name: string, description: string, mode?: string) => ['---', `name: ${name}`, `description: ${description}`, ...(mode === undefined ? [] : ['metadata:', '  demo:', `    mode: ${mode}`]), '---', 'Body.', ''].join('\n')
-
-type Breakdown = { agents?: { agentType: string; source: string }[]; skills?: { name: string; source: string; pluginName?: string }[] }
-
-const summary = (breakdown: Breakdown) => async () =>
-  ({
-    startedAt: 0,
-    context: {
-      window: 200000,
-      breakdown: {
-        agents: (breakdown.agents ?? []).map((agent) => ({ ...agent, tokens: 1 })),
-        ...(breakdown.skills === undefined ? {} : { skills: { totalSkills: breakdown.skills.length, includedSkills: breakdown.skills.length, tokens: 1, skillFrontmatter: breakdown.skills.map((skill) => ({ ...skill, tokens: 1 })) } }),
-      },
-    },
-    rateLimits: [],
-  }) as never
+const file = (name: string, description: string) => ['---', `name: ${name}`, `description: ${description}`, '---', 'Body.', ''].join('\n')
 
 function immediately(ms: number, run: () => void): { cancel(): void } {
   if (ms === 0) run()
   return { cancel: () => undefined }
 }
 
-async function started(options: Parameters<typeof testMod>[1], breakdown: Breakdown = {}) {
+async function started(options: Parameters<typeof testMod>[1]) {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }), options)
-  tested.fakes.session.usage = summary(breakdown)
   tested.fakes.clock.after = immediately
   await tested.start()
   return tested
@@ -112,29 +95,37 @@ test("a project's role replaces the user role of the same name, and an agent lis
   expect(builder?.roles.map((each) => each.instructions)).toEqual(['Project engineer.'])
 })
 
-test('skills.list() answers a project Skill with its path, description, and metadata, and a file whose metadata does not parse with error', async () => {
-  const broken = '/work/app/.claude/skills/broken/SKILL.md'
-  await started(
-    {
-      projectRoot: '/work/app',
-      files: {
-        '/work/app/.claude/skills/commit/SKILL.md': file('commit', 'Commits work', 'build'),
-        [broken]: '---\nname: broken\ndescription: Broken\nmetadata: build\n---\n',
-      },
-    },
-    {
-      skills: [
-        { name: 'commit', source: 'projectSettings' },
-        { name: 'broken', source: 'projectSettings' },
-        { name: 'update-config', source: 'built-in' },
-      ],
-    },
-  )
+const deploy = { name: 'deploy', description: 'Ships the app', folder: { path: '/work/app/.claude/skills/deploy' }, project: { path: '/work/app' } }
+const commit = { name: 'commit', description: 'Commits work', folder: { path: '/test/home/.claude/skills/commit' }, project: null }
 
-  expect(await skills.list()).toEqual([
-    { name: 'commit', description: 'Commits work', path: '/work/app/.claude/skills/commit/SKILL.md', metadata: { mode: 'build' } },
-    { name: 'broken', description: '', path: broken, metadata: {}, error: expect.stringContaining('metadata holds a single value') },
-  ])
+test('skills.register lists the Skills a harness reads, a project one only in its project, and a later call replaces them', async () => {
+  await started({ projectRoot: '/work/app' })
+  await skills.register([deploy, commit, { ...commit, name: 'stock', project: { path: '/work/shop' } }, { ...commit, project: { path: '/work/app' } }])
+
+  const listed = await skills.list()
+  await skills.register([])
+
+  expect(listed).toEqual([{ ...commit, project: { path: '/work/app' } }, deploy])
+  expect(await skills.list()).toEqual([])
+})
+
+test('hooks.register lists the hooks a person set in a harness, and refuses an event no session tells', async () => {
+  await started({ projectRoot: '/work/app' })
+  const guard = { event: 'beforeToolCall', tools: [{ name: 'Bash', pattern: null }], run: { line: 'guard.sh' }, definedIn: { path: '/test/home/.claude/settings.json' }, project: null } as const
+
+  await hooks.register([guard])
+
+  expect(await hooks.list()).toEqual([guard])
+  expect(hooks.register([{ ...guard, event: 'PreToolUse' as never }])).rejects.toThrow("A hook has event \"PreToolUse\", and event takes a method of sessions.current that hears an event, such as 'beforeToolCall'.")
+})
+
+test("instructions.list answers the person's AGENTS.md, then each one from the outer folder in, then the files a harness adds", async () => {
+  await started({ projectRoot: '/work/app', files: { '/work/app/AGENTS.md': 'The app.', '/work/AGENTS.md': 'All work.', '/test/home/.agents/AGENTS.md': 'Me.', '/work/shop/AGENTS.md': 'The shop.' } })
+  await instructions.register({ path: '/work/app' }, [{ path: '/work/app/CLAUDE.md' }])
+  await instructions.register(null, [{ path: '/test/home/.claude/CLAUDE.md' }])
+  await instructions.register({ path: '/work/shop' }, [{ path: '/work/shop/CLAUDE.md' }])
+
+  expect((await instructions.list()).map((file) => file.path)).toEqual(['/test/home/.agents/AGENTS.md', '/work/AGENTS.md', '/work/app/AGENTS.md', '/test/home/.claude/CLAUDE.md', '/work/app/CLAUDE.md'])
 })
 
 test('tools.list() answers each tool with its input schema', async () => {
@@ -179,19 +170,14 @@ test('agents.onChange and roles.onChange run after an agent folder or a role fil
   expect(heard.sort()).toEqual(['agents', 'roles'])
 })
 
-test('skills.onChange runs when Claude Code reports a Skill file changed and when it rebuilds its tools, and the mod reads no Skill folder to learn it', async () => {
-  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { projectRoot: '/work/app', files: { '/test/home/.claude/skills/docs/SKILL.md': file('docs', 'Docs') } })
-  tested.fakes.clock.after = immediately
-  await tested.start()
+test('skills.onChange runs when a mod registers Skills', async () => {
+  const tested = await started({ projectRoot: '/work/app' })
   const heard: string[] = []
   skills.onChange(() => void heard.push('changed'))
   await tested.settle()
 
-  await claudeCodeOf(tested).fire('classic.ConfigChange', { session_id: 'test-session', transcript_path: '/test/transcripts/test-session.jsonl', cwd: '/work/app', hook_event_name: 'ConfigChange', source: 'skills', file_path: '/work/app/.claude/skills/ship/SKILL.md' } as never)
-  await tested.settle()
-  await claudeCodeOf(tested).fire('classic.ConfigChange', { session_id: 'test-session', transcript_path: '/test/transcripts/test-session.jsonl', cwd: '/work/app', hook_event_name: 'ConfigChange', source: 'user_settings', file_path: '/test/home/.claude/settings.json' } as never)
+  await skills.register([deploy])
   await tested.settle()
 
   expect(heard).toEqual(['changed'])
-  expect(tested.calls.filter(({ call, args }) => (call === 'fs.stat' || call === 'fs.list') && String(args[0]).includes('/skills'))).toEqual([])
 })

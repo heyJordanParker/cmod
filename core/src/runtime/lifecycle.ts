@@ -1011,7 +1011,6 @@ async function createMod<State extends object, Declared extends Options>(definit
   }
   router.add('classic.ConfigChange', async (e, next) => {
     const below = await next(e)
-    if (below.block === undefined && e.source === 'skills') listing.changed()
     if (below.block === undefined && settingsListeners.size > 0) {
       loadingSettings.push(settingsChangeOf(e))
       claude.clock.after(settingsLoadMs, () => void settingsLoaded())
@@ -1033,6 +1032,8 @@ async function createMod<State extends object, Declared extends Options>(definit
     agents: listing.agents,
     roles: listing.roles,
     skills: listing.skills,
+    hooks: listing.hooks,
+    instructions: listing.instructions,
     config: {
       list: async () =>
         (await claude.config.list()).map(({ key, label, description, kind, value, options, provider, isLocked }) => ({
