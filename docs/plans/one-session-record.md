@@ -218,9 +218,6 @@ the new one. Until then it asks through `cmod serve`, as today.
 +   a person is asked `Is Jordans-M2-MBP off? Its session would run twice.`, and yes moves it from the backup
 +   an agent is refused, and is told the command for the person
 +   while that computer is known to be on, everyone is refused and told so
-  A computer that wakes or starts
--   its sessions take a prompt at once
-+   a prompt cmod delivers waits until the other computers answered, at most 10 seconds. Typing never waits
 ```
 
 - **Opening a session on another computer shows it from its home**, as today. It never moves it.
@@ -343,8 +340,9 @@ decides, and a move needs the two computers and nothing in Cloudflare.
 - A person confirms that the computer is off: `Is Jordans-M2-MBP off? Its session would run twice.` An
   agent's call is refused and names the command for the person.
 
-A computer that slept or was off starts no turn and takes no prompt from cmod until it has heard the other
-computers' records, for at most 10 s, today's `deviceWaitMs`.
+A computer that wakes waits for nothing, so its first prompt is as fast as any other. If a session was moved
+off it meanwhile, a turn can run there in the moment before it hears so. That turn becomes a session of its
+own, by the operation Leave, and is not lost.
 
 This is the one case where two computers can write one record: the old home may have written while it was
 cut off. **The version with the higher `moves` wins**, whatever CouchDB's own rule picks. Each `cmod serve`
@@ -359,7 +357,7 @@ restored the same session while cut off have equal `moves`, and there CouchDB's 
 | 2 | none. Panes on this computer show the session from its new home | nobody here | nothing to do |
 
 - After a move with both computers on, no process is left, so step 1 does nothing.
-- A computer that was down or asleep hears it when it connects. It delivers no waiting mail before that.
+- A computer that was down or asleep hears it when it connects.
 - Turns it ran that never reached the backup become a session of their own, as today.
 
 **Return after a wipe**
