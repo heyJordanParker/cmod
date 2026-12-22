@@ -163,6 +163,32 @@ test("each Board event a program that provides cmod/Board tells reaches a sessio
   expect(await heard).toBe('approve the plan')
 })
 
+test("a session hears inbox.changed only for its own inbox, and a client that is no session hears every reader's", async () => {
+  const home = await servedHome()
+  await sessionOn(home).start()
+  const worker = '11111111-2222-4333-8444-555555555555'
+  const socket = join(home, '.local/share/cmod/serve.sock')
+  const app = connect(socket)
+  const running = connect(socket)
+  await running.client.request('$/registerSession', { session: worker, project: home, cwd: home, acceptsMail: true })
+  const heardByApp: unknown[] = []
+  const heardBySession: unknown[] = []
+  let done = () => {}
+  const both = new Promise<void>((resolve) => (done = resolve))
+  const listen = ({ client, listeners }: ReturnType<typeof connect>, heard: unknown[]) =>
+    listeners.listen(client, listeningOf('cmod/Board', 'on', 'Event', [], { type: 'inbox.changed' }), (event: unknown) => {
+      heard.push((event as { readonly payload: { readonly reader: string } }).payload.reader)
+      if (heardByApp.includes('person') && heardByApp.some((reader) => reader !== 'person') && heardBySession.length > 0) done()
+    })
+  await Promise.all([listen(app, heardByApp).ready, listen(running, heardBySession).ready])
+
+  await app.client.request(methodName('cmod/Board', 'post'), [worker, 'dev', '@[person] the build is green'])
+  await app.client.request(methodName('cmod/Board', 'post'), [null, 'dev', `@[person+${worker}] look`])
+  await both
+
+  expect(heardBySession).toEqual(heardByApp.filter((reader) => reader !== 'person'))
+})
+
 test('a provider program that dies leaves providers at once, and a call to it fails at once, naming it', async () => {
   const home = await servedHome()
   const program = await providing(home)

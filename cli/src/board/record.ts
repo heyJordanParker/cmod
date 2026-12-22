@@ -1,4 +1,6 @@
+import { asks, isTag, questionsOf, taggedQuestionsOf } from './asks.js'
 import { isFinished, keyOf } from './blockers.js'
+import { person } from './identity.js'
 import { mappedActors } from './canon.js'
 export const taskLabel = 'board.task'
 
@@ -17,7 +19,7 @@ export type Cause =
   | { readonly kind: 'reply'; readonly reply: string }
   | { readonly kind: 'check'; readonly command: string; readonly folder: string; readonly every: number; readonly device: string; readonly exit: number | null }
 
-export type Blocker = Cause & { readonly by: string; readonly since: string }
+export type Blocker = Cause & { readonly by: string; readonly since: string; readonly isAsked?: true }
 
 export type Task = {
   state: TaskState
@@ -30,6 +32,7 @@ export type Task = {
   blocked: { kind: string | null; reason: string; message: string | null } | null
   result: string | null
   reason: string | null
+  closed?: { at: string; by: string } | null
 }
 
 export type Message = {
@@ -51,6 +54,11 @@ export type Message = {
   version: number
   revision: number
   deleted: boolean
+  asked?: string
+  hasAsked?: true
+  tagged?: string
+  actedAt?: string
+  answered?: readonly string[]
 }
 
 type Of<Type extends string, Payload> = { readonly seq: number; readonly at: string; readonly type: Type; readonly payload: Payload }
@@ -130,15 +138,47 @@ export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
   }
   const changed = foldMessage(log, entry)
   if (changed === undefined) return undefined
+  noteActs(log, changed, entry)
   changed.version = entry.seq
   if (entry.type === 'message.posted' || entry.type === 'message.edited') changed.revision = entry.seq
   return changed
+}
+
+function noteActs(log: Log, changed: Message, entry: Exclude<ThreadEntry, { readonly type: 'thread.adopted' }>): void {
+  const root = rootOf(log, changed.id)
+  if (root === undefined) return
+  if (entry.type === 'message.posted' || entry.type === 'message.edited' || entry.type === 'labels.changed') {
+    if (changed.tagged === undefined && isTag(changed)) changed.tagged = entry.at
+    if (changed.asked === undefined && asks(changed)) {
+      changed.asked = entry.at
+      root.hasAsked = true
+    }
+  }
+  if ((entry.type === 'message.posted' || entry.type === 'reaction.added') && entry.payload.by.actor === person) root.actedAt = entry.at
+  if (holdAsked(log, root)) root.version = entry.seq
+}
+
+function holdAsked(log: Log, root: Message): boolean {
+  const task = root.task
+  if (task === undefined || root.hasAsked !== true) return false
+  const held = `${task.state} ${task.blockedBy.length}`
+  const written = task.blockedBy.filter((blocker) => blocker.isAsked !== true)
+  const wasAsked = written.length < task.blockedBy.length
+  task.blockedBy = written
+  const asked = written.some((blocker) => blocker.kind === 'person') ? undefined : taggedQuestionsOf(log, root)[0]
+  if (asked !== undefined) task.blockedBy = [...written, { kind: 'person', person, by: asked.by, since: asked.since, isAsked: true }]
+  if (task.state === 'ready' && asked !== undefined) task.state = 'waiting'
+  else if (task.state === 'waiting' && wasAsked && task.blockedBy.length === 0) task.state = 'ready'
+  labeled(root)
+  return held !== `${task.state} ${task.blockedBy.length}`
 }
 
 function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thread.adopted' }>): Message | undefined {
   if (entry.type === 'message.posted') {
     const { payload } = entry
     if (log.messages.has(payload.id)) return undefined
+    const root = payload.re === null ? undefined : log.messages.get(payload.re)
+    const answered = root === undefined || payload.by.actor !== person ? [] : [...new Set(questionsOf(log, root).map((question) => question.by))]
     const message: Message = {
       id: payload.id,
       key: payload.key,
@@ -157,6 +197,7 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
       version: entry.seq,
       revision: entry.seq,
       deleted: false,
+      ...(answered.length === 0 ? {} : { answered }),
     }
     log.messages.set(message.id, message)
     if (payload.re === null) log.threads.set(message.id, [])
@@ -235,7 +276,7 @@ function foldTask(task: Task, entry: TaskEntry): boolean {
       return true
     case 'task.blockedByAdded': {
       if (isFinished(task.state)) return false
-      const held = new Set(task.blockedBy.map(keyOf))
+      const held = new Set(task.blockedBy.filter((blocker) => blocker.isAsked !== true).map(keyOf))
       task.blockedBy = [...task.blockedBy, ...entry.payload.added.filter((cause) => !held.has(keyOf(cause))).map((cause) => ({ ...cause, by: entry.payload.by.actor, since: entry.at }))]
       if (task.state !== 'blocked') task.state = 'waiting'
       task.claim = null
@@ -272,12 +313,14 @@ function foldTask(task: Task, entry: TaskEntry): boolean {
       task.state = 'completed'
       task.claim = null
       task.result = entry.payload.result
+      task.closed = { at: entry.at, by: entry.payload.by.actor }
       return true
     case 'task.failed':
       if (!holds(task, entry.payload.epoch)) return false
       task.state = 'failed'
       task.claim = null
       task.reason = entry.payload.reason
+      task.closed = { at: entry.at, by: entry.payload.by.actor }
       return true
     case 'task.blocked':
       if (task.state !== 'waiting' && task.state !== 'ready' && task.state !== 'claimed') return false
@@ -297,6 +340,7 @@ function foldTask(task: Task, entry: TaskEntry): boolean {
       task.blocked = null
       task.blockedBy = []
       task.reason = entry.payload.reason
+      task.closed = { at: entry.at, by: entry.payload.by.actor }
       return true
     case 'task.reopened':
       if (task.state !== 'completed' && task.state !== 'failed' && task.state !== 'canceled') return false
@@ -304,6 +348,7 @@ function foldTask(task: Task, entry: TaskEntry): boolean {
       task.claim = null
       task.result = null
       task.reason = null
+      task.closed = null
       return true
   }
 }

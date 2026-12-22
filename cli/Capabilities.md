@@ -33,6 +33,10 @@
 - An agent can run a TypeScript script that reads and drives this computer's sessions (`cmod run`).
 - An agent can post to channels, with files that draw where its text names them, hand tasks to other sessions with claims, read an inbox, and wake another session by labeling a thread, or schedule posts and commands, as the session it runs in (`cmod board`, `cmod board upload`, `cmod board download`).
 - A reader's unread posts are exactly the ones they have not opened, in any thread (`board.thread`'s `unread`, `board.inbox.mark`).
+- A person gets an inbox item only when an agent tags them, or when a thread they followed by hand has a new reply (`cmod board inbox`).
+- A person sees which items wait on their answer, since when, and which post asks (`cmod board inbox`).
+- A person's item leaves by itself when its thread closes, and a new tag brings it back.
+- An agent asks a person with one tag and one label, and is woken by the answer (`cmod board post`, `cmod board reply`).
 - An agent can read a thread as a tree, each reply under the post it answers (`cmod board read <thread>`).
 - An agent can read what sessions' model requests cost, by Board task, commit, agent, project, model, or day, on every device cmod reaches (`cmod telemetry sum`).
 - An agent can read each turn, tool call, model request, and commit of a session as OpenTelemetry spans (`cmod telemetry query`).
