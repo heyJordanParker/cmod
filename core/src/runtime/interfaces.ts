@@ -2475,16 +2475,18 @@ export function routeSessions({
     return call(asked, action, input, context)
   }
 
+  const readSession = async (asked: SessionId) => {
+    const elsewhere = agentIdPattern.test(asked) ? await agentElsewhere(asked) : undefined
+    if (elsewhere !== undefined) return elsewhere.session
+    const session = resolvedSession(asked)
+    const found = await computer.session(session, registeredSession, toldAt(), 'listSessions')
+    if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+    return viewOf(found)
+  }
+
   const implementation: Implementation = {
     sessions: listSessions,
-    session: async (asked: SessionId) => {
-      const elsewhere = agentIdPattern.test(asked) ? await agentElsewhere(asked) : undefined
-      if (elsewhere !== undefined) return elsewhere.session
-      const session = resolvedSession(asked)
-      const found = await computer.session(session, registeredSession, toldAt(), 'listSessions')
-      if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-      return viewOf(found)
-    },
+    session: readSession,
     search: (text: string, options: Readonly<Record<string, unknown>> = {}) => computer.search(text, options),
     repository: (folder: unknown) => {
       if (typeof folder !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.repository takes a folder as text.`)
@@ -2701,6 +2703,11 @@ export function routeSessions({
         if (typeof processId === 'number') clientPids.set(connection, processId)
         if (typeof clientInfo?.name === 'string') clients.set(connection, [clientInfo.name, typeof processId === 'number' ? String(processId) : undefined, typeof clientInfo.version === 'string' ? clientInfo.version : undefined].filter((part) => part !== undefined).join(' '))
         return { result: null }
+      }
+      if (method === `${sessionsInterface}.session` && Array.isArray(params) && SessionId.is(params[0])) {
+        const [asked] = params
+        const reader = registrations.get(connection)?.session
+        if (reader !== undefined && computer.isBranch(asked) && !isOfAgent(reader, asked)) return { result: await readSession(actingAs(asked)) }
       }
       const pidAction = pidActions.find((action) => method === `${sessionsInterface}.${action}`)
       if (pidAction !== undefined) {

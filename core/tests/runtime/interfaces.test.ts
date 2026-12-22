@@ -1678,7 +1678,7 @@ test("a session started asAgent names its parent, so every client nests it under
   serve.close()
 })
 
-test("outside an agent only the agent is seen: its copies' changes reach the agent's own session and a listener that names the copy, its row has background work while a copy works, abort reaches every copy, and a message to a copy reaches the agent unless the agent sent it", async () => {
+test("outside an agent only the agent is seen: its copies' changes reach the agent's own session and a listener that names the copy, its row has background work while a copy works, abort reaches every copy, a read of a copy by another session answers the agent's own session, and a message to a copy reaches the agent unless the agent sent it", async () => {
   const { serve, fetch, computer: served } = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => sessionNamed(session, true), start: async (task) => ({ id: SessionId.parse(String(task.id)), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-22T17:00:00.000Z' }) } })
   const acts: string[] = []
   const until = async (isMet: () => boolean) => {
@@ -1715,10 +1715,14 @@ test("outside an agent only the agent is seen: its copies' changes reach the age
   const afterWork = await working()
   await app.request(methodName(sessionsInterface, 'send'), ['late', { type: 'prompt', text: 'From outside.' }])
   await app.request(methodName(sessionsInterface, 'send'), ['late', { type: 'prompt', text: 'From inside.', from: { session: 'parent', title: 'Parent' } }])
+  await naming.request('$/registerSession', { session: 'stranger', project: '/work/app', cwd: '/work/app' })
+  const readAs = async (reader: typeof parent) => String((await reader.request<SessionData>(methodName(sessionsInterface, 'session'), ['late'])).id)
+  const readers = { stranger: await readAs(naming), parent: await readAs(parent), itself: await readAs(late), program: await readAs(app) }
   await app.request(methodName(sessionsInterface, 'abort'), ['parent'])
   await app.request(methodName(sessionsInterface, 'abort'), ['early'])
 
   expect([whileWorking, afterWork]).toEqual([true, false])
+  expect(readers).toEqual({ stranger: 'parent', parent: 'late', itself: 'late', program: 'late' })
   expect(heard['app']?.filter((each) => !each.startsWith('parent '))).toEqual([])
   expect(heard['naming']?.every((each) => each.startsWith('late '))).toBe(true)
   expect(heard['parent']?.some((each) => each.startsWith('late '))).toBe(true)
