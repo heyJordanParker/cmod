@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.9.0] - 2026-12-22
+
+### Changed
+
+- An agent that answers from several sessions at once shows as one session in every list, and reads as working while any of them works. Stopping or ending it stops or ends all of them, and a message sent to one of them from outside reaches the agent. A list row no longer has `branches`.
+
+### Fixed
+
+- `cmod sessions read` shows the rest of a conversation when one of its archives was overwritten. It showed nothing.
+
 ## [33.8.0] - 2026-12-22
 
 ### Added

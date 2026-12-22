@@ -564,7 +564,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.8.0";
+var coreVersion = "33.9.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5846,7 +5846,7 @@ ${event}`;
     return at === epoch ? { count: Number(count), isOwn: true } : "gone";
   };
   const replay = async (connection, listening, after) => {
-    const missed = (recent.get(keyOf(listening.interface, listening.event))?.kept ?? []).filter((each) => each.cursor > after && isHeard(listening, each.args, each.payload));
+    const missed = (recent.get(keyOf(listening.interface, listening.event))?.kept ?? []).filter((each) => each.cursor > after && isHeard({ ...listening, connection }, each.args, each.payload));
     if (missed.length === 0)
       return;
     const buffered = [];
@@ -5874,7 +5874,7 @@ ${event}`;
     const at = recent.get(keyOf(listening.interface, listening.event))?.cursor ?? 0;
     try {
       for (const each of await initialOf(listening))
-        if (isHeard(listening, each.args, each.payload))
+        if (isHeard({ ...listening, connection }, each.args, each.payload))
           connection.notify(onMethod, { id: listening.id, payload: each.payload });
     } catch (error) {
       if (held.get(connection)?.delete(listening.id) === true)
@@ -13445,7 +13445,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-GLehZT/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-SmziB7/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13880,7 +13880,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-GLehZT/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-SmziB7/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14070,7 +14070,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-GLehZT/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-SmziB7/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14419,7 +14419,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-GLehZT/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-SmziB7/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15106,7 +15106,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-GLehZT/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-SmziB7/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
