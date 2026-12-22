@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { storeFolder } from '@cmodjs/core/src/records.js'
 import { pressTerminal } from './herdr.js'
@@ -52,12 +52,20 @@ export function resumeReport({ argv, cwd, pid, time, token }: { readonly argv: r
 
 export const supervisorSocket = (session: string): string => join(storeFolder(process.env), 'supervisors', `${session}.sock`)
 
+const shellQuoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
+
+async function shortSpec(session: string, { argv, cwd, env }: Spec): Promise<Spec> {
+  const script = join(storeFolder(process.env), 'supervisors', `${session}.sh`)
+  await writeFile(script, `rm -f "$0"\nexec ${argv.map(shellQuoted).join(' ')}\n`, { mode: 0o600 })
+  return { argv: ['/bin/sh', script], cwd, env }
+}
+
 export async function wakeSupervisor(session: string, spec: Spec): Promise<string | undefined> {
   if (!existsSync(supervisorSocket(session))) return undefined
   let answer: string | undefined
   const done = Promise.withResolvers<void>()
   const timer = setTimeout(() => done.resolve(), wakeAnswerMs)
-  let left = Buffer.from(`${JSON.stringify(spec)}\n`)
+  let left = Buffer.from(`${JSON.stringify(await shortSpec(session, spec))}\n`)
   const write = (to: { write: (data: Uint8Array) => number }) => void (left = left.subarray(Math.max(0, to.write(left))))
   const handlers = { open: write, drain: write, data: (_: unknown, data: Uint8Array) => ((answer = String(data).trim()), done.resolve()), close: () => done.resolve(), error: () => done.resolve() }
   const socket = await Bun.connect({ unix: supervisorSocket(session), socket: handlers }).catch((error: unknown) => {

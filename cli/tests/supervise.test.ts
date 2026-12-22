@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { temporaryHome, until } from './cmod.js'
-import { paneWakes, resumeReport, supervise, type Spec, type Wake } from '../src/supervise.js'
+import { paneWakes, resumeReport, supervise, supervisorSocket, wakeSupervisor, type Spec, type Wake } from '../src/supervise.js'
 
 const specOf = (name: string): Spec => ({ argv: ['claude', name], cwd: '/work', env: {} })
 
@@ -150,4 +150,33 @@ test('a waiting pane runs a start command of 400,000 bytes, and stays open for t
 
   expect([broken, long]).toEqual(['closed', '{"terminal":"t9"}\n'])
   expect((await readFile(join(home, 'long'), 'utf8')).length).toBe(400_000)
+})
+
+test('a pane still open from cmod 33.6.0, which reads one 8,192-byte chunk as the whole start command, starts a session whose command is longer', async () => {
+  const home = await temporaryHome()
+  const before = process.env['XDG_DATA_HOME']
+  process.env['XDG_DATA_HOME'] = home
+  try {
+    const socket = supervisorSocket('s1')
+    await mkdir(dirname(socket), { recursive: true })
+    const read: Spec[] = []
+    const pane = Bun.listen({
+      unix: socket,
+      socket: {
+        data(sender, data) {
+          read.push(JSON.parse(String(data)) as Spec)
+          sender.write(`${JSON.stringify({ terminal: 't9' })}\n`)
+        },
+      },
+    })
+    const prompt = `it's "$HOME"\n${'x'.repeat(40_000)}`
+    const terminal = await wakeSupervisor('s1', { argv: ['/bin/sh', '-c', 'printf %s "$1"', 'sh', prompt], cwd: home, env: {} })
+    pane.stop(true)
+    const ran = Bun.spawnSync([...(read[0]?.argv ?? [])], { cwd: home })
+
+    expect([terminal, read.length, String(ran.stdout) === prompt]).toEqual(['t9', 1, true])
+  } finally {
+    if (before === undefined) delete process.env['XDG_DATA_HOME']
+    else process.env['XDG_DATA_HOME'] = before
+  }
 })
