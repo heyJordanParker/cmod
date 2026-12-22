@@ -4,6 +4,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.7.0] - 2026-12-22
+
+### Changed
+
+- An agent shows as `thinking` in one thread only, the one it works in. A post it takes starts the mark, a reply, label, edit, or task change in another thread moves it there, and its reply or the end of its turn clears it. It showed in every thread its turn was handed.
+- `cmod serve` keeps one record per session, in `cmod.sqlite`: its status, launch, start, and chosen settings. They stood in four tables of `mail.sqlite` before, and move over at the first start.
+
+### Fixed
+
+- A message to a sleeping session starts it in its open pane also when an older cmod opened that pane. It opened a second split beside it, and the first one stayed at `Released`.
+- One ended session that several callers wake at once, while `cmod serve` restarts, starts one Claude Code process. It could start two.
+- `cmod sessions read state` names the agent a session was changed to, as `cmod sessions list` does.
+
 ## [33.6.1] - 2026-12-22
 
 ### Fixed
