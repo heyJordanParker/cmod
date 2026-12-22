@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { defineMod, describe, open, references } from '../src/mod.js'
+import { threadLabel } from '../src/references.js'
 import { testMod } from '../src/testing.js'
 
 const threadMessage = (text: string) => ({ message: { id: 'm', text }, replies: [], cursor: '' }) as never
@@ -121,4 +122,22 @@ test('open asks a provider only for the kinds it lists, and takes the first answ
 
   expect(asked).toEqual(['thread'])
   expect(opened).toEqual({ href: 'https://app.test/' })
+})
+
+test("a thread's title is its first line of words, with no tag code and no Markdown marks", () => {
+  const titles = [
+    '@[person+ag_b6jsagi5gben] **A prototype goes through build review** before Jordan sees it\nmore',
+    '@[person]: ## not a heading here',
+    '@[person+ag_b6jsagi5gben]\n\n## The `session_list_all` read is slow <mark>New</mark>',
+    'Ask @[person+ag_b6jsagi5gben] about #th_wqt4qei6rmkf',
+    '@[person+ag_b6jsagi5gben]',
+  ].map(threadLabel)
+
+  expect(titles).toEqual([
+    'A prototype goes through build review before Jordan sees it',
+    '## not a heading here',
+    'The session_list_all read is slow New',
+    'Ask about #th_wqt4qei6rmkf',
+    '@[person+ag_b6jsagi5gben]',
+  ])
 })

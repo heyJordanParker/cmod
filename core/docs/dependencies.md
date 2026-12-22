@@ -416,7 +416,7 @@ const opened = await open(found[0])
 ```
 
 - `references(text)` answers each reference in the text as `{ kind, id, start, end }`, in order, where `text.slice(start, end)` is the written form. A thread id is `<8 hex>-<name>` or `th_<12 letters or digits>` with an optional `-<reply>`, and counts only after a `#` with no word character before it, so a bare or backticked `th_` id stays plain text. The `id` omits the `#`, and the punctuation after it is not part of the id.
-- `describe(found)` answers one label per reference, in order: an agent's session title, a thread's first line cut to 80 characters, a channel's path, a project's `<owner>/<name>`, and `person` for the person, whose name the Board's own `references` carry. A session or thread it cannot read answers the first 8 characters of the session id, or the thread id, and `describe` never throws.
+- `describe(found)` answers one label per reference, in order: an agent's session title, a thread's first line of words with no tag and no Markdown marks, cut to 80 characters, a channel's path, a project's `<owner>/<name>`, and `person` for the person, whose name the Board's own `references` carry. A session or thread it cannot read answers the first 8 characters of the session id, or the thread id, and `describe` never throws.
 - `open(reference)` asks each `cmod/Opener` provider whose `kinds()` lists the reference's kind, and answers the first `{ href }` or `{ isOpened: true }`. It answers `undefined` when no provider lists the kind, so a mod draws the tag as plain text then.
 
 A mod or program that opens a kind provides `cmod/Opener` ([interfaces](#interfaces-several-mods-answer-one-name)):

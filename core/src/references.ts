@@ -1,5 +1,5 @@
 import { bound } from './runtime/bound.js'
-import { firstLine } from './utils/text.js'
+import { firstLine, replyPreview } from './utils/text.js'
 
 export type ReferenceKind = 'agent' | 'person' | 'thread' | 'channel' | 'project' | 'time'
 
@@ -13,7 +13,11 @@ const written = /@\[person(?:\+([^\]\s]+))?\]|(?<!\w)#(?:channel:(\w[\w-]*(?:\/\
 
 const labelLength = 80
 
-export const threadLabel = (text: string): string => firstLine(text).slice(0, labelLength)
+export function threadLabel(text: string): string {
+  const untagged = references(text).reduceRight((left, { kind, start, end }) => (kind === 'agent' || kind === 'person' ? `${left.slice(0, start)}${left.slice(end)}` : left), text)
+  const title = replyPreview(untagged).replace(/^[\s,:;]+/, '')
+  return (title === '' ? firstLine(text) : title).slice(0, labelLength)
+}
 
 const isTime = (id: string): boolean => {
   const at = new Date(id)

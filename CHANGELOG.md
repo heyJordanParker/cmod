@@ -15,6 +15,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - A reaction to a post settles the thread's row in your Activity, as a reply does. The row stayed unread.
+- A pane that shows a sleeping session stays open when cmod updates, and the session opens in it. The pane ended with `The connection closed`.
+- A thread's title is its first line of words. It held tag code and Markdown marks, such as `@[person+ag_b6jsagi5gben] **A prototype`.
 - Your reply in a thread reads its first post too. The first post stayed counted as unread.
 
 ## [33.7.0] - 2026-12-22

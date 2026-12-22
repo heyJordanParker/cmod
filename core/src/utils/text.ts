@@ -22,7 +22,7 @@ function plainLine(line: string): string {
     .replace(/^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/(\*\*|__)(.+?)\1/g, '$2')
-    .replace(/(\*|_)(?=\S)(.+?)(?<=\S)\1/g, '$2')
+    .replace(/(?<!\w)(\*|_)(?=\S)(.+?)(?<=\S)\1(?!\w)/g, '$2')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/\s*\|\s*/g, ' ')
     .replace(/\s+/g, ' ')

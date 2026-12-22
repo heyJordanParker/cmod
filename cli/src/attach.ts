@@ -5,6 +5,7 @@ import { readDevice } from '@cmodjs/core/src/runtime/device.js'
 import { storeFolder } from '@cmodjs/core/src/records.js'
 import { readFile } from 'node:fs/promises'
 import { attachTerminal, herdrMachines, labelTerminal, machineOfDevice, terminalIsLive } from './herdr.js'
+import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { capture } from './process.js'
 
 const clearScreen = '\x1b[2J\x1b[H'
@@ -127,8 +128,14 @@ async function attached(sessions: Sessions, id: SessionId): Promise<number> {
     opened = false
     const target = await terminalTarget(session, endedProcess)
     if (target === undefined) {
-      if ((await follow(sessions, session, endedProcess)) === 'quit') return 0
-      endedProcess = undefined
+      const followed = await follow(sessions, session, endedProcess).catch(async (error: unknown) => {
+        await sessions.get(id).catch((unread: unknown) => {
+          throw new Error(messageOf(error), { cause: unread })
+        })
+        return 'restarted' as const
+      })
+      if (followed === 'quit') return 0
+      if (followed === 'again') endedProcess = undefined
       continue
     }
     const exitCode = await attachTerminal(target)

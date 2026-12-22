@@ -25,6 +25,8 @@ const transcriptOf = (home: string) =>
 
 const transcriptPath = (home: string) => `.claude/projects/${join(home, 'work').replace(/[^A-Za-z0-9]/g, '-')}/owned.jsonl`
 
+const servings = new Map<string, ReturnType<typeof startCmod>>()
+
 async function runningInTerminal() {
   const home = await temporaryHome()
   await writeFiles(home, {
@@ -36,6 +38,7 @@ async function runningInTerminal() {
   })
   expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   const serving = startCmod(home, 'serve')
+  servings.set(home, serving)
   await serving.waitForOutput('unix:')
   return home
 }
@@ -181,6 +184,22 @@ test('a process another client opens while attach draws the session is attached 
 
   expect(opened.exitCode).toBe(0)
   expect(finished.exitCode).toBe(0)
+  expect(await attached(home)).toEqual(['t7', 't9'])
+  await rm(join(home, '.claude/sessions/777.json'), { force: true })
+})
+
+test('an open attach pane stays through a restart of cmod serve, and the next open of its session attaches there', async () => {
+  const home = await releasedInTerminal()
+  const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
+  await attaching.waitForOutput('enter: open')
+
+  servings.get(home)?.child.kill()
+  await servings.get(home)?.done
+  await startCmod(home, 'serve').waitForOutput('unix:')
+  const opened = await cmod(home, 'sessions', 'open', 'owned')
+  const finished = await attaching.done
+
+  expect([opened.exitCode, finished.exitCode, finished.stderr]).toEqual([0, 0, ''])
   expect(await attached(home)).toEqual(['t7', 't9'])
   await rm(join(home, '.claude/sessions/777.json'), { force: true })
 })
