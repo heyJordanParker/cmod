@@ -37,6 +37,19 @@ it now, and cmod's copy is deleted.
 ~   text needs that program, as starting and ending its sessions do.
 ```
 
+With the program running, nothing changes. With it stopped, or its mod removed:
+
+```text
+cmod sessions list      today: every session    then: the same
+cmod sessions search    today: matches words    then: matches the same words, because the word index
+                        and shows their text          is cmod's. A row shows the session, time, and
+                                                      type, and names the mod in place of the text
+cmod sessions read      today: the text         then: names the mod to turn on
+```
+
+A person who removes a harness's mod for good keeps the list and the matches, and loses the text of
+its past sessions in cmod. The files stay on disk, and the text is back once the mod is.
+
 ## UX changes
 
 ```diff
@@ -69,30 +82,43 @@ Spotlight is out. It put a second Precedent on one system, and it loaded a mod's
 ```ts
 + sessions(): readonly { native: string; revision: string }[]
 + changes(native: string, options: { after: string | null }): ChangePage
-+ messages(places: readonly Place[]): readonly (Message | null)[]
++ messages(places: readonly string[]): readonly (Message | null)[]
 
-+ type ChangePage = { changes: readonly { change: SessionChange; place: Place }[]
++ type ChangePage = { changes: readonly { change: SessionChange; place: string | null }[]
 +   session: SessionFacts; cursor: string; isRestart: boolean; isLast: boolean }
++ type SessionFacts = { title; model; color; agentType; cwd; forkedFrom }
 ```
 
-`SessionFacts` is the part of today's `SessionData` a conversation holds: its title, model, color,
-agent type, cwd, and fork source.
+`SessionChange` stays as `core/src/session/conversation.ts` has it: a message, a turn's or a context's
+start and end, a subagent's start and end, a goal, usage, mail, or an offer.
+
+The other methods of `cmod/Harness` stay: `capabilities`, `launch`, `fork`, `end`, `list`,
+`translate`, `exportSession`, `importSession`, and `readExports`.
+
+**A place is the harness's text, and cmod never reads it.** Only a message has one. The index stores
+it beside the message and hands it back to `messages`. It orders messages by their arrival within a
+session, where it orders by a file's offset today. So the index keeps no file name.
+
+**`isRestart` drops the whole session.** The page that carries it starts the session again from its
+first change. Today a rewritten file also makes the index read its whole session again.
 
 **One answer per fact.** The index asks for no file. `sessions()` says which sessions changed,
 through `revision`, so a sweep makes one call for 3,808 sessions, not one each. `exportSession` keeps
 its one job, which is the bytes another device needs. `paths` leaves the `Change` event, because only
-the index read it. `list()` answers a running process: its pid, status, folder, and dialog.
-`changes` answers the conversation, its title included. `list()`'s title counts only until `changes`
-answers one, as for a session a person named and sent nothing yet.
+the index read it. `list()` answers a running process:
+its pid, status, and dialog. `changes` answers the conversation: its title, model, color, agent, and
+folder. `list()` also carries a title and a folder, and both count only until `changes` answers one,
+as for a session with no message yet. So after an agent runs `cd`, `cmod sessions list` shows the
+folder from `changes`, as it does today.
 
 **The harness keeps its own reading state.** The largest is 3.7 MB on this Mac, and the average is
 8 KB, so it never crosses the socket on each append. The cursor is a short text only the harness
-reads. The first `changes` of an indexed session passes the offsets and state cmod holds today, so no
-index is read again from the start.
+reads. The switch hands the harness the file numbers, offsets, and state cmod holds
+today, once. A stored message's place is then its file number, offset, length, and part as text, so
+no index is read again from the start.
 
 **A batch commits with its cursor.** The index worker asks for a page, then writes its changes and
-its cursor in one transaction, when the stored cursor is still the one it asked after. `isRestart`
-drops what the index holds of a file the harness rewrote.
+its cursor in one transaction, when the stored cursor is still the one it asked after.
 
 **Usage comes with a reply.** A `changes` entry of a model reply carries its `Request`, the type
 `translate` answers. #th_gd2mg6oo5hsq counts missed requests and past days from it.
@@ -117,8 +143,8 @@ exception.
 2. The history suite passes with cmod-claude-code's program answering the three methods.
 3. In turns on this Mac, before and after: a sweep with nothing new, a search, the last 50 messages
    of a 170 MB session, and the CPU time of both programs for one hour of work. None is slower.
-4. With cmod-claude-code's program paused, a list and a search answer, and a read answers within 1 s
-   and names the mod.
+4. With cmod-claude-code's program paused, a list answers, a search matches the same messages as
+   before and names the mod in place of their text, and a read answers within 1 s and names the mod.
 5. A session read from its export files answers what it answers today.
 
 ## Done when
