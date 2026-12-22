@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.5.0] - 2026-12-22
+
+### Added
+
+- `connect({ stdio: true })` connects a mod's program to the program that started it, over its standard input and output, so it works on a computer with no cmod serve, such as a CI run.
+- `cmod/Harness` names the methods that manage a harness's plugins: `plugins`, `changePlugin`, `configurePlugin`, `link`, `unlink`, `validate`, `test`, `types`, `pluginFiles`, `changeSettings`, `hotkeys`, `bindKeys`, `linkRules`, and `configRoot`. A harness's program can answer them now. cmod's own commands do not call them yet.
+
+### Fixed
+
+- A computer that has both a linked checkout and the release of a mod runs one build of its program: the newest version, and the checkout when both have the same one. The build changed back and forth with the folder of each session that started, and each change restarted the program for every session. Raise the checkout's version above the release to keep running it.
+
 ## [33.4.1] - 2026-12-22
 
 ### Fixed
