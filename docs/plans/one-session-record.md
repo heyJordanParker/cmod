@@ -41,7 +41,7 @@ nothing runs from it.
 | System | Precedent | What is copied |
 | --- | --- | --- |
 | A session on its home | Docker Engine | config written at create, states, restart policy, live restore |
-| Which computer is home, and a move | Proxmox VE | a guest's config sits under one node, that node owns it, and a migration moves the config |
+| Which computer is home, a move, and which record wins | Fly.io's platform, as anyhost's #th_t2pzmc4hizny | a server is the source of truth for what it runs, a migration goes straight from server to server, and the value changed more often wins |
 | The copies of records on other computers | CouchDB | one writer per record here, and readers everywhere else. After a cut, the app picks the right version and writes it back |
 | Mail between sessions | SMTP relays | store, forward, and keep until delivered |
 | The cmod plugin while `cmod serve` is away | Envoy and its control plane | goes on with the last config it was given, and connects again behind the work |
@@ -81,28 +81,26 @@ containerd-shim's exit status    -> herdr-core keeps each ended program's exit c
 ```
 
 - Deviation: `paused`, `removing`, and `dead` are absent <- no session pauses, and a delete is one write
+- Every transcript on this disk with no record gets one, with this computer as its home, when `cmod serve` indexes it.
 - Deviation: the record holds the turn, `idle`, `open`, or `waiting` <- a cut turn continues
 - Deviation: a session gives up after 3 starts in 5 minutes, where Docker retries for good <- the limit
   a cut turn has today, because each start costs model requests
 
-**Across computers: Proxmox VE.** Its documentation says a guest's config file under
-`nodes/<NAME>/` makes that node "the owner of the respective guest", so one node's own locks are enough.
+**Across computers: Fly.io's platform**, the same system anyhost copies for sync, move, and backup. Each server is the source of
+truth for the machines it runs, and no server or vote stands above them.
 
 ```text
-nodes/<node>/qemu-server/<id>.conf   -> the record's home, which only the present home writes
-qm migrate                           -> cmod sessions move
-the config lock "migrate"            -> the record's move
-a refused change while the owner is offline -> a refused change while the home is off
-the Migrate window, opened by every migration -> the confirmation of every move
-restoring a guest from its backup, when its node is down -> the same cmod sessions move, from the backup
+a worker owns its Machines                 -> the record's home, which only the present home writes
+Corrosion, SQLite from server to server    -> the `sessions` database on every computer
+the biggest col_version wins, no clock     -> the higher `moves` wins
+a migration, straight across               -> cmod sessions move, with restore(session, { from: Device })
+host down: a new Machine from its snapshot -> the same cmod sessions move, with { from: 'backup' }
 ```
 
-- As in Proxmox, every move opens one window with the target and what will happen, and nothing moves before the
-  person confirms it.
-- As in Proxmox, whose guest starts elsewhere only once its node is fenced, a session starts from its backup
-  only once its home is known to be off.
-- Deviation: the old copy ends by itself when that computer returns, where Proxmox leaves it to the
-  administrator <- Jordan: it acts "the same way any moved session" does
+- Deviation: every move opens one window with the target and what will happen, and nothing moves before the person confirms
+  it <- Jordan: "confirm every move"
+- A session starts from its backup only once its home is known to be off.
+- The old copy ends by itself when that computer returns <- Jordan: it acts "the same way any moved session" does
 
 `cli/Module.md` will say that VS Code is the Precedent of the `cmod` command and of how mods are served,
 and that `cli/src/harness` is its own Module and copies Docker Engine. No other part claims sessions.
@@ -121,6 +119,9 @@ the person confirmed or cancelled. `cmod/Move`, which anyhost provides, becomes 
 From a computer, anyhost fetches the export from it over the tailnet, and nothing of that move goes through
 R2. Two computers with no direct link, where a move works today, keep it: anyhost carries the export over the
 link they have. `folder` is where the session's project is on the new home, because its path can differ there.
+
+`export` of `cmod/Sessions` gains `from`, a folder that holds the session's files, so a restore from a snapshot needs no code that
+knows those files outside cmod-claude-code.
 
 ```diff
   cmod/Move
@@ -365,7 +366,7 @@ decides, and a move needs the two computers and nothing in Cloudflare.
 | answers | its answer | the first table |
 | is on, and does not answer, as when it stalls | `isOnline` is true | the first table, once it answers |
 | is off | `isOnline` is false | this table, when there is a backup. Without one, the first table, once it answers |
-| cannot be told | `isOnline` is absent, and no link to it is open | this table. The window says `does not respond`, and the person's answer is the guard, as in Proxmox |
+| cannot be told | `isOnline` is absent, and no link to it is open | this table. The window says `does not respond`, and the person's answer is the guard |
 
 So a session never starts from its backup while its home is known to be on, and no timer decides it. The window
 opens at once. Its middle line follows the home, and changes when the home does. A move that waits for the home
@@ -441,7 +442,8 @@ home, and every other computer sends its change there and gets an error while th
 
 | Fact | Changes on |
 | --- | --- |
-| agent, model, effort, title, parent, fork source, metadata, folder | create, update, the plugin's report |
+| agent, model, effort, title, parent, fork source, metadata, folder and its repository | create, update, the plugin's report |
+| when its last turn ended, so another computer's list shows it while this one is off | the plugin's report, and an exit |
 | status, `wasStopped`, `crashStarts`, `restartOnceIdle`, when it last started, end, process, terminal | `next` |
 | `move`, its target and step | the operation Move |
 | turn. A cut turn continues on each start, so `crashStarts` limits that too | the plugin's report |
