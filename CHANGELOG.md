@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.8.0] - 2026-12-22
+
 ### Added
 
 - `board.beforeCall` lets a mod that runs one agent in several sessions decide every Board call of those sessions in the agent's own session. It answers, changes, or refuses the call, and a call waits up to 10 s while that session restarts.
