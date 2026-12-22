@@ -67,7 +67,7 @@ VS Code's extension API, as today. No deviation.
 +   isUnread: boolean            whether it is in Unread, in every list
 +   question: { label: 'proposal' | 'question' | 'options'; since: string } | null
   board.inbox.items({ unread: true })
-+   questions: number            open questions not snoozed. They come first, the longest wait first
++   questions: number            open questions in Unread. They come first, the longest wait first
   board.onEvent
 +   { type: 'inbox.changed', payload: { thread, change: 'arrived' | 'read' | 'unread' | 'done' | 'snoozed' | 'saved' } }
   BoardTask
@@ -123,7 +123,7 @@ and the post it opens at. Two things change for him:
 | the author takes the tag or the label out, or the post is deleted | closes it |
 | any other edit | changes nothing. An answered question never opens again |
 | the person posts anywhere in the thread, under any post or none | closes every question in it |
-| the person reacts to the post that asks, or to a later post | closes every question asked with a tag up to that post. A question asked with a block stays, as today |
+| the person reacts to any post | closes nothing and wakes no one. A tag or a question asked with a tag leaves Unread. A question asked with a block stays in Unread. All as today |
 | the block is lifted | closes the question it opened |
 | the thread is completed or canceled | closes every question, and moves the item to Done |
 
@@ -149,16 +149,20 @@ question is: a task with an open question is `waiting`, blocked by the person, i
 `task.blocked-by=jordan`. So a kill of `cmod serve` after the post leaves the question and the wait together, and a kill
 after his answer leaves neither.
 
-- **The answer wakes the author of the question,** which is the agent that asked, once. Today a kill between a post and
-  its wake loses the wake. Each message in `mail.sqlite` already names its post, so at its start `cmod serve` wakes the
-  author of each question the person answered in the last day whose answer no message names.
+- **The answer wakes the author of the question,** which is the agent that asked, once, through the wake every post has
+  today. A kill between his answer and that wake loses the wake, as for every post today. The answer and the ready task
+  stay in the log, so the agent finds both in its inbox at its next turn. No start of `cmod serve` sends a wake again.
+- **A reaction is no answer,** a thumbs up or a thumbs down. The question stays open, its task keeps waiting, and the
+  agent hears nothing, so no agent builds on a reaction it could read wrong.
 - **An assignee that is another agent** hears that the task is ready, as after any block today.
 - **One post of the person that closes the questions of two agents** wakes both.
 - **A thread with no task** has nothing to wait. Its question still opens, and the answer still wakes the author.
 
-**An item:** it is in Unread while it has an open question, or while a tag or a reply in a thread followed by hand is
-newer than the person's last Done, reply, or reaction in that thread. The Unread act, the web app's `U`, puts an item back until the next Done, reply, or
-reaction. Reading takes nothing out: for a person, `cmod board inbox mark` reads the thread's posts and leaves the item.
+**An item:** it is in Unread while a block on the person is open, or while an open tagged question, a tag, or a reply in a
+thread followed by hand is newer than the person's last Done, reply, or reaction in that thread. The Unread act, the web
+app's `U`, puts an item back until the next Done, reply, or reaction. A tagged question he reacted to stays open on its
+item, out of Unread, and `task.blocked-by=jordan` still lists its task. Reading takes nothing out: for a person,
+`cmod board inbox mark` reads the thread's posts and leaves the item.
 
 `done` with an open question is refused with
 `needs_answer`. A snoozed item comes back at its time, or at a new question. A new tag brings back an item of a closed
@@ -179,8 +183,8 @@ lost. Jordan's past Done and Snoozed lines are read as they are.
 2. The same file: `#question` with a tag sets the label and opens the question with no web app connected, and Jordan's
    answer wakes the agent once.
 3. The same file: SIGKILL right after a post that asks Jordan with a tag, and again right after his answer. After the
-   first, the item is there and a claim of the task is refused. After the second, the task is ready and its agent is
-   woken once.
+   first, the item is there and a claim of the task is refused. After the second, the task is ready, the answer is in its
+   agent's inbox, and the restart sends no agent an answer it already got.
 4. The same file, two computers: an item marked done on the first is done on the second, and each tells `inbox.changed`.
 5. On a copy of today's Board: Jordan's Unread holds the same threads as `activity.ts` of the web app gives, except the
    ones a named row of the table changes, each listed. Each question opens at the same post as in the web app, with no
@@ -203,3 +207,5 @@ lost. Jordan's past Done and Snoozed lines are read as they are.
 3. A saved thread that never reached him has no `why`. The change to a reaction on a tagged question is listed.
 4. The Board takes the web app's whole rule for the post of a question. A reaction answers a tagged question, as Jordan
    asked. Any post of his ends every question in the thread. A tagged question's wait is worked out, never written.
+5. No start of `cmod serve` wakes an agent again. A reaction does what it does today, wakes no one, and closes no
+   question.
