@@ -12,13 +12,12 @@ import type { Attributes, Request as ModelRequest } from '@cmodjs/core/src/telem
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { readJson, writeAtomically } from './files.js'
 import { timedStep } from './worklog.js'
-import { hasHerdrCore, labelTerminal, runInTerminal, sessionLabel, terminalOfPid } from './herdr.js'
+import { hasHerdrCore, killPanes, runInTerminal, terminalOfPid } from './herdr.js'
 import { readPlugin } from './plugin.js'
 import { findCheckout } from './repository.js'
 import { installDevelopmentProgram } from './program.js'
 import { commitHooks } from './commits.js'
-import { capture, cmodArgv, inLoginShell, sessionEnvironment } from './process.js'
-import { wakeSupervisor } from './supervise.js'
+import { capture, inLoginShell, sessionEnvironment } from './process.js'
 import type { WithAgent } from './agents.js'
 import { telemetryEndpoint } from './telemetry.js'
 
@@ -128,7 +127,7 @@ export async function startSession(harnesses: (name: string) => Promise<readonly
     ...(forkedFrom === undefined ? {} : { forkedFrom }),
     isBackground: parentTerminal === undefined && !hasHerdrCore(),
   }
-  const ran = await run(start.harness, await harness.launch({ ...(await withAgent(intent, sessionOfNative({ harness: harnessId, id: native }))), telemetry: { endpoint: telemetryEndpoint() } }), intent, parentTerminal, start.isBranch !== true)
+  const ran = await run(start.harness, await harness.launch({ ...(await withAgent(intent, sessionOfNative({ harness: harnessId, id: native }))), telemetry: { endpoint: telemetryEndpoint() } }), intent, parentTerminal)
   const id = sessionOfNative({ harness: harnessId, id: NativeId.parse(ran.native) })
   return { started: { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }, ...(ran.terminal === undefined ? {} : { terminal: ran.terminal }) }
 }
@@ -144,7 +143,7 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   const developed = (await readJson(developmentPath(storeFolder(process.env), session))) as { readonly pluginDirs?: readonly string[] } | undefined
   const pluginDirs = resumed.pluginDirs ?? developed?.pluginDirs
   const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }), ...resumed.unwritten }
-  const ran = await run(resumed.harness, await timedStep('launch spec', async () => harness.launch({ ...(await withAgent(intent, session)), telemetry: { endpoint: telemetryEndpoint() } })), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)), resumed.isBranch !== true)
+  const ran = await run(resumed.harness, await timedStep('launch spec', async () => harness.launch({ ...(await withAgent(intent, session)), telemetry: { endpoint: telemetryEndpoint() } })), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)))
   return ran.terminal
 }
 
@@ -166,7 +165,7 @@ export async function harnessNamed(harnesses: (name: string) => Promise<readonly
   return found.harness
 }
 
-async function run(harness: string, launched: LaunchSpec, intent: LaunchIntent, parentTerminal: string | undefined, isPane: boolean): Promise<{ readonly native: string; readonly terminal?: string }> {
+async function run(harness: string, launched: LaunchSpec, intent: LaunchIntent, parentTerminal: string | undefined): Promise<{ readonly native: string; readonly terminal?: string }> {
   const spec = { ...launched, env: { ...launched.env, ...commitHooks({ ...process.env, ...launched.env }) } }
   if (spec.isDetached === true) {
     const { exitCode, stdout, stderr } = await capture(await inLoginShell([spec.program, ...spec.args]), { cwd: spec.cwd, env: { ...sessionEnvironment(), ...spec.env } })
@@ -178,13 +177,8 @@ async function run(harness: string, launched: LaunchSpec, intent: LaunchIntent, 
   const env = Object.entries(spec.env).map(([name, value]) => `${name}=${value}`)
   const argv = await inLoginShell(['env', ...env, spec.program, ...spec.args])
   const session = sessionOfNative({ harness: HarnessId.parse(harness), id: NativeId.parse(intent.native) })
-  const woken = await wakeSupervisor(session, { argv, cwd: spec.cwd, env: {} })
-  if (woken !== undefined) {
-    await labelTerminal(woken, { [sessionLabel]: session })
-    return { native: intent.native, terminal: woken }
-  }
-  if (!isPane) return { native: intent.native, terminal: await runInTerminal(argv, spec.cwd, parentTerminal, session) }
-  return { native: intent.native, terminal: await runInTerminal([...cmodArgv(), 'sessions', 'run', session, '--', ...argv], spec.cwd, parentTerminal, session) }
+  await killPanes(session)
+  return { native: intent.native, terminal: await runInTerminal(argv, spec.cwd, parentTerminal, session) }
 }
 
 export function harnessFieldsOf(argv: readonly string[], known: Readonly<Record<string, unknown>>, command: string): { readonly known: string[]; readonly fields: Readonly<Record<string, string>> } {

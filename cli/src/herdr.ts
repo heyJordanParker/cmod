@@ -98,6 +98,8 @@ function isSupervised(terminal: CoreTerminal): boolean {
   return at >= 0 && terminal.argv?.[at + 1] === 'run'
 }
 
+const supervisedSession = (terminal: CoreTerminal): string | undefined => (isSupervised(terminal) ? terminal.argv?.[terminal.argv.indexOf('sessions') + 2] : undefined)
+
 export async function pidOfTerminal(address: string): Promise<number | undefined> {
   if (installed('hc') === undefined) return undefined
   const found = (await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})).terminals.find((terminal) => terminal.address === address)
@@ -166,7 +168,7 @@ export async function runInTerminal(argv: readonly string[], cwd: string, parent
   const hc = installed('hc')
   if (hc === undefined) throw new Error('herdr-core is not installed on this computer, so cmod has no terminal to run Claude Code in.')
   const placed = parent === undefined ? ['--no-parent'] : ['--parent', parent, '--no-notify', '--outlive-parent']
-  const { exitCode, stdout, stderr } = await timedStep('hc run', () => capture([hc, 'run', '--bg', '--json', '--rm', ...placed, '--label', `${sessionLabel}=${session}`, '--cwd', cwd, '--', ...argv], { env: sessionEnvironment() }))
+  const { exitCode, stdout, stderr } = await timedStep('hc run', () => capture([hc, 'run', '--bg', '--json', ...placed, '--label', `${sessionLabel}=${session}`, '--cwd', cwd, '--', ...argv], { env: sessionEnvironment() }))
   const started: unknown = exitCode === 0 ? JSON.parse(stdout) : undefined
   if (!isObject(started) || typeof started['address'] !== 'string') throw new Error(`hc run exited ${exitCode}: ${(stderr || stdout).trim()}`)
   return started['address']
@@ -191,8 +193,7 @@ export async function labelRunners(): Promise<void> {
   const { terminals } = await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})
   await Promise.all(
     terminals.map((terminal) => {
-      const at = terminal.argv?.indexOf('sessions') ?? -1
-      const session = isSupervised(terminal) ? terminal.argv?.[at + 2] : undefined
+      const session = supervisedSession(terminal)
       return session !== undefined && session !== '--' && terminal.labels?.[sessionLabel] === undefined ? labelTerminal(terminal.address, { [sessionLabel]: session }) : undefined
     }),
   )
@@ -205,6 +206,36 @@ export async function terminalIsLive(target: string): Promise<boolean> {
   if (exitCode !== 0) return false
   const found: unknown = JSON.parse(stdout)
   return isObject(found) && found['state'] === 'live'
+}
+
+export type TerminalExit = { readonly code?: number; readonly isClosedByPerson?: true }
+
+export async function exitOfTerminal(terminal: string): Promise<TerminalExit | 'live'> {
+  const hc = installed('hc')
+  if (hc === undefined) return {}
+  const { exitCode, stdout, stderr } = await capture([hc, 'get', '--json', terminal])
+  if (exitCode !== 0 && (stdout + stderr).includes('"not_found"')) return {}
+  const found: unknown = exitCode === 0 ? JSON.parse(stdout) : undefined
+  if (!isObject(found)) throw new Error(`hc get ${terminal} exited ${exitCode}: ${(stderr || stdout).trim()}`)
+  if (found['state'] === 'live') return 'live'
+  if (found['reason'] === 'killed') return { isClosedByPerson: true }
+  if (typeof found['exit_code'] === 'number') return { code: found['exit_code'] }
+  return typeof found['signal'] === 'number' ? { code: signalExitBase + found['signal'] } : {}
+}
+
+const signalExitBase = 128
+
+export async function removeTerminal(terminal: string): Promise<void> {
+  const hc = installed('hc')
+  if (hc === undefined) return
+  const { exitCode, stdout, stderr } = await capture([hc, 'rm', terminal])
+  if (exitCode !== 0 && !(stdout + stderr).includes('"not_found"')) throw new Error(`hc rm ${terminal} exited ${exitCode}: ${(stderr || stdout).trim()}`)
+}
+
+export async function killPanes(session: string): Promise<void> {
+  if (installed('hc') === undefined) return
+  const { terminals } = await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})
+  await Promise.all(terminals.filter((terminal) => supervisedSession(terminal) === session).map((terminal) => killTerminal(terminal.address)))
 }
 
 export type HerdrMachine = { readonly name: string; readonly host: string }
@@ -234,7 +265,7 @@ export type TerminalWord = { readonly state: string; readonly msg?: string; read
 
 const eventsRestartMs = 1000
 
-export function watchTerminalWords(onWord: (session: string, word: TerminalWord | undefined) => void, report: (error: unknown) => void): { close(): void } {
+export function watchTerminals({ onWord, onFinished }: { readonly onWord: (session: string, word: TerminalWord | undefined) => void; readonly onFinished: () => void }, report: (error: unknown) => void): { close(): void } {
   const hc = installed('hc')
   if (hc === undefined) return { close: () => undefined }
   const sessions = new Map<string, string | undefined>()
@@ -267,6 +298,7 @@ export function watchTerminalWords(onWord: (session: string, word: TerminalWord 
       return
     }
     const params = message['params']
+    if (message['method'] === 'event' && isObject(params) && params['type'] === 'finished') return onFinished()
     if (message['method'] !== 'event' || !isObject(params) || params['type'] !== 'status' || typeof params['terminal'] !== 'string') return
     const session = await sessionOf(params['terminal'])
     if (session !== undefined) onWord(session, wordOf(params['data']))

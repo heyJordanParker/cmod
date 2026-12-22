@@ -67,3 +67,9 @@ test('a session the person opens after it gave up starts with no crash counted, 
   expect(opened).toEqual({ status: 'restarting', startedAt: 1, crashStarts: [] })
   expect(stopped.end).toEqual({ reason: 'end', by: 'jarvis', message: 'Moved', at: 6, exitCode: 143 })
 })
+
+test('a session whose program ended before Claude Code came up is lost, so its starter hears it once and nothing starts it again', () => {
+  const record = next(next(created, { type: 'started', process, at: 1 }), { type: 'exit', code: 1, isUnstarted: true, at: 2 })
+
+  expect(record).toMatchObject({ status: 'exited', end: { reason: 'lost', at: 2, exitCode: 1 } })
+})

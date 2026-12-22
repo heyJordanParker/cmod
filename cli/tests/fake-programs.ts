@@ -201,8 +201,10 @@ case "$1" in
   connect) read -r line; case "$line" in *'"terminal.kill"'*) if [ -e "$HOME/hc-kill-answer" ]; then sh "$HOME/hc-kill-answer" "$line"; exit 0; fi ;; esac; if [ -e "$HOME/hc-terminals.json" ]; then cat "$HOME/hc-terminals.json"; else echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}'; fi ;;
   run) printf '%s\\n' "$@" >> "$HOME/hc-args"; if [ -e "$HOME/hc-run-effect" ]; then sh "$HOME/hc-run-effect" "$@"; fi; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
   attach) printf '%s\\n' "$2" >> "$HOME/hc-attached"; if [ -e "$HOME/hc-attach-effect-$2" ]; then sh "$HOME/hc-attach-effect-$2"; fi ;;
-  get) if [ -e "$HOME/hc-finished-$3" ]; then echo "{\\"address\\":\\"$3\\",\\"state\\":\\"finished\\"}"; else echo "{\\"address\\":\\"$3\\",\\"state\\":\\"live\\"}"; fi ;;
+  get) if [ -e "$HOME/hc-finished-$3" ]; then echo "{\\"address\\":\\"$3\\",\\"state\\":\\"finished\\"$(cat "$HOME/hc-finished-$3")}"; else echo "{\\"address\\":\\"$3\\",\\"state\\":\\"live\\"}"; fi ;;
+  rm) printf '%s\\n' "$2" >> "$HOME/hc-removed" ;;
   machine) echo '{"machines":[]}' ;;
+  events) [ -e "$HOME/hc-events" ] || exit 2; exec tail -n +1 -f "$HOME/hc-events" ;;
   label) shift; printf '%s\\n' "$*" >> "$HOME/hc-labels" ;;
   *) exit 2 ;;
 esac

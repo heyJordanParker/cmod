@@ -717,7 +717,6 @@ export type SessionComputer = {
   visit(session: SessionId, at: string, registeredSession: RegisteredSessionOf): Promise<void>
   remove(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   stop(session: SessionId, end: SessionEnd): Promise<boolean>
-  unstarted(session: SessionId): Promise<{ readonly startedBy?: SessionId } | undefined>
   restart(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf, prompt?: string): Promise<SessionProcess>
   start(task: SessionStartWire): Promise<TaskData>
@@ -764,6 +763,7 @@ export type SessionComputer = {
   moveSession(session: SessionId, change: SessionChange): Promise<void>
   endSession(session: SessionId, end: SessionEnd): Promise<void>
   keptSessions(session?: SessionId): Promise<readonly KeptSession[]>
+  startedBy(session: SessionId): Promise<SessionId | undefined>
   keepClaim(kept: KeptClaim): Promise<void>
   claims(): Promise<readonly KeptClaim[]>
   claimsOf(session: SessionId, agent: string): Promise<readonly string[]>
@@ -812,6 +812,8 @@ export type SessionRouting = {
   registeredSessions(): readonly RegisteredSession[]
   computerViewMods(): Promise<readonly string[]>
   restore(): Promise<void>
+  restoreSession(session: SessionId): Promise<SessionProcess>
+  didNotStart(session: SessionId, output: string): Promise<void>
   shownAt(session: SessionId): number | undefined
   heldFor(session: SessionId): readonly string[]
   read(session: SessionId): Promise<SessionData | undefined>
@@ -2354,6 +2356,16 @@ export function routeSessions({
     return { ...mail, from: instance, sender: mail.sender ?? mail.from, ...(title === undefined ? {} : { fromTitle: title }) }
   }
 
+  const programDidNotStart = async (session: SessionId, output: string): Promise<void> => {
+    const startedBy = await computer.startedBy(session)
+    const text = `Session ${session} did not start. Its program exited${output === '' ? ' and printed nothing.' : ` and last printed:\n\n${output}`}`
+    await computer.endSession(session, { ...endOf('lost'), message: text })
+    changed({ session, part: 'running' })
+    didNotStart(session, text)
+    if (startedBy === undefined) report(new Error(text))
+    else await send(startedBy, { type: Note, text, from: { session, title: '' } }, {})
+  }
+
   const send = async (session: SessionId, input: unknown, context: SessionContext): Promise<SendReceipt & { readonly isHeld: boolean }> => {
     const mail = sentMail(input)
     const written = mail.from !== undefined && computer.isBranch(mail.from) ? await asItsAgent({ ...mail, from: mail.from }) : mail
@@ -2758,19 +2770,7 @@ export function routeSessions({
         const message = endMessageOf(params) ?? (await computer.keptSessions(named))[0]?.end?.message
         return { result: { isStopped: await computer.stop(named, endOf('end', isObject(params) && typeof params['by'] === 'string' ? params['by'] : undefined, message)) } }
       }
-      if (method === sessionActs.exited) {
-        const { session, output } = (isObject(params) ? params : {}) as { readonly session?: unknown; readonly output?: unknown }
-        if (!SessionId.is(session) || typeof output !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionActs.exited} takes the session whose program exited and what it last printed, as { session, output }.`)
-        const launch = await computer.unstarted(session)
-        if (launch === undefined) return { result: null }
-        const text = `Session ${session} did not start. Its program exited${output === '' ? ' and printed nothing.' : ` and last printed:\n\n${output}`}`
-        await computer.endSession(session, { ...endOf('lost'), message: text })
-        changed({ session, part: 'running' })
-        didNotStart(session, text)
-        if (launch.startedBy === undefined) report(new Error(text))
-        else await send(launch.startedBy, { type: Note, text, from: { session, title: '' } }, {})
-        return { result: null }
-      }
+      if (method === sessionActs.exited) return { result: null }
       if (method === sessionActs.restart) {
         const named = isObject(params) && SessionId.is(params['session']) ? params['session'] : registrations.get(connection)?.session
         if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.restart} restarts the session it names, and it named none.`)
@@ -2915,6 +2915,8 @@ export function routeSessions({
     },
     ownerHolds,
     restore,
+    restoreSession: (session) => restoreSession(session, {}, false),
+    didNotStart: programDidNotStart,
     call: (session, action, input, context) => call(session, action, input, context) as never,
     changed,
     resolvedSession,

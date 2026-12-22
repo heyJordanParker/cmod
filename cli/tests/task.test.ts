@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, realpath, rm, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { captured, cmodWith, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, procStartOf, serveChanges, temporaryHome, writeFiles } from './cmod.js'
+import { captured, cmodWith, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, serveChanges, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -131,7 +131,7 @@ esac
 
   expect(started.stderr).toBe('')
   expect(task).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), title: 'Upgrade', agentType: 'Explore', openedBy: '', openedAt: expect.any(String), isBackground: true })
-  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--parent', 't7', '--no-notify', '--outlive-parent', '--label', `cmod.session=${task.id}`, '--cwd', join(home, 'work'), '--'])
+  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--label', `cmod.session=${task.id}`, '--cwd', join(home, 'work'), '--'])
   expect(await lines(home, 'hc-variables')).toEqual(['unset unset unset'])
   expect(args.slice(args.indexOf('--session-id'), args.indexOf('--session-id') + 6)).toEqual(['--session-id', task.id, '--agent', 'Explore', '--name', 'Upgrade'])
   expect(args.slice(-2)).toEqual(['--', 'Upgrade every dependency.'])
@@ -154,7 +154,7 @@ esac
   const claudeAt = args.indexOf('--') + 1
 
   expect(started.stderr).toBe('')
-  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--no-parent', '--label', `cmod.session=${task.id}`, '--cwd', join(home, 'work'), '--'])
+  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--no-parent', '--label', `cmod.session=${task.id}`, '--cwd', join(home, 'work'), '--'])
   expect(args.slice(args.indexOf('--session-id'), args.indexOf('--session-id') + 4)).toEqual(['--session-id', task.id, '--name', 'Upgrade'])
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
@@ -246,7 +246,7 @@ esac
   const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') as { readonly env: { readonly CMOD_TASK: string } }
 
   expect([started.exitCode, started.stderr, inside.exitCode, inside.stderr]).toEqual([0, '', 0, ''])
-  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--no-parent', '--label', `cmod.session=${(JSON.parse(started.stdout) as { readonly id: string }).id}`, '--cwd', work, '--'])
+  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--no-parent', '--label', `cmod.session=${(JSON.parse(started.stdout) as { readonly id: string }).id}`, '--cwd', work, '--'])
   expect(args.slice(args.indexOf('--model'), args.indexOf('--model') + 2)).toEqual(['--model', 'haiku'])
   expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ session: '', title: 'Upgrade', model: 'haiku' })
   expect(trusted).toEqual({ numStartups: 3, projects: { [work]: { allowedTools: ['Read'], hasTrustDialogAccepted: true } } })
@@ -345,7 +345,7 @@ esac
   expect(projects[await realpath(join(home, 'real', 'work'))]).toEqual({ hasTrustDialogAccepted: true })
 })
 
-const claudeOf = (args: readonly string[]) => args.slice(args.indexOf('--', args.indexOf('sessions')) + 1)
+const claudeOf = (args: readonly string[]) => args.slice(args.indexOf('--') + 1)
 
 test("a task cmod starts in a herdr-core terminal runs with the environment the person's login shell sets, though herdr-core runs it in its own", async () => {
   const home = await backgroundHome()
@@ -892,7 +892,8 @@ case "$1" in
     *) echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
   esac ;;
   run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
-  get) echo '{"address":"t9","state":"live"}' ;;
+  get) if [ -e "$HOME/hc-exited" ]; then echo '{"address":"t9","state":"finished","reason":"exited","exit_code":1,"signal":null}'; else echo '{"address":"t9","state":"live"}'; fi ;;
+  rm) printf '%s\\n' "$2" >> "$HOME/hc-removed" ;;
   *) exit 2 ;;
 esac
 `,
@@ -900,11 +901,10 @@ esac
   const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: starter }, 'sessions', 'start', 'Run the checks.', '--parent', starter, '--agent-type', 'tester', '--cwd', join(home, 'work'), '--json')
   const { id } = JSON.parse(started.stdout) as { readonly id: string }
 
-  const pane = startCmodTyping(home, { HC_TERMINAL_ID: 't9' }, 'sessions', 'run', id, '--', 'sh', '-c', 'exit 1')
-  await pane.waitForOutput(id)
-  void pane.child.stdin.write('q')
-  await pane.child.stdin.flush()
-  await pane.done
+  const nextMail = await serveChanges(home).listen('cmod/Sessions', { session: starter, part: 'mail' })
+  await writeFiles(home, { 'hc-exited': '' })
+  await cmodWith(home, {}, 'sessions', 'list', '--running', '--every-project', '--json')
+  await nextMail()
   const mail = await cmodWith(home, {}, 'sessions', 'read', 'mail', starter, '--json')
   const running = await cmodWith(home, {}, 'sessions', 'list', '--running', '--every-project', '--json')
 
@@ -973,7 +973,7 @@ esac
   const args = await lines(home, 'hc-args')
 
   expect([ran.exitCode, ran.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
-  expect(args.slice(0, 5)).toEqual(['run', '--bg', '--json', '--rm', '--no-parent'])
+  expect(args.slice(0, 4)).toEqual(['run', '--bg', '--json', '--no-parent'])
   expect(args).not.toContain('--parent')
   expect(JSON.parse(listed.stdout)).toEqual([id])
 })
