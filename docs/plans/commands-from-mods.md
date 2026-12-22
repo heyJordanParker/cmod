@@ -53,8 +53,17 @@ The program has no `UX.md`. In a terminal, once totalrecall declares `import-cha
 +   import-chats   Bring past Claude Code, Codex, Claude.ai, and ChatGPT chats into totalrecall.
 ```
 
-`totalrecall import` keeps working. After `cmod disable totalrecall`, the line is gone and
-`cmod import-chats` answers `totalrecall adds "import-chats", and it is off. Turn it on with cmod enable totalrecall.`
+`totalrecall import` keeps working. `cmod remove totalrecall` takes the line away. While the mod is off
+the line stays, and the command says why it does not run:
+
+```diff
+  $ cmod disable totalrecall
+  $ cmod import-chats go
++ totalrecall adds "import-chats", and it is off. Turn it on with cmod enable totalrecall.
+```
+
+On a computer with no harness's adapter, `cmod import-chats` answers the line every command answers
+there, which Jordan approved in #th_tjel3u2ojqvt.
 
 ## Precedent
 
@@ -93,15 +102,14 @@ terminal's own input and output, and exits with its code. `--help` goes to the p
 - `cmod check` refuses a declared command that cmod itself has.
 - `core/docs/install-steps.md` documents the key.
 
-A mod that is off has no command, as in VS Code. The harness knows which mods are on, so `cmod`
-asks `plugins` of `cmod/Harness`, through `cmod serve`, for a name in the records and for `--help`
-when a record has a command. Its type is on `main` since 33.5.0. cmod-claude-code answers it in step 2
-of #th_tjel3u2ojqvt, so this ships after that step.
+`cmod --help` reads the records and nothing else, so it needs neither `cmod serve` nor the adapter.
+Running a mod's command asks `plugins` of `cmod/Harness`, through `cmod serve`, whether the mod is on.
+Its type is on `main` since 33.5.0, and cmod-claude-code answers it in step 2 of #th_tjel3u2ojqvt, so this
+ships after that step. With `cmod serve` not running, the command starts it, as every command does after
+step 1 there.
 
-- `cmod serve` not running: `cmod import-chats` starts it, as every command does after step 1 of
-  #th_tjel3u2ojqvt. `cmod --help` starts nothing. It prints cmod's own commands, then
-  `Your mods' commands show once cmod serve runs.`
-- No adapter answers: `cmod import-chats` says no harness is set up here, as every command will.
+- Deviation: a mod that is off keeps its line in `--help`, where VS Code hides it <- the list never
+  waits on another program
 
 `cmod remove` deletes the record, and the command with it.
 
@@ -115,11 +123,12 @@ command ships with this (#th_g2ol5jqyen4b).
   lists `demo`, and after `cmod remove` `cmod demo` answers `"demo" is not a command`.
 - The same file: a second mod with the command `demo` is refused by `cmod setup`, naming the
   first mod, and `cmod check` refuses `check` as a command.
-- The same file: with the mod off, `cmod --help` has no `demo`, and `cmod demo` names the mod and
-  how to turn it on.
-- `cmod --help` takes 0.02 s today, and stays there with no mod command. With one it takes at most
-  0.25 s. A call through `cmod serve` to cmod-claude-code takes 0.06 to 0.09 s on this Mac, by
-  `cmod sessions harnesses`, and 0.33 s the first time. `cmod --version` and `cmod board --help` do not change, by `cli test:speed`.
+- The same file: with the mod off, `cmod demo` names the mod and how to turn it on.
+- `cmod --help`, `cmod --version`, and `cmod board --help` keep today's 0.02 s, by `cli test:speed`.
+- The question `cmod import-chats` asks before it runs takes at most 0.25 s, from Jordan's "everything
+  runs in sub 250ms unless it has a good reason to". The same call through `cmod serve` to
+  cmod-claude-code takes 0.06 to 0.09 s on this Mac, by `cmod sessions harnesses`. The first one after
+  the adapter starts took 0.33 s, because it waits for that start.
 
 ## Done when
 
