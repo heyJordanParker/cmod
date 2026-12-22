@@ -30,6 +30,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `cmod sessions end ""` and every other session command refuses an empty id. It took the empty id as the session that ran the command, and ended it.
 - `cmod sessions start --fork` with no prompt, or with `--attach`, is refused. It started a new session with no conversation.
+- `cmod sessions restart` brings back a session no one has prompted yet, as the agent and title chosen for it. It ended the session and opened nothing, because there was no conversation to resume.
+- `cmod sessions end` of a session that already ended on this computer says so. It answered with another device's refusal, which named this same computer.
 - `cancellable` refuses a method that declares no arguments, such as a wrapper over `...args`. Such a method got only the abort signal, which broke every session export of a harness.
 - Listing and reading sessions answers after at most one more read of the running processes. Under steady calls, each call waited for the calls after it too, up to 4 minutes.
 - `cmod sessions end` and a mod's `end()` end a session's process while its harness restarts or does not answer. cmod recorded the end, and the process kept running.

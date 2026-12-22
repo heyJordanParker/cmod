@@ -582,6 +582,34 @@ esac
   expect(readFileSync(join(home, 'hc-label'), 'utf8').trimEnd().split('\n')).toEqual(['label', 't9', 'cmod.session=stuck', 'herdr.tab=main', 'tab.order=3'])
 })
 
+test.concurrent('cmod serve restarts a session no one has prompted yet as the agent chosen for it, under its own id, because it has no conversation to resume', async () => {
+  const home = await temporaryHome()
+  const fresh = '6d2fb9fe-c045-453c-83d4-3d6ffa8ca17a'
+  const running = Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' })
+  await writeFiles(home, {
+    '.claude/sessions/3.json': JSON.stringify({ pid: running.pid, sessionId: fresh, cwd: project(home), procStart: await procStartOf(running.pid), kind: 'interactive', status: 'idle' }),
+    'work/app/.claude/agents/designer.md': '---\nname: designer\ndescription: Designs\n---\nDesign.\n',
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t1","pid":${running.pid},"labels":{"cmod.session":"${fresh}","herdr.tab":"main"}}]}}' ;;
+  label) printf '%s\\n' "$@" >> "$HOME/hc-label" ;;
+  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; printf '{"pid":${process.pid},"sessionId":"${fresh}","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/4.json"; echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const { act, stop } = await servedHome({}, home)
+
+  await act('update', fresh, { agentType: 'designer' })
+  const restarted = await act('restart', fresh).then((answer) => answer, (error: unknown) => (error as Error).message)
+  await running.exited
+  stop()
+
+  expect(restarted).toEqual({ runs: 'now' })
+  const launched = readFileSync(join(home, 'hc-args'), 'utf8').split('\n')
+  expect(launched.slice(launched.indexOf('--session-id')).slice(0, 4)).toEqual(['--session-id', fresh, '--agent', 'designer'])
+})
+
 test.concurrent('cmod serve restarts no running session that runs in no herdr-core terminal, and leaves it running with the reason', async () => {
   const home = await temporaryHome()
   const stuck = Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' })

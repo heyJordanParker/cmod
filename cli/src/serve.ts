@@ -570,15 +570,26 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       () => timedStep('open', () => openSteps(session, context, registeredSession, prompt)),
     )
 
+  const startAgain = async (session: SessionId, cwd: string | undefined, title: string | undefined) => {
+    const labels = carriedLabels.get(session)
+    await startOn((await device).device ?? { name: 'this computer' }, { ...chosenFor(session), ...(title === undefined || title === '' ? {} : { title }) }, cwd, mail.parentOf(session), session)
+    await timedStep('process wait', () => recorded(session))
+    const terminal = await terminalOfPid(newestRunning(session)?.pid)
+    if (terminal !== undefined && labels !== undefined) await labelTerminal(terminal, labels)
+  }
+
   const restart: SessionComputer['restart'] = async (session, context, registeredSession) => {
     const entry = newestRunning(session)
     const labels = entry === undefined ? undefined : await labelsOfPid(entry.pid)
     if (labels === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} runs in a herdr-core terminal on this computer.`)
     const oldTerminal = await terminalOfPid(entry?.pid)
+    const project = projectOf(session, context, registeredSession)
+    const data = await routing.read(session)
     carriedLabels.set(session, labels)
     try {
       await stopped(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined))
-      await open(session, context, registeredSession)
+      if (hasTranscript(session, project)) await open(session, context, registeredSession)
+      else await startAgain(session, entry?.cwd, data?.title)
       const newTerminal = await terminalOfPid(newestRunning(session)?.pid)
       if (oldTerminal !== undefined && newTerminal !== undefined && newTerminal !== oldTerminal) await killTerminal(oldTerminal)
     } finally {
@@ -746,6 +757,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         }
         if (runs(session)) throw runsUnreached(session, action)
         const project = projectOf(session, context, registeredSession)
+        const ranHere = async () => records.ranOn(session)?.id === ((await device).device?.id ?? noDevice)
+        if (action === 'end' && (await ranHere())) return null
         if (!hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         if (action === 'usage') return readUsage({ session, project, ...taskOf(context) })
         if (action === 'surfaces') return []
