@@ -12,7 +12,7 @@ What cmod gives a mod today, read in its code:
 ```text
 a message to the agent           beforeMail redirects it to any session      enough
 a message from a copy            beforeSend answers { from }                 enough
-a post, reply, or edit           beforePost changes or refuses it            enough
+a post, reply, or edit           beforePost, only in the copy that writes    each copy decides alone
 any other Board call             no listener                                 a copy reads the whole inbox
 a Board event in a message       JSON inside the message's text              a mod has to parse text
 who else sees the copies         `branches`, `instance`, and a message to    everyone
@@ -25,101 +25,123 @@ who else sees the copies         `branches`, `instance`, and a message to    eve
 
 ```diff
 - A mod author can post to channels ..., and hear or change each Board post its session makes.
-+ A mod author can post to channels ..., and hear, change, answer, or refuse each Board call its session makes.
++ A mod author can post to channels ..., and hear, change, answer, or refuse each Board call its agent makes.
 + A mod author can answer as one agent from as many sessions as its mod runs.
 ```
 
 ### Precedent
 
-**Envoy, with its external processing filter.** Callers know one address. Envoy sends each request and
-response to an external processor, which answers by "examining and modifying" it, "or by returning a brand-new
-response". Which server took the request is the processor's business, and no caller learns it.
+**Cloudflare Workers for Platforms.** One dispatch Worker takes every request and picks the Worker that handles
+it. One outbound Worker stands behind them all: a request that one of them makes "passes through the outbound
+Worker first". Nobody outside learns which Worker ran.
 
 ```text
-the listener's one address                -> the agent's id
-the external processor                    -> the mod, such as totalrecall
-a request to the address                  -> beforeMail
-a request from a server behind it         -> beforeSend and board.beforeCall
-an immediate response from the processor  -> { result }
-the servers behind the address            -> the sessions started with asAgent
+the platform's address      -> the agent's id
+the dispatch Worker         -> beforeMail, in the agent's own session
+the user Workers            -> the sessions started with asAgent, the copies
+the outbound Worker         -> board.beforeCall, in the agent's own session
 ```
 
-- Deviation: the processor runs in the session it processes, and no server of its own <- a cmod listener hears
-  only its own session
+The agent's own session is the one the person talks to. The mod in it decides for every copy, so there is one
+decider for each agent, and no deviation.
 
 ### API changes
 
 ```diff
-+ board.beforeCall(matcher?, (call) => …)
-+   call     { method, args }, such as { method: 'inbox.items', args: [{ unread: true }] }
++ board.beforeCall({ method }, (call) => …)
++   call     { session, method, args }, such as { method: 'inbox.items', args: [{ unread: true }] }
 +   answers  nothing, { args }, { result }, or { refuse }
+- board.beforePost(…)           a post is { method: 'post' }, 'reply', or 'edit' in beforeCall
 + Mail
 +   event?: BoardEvent          the Board event a message carries, as data
   Session, outside its own agent
 -   branches, instance
 ```
 
-- **`beforeCall` hears every `board` method its session calls**, from a mod or from `cmod board` in its shell. `{ result }`
-  answers it in place of the Board. A call the listener makes itself reaches no listener.
-- **`beforePost` stays**, for the three writes it hears today.
+- **`beforeCall` runs in the agent's own session** and hears the calls of that session and of each copy, from a
+  mod or from `cmod board` in a shell. `{ result }` answers a call in place of the Board. A call the listener
+  makes itself reaches no listener.
+- **A listener names its methods.** A call of any other method asks nothing and waits for nothing.
+- **`beforePost` goes, so a write has one listener.** Two mods use it, rulebook and totalrecall. This release
+  adds `beforeCall`, both move to it, and the next release deletes `beforePost`. No call is heard by both.
 - **A copy is reached only through its agent.** A message or a `sessions.get` with a copy's id, from outside
   the agent, reaches the agent. The mod that started the copy keeps the `Session` it got from `sessions.start`.
-- **A list shows one row for the agent.** It runs while any of its sessions does.
 
 ### Depends on
 
-Nothing. totalrecall depends on this.
+Nothing. totalrecall and rulebook depend on this.
 
 ## Overlaps
 
-Which copy works on a thread was about to be kept twice, in totalrecall and in a thread holder on the Board.
-totalrecall owns it. The Board gets no holder.
+Which copy works on a thread is kept in totalrecall alone. The Board gets no holder.
 
 ## UX changes
 
 ```diff
   Herdr and the web app, in the list of agents
 -   Jarvis, with each copy under it
-+   Jarvis
++   Jarvis, working while any of its copies works
 ```
+
+| What Jordan does with Jarvis | What happens |
+| --- | --- |
+| opens it, in Herdr or the web app | the session he talks to opens, as today |
+| stops it | its turn and the turn of every copy stop |
+| ends or archives it | it and every copy end |
+| reads its cost | one number, its copies included |
+
+He can't stop one copy alone any more. A copy that runs away stops with Jarvis, and Jarvis's next message starts
+fresh work.
 
 ## Architecture
 
-1. **One Precedent:** Envoy's external processing, for messages in, messages out, and calls.
-2. **The Board keeps Vercel Board, and sessions keep Docker Engine.** A listener stands in front of both and
-   changes neither.
-3. **From first principles one fact is needed:** which session a thread belongs to. totalrecall stores it, and
-   everything outside follows from the agent's id.
-4. **Today's cmod does not support it.** It listens to three of about 60 Board methods. The rest is one line:
-   `answered` in `cli/src/board/route.ts` already runs every method of every caller, and `beforeCall` is asked
-   there once.
+| Fact | Store | Writer |
+| --- | --- | --- |
+| a session is a copy, and of which agent | `agent_sessions` in `mail.sqlite`, as today | `cmod serve`, at `sessions.start({ asAgent })` |
+| which methods the agent's mod hears for its copies | the copy's session record in `cmod.sqlite` | `cmod serve`, at that start |
 
-**What totalrecall can do with it:** `beforeMail` reads `mail.event.message.thread` and redirects the message to
-that thread's copy, one message at a time in the order they came. `beforeCall` on `inbox.items` in a copy
-answers with that copy's threads. `beforeCall` on a write for a thread the copy does not hold refuses it, or
-answers it. cmod holds none of these rules.
+The second fact is new. It is on disk before the copy's process starts, so a restart never opens a gap:
 
-**When something fails:** a listener that does not answer in its 10 s, today's limit for `beforePost`, refuses a
-write and lets a read through. A kill of cmod loses nothing, because no call is stored.
+| The agent's own session | A copy, or that session, calls a method the record names |
+| --- | --- |
+| runs, and its listener is up | the listener decides |
+| restarts, or `cmod serve` restarts | the call waits for the listener, for up to 10 s |
+| gives no answer in 10 s | the call is refused, a read too: `Jarvis is starting. Run it again.` |
+| has ended | the call is refused the same way, and its copies end with it |
 
-**Speed:** a session with no such listener is asked nothing. Its calls cost what they cost today.
+- An agent with no copy on record is never held. Its calls go on as they do today.
+- cmod already keeps the agent's own session awake while a copy works.
+- `answered` in `cli/src/board/route.ts` runs every method of every caller, so the listener is asked there once.
+- No call is stored. A kill of `cmod serve` ends the call with an error, and nothing was written.
+
+**Speed.** On this Mac at a load of 150, 15 calls through Jarvis's session took 130 ms in the middle and 2.2 s at
+worst. The same command with no session asked took 90 ms and 300 ms. So a held call costs about 40 ms, and only
+for the methods totalrecall names: `inboxItems` and the writes in a thread. Every read of a thread or a channel
+costs nothing. The check below fails above 50 ms in the middle.
 
 ## Verification
 
-1. `cli/tests/board.test.ts`, red first: a listener in one session answers its `inbox.items`, changes one call's
-   arguments, and refuses another. Another session's calls reach no listener. `cmod board inbox` in the
-   session's shell gets the same answer.
-2. `core/tests/runtime/interfaces.test.ts`: a Board event reaches `beforeMail` as `mail.event`. Two events of
-   one thread in the same millisecond reach the session the listener names, in order.
-3. The same file: with three `asAgent` sessions running, `sessions.list` from outside has one row with no
-   `branches`, and a message to a copy's id reaches the agent.
-4. A test names every method of `board` and fails when `beforeCall` misses one.
+1. `cli/tests/board.test.ts`, red first: a listener in the agent's session answers a copy's inbox, changes one
+   call's arguments, and refuses a label. Another agent's calls reach no listener. `cmod board inbox` in the
+   copy's shell gets the same answer.
+2. The same file, each row of the table above: the agent's session is killed and started again, and `cmod serve`
+   is killed and started again, while a copy labels a verdict. No label is written before the listener answers.
+3. The same file: 200 held calls add at most 50 ms each in the middle, and a method with no listener adds none.
+4. `core/tests/runtime/interfaces.test.ts`: a Board event reaches `beforeMail` as `mail.event`. With three copies,
+   `sessions.list` has one row with no `branches`, a message to a copy's id reaches the agent, and stop and end
+   reach all four sessions.
+5. **The case that failed, live.** In a test instance with its own Board and real Claude Code, a small test mod
+   keeps thread to copy in a map and runs three copies. One Plan goes to review, with two posts and an unblock in
+   the same second. The thread ends with one verdict. The same run on today's cmod is recorded first.
 
 ## Done when
 
-- totalrecall routes every Board thread to one copy, and cmod's code names no copy, holder, or verdict.
-- With three copies at work, no list, inbox, post, or message outside totalrecall shows more than one Jarvis.
+- Checks 1 to 5 pass. They need no code of totalrecall.
+- cmod's code names no thread's copy, holder, or verdict.
+- No list, inbox, post, or message outside the agent shows more than one Jarvis.
 
 ## Revisions
 
 1. The first.
+2. One listener in the agent's own session decides for every copy, on the Precedent of Workers for Platforms.
+   A restart holds calls, `beforePost` goes, the wait is measured, and the failed case is run live.
