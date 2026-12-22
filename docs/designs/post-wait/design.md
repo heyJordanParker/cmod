@@ -30,8 +30,9 @@ being written. That is Jordan's "when its turn ends or whenever it can".
 them. Nothing records what a real post waited for, or where the 1.06 s post at rest spent its last second. Part 2
 records it.
 
-The redraws of a long conversation, revision 4's part 4, left this design. It returns when part 2 shows that wait in
-a real post.
+The redraws of a long conversation, revision 4's part 4, left this design. In revision 4's test they grew the time
+before the first listener started and the time between the listeners and the post entering the session. They return
+when part 2 shows a real post losing its time in either step.
 
 This design does not start a new copy sooner: that is #th_f5aziemhgbtm. Source: #th_3knsmjd2x6br.
 
@@ -54,7 +55,8 @@ VS Code stays the program's Precedent. Each part here copies one system for one 
 
 ### API changes
 
-`cmod sessions read mail --json` answers each message's `askedAt` and `beforeMail`.
+`cmod sessions read mail --json` answers each message's `askedAt`, `asks`, `heardAt`, `beforeMail`, and
+`enteredAt`.
 
 ### Depends on
 
@@ -75,8 +77,12 @@ VS Code's extension API stays the Precedent. No deviation.
 ```diff
   type Mail
     sentAt: string
-+   askedAt?: string                  when cmod serve first asked the running session about it
-+   beforeMail?: { mod, ms }[]        each listener asked, and how long its answer took
++   askedAt?: string                  when cmod serve first called the running session about it
++   asks?: number                     how many times it called, past 1 after a call ran out of time
++   heardAt?: string                  when the session got the first call
++   beforeMail?: { mod, at, ms }[]    each listener run: when it started and how long it took
++   enteredAt?: string                when the session gave the text to Claude Code, or held it for the
++                                     running turn
     deliveredAt?: string
 ```
 
@@ -115,24 +121,30 @@ still applies. Nothing is read from the database, where today this takes 1.3 to 
 
 ### 2. Where a post waited, `core/src/runtime/`
 
-`deliver` writes `askedAt` before its first call to the session about a message, and a retry keeps it. The session
-already times each listener. Its answer to `askMail` now carries those times, and `cmod serve` stores them in two
-new columns of `mail.sqlite`'s `queue` table, under `pragma user_version`.
+Every step of a delivery has its own time, so no stretch is a remainder:
 
 ```text
-sentAt  -> askedAt                        cmod serve's wait
-beforeMail                                each mod's listener, by itself
-askedAt -> deliveredAt, less beforeMail   the time the session spent on other work
+sentAt -> askedAt              cmod serve: the queue, and posts ahead of it
+askedAt -> heardAt             the call reaching the session
+heardAt -> first beforeMail    before the first listener starts
+each beforeMail                one mod's listener
+last beforeMail -> enteredAt   between the listeners and the post entering, posts ahead included
+enteredAt -> deliveredAt       the answer reaching cmod serve
 ```
 
-### 3. Each post by itself, `core/src/runtime/`
+`deliver` writes `askedAt` before its first call about a message and counts `asks`. The session keeps a post's
+times from the first call it gets until the post is delivered, and every answer about that post carries all of
+them. So a call that ran out of its 30 s loses nothing: the retry's answer holds the first `heardAt` and every
+listener run. `cmod serve` stores them in new columns of `mail.sqlite`'s `queue` table, under `pragma
+user_version`.
 
-`deliver` sends one `askMail` call for each waiting message, all at once, and `askMails` goes away. The session runs
-their listeners side by side and takes the messages in id order. `cmod serve` marks each delivered when its own call
-answers, and each call has its own 30 s.
+### 3. Listeners side by side, `core/src/runtime/interfaces.ts`
 
-A post then waits for the slowest listeners among it and the posts ahead of it, never for their sum. A session
-still on an older plugin can take two posts of a burst out of order until it reloads.
+With two or more posts waiting, `deliver` sends one `askMail` call for each, all at once, and `askMails` goes away.
+It then hands them to the session one at a time in the order they were sent, as its loop does today. Each call has
+its own 30 s. So a post waits for the slowest listeners among it and the posts ahead of it, never for their sum.
+
+`cmod serve` keeps the order, so every session takes a burst in order, whatever version its plugin is.
 
 ## Verification
 
@@ -140,16 +152,19 @@ still on an older plugin can take two posts of a burst out of order until it rel
    after a newer post. The thread reads the same as after a fresh open.
 2. On a copy of today's Board, that older entry folds in under 50 ms.
 3. **The burst.** A `cli/tests` test, red first: a session whose listener takes 1 s gets 10 posts at once. All are
-   delivered within 2 s and enter in id order, each with `askedAt` within 0.25 s of `sentAt` and `beforeMail` 1 s.
-4. **Live.** 5 lone posts each to the long copy at rest, answering, and in a Bash call, with `askedAt` and
-   `beforeMail` on every one.
-5. `bun run --cwd cli check` and `bun run --cwd core check` pass.
+   delivered within 2 s and enter in the order sent, also when the first listener is the slowest, each with
+   `askedAt` within 0.25 s of `sentAt` and `beforeMail` 1 s.
+4. **A dropped call.** A `cli/tests` test, red first: a listener that takes 31 s. The delivered post has `asks` 2,
+   the first `askedAt` and `heardAt`, and a `beforeMail` of 31 s.
+5. **Live.** 5 lone posts each to the long copy at rest, answering, and in a Bash call, with every step's time on
+   every one.
+6. `bun run --cwd cli check` and `bun run --cwd core check` pass.
 
 ## Done when
 
 - A Board entry another computer wrote earlier changes its thread without `cmod serve` reading the whole Board.
 - A burst of posts to one session is delivered in the time of its slowest listeners, not their sum.
-- `cmod sessions read mail <session> --json` shows each message's wait in `cmod serve`, and each listener's time.
+- `cmod sessions read mail <session> --json` shows each step of each post's delivery with its time.
 
 The thread stays open until Jordan's posts arrive within 0.25 s, measured after the release with part 2's times.
 
@@ -160,3 +175,4 @@ The thread stays open until Jordan's posts arrive within 0.25 s, measured after 
 3. Adds redraws of a long conversation as a cause of a lone slow post.
 4. Measures that cause one change at a time, fixes it in the library, and lists the real posts still unexplained.
 5. Drops the redraws. Adds what a session at rest, answering, and running a Bash call does with a post.
+6. Times every step, keeps them through a dropped call, and keeps a burst's order in `cmod serve`.
