@@ -309,6 +309,24 @@ test("a session asked to restart with a draft in its box asks cmod serve to rest
   expect({ box: (await after.fake.claude.prompt.read()).text, prompted: after.fake.calls.filter((call) => call.call === 'prompt.submit') }).toEqual({ box: 'half typed draft about the parser', prompted: [] })
 })
 
+test('a message that reaches a session about to restart is not taken, so it waits for the restarted session, and a session whose restart fails takes it', async () => {
+  const serve = fakeServe(() => ({ restart: async () => Promise.reject(new Error('No terminal')) }), { device: async () => testDevice })
+  const plugin = await connected(serve, 'test-session')
+  const act = (action: string, input: unknown) => plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action, input }, caller: 'cmod' })
+  const submitted = () => plugin.fake.calls.filter(({ call }) => call === 'prompt.submit').map(({ args }) => args[0])
+
+  await act('restart', null)
+  const refused = await act('send', { type: 'prompt', text: 'Ship it', as: 'person' })
+  const whileRestarting = submitted()
+  await settled(plugin)
+  await act('send', { type: 'prompt', text: 'Ship it', as: 'person' })
+  await settled(plugin)
+
+  expect(refused).toEqual({ deny: 'session test-session restarts, so it takes no message until it runs again.' })
+  expect(whileRestarting).toEqual([])
+  expect(submitted()).toEqual([{ text: 'Ship it', asUser: true }])
+})
+
 test("a restart cmod serve refuses fails into the Log with its reason, and the draft stays in the box", async () => {
   const kept = new Map<string, unknown>()
   const serve = fakeServe(() => ({ restart: async (session) => Promise.reject(new Error(`No session ${session} runs in a herdr-core terminal on this computer.`)) }), { device: async () => testDevice })

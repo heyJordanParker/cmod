@@ -517,7 +517,17 @@ export function serveConversations({
     await claude.prompt.fill({ text, mode: 'replace' })
     await claude.store.delete(draftKey())
   }
-  const runCommand = (command: DevCommand) => (command === 'reload' ? reload() : restart())
+  let isRestarting = false
+  const runCommand = async (command: DevCommand) => {
+    if (command === 'reload') return reload()
+    isRestarting = true
+    try {
+      await restart()
+    } catch (error) {
+      isRestarting = false
+      throw error
+    }
+  }
   const changeSettings = async () => {
     const asked = [...settingsAfterTurn]
     settingsAfterTurn.clear()
@@ -1412,10 +1422,12 @@ export function serveConversations({
         commandsAfterTurn.add(action)
         return { runs: 'afterTurn' }
       }
+      isRestarting = action === 'restart'
       claude.clock.after(0, () => void runCommand(action).catch((error: unknown) => report('command', unrun(action), error)))
       return { runs: 'now' }
     }
     if (action === 'send') {
+      if (isRestarting) throw new RpcError(rpcCodes.closed, `session ${session} restarts, so it takes no message until it runs again.`)
       const { type, text, as } = input as SessionSend
       if (as === Session) throw new Error(`session ${session} cannot send as itself to itself.`)
       if (type === Note) {
