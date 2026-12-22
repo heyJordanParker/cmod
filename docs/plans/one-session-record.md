@@ -42,7 +42,7 @@ nothing runs from it.
 | --- | --- | --- |
 | A session on its home | Docker Engine | config written at create, states, restart policy, live restore |
 | Which computer is home, and a move | Proxmox VE | a guest's config sits under one node, that node owns it, and a migration moves the config |
-| The copies of records on other computers | CouchDB | one writer per record here, and readers everywhere else |
+| The copies of records on other computers | CouchDB | one writer per record here, and readers everywhere else. After a cut, the app picks the right version and writes it back |
 | Mail between sessions | SMTP relays | store, forward, and keep until delivered |
 | The cmod plugin while `cmod serve` is away | Envoy and its control plane | goes on with the last config it was given, and connects again behind the work |
 | The backup | restic, in anyhost's #th_ofzlchejknpd | snapshots. This Plan only calls it |
@@ -88,7 +88,7 @@ containerd-shim's exit status    -> herdr-core keeps each ended program's exit c
 `nodes/<NAME>/` makes that node "the owner of the respective guest", so one node's own locks are enough.
 
 ```text
-nodes/<node>/qemu-server/<id>.conf   -> the record's home, held in anyhost's claims row
+nodes/<node>/qemu-server/<id>.conf   -> the record's home, which only the present home writes
 qm migrate                           -> cmod sessions move
 the config lock "migrate"            -> the record's move
 a refused change while the owner is offline -> a refused change while the home is off
@@ -104,8 +104,17 @@ and that `cli/src/harness` is its own Module and copies Docker Engine. No other 
 ### API changes
 
 `cmod sessions move` and `session.move` gain `--from-backup` and `fromBackup`. `cmod/Move`, which anyhost
-provides, becomes three calls that cmod's own move makes: `backUp(session)`, `restore(session)`, and
-`claim(session, { from, to })`. Everything else in `cmod/Sessions` answers the same `SessionData`, read from
+provides, becomes one call that cmod's own move makes on the new home:
+
+```diff
+  cmod/Move
+-   move(session, to)
++   restore(session, { from: Device | 'backup' }): { folder }
+```
+
+From a computer, anyhost fetches the export from it over the tailnet, and nothing of that move goes through
+R2. `folder` is where the session's project is on the new home, because its path can differ there.
+Everything else in `cmod/Sessions` answers the same `SessionData`, read from
 the record. `process.status` keeps
 `starting`, which today already means that Claude Code runs and its plugin has not registered.
 `cmod sessions run` goes. Its panes run `cmod sessions attach`.
@@ -115,7 +124,7 @@ the record. `process.status` keeps
 - herdr-core, which keeps a terminal and its program alive with no cmod running.
 - cmod's Database, for the record.
 - anyhost, for everything that leaves the computer: it copies the `sessions` database between computers,
-  backs up each conversation to R2, and its claims row names each session's home.
+  backs up each conversation to R2, and restores one on a new home.
   - Its journal in R2 is the backup today. #th_ofzlchejknpd moves it to restic, and deletes a journal only
     once the snapshot is uploaded and opens. This Plan calls `restore`, which reads whichever it is.
 
@@ -128,7 +137,8 @@ None added. `anyhost move` and `anyhost resume` stay, and both call `cmod sessio
 ### API changes
 
 `cmod/Move` as above. The steps in `cli/src/move.ts`, held in the Maps `moves` and `stopping`, go to cmod's
-record. anyhost keeps the bytes and the claim, and no state of a move.
+record. anyhost carries the bytes and keeps no state of a move. Its claims table goes, as
+`docs/plans/systems/anyhost.md` says, because the record names the home.
 
 ### Depends on
 
@@ -175,7 +185,8 @@ the new one. Until then it asks through `cmod serve`, as today.
 ## Overlaps
 
 - Agent, model, effort, title, parent, and metadata are each kept two to four times. The record owns them.
-- Which device holds a session is anyhost's claim. The record's `device` is a copy of it.
+- Which computer holds a session is kept twice today, in anyhost's claims table and in the record's `device`.
+  The record owns it.
 - The window layout is no part of this Plan. cmod's Workspace, #th_hf2ir2pfckqn, owns it on one Mac and
   across Macs, and goes to review with its own table of states.
 
@@ -277,9 +288,11 @@ stood there after they ended. A start that fails counts as a crash.
 | --- | --- | --- | --- |
 | 1 | `move: { to, step: 'asked' }`. It keeps running until its turn ends | old home | it goes on waiting |
 | 2 | `restarting`, `step: 'copying'`, then its process is asked to end | old home | the copy is made again |
-| 3 | once the old process is gone and anyhost restored every file on the new home, the claims row names it | anyhost's relay | before it, step 2 runs again. After it, step 4 |
-| 4 | home changed, `move` cleared. `restarting` still means a start is owed | new home | the start is made |
-| 5 | `running` | new home | nothing to do |
+| 3 | once the old process is gone and `restore` answered: the new home and its folder, `moves` one higher, `move` cleared. `restarting` still means a start is owed | old home, as its last write | before it, step 2 runs again. After it, the new home makes the start when the record reaches it |
+| 4 | `running` | new home | nothing to do |
+
+The old home is the record's one writer until step 3, and the new home is from then on. So no third party
+decides, and a move needs the two computers and nothing in Cloudflare.
 
 - **A move that fails before step 3** clears `move`, and the session starts again on its old home, because
   `restarting` already owes it a start. The person reads why. It fails when the new home does not answer
@@ -292,18 +305,22 @@ stood there after they ended. A start that fails counts as a crash.
 | Step | Record | Written by | Killed here |
 | --- | --- | --- | --- |
 | 1 | none. anyhost restores its files here from the backup | nobody | nothing changed. The person runs it again |
-| 2 | the claims row names this computer | anyhost's relay | step 3 |
-| 3 | home changed, `move` cleared, `restarting` | new home | the start is made |
-| 4 | `running` | new home | nothing to do |
+| 2 | this computer as home, with its folder, `moves` one higher, `move` cleared, `restarting` | new home | the start is made |
+| 3 | `running` | new home | nothing to do |
 
 It runs only when a person or an agent asks with `--from-backup`. It is refused while the home answers,
-because then a move works. From step 2 on it is the same move as above, from step 3 on.
+because then a move works.
+
+This is the one case where two computers can write one record: the old home may have written while it was
+cut off. **The version with the higher `moves` wins**, whatever CouchDB's own rule picks. Each `cmod serve`
+that finds two versions writes that one on top, as CouchDB leaves to its app. Two computers that each
+restored the same session while cut off have equal `moves`, and there CouchDB's rule decides.
 
 **Leave: what every old home does, after either move**
 
 | Step | Record | Written by | Killed here |
 | --- | --- | --- | --- |
-| 1 | the claims row or the copied record names another home. Its process, if one is left, is asked to end | nobody here | it is asked again |
+| 1 | the winning record names another home. Its process, if one is left, is asked to end | nobody here | it is asked again |
 | 2 | none. Panes on this computer show the session from its new home | nobody here | nothing to do |
 
 - After a move with both computers on, no process is left, so step 1 does nothing.
@@ -364,7 +381,7 @@ home, and every other computer sends its change there and gets an error while th
 | last used, which decides when it sleeps | a prompt, an open, a visit |
 | pinned, resting | update. They move here from the `agents` table |
 | terminal labels, from the Map `carriedLabels` | the terminal's own label change |
-| home, in anyhost's claims row, one compare-and-set per change. The record's `device` is its copy | step 3 of a move |
+| home and `moves` | step 3 of a move, step 2 of a move from the backup |
 | conversation, in the transcript | the harness writes it |
 | mail, in `mail.sqlite` | send, hand over, deliver |
 | a session's listeners, in `listeners/<session>.json`. The cmod plugin in that session writes it, today too | a mod listens, stops, or leaves the session |
@@ -397,6 +414,20 @@ Nothing depends on an event that was missed, because each side states what is tr
 2. `cmod serve` settles each record against herdr-core, by the table above.
 3. Before that session starts again, its transcript's last rows correct the turn, model, and effort.
    A turn that has its end row is `idle`, so it never runs twice.
+
+### What a session's pane does while cmod serve is down
+
+`cmod sessions attach` runs in every session's pane. Today it exits when `cmod serve` does not answer, so a
+restart of `cmod serve` can end the pane. It will never exit for that reason:
+
+| It is | `cmod serve` goes away |
+| --- | --- |
+| showing a live terminal | nothing changes. herdr-core sends the screen and takes the keys |
+| showing a session with no process | it keeps the screen, connects again, and draws from the record it then reads. An `enter` meanwhile is sent then |
+| just started | it says `Waiting for cmod`, and connects again |
+| at the end of its terminal, as in a restart | it keeps the last screen until `cmod serve` names the next terminal |
+
+It exits only when the person detaches, or when the session is deleted.
 
 ### What waits on cmod serve today, and after
 
@@ -436,11 +467,13 @@ the gate. The three failures already traced ship first, in 33.5.2.
 2. `cli/tests/serve.test.ts`: for every row of every operation, SIGKILL `cmod serve` after that write and
    start it. The session reaches the state the last column names, and an ended turn does not run again.
 3. On three test computers:
-   - **Move:** kill either `cmod serve` at each step. One process runs, on one computer, at every moment.
+   - **Move:** with the relay refused, kill either `cmod serve` at each step. One process runs, on one computer, at every moment.
    - **Backup:** stop the home, move its session with `--from-backup`, and start the home again. Its copy
-     ends, its pane shows the session from the new home, and each message was answered once.
+     ends, its pane shows the session from the new home, and each message was answered once. Do it once
+     more with 20 changes written on the old home while it is cut off. The new home still wins.
    - **Wipe:** empty the home folder and sign in. `cmod sessions list --json` is the same as before.
-4. With `cmod serve` under SIGSTOP and rulebook and totalrecall on, a session starts, takes a key, starts
+4. End `cmod serve` with a pane on a live session, one on a session with no process, and one restarting. No
+   pane ends, and each shows its session once it is back. With `cmod serve` under SIGSTOP and rulebook and totalrecall on, a session starts, takes a key, starts
    a turn, and runs a tool. Each takes at most 100 ms more than with no cmod plugin.
 5. Live, with every session Jordan has open: kill every cmod process, and again within 40 seconds of a
    cmod update, while sessions restart. Compare each session's process
