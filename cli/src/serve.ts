@@ -29,7 +29,7 @@ import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, killTerminal, outputOfTerminal, watchTerminalWords, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
-import { sharedPass } from './passes.js'
+import { sharedPass, waitAtMost } from './passes.js'
 import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSession, type Harness } from './launch.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { keptWhenListFailed, runningOf, type Running } from './running.js'
@@ -314,6 +314,10 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
     await mail.computer.endSession(session, end)
     await refreshRunning()
     const copies = runningOfSession(session)
+    const starting = copies.length === 0 ? mail.launchOf(session) : undefined
+    const startingIn = starting?.listedAt === undefined ? starting?.terminal : undefined
+    const isStarting = startingIn !== undefined && (await terminalIsLive(startingIn))
+    if (isStarting) await killTerminal(startingIn)
     if (copies.length === 0) mail.endLaunch(session)
     const terminals = end.message === undefined ? [] : await Promise.all(copies.filter((each) => !each.isHosted).map((each) => terminalOf(each.pid)))
     const isHarnessEnding = copies.length === 0 || copies.some((each) => each.isHosted)
@@ -329,8 +333,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
       const written = [...new Set(terminals)].flatMap((terminal) => (terminal === undefined ? [] : [writeToTerminal(terminal, `\r\n${end.message}\r\n`)]))
       messageShown.set(session, written.includes(true))
     }
-    if (!isEnded && copies.length === 0) report(`found no process of session ${session} to stop`, new Error(`no harness listed a process of it${listFailure === undefined ? '' : `, and the last harness list that failed, at ${listFailure.at}, said: ${listFailure.message}`}`), 'warning')
-    return isEnded || copies.some((each) => !each.isHosted)
+    if (!isEnded && !isStarting && copies.length === 0) report(`found no process of session ${session} to stop`, new Error(`no harness listed a process of it${listFailure === undefined ? '' : `, and the last harness list that failed, at ${listFailure.at}, said: ${listFailure.message}`}`), 'warning')
+    return isEnded || isStarting || copies.some((each) => !each.isHosted)
   }
 
   const messageShown = new Map<SessionId, boolean>()
@@ -677,7 +681,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
       },
       async session(session, registeredSession, told, by = 'session') {
         await harnessesStarted
-        await refreshRunning()
+        await refreshForRead()
         const [visits, here] = await Promise.all([readVisits(), device, readOwners()])
         const held = registeredSession(session)
         const records = new Map(running.map((each) => [each.session, each]))
@@ -1043,41 +1047,20 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
     }
   }
   let listFailure: { readonly at: string; readonly message: string } | undefined
-  const lists = new Map<string, { readonly list: ReturnType<Harness['list']>; readonly late: Promise<never> }>()
-  const listOf = (provider: ProviderIdentity): ReturnType<Harness['list']> => {
-    const key = JSON.stringify(provider)
-    const asked = lists.get(key)
-    if (asked !== undefined) return Promise.race([asked.list, asked.late])
-    const late = Promise.withResolvers<never>()
-    late.promise.catch(() => undefined)
-    let isLate = false
-    const timer = setTimeout(() => {
-      isLate = true
-      const failure = new LateList(`${provider.mod} has not answered cmod/Harness.list for ${listWaitMs / 1000} s, so cmod serve keeps the sessions it listed last until it answers.`)
-      report('lists the sessions a harness runs', failure, 'warning')
-      late.reject(failure)
-    }, listWaitMs)
-    const list = harnessOf(provider).list().finally(() => {
-      clearTimeout(timer)
-      lists.delete(key)
-      if (isLate) refreshSoon()
-    })
-    lists.set(key, { list, late: late.promise })
-    return Promise.race([list, late.promise])
-  }
   const refreshRunning = sharedPass(async () => {
     await endGoneLaunches()
-    if (isBaseline) await localHarnesses()
-    const { providers, names } = await harnessProviders()
+    const local = await localHarnesses()
+    const { names } = await harnessProviders()
     let hasFailed = served().some((name) => !names.has(name))
-    const listed = await Promise.all(providers.map((provider) => listOf(provider).catch((error: unknown) => {
+    const listed = await Promise.all(local.map((harness) => harness.list().catch((error: unknown) => {
       hasFailed = true
       listFailure = { at: new Date().toISOString(), message: messageOf(error) }
-      if (!(error instanceof LateList || isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided))) report('lists the sessions a harness runs', error, 'warning')
+      if (!(isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided))) report('lists the sessions a harness runs', error, 'warning')
       return []
     })))
     readRunning(keptWhenListFailed(runningOf(listed.flat()), running, hasFailed))
   })
+  const refreshForRead = waitAtMost(readWaitMs, refreshRunning)
   let batching: Timer | undefined
   const refreshSoon = () => {
     batching ??= setTimeout(() => {
@@ -1486,9 +1469,7 @@ const restartMs = 1_000
 
 const adapterWaitMs = 10_000
 
-const listWaitMs = 1000
-
-class LateList extends Error {}
+const readWaitMs = 1000
 
 type Supervised = { isRunning(): boolean; close(): void }
 

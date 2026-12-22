@@ -924,6 +924,28 @@ test.concurrent('cmod serve keeps the replies cmod web serve before 7.0.0 marked
   expect(existsSync(join(home, '.local/share/cmod/web-read.json'))).toBe(false)
 })
 
+test.concurrent('ending a session whose program still waits on a startup dialog ends that program', async () => {
+  const { home, client, act, stop } = await servedHome()
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo "$line" >> "$HOME/hc-asked"; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  get) echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const id = '7d8e9f00-0000-4000-8000-000000000010'
+  await client.request('cmod/Sessions.start', [{ id, cwd: project(home) }])
+
+  const ended = await act('end', id)
+  stop()
+
+  expect(ended).toMatchObject({ ends: 'now' })
+  expect(readFileSync(join(home, 'hc-asked'), 'utf8').split('\n').filter((line) => line.includes('terminal.kill'))).toEqual([expect.stringContaining('"terminal":"t9"')])
+})
+
 test.concurrent('a restart or a reload of a session whose program still waits on a startup dialog is refused with its terminal and the dialog, never answered as asleep', async () => {
   const { home, client, act, stop } = await servedHome()
   await writeFiles(home, {

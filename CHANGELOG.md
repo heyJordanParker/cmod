@@ -13,6 +13,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - `cmod sessions send` and every read of a session answer within a second while a harness's program is stopped or does not answer. They waited 10 seconds, or as long as it stayed silent.
+- `cmod sessions end` ends a session that still waits on a startup dialog. It answered `No session` and left the program running.
 
 ## [32.0.0] - 2026-12-22
 
