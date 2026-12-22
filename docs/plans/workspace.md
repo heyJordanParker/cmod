@@ -145,7 +145,7 @@ Which computer a session lives on is the session record's. A pane never holds it
   Herdr on a second Mac
 -   shows that Mac's own spaces
 +   shows the same Workspace
-  Two Macs change one tab while cut off from each other
+  Two Macs arranged one tab differently, while cut off from each other or before this release
 -   each keeps its own
 +   one version stays, and the other is a tab beside it, named after its Mac
 ```
