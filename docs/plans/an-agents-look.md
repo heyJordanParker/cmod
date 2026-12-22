@@ -51,8 +51,11 @@ Slack, which the Board copies: `users.profile` holds a member's `display_name`, 
 
 ## Architecture
 
-The agent's file is the one place each is written. `icon` takes a name, as nine agent files write it
-today. `picture` takes a file beside the agent's file:
+The agent's file is the one place each is written. `icon` takes a name from the one set every client
+draws, the names in cmod's `rules/replies.md`. That set gains the four that agent files use and it
+lacks: `crown` (cto), `paintbrush` (designer), `tasks` (project-manager), and `verified` (tester). So
+all nine files stay as they are. `core/src/agent.ts` holds the set as the type `Icon`, and a test holds
+the rule's list to it. cmod-claude-code and cmod-web-ui each add the four to the icons they draw. `picture` takes a file beside the agent's file:
 
 ```yaml
 color: orange
