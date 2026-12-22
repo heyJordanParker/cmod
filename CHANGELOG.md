@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.5.1] - 2026-12-22
+
+### Fixed
+
+- `cmod sessions wait` works again for a session on another device. It failed at once with "This program answers no cmod/Sessions.subscribe".
+
 ## [33.5.0] - 2026-12-22
 
 ### Added
