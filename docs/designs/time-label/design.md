@@ -31,10 +31,7 @@ Thread: #th_pcwab7em4btr.
 **GitHub's `<relative-time>` element**, whole. It takes a time and answers "5 minutes ago" or "in 2 hours", changes to
 the date after 30 days, and holds the full time for a pointer. Its `format="micro"` style gives the short units.
 
-Two deviations:
-
-- "5m ago" and "in 2h" keep "ago" and "in" with the short units, because a label sits inside a sentence.
-- A place that is drawn once and never again shows the clock time, because a relative label there turns false.
+One deviation: "5m ago" and "in 2h" keep "ago" and "in" with the short units <- a label sits inside a sentence.
 
 ### API changes
 
@@ -91,18 +88,18 @@ app, `timeLabel` and `ago` in Claude Code, and `localTimeOf`, both `ago`, and `s
 
 | Place | Today | Once this ships |
 | --- | --- | --- |
-| a time chip, web app and Herdr | today 14:30 | 5m ago, or in 2h |
-| a time chip in Claude Code | today 14:30 | 14:30, and "yesterday 14:30" as today |
+| a time chip, in all three apps | today 14:30 | 5m ago, or in 2h |
 | a post's own time, web app | 14:30 or 2:30 PM | 5m ago |
 | a post's own time, Herdr | 5m | 5m ago |
 | a row's age, every app and `cmod board` | 5m | 5m ago |
 | a clock time in Usage | 2:30 PM, by the computer | 14:30 |
 
-- **The clock time stays one press away.** Each relative label in the web app and Herdr opens the card the time chip has
-  today: the full date and time, the time in UTC, and how long ago. A pointer opens it, and a press does on a phone.
-  A post's own time gets that card too.
-- **Claude Code shows the clock time.** Its terminal draws a message once, so "in 2h" would still say so three hours
-  later. A chip there loses only the word "today".
+- **The clock time stays one press away.** A time chip and a post's own time in the web app and Herdr open the card the
+  time chip has today: the full date and time, the time in UTC, and how long ago. A pointer opens it, and a press does
+  on a phone.
+- **A press on a row's age still opens the row,** and a long press on the iPhone still opens the row's menu. Only a
+  pointer that rests on the age shows the card.
+- **A chip in Claude Code stays true after it is drawn.** Its label can be up to a minute late.
 - **What stays as it is:** the day lines between posts, the days under a chart, when a snoozed row comes back, and how
   long until a usage limit resets. None of them is the time of a thing: they are headings, a choice, and a length.
 
@@ -117,19 +114,34 @@ app, `timeLabel` and `ago` in Claude Code, and `localTimeOf`, both `ago`, and `s
 One pure function in `core/src/references.ts`. The library ships first, then each app on it. The web app and Herdr draw
 the labels on screen again each minute, as the web app does for `ago` today.
 
+**Claude Code draws a chip again too.** A `ui.render` hook that reads a `mod.state` value draws again when the value
+changes. cmod-claude-code ran it: a chip on screen, one scrolled away and back, one in a resumed session, and one in a
+typed prompt each showed the new value. One redraw draws every row the mod styles, and costs 65 ms of CPU in a
+conversation of 229 messages. So each session runs one timer:
+
+| The nearest drawn chip is | The timer writes | It costs an idle session |
+| --- | --- | --- |
+| under an hour away | each whole minute | 0.1% of a core |
+| under a day away | each whole hour | 65 ms an hour |
+| further away, or there is none | never | nothing |
+
+The mod cannot tell that a chip was scrolled away, so that chip counts as drawn.
+
 ## Verification
 
 1. `core/tests/references.test.ts`, red first: each row of the table, in `Europe/Helsinki` and in `UTC`, with a time on
    each side of midnight and of a daylight saving change.
 2. `rg "timeChip|localTimeOf|function ago|const ago|fromNow|toLocaleTimeString"` finds none in the three apps' code, and
    none in `cli/src/commands/board.ts`.
-3. Live on Jordan's Mac: one post's time and one chip in the web app and Herdr in the same minute, and the chip in
-   Claude Code, one picture of each. The same post at phone size, its time pressed.
+3. Live on Jordan's Mac: one chip in the web app, Herdr, and Claude Code in the same minute, and one post's time in the
+   first two, one picture of each. The same post at phone size, its time pressed, and a press on a row's age.
+4. In Claude Code, a chip drawn at "now" reads "2m ago" two minutes later, with no key pressed. An idle session with
+   that chip uses at most 0.3% of a core.
 
 ## Done when
 
-- One post and one chip show the same label in the web app and Herdr on Jordan's Mac, and the chip shows its clock time
-  in Claude Code.
+- One chip shows the same label in the web app, Herdr, and Claude Code on Jordan's Mac, and one post's time does in the
+  first two.
 - No time from today shows its date, and no clock time shows AM or PM.
 - A press on a time shows its full date and clock time, on the Mac and on the phone.
 
@@ -138,3 +150,4 @@ the labels on screen again each minute, as the web app does for `ago` today.
 1. The first.
 2. Every place that shows a time is listed, with what stays. Claude Code shows the clock time, because it draws once. The
    card with the full time stays, and a post's own time gets it.
+3. Claude Code shows a relative label too, and draws it again on one timer. A press on a row's age opens the row.
