@@ -31,7 +31,7 @@ Source: those two posts, and #th_6crzzlnbhgis.
 tmux. Its server holds the layout, and each terminal only shows it.
 
 ```text
-tmux server             -> cmod serve holds the Workspace
+tmux server             -> the one cmod serve that writes the Workspace, for every computer
 session                 -> a space
 window                  -> a tab
 layout                  -> a tab's tree of splits and sizes
@@ -41,6 +41,8 @@ split-window, move-pane, resize-pane, kill-pane -> the operations below
 ```
 
 - Deviation: the layout is stored, where tmux loses it with its server <- "my workspace setup is persistent"
+- Deviation: another computer takes the writing over when the writer does not answer, where tmux stops with
+  its server <- "my workspace setup is persistent"
 - Deviation: panes show sessions of several computers <- "WHERE the session happens to live is irrelevant"
 - Deviation: focus and zoom stay in each app, where tmux shares them <- two Macs open at once would take
   each other's focus
@@ -157,15 +159,17 @@ the second, and he has not seen it yet.
 
 | Fact | Store | Its one writer |
 | --- | --- | --- |
-| each space | `workspace` database, `space/<id>` | the `cmod serve` of the space's `computer` |
-| each tab, with its splits, sizes, and panes | `workspace` database, `tab/<id>` | the `cmod serve` of its space's `computer` |
+| each space | `workspace` database, `space/<id>` | the writer |
+| each tab, with its splits, sizes, and panes | `workspace` database, `tab/<id>` | the writer |
+| the id of the last change of each app, keyed by its mod and computer | `workspace` database, `applied/<mod>/<computer>`, in the same transaction as the tabs it changed | the writer |
+| which computer is the writer, and its `term` | `workspace` database, `writer` | the computer that takes over |
 | which terminal runs a shell's pane | the terminal's label `cmod.pane` in herdr-core | the app that opened it |
 | focus, zoom, scroll | the app | the app |
 | whether a session runs, and where | its session record | #th_d6ejx74gt74p |
 
-**Every tab has one writer.** The other computers send their changes to it, as they do for a Board thread, and
-it applies them in turn. `cmod/Terminal.show` goes the same way. When that computer is off, a computer
-writes its own copy, and only then can two versions exist. The operation for that is below.
+**The Workspace has one writer, as tmux has one server.** The other computers send it their changes, and it
+applies them in turn. `cmod/Terminal.show` goes the same way. An operation can touch two tabs, so one
+computer writes them all. A space's `computer` says only where its new sessions start.
 
 ### The states of a pane
 
@@ -213,7 +217,19 @@ the pane's id. The pane never names a terminal, so it cannot point at nothing.
 
 **The app starts:** it reads `get()` and draws it. **It quits:** nothing is written.
 
-**Two computers change one tab while its writer is off or they are cut off from each other**
+**The writer does not answer**
+
+| Step | Written | Killed here |
+| --- | --- | --- |
+| 1 | after 10 s, today's `deviceWaitMs`, the computer with the change writes itself as `writer`, `term` one higher | it is the writer when it starts |
+| 2 | it applies the change | sent again, and applied once |
+
+The app drew the change at once, so the person waits for nothing. The old writer reads the new `writer` when
+it connects, and sends its changes there from then on. Two that took over at once have equal terms, and
+CouchDB's rule picks one. So no computer that is retired, or that comes back under a new id, stops the
+Workspace.
+
+**Two computers changed one tab while cut off from each other**
 
 | Step | Written | Killed here |
 | --- | --- | --- |
@@ -227,9 +243,16 @@ session the first one shows.
 
 | Step | Written | Killed here |
 | --- | --- | --- |
-| 1 | the database `workspace` is empty, so Herdr turns its `docs.json` into spaces and tabs, naming each pane's session, with each tab's tiling from anyhost's `windows/<device>.json`, and sends them in one `change` | the database is still empty, so it runs again |
+| 1 | the database `workspace` is empty, so Herdr turns its `docs.json` into spaces and tabs, naming each pane's session and taking each tab's tiling from anyhost's `windows/<device>.json`, and sends them in one `change` | the database is still empty, so it runs again |
 
-The first Mac to do so sets the Workspace. A second one adds only the spaces it alone has.
+**The ids of this one change come from what they name**, so two Macs give the same thing the same id:
+
+- a space's from its name and folder
+- a tab's from its space and the sessions in it
+
+So a second Mac's space with the same name and folder is the same space. It adds each tab that shows a session
+no tab shows yet, and skips the rest. Two Macs that start before either heard the other write the same ids.
+CouchDB's rule picks one version of each, and the other is dropped, because it shows the same sessions.
 
 ## Verification
 
@@ -239,7 +262,9 @@ The first Mac to do so sets the Workspace. A second one adds only the spaces it 
    start a session. A shot after each equals the shot before.
 3. With the relay refused, close a tab of two sessions. Both are archived and ended, and the tab is gone.
 4. Two test computers: change two tabs at once, then one tab at once, 20 times. Every operation is in the
-   result. Then change that tab on both while cut off. Both arrangements are there.
+   result. Then change that tab on both while cut off. Both arrangements are there. Then retire
+   the writer, and change a tab: the other computer is the writer.
+   First start: two Macs that share one space start while cut off. After they meet, that space is there once.
 5. Live: kill every cmod process and Herdr on Jordan's Mac. `cmod workspace --json` and a shot are the same
    before and after.
 
