@@ -3458,15 +3458,30 @@ test("the cmod plugin sends the message an askMail act carries when no mod answe
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   tested.fakes.cmod.call = async () => ({ refuse: 'No deploys from here.' })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
-  const ask = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'askMail', input: { mail: { ...arrivedMail, type: 'note' }, send: { type: 'note', text: 'Tests pass.' } } }, caller: 'cmod' } as never)
+  const ask = (id: number) => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'askMail', input: { mail: { ...arrivedMail, id, type: 'note' }, send: { type: 'note', text: 'Tests pass.' } } }, caller: 'cmod' } as never)
   const appended = () => tested.calls.filter((call) => call.call === 'session.append').length
 
-  expect(await ask()).toEqual({ value: { sent: true } })
+  expect(await ask(3)).toEqual({ value: { sent: true } })
   expect(appended()).toBe(1)
   await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'mail' }] }, caller: 'demo' } as never)
 
-  expect(await ask()).toEqual({ value: { refuse: 'No deploys from here.' } })
+  expect(await ask(4)).toEqual({ value: { refuse: 'No deploys from here.' } })
   expect(appended()).toBe(1)
+})
+
+test('mail a session already took is answered as sent when it is asked again, though a mod now redirects it, so one message never reaches two sessions', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  tested.fakes.cmod.call = async () => ({ session: 'fork' })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  const ask = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'askMail', input: { mail: { ...arrivedMail, type: 'note' }, send: { type: 'note', text: 'Tests pass.' } } }, caller: 'cmod' } as never)
+  const first = await ask()
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'mail' }] }, caller: 'demo' } as never)
+
+  const second = await ask()
+
+  expect(first).toEqual({ value: { sent: true } })
+  expect(second).toEqual({ value: { sent: true } })
+  expect(tested.calls.filter((call) => call.call === 'session.append').length).toBe(1)
 })
 
 test("the cmod plugin answers the askSend act with what a mod's beforeSend answers, and with nothing when no mod listens", async () => {

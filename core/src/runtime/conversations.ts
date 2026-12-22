@@ -543,6 +543,7 @@ export function serveConversations({
   }
 
   const enteredMail = keptIds(enteredMailKept)
+  const answeringMail = new Map<number, Promise<unknown>>()
   const handle = async (method: string, params: unknown, signal: AbortSignal): Promise<unknown> => {
     const answered = await held.handler(method, params, signal)
     if (answered !== undefined) return answered.result
@@ -1384,15 +1385,23 @@ export function serveConversations({
     }
     if (action === 'askMail' || action === 'askMails') {
       const answerAsk = async ({ mail, process, send }: { readonly mail: Mail; readonly process?: SessionData['process']; readonly send?: unknown }) => {
+        if (send !== undefined && enteredMail.has(mail.id)) return { sent: true }
         const answer = await askMail(mail, process)
         if (send === undefined || (answer !== null && Object.keys(answer).length > 0)) return answer
         if (!enteredMail.has(mail.id)) await perform(caller, 'send', send, task)
         enteredMail.add(mail.id)
         return { sent: true }
       }
-      if (action === 'askMail') return answerAsk(input as Parameters<typeof answerAsk>[0])
+      const answerOnce = (ask: Parameters<typeof answerAsk>[0]) => {
+        const known = answeringMail.get(ask.mail.id)
+        if (known !== undefined) return known
+        const answering = answerAsk(ask).finally(() => answeringMail.delete(ask.mail.id))
+        answeringMail.set(ask.mail.id, answering)
+        return answering
+      }
+      if (action === 'askMail') return answerOnce(input as Parameters<typeof answerAsk>[0])
       const answers: unknown[] = []
-      for (const ask of (input as { readonly asks: Parameters<typeof answerAsk>[0][] }).asks) answers.push(await answerAsk(ask))
+      for (const ask of (input as { readonly asks: Parameters<typeof answerAsk>[0][] }).asks) answers.push(await answerOnce(ask))
       return answers
     }
     if (action === 'askSend') return askSend((input as { readonly mail: Mail }).mail)
