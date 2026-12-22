@@ -4,11 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `cmod sessions send --task <board task>` and `session.send({ task })` count a message to a Board task, and `mail.context.tasks` names the tasks a message counts to: the one it was sent on, a Board event's thread, or each thread its text names.
+
 ## [32.0.0] - 2026-12-22
 
 ### Added
 
-- `cmod sessions send --task <board task>` and `session.send({ task })` count a message to a Board task, and `mail.context.tasks` names the tasks a message counts to: the one it was sent on, a Board event's thread, or each thread its text names.
 - `session.commands()` lists the slash commands and Skills a running session takes, on any device, with each one's description and source. `cmod sessions read commands [<session>]` prints them.
 - A harness's mod provides `cmod/HarnessSession` in each session, with `abort`, `compact`, `reload`, and `callTool`, and its program's `cmod/Harness` provider answers `translate`, typed by `Attributes` and `Request` from `@cmodjs/core`.
 - An agent is one Markdown file, `.agents/agents/<name>.md`, or a folder that holds the same file as `AGENT.md` with more instructions in `instructions/*.md`.
