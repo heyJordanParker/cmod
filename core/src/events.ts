@@ -727,6 +727,12 @@ export type TurnStartInput = {
     agentId?: string;
 };
 
+export type TurnStepInput = {
+    turnId: string;
+    index: number;
+    agentId?: string;
+};
+
 export type TurnStartResult = {
     turnId: string;
 };

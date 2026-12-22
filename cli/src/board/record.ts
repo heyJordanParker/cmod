@@ -346,6 +346,11 @@ export function rootOf(log: Log, id: string): Message | undefined {
   return message === undefined ? undefined : message.re === null ? message : log.messages.get(message.re)
 }
 
+export function hasReplied(log: Log, root: Message, post: string, actor: string): boolean {
+  const ids = log.threads.get(root.id) ?? []
+  return ids.slice(ids.indexOf(post) + 1).some((id) => log.messages.get(id)?.by.actor === actor)
+}
+
 export function threadOf(log: Log, root: Message): Thread {
   return { root, replies: (log.threads.get(root.id) ?? []).map((id) => log.messages.get(id)).filter((reply): reply is Message => reply !== undefined) }
 }

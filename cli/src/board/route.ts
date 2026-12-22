@@ -14,7 +14,7 @@ import { byOf, sessionOfActor } from './identity.js'
 import { createInbox, type Inbox } from './inbox.js'
 import { isModChannel, isThreadId, type Holder } from './ids.js'
 import { changesOf, labelsOf, type LabelChange } from './labels.js'
-import { isChannelEntry, rootOf, type BoardEntry, type ThreadEntry } from './record.js'
+import { isChannelEntry, hasReplied, rootOf, type BoardEntry, type ThreadEntry } from './record.js'
 import { createChecks } from './blockers.js'
 import { createScheduler, runInShell, type Ran, type Scheduler, type Stored } from './schedules.js'
 import { createAliases } from './aliases.js'
@@ -61,7 +61,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly intake: (session: string, post: string) => void; readonly turnEnded: (session: string) => void; readonly refreshed: (session: string) => void; readonly close: () => Promise<void> }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly refreshed: (session: string) => void; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -126,6 +126,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
   const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now)
   const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session))
+  const taken = new Map<string, readonly { readonly post: string; readonly text: string }[]>()
   const statuses = createStatuses({
     now,
     after,
@@ -610,11 +611,23 @@ export function openBoard(options: BoardOptions): ServedBoard {
     opened,
     sessionHere: (session) => hasScheduler && scheduler.sessionHere(session),
     titled,
-    intake: (session, post) => {
-      const id = aliases.in(post)
-      const log = engine.logFor(id)
-      const root = log === undefined ? undefined : rootOf(log, id)
-      if (root !== undefined) statuses.set(root.id, `person+${sessions.actingAs?.(session) ?? session}`, session)
+    intake: (session, post, text) => {
+      taken.set(session, [...(taken.get(session) ?? []), { post: aliases.in(post), text }])
+    },
+    answering(session, unsent) {
+      const held = taken.get(session)
+      if (held === undefined) return
+      const isUnsent = ({ text }: { readonly text: string }) => unsent.some((each) => each.includes(text))
+      const waiting = held.filter(isUnsent)
+      if (waiting.length === 0) taken.delete(session)
+      else taken.set(session, waiting)
+      const actor = `person+${sessions.actingAs?.(session) ?? session}`
+      for (const { post } of held.filter((each) => !isUnsent(each))) {
+        const log = engine.logFor(post)
+        const root = log === undefined ? undefined : rootOf(log, post)
+        if (log === undefined || root === undefined || hasReplied(log, root, post, actor)) continue
+        statuses.set(root.id, actor, session)
+      }
     },
     turnEnded: (session) => statuses.clearSession(session),
     refreshed: (session) => statuses.refresh(session),

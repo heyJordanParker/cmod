@@ -623,7 +623,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         writeAtomically(eventsPath(storeFolder(process.env)), `${JSON.stringify({ ceiling })}\n`).catch((error: unknown) => report('kept no event cursor, so the next start may give an event number again', error, 'warning')),
     },
     board: board.implementation,
-    onIntake: (mail) => mail.post === undefined || board.intake(mail.session, mail.post),
+    onIntake: (mail) => mail.post === undefined || board.intake(mail.session, mail.post, mail.text),
+    onAnswering: (session, unsent) => board.answering(session, unsent),
     onTurn: (session, change) => (change === 'ended' ? board.turnEnded(session) : board.refreshed(session)),
     onFilesWatched: () => filesWatch.look(),
     onProvidersChange: async (name) => {

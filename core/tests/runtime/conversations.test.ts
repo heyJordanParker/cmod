@@ -2287,6 +2287,28 @@ test("a session tells cmod serve it took a peer's message when the message enter
   expect({ held, took }).toEqual({ held: [], took: [{ session: 'here', text }] })
 })
 
+test("a session tells cmod serve its model answers, naming each message the request does not hold yet, and nothing for a subagent's request", async () => {
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  const answering: unknown[] = []
+  const spy: FakeServe['fetch'] = (url, init) => {
+    const sent = init?.body === undefined ? [] : ([JSON.parse(String(init.body))] as unknown[]).flat() as { readonly method?: string; readonly params?: unknown }[]
+    for (const { method, params } of sent) if (method === '$/answering') answering.push(params)
+    return serve.fetch(url, init)
+  }
+  const here = await connected({ ...serve, fetch: spy }, 'here')
+  const step = (index: number, agentId?: string) => here.router.dispatch('turn.step', { turnId: 'turn-1', index, ...(agentId === undefined ? {} : { agentId }) }, async () => undefined)
+  await here.router.dispatch('turn.start', { text: 'Run the suite', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
+
+  await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'here', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' })
+  await step(0)
+  await step(1, 'agent-1')
+  await here.router.dispatch('tool.call', { tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_1' } as never, async () => ({}) as never)
+  await step(2)
+  await settled(here)
+
+  expect(answering).toEqual([{ session: 'here', unsent: ['<cmod-message id="1">\nRerun the deploy\n</cmod-message>'] }, { session: 'here', unsent: [] }])
+})
+
 test("a session tells cmod serve the permission mode of a main-agent classic hook input, once for each change, and none of a subagent's", async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const statuses: unknown[] = []

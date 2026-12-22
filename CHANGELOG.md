@@ -41,6 +41,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- An agent shows as thinking about a post only once its model answers a request that holds the post, and never again after its reply there. It showed from the post's delivery, even while the agent worked on something else, and came back after the reply.
 - A message whose `beforeMail` answer came late no longer reaches two sessions. A session that already took a message answers that it has it when it is asked again.
 - An end asked while a prompt or a Board mention enters a session waits for the turn it starts, instead of stopping the session with the prompt unanswered.
 - A `cmod/Sessions` provider tells `Change` with `part: 'running'` and `data: null` for a session it no longer answers, so each other device's list drops it. A session told that way is not deleted.

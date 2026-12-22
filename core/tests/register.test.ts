@@ -207,8 +207,23 @@ test('a mod with no panes, styles, toasts, or listeners registers 43 Claude Code
     'ui.render',
   ]
   expect(bare.registrations.map((registration) => registration.pattern)).toEqual(everyMod)
-  expect(cmod.registrations.map((registration) => registration.pattern)).toEqual([...everyMod, 'session.append', 'session.receive', 'session.end', 'agent.spawn', 'tool.offer', 'agent.offer', 'prompt.attachment', 'turn.start', 'turn.complete'])
-  expect([bare.registrations.length, cmod.registrations.length]).toEqual([43, 52])
+  expect(cmod.registrations.map((registration) => registration.pattern)).toEqual([...everyMod, 'session.append', 'session.receive', 'session.end', 'agent.spawn', 'tool.offer', 'agent.offer', 'prompt.attachment', 'turn.start', 'turn.step', 'turn.complete'])
+  expect([bare.registrations.length, cmod.registrations.length]).toEqual([43, 53])
+})
+
+test("a model's streamed response passes through the cmod plugin piece by piece, unchanged", async () => {
+  const cmod = fakeOn()
+  registerCmodPlugin(cmod.on, defineMod({ name: 'cmod', setup: () => undefined }), {})
+  const hook = cmod.registrations.find((registration) => registration.pattern === 'turn.step')?.hook as unknown as (...args: unknown[]) => AsyncGenerator<string, string>
+  const response = async function* () {
+    yield 'The '
+    yield 'build passed.'
+    return 'whole response'
+  }
+
+  const stream = hook({}, { turnId: 'turn-1', index: 0 }, response)
+
+  expect([await stream.next(), await stream.next(), await stream.next()]).toEqual([{ done: false, value: 'The ' }, { done: false, value: 'build passed.' }, { done: true, value: 'whole response' }])
 })
 
 test("the cmod plugin's ui.render matches only the components it draws, so its redraws never reach the transcript, and a mod's matches only the components core draws for a mod", () => {

@@ -1,4 +1,4 @@
-import type { Args, Caught, EngineInterface, EventResult, Frozen, Next, On, PluginOptions, ToolCallArgs } from 'claude-code'
+import type { Args, Caught, Chunk, EngineInterface, EventResult, Frozen, Next, On, PluginOptions, StreamNext, ToolCallArgs } from 'claude-code'
 import { hotkeyCommand } from '../records.js'
 import { createModRuntime, harnessEventOf, type HarnessSession, type HarnessUi, type ModRuntime } from '../harness.js'
 import type { ModDefinition } from '../mod.js'
@@ -146,6 +146,15 @@ function routeCallFailure(_$: EngineInterface, eventInput: Frozen<Args<'cmod.cal
   return handlerOf(passOn.event).failed(passOn.event, eventInput, passOn) as Promise<EventResult<'cmod.call'>>
 }
 
+async function* hearStep(_$: EngineInterface, eventInput: Frozen<Args<'turn.step'>>, passOn: StreamNext<'turn.step'>): AsyncGenerator<Chunk<'turn.step'>, EventResult<'turn.step'>> {
+  const response = passOn(eventInput)
+  const first = await response.next()
+  void handlerOf('turn.step')('turn.step', eventInput, async () => undefined)
+  if (first.done === true) return first.value
+  yield first.value
+  return yield* response
+}
+
 function hideHotkey(_$: EngineInterface, eventInput: Frozen<Args<'command.describe'>>, passOn: Next<'command.describe'>): Promise<EventResult<'command.describe'>> {
   return handlerOf('command.describe')('command.describe', eventInput, passOn) as Promise<EventResult<'command.describe'>>
 }
@@ -172,6 +181,7 @@ export function registerCmodPlugin<State extends object, Declared extends Option
   addHook('agent.offer', routeToMod).catch(routeFailure)
   addHook('prompt.attachment', routeToMod).catch(routeFailure)
   addHook('turn.start', routeToMod).catch(routeFailure)
+  addHook('turn.step', hearStep)
   addHook('turn.complete', routeToMod).catch(routeFailure)
 }
 

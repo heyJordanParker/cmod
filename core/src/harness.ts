@@ -7,7 +7,7 @@ import { createLifecycle, readPlugin, type Lifecycle, type ServeCmodPlugin } fro
 import type { PermissionRoutes } from './runtime/permission-check.js'
 import type { AgentInfo, AskOptions, CommandInfo, ElementTable, PaneCloseArgs, PaneOpenArgs, RenderElement, RenderSurface, ResolveInput, ToastOptions, UiCopyArgs, UiCopyResult, UiFocusArgs, UiFocusResult, UiLogOptions, UiOpenResult, UiPane, UiScrollArgs, UiScrollResult as UiScrollReply } from './ui/types.js'
 import { hotkeyCommand } from './records.js'
-import type { AgentOfferInput, AgentOfferResult, AgentSpawnInput, AgentSpawnResult as AgentSpawnAnswer, ClassicHookEvent, ClassicHookInputs, ClassicResultOf, CommandDescribeInput, CommandDescribeResult, CommandPresentation, CommandRunInput, PromptAttachmentInput, PromptAttachmentResult, PromptContextInput, PromptContextResult, PromptSubmitInput, PromptSubmitResult as PromptSubmitAnswer, SessionAppendInput, SessionAppendResult as SessionAppendAnswer, SessionCompactInput, SessionCompactResult, SessionEndInput, SessionEndResult, SessionMeasureInput, SessionMeasureResult, SessionReceiveInput, SessionReceiveResult, SessionStartInput, SessionStartResult, SkillPromptInput, SkillPromptResult, ToolCallEnvelope, ToolCallInput, ToolCallResult as ToolCallAnswer, ToolCheckInput, ToolCheckResult, ToolOfferInput, ToolOfferResult, TurnCompleteInput, TurnCompleteResult, TurnStartInput, TurnStartResult, UiPressResult, UiScrollInput, UiScrollResult } from './events.js'
+import type { AgentOfferInput, AgentOfferResult, AgentSpawnInput, AgentSpawnResult as AgentSpawnAnswer, ClassicHookEvent, ClassicHookInputs, ClassicResultOf, CommandDescribeInput, CommandDescribeResult, CommandPresentation, CommandRunInput, PromptAttachmentInput, PromptAttachmentResult, PromptContextInput, PromptContextResult, PromptSubmitInput, PromptSubmitResult as PromptSubmitAnswer, SessionAppendInput, SessionAppendResult as SessionAppendAnswer, SessionCompactInput, SessionCompactResult, SessionEndInput, SessionEndResult, SessionMeasureInput, SessionMeasureResult, SessionReceiveInput, SessionReceiveResult, SessionStartInput, SessionStartResult, SkillPromptInput, SkillPromptResult, ToolCallEnvelope, ToolCallInput, ToolCallResult as ToolCallAnswer, ToolCheckInput, ToolCheckResult, ToolOfferInput, ToolOfferResult, TurnCompleteInput, TurnCompleteResult, TurnStartInput, TurnStartResult, TurnStepInput, UiPressResult, UiScrollInput, UiScrollResult } from './events.js'
 import type { Frozen, PaneCloseInput, RenderInput, UiPressArgument } from './ui/types.js'
 export type { ClassicHookEvent, ClassicHookInputs, CommandPresentation, SessionCompactResult }
 
@@ -281,6 +281,7 @@ type EngineInputs = {
   'prompt.attachment': PromptAttachmentInput
   'skill.prompt': SkillPromptInput
   'turn.start': TurnStartInput
+  'turn.step': TurnStepInput
   'turn.complete': TurnCompleteInput
   'tool.offer': ToolOfferInput
   'tool.call': ToolCallInput
@@ -308,6 +309,7 @@ type EngineAnswers = {
   'prompt.attachment': PromptAttachmentResult
   'skill.prompt': SkillPromptResult
   'turn.start': TurnStartResult
+  'turn.step': void
   'turn.complete': TurnCompleteResult
   'tool.offer': ToolOfferResult
   'tool.call': ToolCallAnswer
@@ -341,6 +343,7 @@ export const harnessEvents = {
   promptAttachment: ['prompt.attachment'],
   promptExpansion: ['classic.UserPromptExpansion', 'skill.prompt'],
   turnStart: ['turn.start'],
+  turnStep: ['turn.step'],
   turnEnd: ['turn.complete', 'classic.Stop', 'classic.StopFailure'],
   toolOffer: ['tool.list', 'tool.offer'],
   toolCall: ['tool.call'],

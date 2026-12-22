@@ -75,6 +75,7 @@ export const sessionActs = {
   tasks: '$/tasks',
   message: '$/message',
   took: '$/took',
+  answering: '$/answering',
 } as const
 
 export type HarnessAct = 'prompt' | 'abort' | 'compact' | 'reload' | 'callTool'
@@ -853,6 +854,7 @@ export function routeSessions({
   onProvidersChange = () => undefined,
   onIntake = () => undefined,
   onTurn = () => undefined,
+  onAnswering = () => undefined,
   onFilesWatched = () => undefined,
   cursors,
 }: {
@@ -874,6 +876,7 @@ export function routeSessions({
   readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
   readonly onIntake?: (mail: Mail) => void
   readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void
+  readonly onAnswering?: (session: SessionId, unsent: readonly string[]) => void
   readonly onFilesWatched?: () => void | Promise<void>
   readonly cursors?: CursorStore
 }): SessionRouting {
@@ -2614,6 +2617,12 @@ export function routeSessions({
         statusHeardAt.set(registration.session, heardAt)
         if (told.status !== undefined && told.status !== registration.told.status) await computer.moveSession(registration.session, { isTurnOpen: told.status !== 'ready' })
         changed({ session: registration.session, part: 'status' })
+        return { result: null }
+      }
+      if (method === sessionActs.answering) {
+        const registration = registrations.get(connection)
+        const { session, unsent } = (isObject(params) ? params : {}) as { readonly session?: unknown; readonly unsent?: unknown }
+        if (registration !== undefined && registration.session === session && Array.isArray(unsent)) onAnswering(registration.session, unsent.map(String))
         return { result: null }
       }
       if (method === sessionActs.took) {

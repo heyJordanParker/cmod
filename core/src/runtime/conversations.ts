@@ -411,6 +411,10 @@ export function serveConversations({
     if (agent === '') turnMoved(true)
     return next(e)
   })
+  router.add('turn.step', async (e, next) => {
+    if (e.agentId === undefined && session !== '') local.client.notify(sessionActs.answering, { session, unsent: intoTurn.map(({ text }) => text) })
+    return next(e)
+  })
   router.add('session.end', async (e, next) => {
     if (session !== '') local.client.notify(sessionActs.end, { session, reason: e.reason } satisfies SessionEnded)
     return next(e)
