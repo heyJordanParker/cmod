@@ -15,7 +15,8 @@ import { agentsInterface, boardInterface, databaseInterface, telemetryInterface,
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { EndReason, HarnessChange, ReleasePolicy, SessionEnd, SessionProcess, SessionStartWire } from '@cmodjs/core/src/session/session.js'
+import { contextOf } from '@cmodjs/core/src/runtime/mail-context.js'
+import type { EndReason, HarnessChange, MailContext, ReleasePolicy, SessionEnd, SessionProcess, SessionStartWire } from '@cmodjs/core/src/session/session.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
 import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import { isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
@@ -1496,7 +1497,7 @@ export function keepRunning({ program, argv }: Adapter, report: (error: unknown)
   }
 }
 
-type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; fromAgent: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; post: string | null; sentAt: string; handedAt: string | null; deliveredAt: string | null; failure: string | null; discarded: string | null; task: string | null; via: string | null }
+type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; fromAgent: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; post: string | null; sentAt: string; handedAt: string | null; deliveredAt: string | null; failure: string | null; discarded: string | null; task: string | null; via: string | null; context: string | null }
 
 type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null; held: string | null; isForeground: number | null }
 
@@ -1662,6 +1663,9 @@ const mailAgentDefinitions = `create table registered (mod text not null, kind t
 create table defined_agents (session text primary key, agent text not null);
 pragma user_version = 33;`
 
+const mailContexts = `alter table queue add column context text;
+pragma user_version = 34;`
+
 const mailMarks = `alter table agents add column pinned integer not null default 0;
 alter table agents add column resting integer not null default 0;
 pragma user_version = 25;`
@@ -1791,6 +1795,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 30) db.transaction(() => db.exec(mailPost))()
   if (version() === 31) db.transaction(() => db.exec(mailChoices))()
   if (version() === 32) db.transaction(() => db.exec(mailAgentDefinitions))()
+  if (version() === 33) db.transaction(() => db.exec(mailContexts))()
   const carryDefinition = (to: SessionId, from: SessionId) => void db.query('insert or ignore into defined_agents (session, agent) select ?1, agent from defined_agents where session = ?2').run(to, from)
   const launchOf = (session: SessionId): Launch | undefined => {
     const row = db.query<LaunchRow, [string]>('select * from launches where session = ? and openedAt is not null').get(session)
@@ -1848,11 +1853,11 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   }
   const agentSessions = (agent: string): readonly SessionId[] => db.query<{ session: string }, [string]>('select session from agent_sessions where agent = ? and isBranch = 0 order by at desc, rowid desc').all(agent).map((row) => SessionId.parse(row.session))
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
-  const queue = (sent: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>) =>
+  const queue = (sent: Parameters<SessionComputer['queue']>[0]) =>
     MailId.parse(
       db
-        .query('insert into queue (session, "from", fromTitle, fromAgent, sender, caller, type, text, replyTo, asUser, post, sentAt, task) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.fromAgent ?? null, sent.sender ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.post ?? null, sent.sentAt, sent.task ?? null).lastInsertRowid,
+        .query('insert into queue (session, "from", fromTitle, fromAgent, sender, caller, type, text, replyTo, asUser, post, sentAt, task, context) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.fromAgent ?? null, sent.sender ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.post ?? null, sent.sentAt, sent.task ?? null, sent.context === undefined ? null : JSON.stringify(sent.context)).lastInsertRowid,
     )
   const isQueued = (mail: MailId) => db.query('select 1 from queue where id = ? and deliveredAt is null and failure is null').get(mail) !== null
   const isJoinable = (mail: MailId) => db.query('select 1 from queue where id = ? and deliveredAt is null and failure is null and handedAt is null').get(mail) !== null
@@ -1888,6 +1893,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       ...(row.replyTo === null ? {} : { replyTo: MailId.parse(row.replyTo) }),
       asUser: row.asUser === 1,
       ...(row.post === null ? {} : { post: row.post }),
+      context: row.context === null ? contextOf(row.text) : (JSON.parse(row.context) as MailContext),
       sentAt: row.sentAt,
       ...(row.handedAt === null ? {} : { handedAt: row.handedAt }),
       ...(row.deliveredAt === null ? {} : { deliveredAt: row.deliveredAt }),

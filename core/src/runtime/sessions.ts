@@ -541,6 +541,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
         if (message.text.trim() === '') throw new Error(`${name}: send needs text.`)
         if (message.as === Session && isHere()) throw new Error(`${name}: session ${id()} cannot send as itself to itself.`)
         if (message.as === Session && current.id === '') throw new Error(`${name}: as: Session sends from the session the code runs in, and a cmod run script runs in none.`)
+        if (message.task !== undefined && isHere()) throw new Error(`${name}: send takes task only for a message to another session, and ${id()} is this one.`)
         if (isHere()) {
           await sendHere(message)
           return { state: 'delivered' }

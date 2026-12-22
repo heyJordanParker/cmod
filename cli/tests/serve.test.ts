@@ -699,6 +699,19 @@ test.concurrent("a message to a running session no cmod plugin holds survives a 
   ])
 })
 
+test.concurrent('cmod sessions send --task counts the message to that Board task, whatever its text names, after a cmod serve restart too', async () => {
+  const first = await servedHome()
+  const sent = await cmodWith(first.home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'older', 'Fix it as #th_qdrjymwpdks7 says.', '--task', 'th_gd2mg6oo5hsq')
+  await first.stopped()
+
+  const { client, stop } = await servedHome({}, first.home)
+  const mail = await client.request<readonly { readonly context: { readonly tasks: readonly string[] } }[]>('cmod/Sessions.read', ['older', 'mail', {}])
+  stop()
+
+  expect(sent).toMatchObject({ exitCode: 0, stderr: '' })
+  expect(mail.map(({ context }) => context.tasks)).toEqual([['th_gd2mg6oo5hsq']])
+})
+
 test.concurrent('cmod serve reads a session record Claude Code left with bytes after its JSON, so a running session lists as running, and finds one session by its id', async () => {
   const { home, client, stop } = await servedHome()
   await recordedRunning(home, { '.claude/sessions/1.json': `${olderRecord(home, { status: 'idle' })}}` }, 1, 'status')

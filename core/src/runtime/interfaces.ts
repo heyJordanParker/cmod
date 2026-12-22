@@ -676,7 +676,8 @@ export type RegisteredSessionOf = (session: string) => RegisteredSession | undef
 export type ToldAt = ReadonlyMap<string, number>
 
 export type { Mail } from '../session/session.js'
-import type { Mail } from '../session/session.js'
+import type { Mail, MailContext } from '../session/session.js'
+import { taskContext, withContext } from './mail-context.js'
 
 class Undelivered extends Error {}
 
@@ -728,7 +729,7 @@ export type SessionComputer = {
   agentSessions(agent: string): readonly SessionId[]
   ranOn(session: SessionId): SessionDevice | undefined
   ran(session: SessionId): Promise<void>
-  queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>): Promise<MailId>
+  queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via' | 'context'> & { readonly context?: MailContext }): Promise<MailId>
   amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string; readonly type?: Mail['type'] }): Promise<void>
   queued(session: SessionId): Promise<readonly Mail[]>
   queuedSessions(): Promise<readonly SessionId[]>
@@ -2094,7 +2095,7 @@ export function routeSessions({
         let isHanded = false
         try {
           if (route.to === 'wake') await computer.unheld(session, 'send', sent, { ...context, ...(mail.from === undefined ? {} : { sentBy: mail.from }) }, registeredSession)
-          else if (route.to === 'device') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
+          else if (route.to === 'device') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, { ...sent, ...(mail.context.tasks.length === 1 ? { task: mail.context.tasks[0] } : {}) }, context], ...route.provider })
           else {
             const sender = senderOf(mail)
             if (!sentWithAsk.delete(mail.id)) {
@@ -2156,7 +2157,7 @@ export function routeSessions({
   const sendersAnswer = async (session: SessionId, written: SentMail, context: SessionContext): Promise<SentMail> => {
     const registration = written.from === undefined ? undefined : registrationOf(written.from)
     if (registration === undefined) return written
-    const draft: Mail = { id: unsavedMail, session, to: session, ...written, via: [], sentAt: new Date(now()).toISOString() }
+    const draft: Mail = { id: unsavedMail, session, to: session, ...withContext(written), via: [], sentAt: new Date(now()).toISOString() }
     const given = await accepted(registration, sessionActs.act, { action: 'askSend', input: { mail: draft } }).catch((error: unknown) => {
       if (!(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) report(error)
       return null
@@ -2204,7 +2205,7 @@ export function routeSessions({
     const stored = { session, ...sent, ...caller, sentAt: new Date(now()).toISOString() }
     const id = await computer.queue(stored)
     if (sent.type === Prompt) await startRound(session)
-    heardMail({ ...stored, to: session, id, via: [] })
+    heardMail({ ...withContext(stored), to: session, id, via: [] })
     changed({ session, part: 'mail' })
     void deliver(session).catch(report)
     return { id, state: 'queued', isConnected, isHeld: isConnected }
@@ -2792,7 +2793,7 @@ export function routeSessions({
   }
 }
 
-type SentMail = Pick<Mail, 'type' | 'text' | 'from' | 'fromTitle' | 'fromAgent' | 'sender' | 'replyTo' | 'asUser' | 'post'>
+type SentMail = Pick<Mail, 'type' | 'text' | 'from' | 'fromTitle' | 'fromAgent' | 'sender' | 'replyTo' | 'asUser' | 'post'> & { readonly context?: MailContext }
 
 export function mailSeenBy(mail: Mail, session: SessionId): Mail {
   const hidden = [...(mail.sender === undefined || session === mail.sender || session === mail.from ? [] : ['sender']), ...(mail.discarded === undefined || session === mail.session ? [] : ['discarded'])]
@@ -2800,13 +2801,14 @@ export function mailSeenBy(mail: Mail, session: SessionId): Mail {
 }
 
 function sentMail(input: unknown): SentMail {
-  const { type, text, from, replyTo, as, post } = (isObject(input) ? input : {}) as Readonly<Record<string, unknown>>
+  const { type, text, from, replyTo, as, post, task } = (isObject(input) ? input : {}) as Readonly<Record<string, unknown>>
   if (type !== Prompt && type !== Note) throw new RpcError(rpcCodes.invalidParams, `send takes a type, ${Prompt} or ${Note}.`)
   if (typeof text !== 'string' || text.trim() === '') throw new RpcError(rpcCodes.invalidParams, 'send needs text.')
   if (from !== undefined && !(isObject(from) && SessionId.is(from['session']) && typeof from['title'] === 'string' && (from['agentType'] === undefined || typeof from['agentType'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, 'send takes from as { session, title, agentType? }, the session that sends it.')
   if (replyTo !== undefined && !MailId.is(replyTo)) throw new RpcError(rpcCodes.invalidParams, 'send takes replyTo as the id of the mail it answers.')
   if (post !== undefined && typeof post !== 'string') throw new RpcError(rpcCodes.invalidParams, 'send takes post as the id of the Board message the mail carries.')
-  return { type, text, ...(isObject(from) && SessionId.is(from['session']) ? { from: from['session'], fromTitle: String(from['title']), ...(typeof from['agentType'] === 'string' && from['agentType'] !== '' ? { fromAgent: from['agentType'] } : {}) } : {}), ...(MailId.is(replyTo) ? { replyTo } : {}), ...(typeof post === 'string' ? { post } : {}), asUser: as === Person }
+  if (task !== undefined && (typeof task !== 'string' || task.trim() === '')) throw new RpcError(rpcCodes.invalidParams, 'send takes task as the id of the Board task the message counts to.')
+  return { type, text, ...(task === undefined ? {} : { context: taskContext(task) }), ...(isObject(from) && SessionId.is(from['session']) ? { from: from['session'], fromTitle: String(from['title']), ...(typeof from['agentType'] === 'string' && from['agentType'] !== '' ? { fromAgent: from['agentType'] } : {}) } : {}), ...(MailId.is(replyTo) ? { replyTo } : {}), ...(typeof post === 'string' ? { post } : {}), asUser: as === Person }
 }
 
 export const wakeBytes = 16_384

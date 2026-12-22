@@ -8,6 +8,7 @@ import { Notice } from '../session/context/turn/message/notice.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Reply } from '../session/context/turn/message/reply.js'
 import { Mod, Person, Schedule, type Sender } from '../session/context/turn/message/sender.js'
+import { taskContext, withContext } from '../runtime/mail-context.js'
 import { Send, Session, type Mail, type SessionProcess } from '../session/session.js'
 import { Subagent, SubagentStart } from '../session/subagent.js'
 import { Skill } from '../session/context/turn/message/skill.js'
@@ -331,7 +332,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
         const author = isObject(input['from']) ? SessionId.parse(input['from']['session']) : input['as'] === Session ? current : undefined
         sent.push({ session: session.data.id, ...(task === undefined ? {} : { task }), type: String(input['type']), text: String(input['text']), ...(input['as'] === Person ? { as: Person } : {}), ...(author === undefined ? {} : { from: author }) })
         if (task !== undefined) return null
-        const written: Omit<Mail, 'id'> = { session: session.data.id, to: session.data.id, ...(author === undefined ? {} : { from: author }), type: input['type'] === Note ? Note : Prompt, text: String(input['text']), asUser: input['as'] === Person, sentAt: now(), via: [] }
+        const written: Omit<Mail, 'id'> = { session: session.data.id, to: session.data.id, ...(author === undefined ? {} : { from: author }), type: input['type'] === Note ? Note : Prompt, ...withContext({ text: String(input['text']), ...(typeof input['task'] === 'string' ? { context: taskContext(input['task']) } : {}) }), asUser: input['as'] === Person, sentAt: now(), via: [] }
         const answer = author === current && wantsBefore(caller, Send) ? await decide(Send, { type: Send, mail: { ...written, id: unsavedMail } }) : undefined
         if (answer?.refuse !== undefined) throw new Error(`a beforeSend listener of session ${current} refused the mail: ${answer.refuse}`)
         const from = answer?.from !== undefined && answer.from !== author ? { from: answer.from, sender: current } : {}

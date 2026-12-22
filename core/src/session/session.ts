@@ -160,7 +160,10 @@ export type SessionSend = {
   readonly type: typeof Prompt | typeof Note
   readonly text: string
   readonly as?: typeof Person | typeof Session
+  readonly task?: string
 }
+
+export type MailContext = { readonly tasks: readonly string[] }
 
 export type Mail = {
   readonly id: MailId
@@ -177,6 +180,7 @@ export type Mail = {
   readonly via: readonly SessionId[]
   readonly asUser: boolean
   readonly post?: string
+  readonly context: MailContext
   readonly sentAt: string
   readonly handedAt?: string
   readonly deliveredAt?: string

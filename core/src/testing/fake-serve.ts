@@ -2,6 +2,7 @@ import { catalogOf, catalogPatterns, type CatalogFile, type Registered } from '.
 import { serveAgents } from '../runtime/serve-agents.js'
 import { agentIdOfName, MailId, mintAgentId, type SessionId } from '../ids.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
+import { withContext } from '../runtime/mail-context.js'
 import type { HttpInit, HttpResponse } from '../harness.js'
 import type { ModSession } from '../harness.js'
 import { callDeadline } from '../runtime/deadline.js'
@@ -91,11 +92,11 @@ export function memoryMail(): Mailbox {
   const isQueued = (mail: Mail) => mail.deliveredAt === undefined && mail.failure === undefined
   const isJoinable = (mail: Mail) => isQueued(mail) && mail.handedAt === undefined
   const tasks = new Map<SessionId, KeptTask>()
-  const queue = (mail: Omit<Mail, 'id' | 'to' | 'via'>) => MailId.parse(kept.push({ ...mail, to: mail.session, via: [], id: MailId.parse(kept.length + 1) }))
+  const queue = (mail: Parameters<SessionComputer['queue']>[0]) => MailId.parse(kept.push({ ...withContext(mail), to: mail.session, via: [], id: MailId.parse(kept.length + 1) }))
   const carried = (wake: MailId) => [...tasks.values()].filter((task) => task.wake === wake).toSorted((first, second) => first.at.localeCompare(second.at))
   const rendered = (wake: MailId) => {
     const texts = carried(wake).flatMap((task) => (task.wakeText === undefined ? [] : [task.wakeText]))
-    if (texts.length > 0) change(wake, { text: texts.join('\n\n') })
+    if (texts.length > 0) change(wake, withContext({ text: texts.join('\n\n') }))
   }
   const withoutWake = ({ wake: _wake, wakeText: _wakeText, ...task }: KeptTask): KeptTask => task
   const cancel = (child: SessionId, reason: string) => {

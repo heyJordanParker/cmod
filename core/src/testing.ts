@@ -44,6 +44,7 @@ import { serveWidgets, type Widgets } from './runtime/widgets.js'
 import { engineOf } from './runtime/engine.js'
 import { callDeadline, longestMs } from './runtime/deadline.js'
 import { createReplies } from './runtime/conversations.js'
+import { withContext } from './runtime/mail-context.js'
 import { askListeners, boardInterface, createProviders, harnessSessionInterface, interfaceMethods, styleInterface, type Provided as ProvidedHandle, type Providers, type ServedProviders } from './runtime/interfaces.js'
 import { inheriting, openLink, partMethods, type DrawnPart, type PartPress, type PartRequest, type PartsUpdate } from './runtime/ui.js'
 import { bindPerChain } from './runtime/bound.js'
@@ -226,7 +227,7 @@ export function testMod<State extends object, Declared extends Options = Options
     },
   })
   conversations.start(sessionId)
-  for (const kept of options.mail ?? []) conversations.keepMail({ to: kept.session, type: Prompt, text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...kept })
+  for (const kept of options.mail ?? []) conversations.keepMail({ to: kept.session, type: Prompt, asUser: false, sentAt: new Date().toISOString(), via: [], ...withContext({ text: '', ...kept }) })
   const callMod = async (method: string, input: unknown, caller = cmodPluginName) => {
     const route = () => lifecycle.route('cmod.call', { to: name, method, input, caller }, async () => ({ deny: notInstalled(name) }))
     return calledAnswer(caller, await (caller === cmodPluginName ? asCmodPlugin(route) : route()))
@@ -876,7 +877,7 @@ export function testMod<State extends object, Declared extends Options = Options
       await start()
       const { id = conversations.nextMailId(), ...given } = mail
       const here = SessionId.parse(sessionId)
-      const arriving: Mail = { id, session: here, to: here, type: Prompt, text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...given }
+      const arriving: Mail = { id, session: here, to: here, type: Prompt, asUser: false, sentAt: new Date().toISOString(), via: [], ...withContext({ text: '', ...given }) }
       const answer = await asked(Mail, { type: Mail, mail: arriving })
       conversations.keepMail(keptMail(arriving, answer))
       return answer
@@ -884,7 +885,7 @@ export function testMod<State extends object, Declared extends Options = Options
     ['beforeSend', async (mail: Partial<Mail> = {}) => {
       await start()
       const recipient = mail.session ?? SessionId.parse('recipient')
-      return asked(Send, { type: Send, mail: { id: unsavedMail, session: recipient, to: recipient, from: sessionId, type: 'prompt', text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...mail } as Mail })
+      return asked(Send, { type: Send, mail: { id: unsavedMail, session: recipient, to: recipient, from: sessionId, type: 'prompt', asUser: false, sentAt: new Date().toISOString(), via: [], ...withContext({ text: '', ...mail }) } as Mail })
     }],
     ['beforeTurnEnd', async (ending: Pick<Turn, 'answer' | 'failure'> = {}) => {
       await start()

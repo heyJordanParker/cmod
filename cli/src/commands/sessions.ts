@@ -57,7 +57,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read <part> <session> --exports <file>... [the read flags] [--json]
        cmod sessions export <session> --output <file> [--since <cursor>] [--all] [--json]
        cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
-       cmod sessions send <session> <text> [--note] [--reply-to <mail>]
+       cmod sessions send <session> <text> [--note] [--reply-to <mail>] [--task <board task>]
        cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--task <board task>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--disable-plugins] [--<field> <value>]... [--json] [-- <program arguments>...]
        cmod sessions update [<session>] [--title <title>] [--model <model>] [--effort <level>] [--agent-type <type>] [--color <color>] [--metadata <name>=<json>|null] [--pinned <true|false>] [--resting <true|false>] [--repository-url <url>|''] [--parent '']
        cmod sessions open <session>
@@ -143,7 +143,7 @@ the conversation started, with --subagent the subagents that subagent started, a
 with --nested every subagent at any depth. read usage prints the model and
 the context's tokens as of the last reply. --subagent reads turns, contexts, and
 usage of the agent a subagent runs. On read and search, --task is the old name of
---subagent and still works. On start, --task is a Board task. read state prints what a running
+--subagent and still works. On start and send, --task is a Board task. read state prints what a running
 conversation on this computer resumes from. read mail prints the mail sent to
 the session and sent by it, oldest first, each delivered or still queued, and
 --last keeps that many from the end.
@@ -185,7 +185,9 @@ from this session, and a running session on this computer takes it at its next
 tool call, as Claude Code's own message between sessions, which it answers with
 SendMessage. Any other session takes it as soon as no turn runs, labelled with
 the sender's id, title, and agent and the command that answers it, which
---reply-to <mail> sends. The receiver sees your session's title and agent on
+--reply-to <mail> sends. --task <board task> counts the message and the turn it
+starts to that Board task, and without it a message counts to the one task its
+text names. The receiver sees your session's title and agent on
 every message, so never sign it; rename your session to go by another name. read mail shows when a session took it. A session whose cmod
 plugin does not reach cmod serve, as when Claude Code turns its mods off after
 its hooks worker crashes, gets it once the session is resumed, even after a
@@ -589,7 +591,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const sender = own === undefined ? undefined : await ask<SessionData>(conversationMethods.session, { session: own })
     const from = own === undefined || sender === undefined ? {} : { from: { session: own, title: sender.title, ...(sender.agentType === undefined ? {} : { agentType: sender.agentType }) } }
     const type = values['note'] === true ? Note : Prompt
-    const receipt = (await act(session, 'send', { type, text, ...from, ...replyTo })) as SendReceipt | null
+    const receipt = (await act(session, 'send', { type, text, ...from, ...replyTo, ...(typeof values['task'] === 'string' ? { task: values['task'] } : {}) })) as SendReceipt | null
     const arrival = reached === undefined ? undefined : arrivalOf(reached, type, receipt?.isConnected)
     const named = `session ${session.slice(0, 8)}${reached === undefined || reached.title === '' ? '' : ` (${reached.title})`}${reached === undefined ? '' : ` in ${reached.project}`}${reached?.device === undefined ? '' : ` on ${reached.device.name}`}`
     const message = receipt?.id === undefined ? 'the message' : `message ${receipt.id}`

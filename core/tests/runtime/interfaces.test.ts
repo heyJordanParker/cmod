@@ -1495,6 +1495,28 @@ test('starting a single-instance agent type again ends its session that runs her
   serve.close()
 })
 
+test('a message counts to the Board task it was sent on, else to the threads it names, and a Board event to its thread alone', async () => {
+  const { serve, fetch, computer } = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => sessionNamed(session, true) } })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  await app.request('$/registerSession', { session: 'builder', project: '/work/app', cwd: '/work/app' })
+  const event = { type: 'message.posted', message: { id: 'th_gd2mg6oo5hsq-2n5', thread: 'th_gd2mg6oo5hsq', channel: 'cmod', text: 'Build it before #th_qdrjymwpdks7.', author: { name: 'jarvis' } } }
+  const resumed = { type: 'inbox.resumed', items: [{ id: 'one', thread: 'th_gd2mg6oo5hsq' }, { id: 'two', thread: 'th_tjel3u2ojqvt' }] }
+  const messages = [
+    { text: 'Fix the parser, as #th_qdrjymwpdks7 says.', task: 'th_gd2mg6oo5hsq' },
+    { text: `<board-event>${JSON.stringify(event)}</board-event>` },
+    { text: `<board-event>${JSON.stringify(resumed)}</board-event>` },
+    { text: '/implement #th_qdrjymwpdks7, from the Plan in #th_qdrjymwpdks7-2wr' },
+    { text: 'Compare #th_qdrjymwpdks7 with #th_tjel3u2ojqvt.' },
+    { text: 'Pick up the request that turn lost.' },
+  ]
+
+  for (const message of messages) await app.request(methodName(sessionsInterface, 'send'), ['builder', { type: 'prompt', ...message }])
+
+  expect((await computer.mail(SessionId.parse('builder'), {})).map(({ context }) => context.tasks)).toEqual([['th_gd2mg6oo5hsq'], ['th_gd2mg6oo5hsq'], ['th_gd2mg6oo5hsq', 'th_tjel3u2ojqvt'], ['th_qdrjymwpdks7'], ['th_qdrjymwpdks7', 'th_tjel3u2ojqvt'], []])
+  await app.close()
+  serve.close()
+})
+
 test("a session started asAgent joins its parent's agent with no owner: the agent still reaches the parent, the session's sends come from the parent, and nothing makes it a task", async () => {
   const computer: Computer = { ...noSessions, session: (session) => sessionNamed(session, true), start: async () => ({ id: SessionId.parse('branch'), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-16T18:00:00.000Z' }) }
   const { serve, fetch, computer: served } = servedComputer({}, {}, { computer })

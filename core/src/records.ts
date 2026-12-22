@@ -846,12 +846,22 @@ export function mailLineOf(text: string): string | undefined {
   return `Message ${id}${sender}${subject === '' ? '' : `: ${subject}`}`
 }
 
-function boardPostOf(body: string): { readonly sender: string; readonly channel: string; readonly text: string } | undefined {
+function boardEventOf(body: string): unknown {
   const opening = /^\s*<board-event>/.exec(body)?.[0]
   const end = body.lastIndexOf('</board-event>')
   if (opening === undefined || end < opening.length) return undefined
-  const event = body.slice(opening.length, end)
-  const parsed: unknown = JSON.parse(event)
+  return JSON.parse(body.slice(opening.length, end))
+}
+
+export function boardThreadsOf(body: string): readonly string[] | undefined {
+  const event = boardEventOf(body)
+  if (!isObject(event)) return undefined
+  const items: readonly unknown[] = Array.isArray(event['items']) ? event['items'] : [event['message']]
+  return items.flatMap((item) => (isObject(item) && typeof item['thread'] === 'string' ? [item['thread']] : []))
+}
+
+function boardPostOf(body: string): { readonly sender: string; readonly channel: string; readonly text: string } | undefined {
+  const parsed = boardEventOf(body)
   if (!isObject(parsed) || parsed['type'] !== 'message.posted' || !isObject(parsed['message'])) return undefined
   const { channel, text, author } = parsed['message']
   if (typeof channel !== 'string' || typeof text !== 'string' || !isObject(author) || typeof author['name'] !== 'string') return undefined
