@@ -48,7 +48,7 @@ Config, written at create        -> the record's config, written before a proces
 State.Status                     -> created, running, restarting, exited, with Docker's meanings
 HasBeenManuallyStopped           -> wasStopped, which tells a stopped session from a crashed one
 restart policy unless-stopped    -> a session with wasStopped false starts again
-RestartCount                     -> restartCount
+RestartCount                     -> crashStarts, the times of its last 3 starts after a crash
 live restore                     -> Claude Code runs in herdr-core, never under cmod
 ```
 
@@ -71,7 +71,11 @@ None in `cmod/Sessions`: it answers the same `SessionData`, read from the record
 - herdr-core, which keeps a terminal and its program alive with no cmod running.
 - cmod's Database, for the record.
 - anyhost, for everything that leaves the computer: it copies the `sessions` database between devices,
-  keeps each transcript in R2, and its claim names the one device that holds a session.
+  keeps each conversation in R2, and its claim names the one device that holds a session.
+  - **The conversation's copy is anyhost's journal in R2 today**, and each session is restored from it.
+  - #th_ofzlchejknpd moves that copy to restic snapshots. It deletes a journal last, only once the
+    snapshot is uploaded and opens. So one of the two always holds the conversation, and this Plan
+    calls anyhost's restore, which reads whichever it is.
 
 ## The cmod plugin (core)
 
@@ -85,11 +89,31 @@ The process inside a container: it runs whether or not `dockerd` answers.
 
 ### API changes
 
-None.
+No signature changes. Two calls every mod makes through `@cmodjs/core` take another path:
+
+- **`ask` and a provider's method**, when the provider is a mod in the same session, go to that mod
+  through the cmod plugin, and no longer through `cmod serve`.
+- **`program.ready()`** reads the address from the program's instance file, and no longer waits for
+  `cmod serve` to name it.
 
 ### Depends on
 
 `cmod serve`, which it tells and never waits for inside a hook.
+
+## rulebook and totalrecall
+
+### Capabilities
+
+None. Their checks and their recall keep working while `cmod serve` is stopped.
+
+### API changes
+
+None, and no line of their code changes. A mod bundles `@cmodjs/core`, so each needs one release built on
+the new one. Until then it asks through `cmod serve`, as today.
+
+### Depends on
+
+`@cmodjs/core`. The same holds for every other mod with a program or a provider.
 
 ## Overlaps
 
@@ -110,6 +134,11 @@ None.
 +   starts again in its pane, at most 3 times in 5 minutes
 ```
 
+- **A change to a session whose computer is off** waits, where today it fails. The command and the
+  session's row say `Waits for Jordans-M2-MBP`, and it lands when that computer is back.
+- **Two computers that could not reach each other** may each have run one session, after a person opened
+  it on the second. When they connect, the first ends its copy, and turns only it had stay as a session
+  titled `(conflicted copy from <computer>)`, as today.
 - **Opening a pane on a sleeping session still wakes it.** `attach` sends `start`, as today.
 - **The reason a session ended** is drawn by `attach`, under the title, from the record's `end`.
 - **Sessions open at the release** keep running under `cmod sessions run`. Each moves out at its next
@@ -123,15 +152,22 @@ None.
 `next(record, event)` in `core/src/session/record.ts` is a pure function and the only code that changes a
 status. Every pair has an answer, so none throws.
 
-| Status | `start`: open, prompt | `started` | `stop`: end, sleep | `restart` | `exit` | `delete` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `created`: its first process is being started | joins that start | `running` | `exited`, and a late process is ended | joins that start | `restarting` | refused |
-| `running` | `wasStopped` false | no change | `wasStopped` true, process asked to end | process asked to end | see below | refused |
-| `restarting`: no process, and one is being started | joins that start | `running` | `exited`, and a late process is ended | joins that start | `restarting`, count + 1 | refused |
-| `exited` | `restarting` | `running` | no change | `restarting` | no change | record gone |
+| Status | `start`: open, prompt | `started` | `stop`: end, sleep | `restart` | `exit` | `moved`: the claim names another device | `delete` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `created`: its first process is being started | joins that start | `running` | `exited`, and a late process is ended | joins that start | see below | a late process is ended | refused |
+| `running` | `wasStopped` false | no change | `wasStopped` true, process asked to end | process asked to end | see below | process ended | refused |
+| `restarting`: no process, and one is being started | joins that start | `running` | `exited`, and a late process is ended | joins that start | see below | a late process is ended | refused |
+| `exited` | `restarting`, `crashStarts` emptied | `running` | no change | `restarting`, `crashStarts` emptied | no change | no change | record gone |
 
-- **`exit` of a running session:** `exited` when `wasStopped` is true or the person quit it, else
-  `restarting`. A quit is Claude Code ending with code 0, or its terminal closed while herdr-core ran.
+- **`exit` that nobody asked for** goes to `restarting` and adds the time to `crashStarts`. When 3 times
+  there are under 5 minutes old, it goes to `exited` with `end.reason` `lost` instead.
+  - Older times fall out by their age, so nothing resets a count.
+  - The times are in the record, so a `cmod serve` killed in the middle of a restart loop goes on
+    counting where it was.
+- **`moved`** ends this computer's process and writes nothing. The status now belongs to the device the
+  record names, as a kubelet ends a container whose pod another node runs.
+- **`exit` of a running session that was asked for:** `exited` when `wasStopped` is true or the person
+  quit it, and `restarting` after a `restart`, with no time added. A quit is Claude Code ending with code 0, or its terminal closed while herdr-core ran.
 - **A prompt or an open during a stop** clears `wasStopped`, so that exit starts the session again.
 - **Asleep and crashed differ in the record.** Asleep is `exited`, `wasStopped` true, `end.reason` `idle`.
   Given up is `exited`, `wasStopped` false, `end.reason` `lost`. Crashed a moment ago is `restarting`.
@@ -147,15 +183,26 @@ device the record names, and every other device sends its change there.
 | Fact | Changes on |
 | --- | --- |
 | agent, model, effort, title, parent, fork source, metadata, folder | create, update, the plugin's report |
-| status, `wasStopped`, `restartCount`, when it last started, end, process, terminal | `next` |
-| turn, and how often a cut turn was continued | the plugin's report, and the transcript at an exit |
+| status, `wasStopped`, `crashStarts`, when it last started, end, process, terminal | `next` |
+| turn. A cut turn continues on each start, so `crashStarts` limits that too | the plugin's report, and the transcript at an exit |
 | last used, which decides when it sleeps | a prompt, an open, a visit |
 | pinned, resting | update. They move here from the `agents` table |
 | a release to do once idle, from the Maps `rolls` and `pendingRelease` | a cmod or mod update, a prompt |
 | terminal labels, from the Map `carriedLabels` | the terminal's own label change |
 | device | anyhost's claim |
 | conversation, in the transcript | the harness writes it |
-| mail, in `mail.sqlite` | send, hand over, deliver |
+| mail, and changes for another device's session, in `mail.sqlite` | send, hand over, deliver |
+| a session's listeners, in `listeners/<session>.json`. The cmod plugin in that session writes it, today too | a mod listens, stops, or leaves the session |
+| a program's address, in `instances/<mod>/<program>.json`. `cmod program` writes it, today too | each start of the program |
+
+**When one of the two files is wrong:**
+
+- **Listeners missing, as after a wipe.** Each mod says its listeners again while it loads, and a prompt
+  waits for a mod's load, as today. So the file only spares a wait and holds nothing that can be lost.
+- **Listeners of a mod that left.** The plugin's call to it fails as not installed, and the plugin
+  removes them, as today.
+- **An address that is old or missing, as during a mod update.** The hook reads the file again until its
+  own deadline. After that it is a program with no answer, which the hook table below covers.
 
 **What may stay in memory** is what a new `cmod serve` rebuilds by itself:
 
@@ -176,15 +223,35 @@ Nothing depends on an event that was missed, because each side states what is tr
 3. Before that session starts again, its transcript's last rows correct the turn, model, and effort.
    A turn that has its end row is `idle`, so it never runs twice.
 
+### A change made on another computer
+
+It travels as that session's mail does. It is written to `mail.sqlite` on the computer where the person
+made it, addressed to the session, and handed to the device the record names once that is reachable.
+
+- **It never expires**, and changes land in the order they were made.
+- **When another computer takes the session over meanwhile**, the change goes there, because the record
+  names that one.
+- This covers every change of the fact table, and `stop`, `restart`, and `delete`. An open is no such
+  change: with the holder gone, it takes the claim.
+
 ### Which computer may start a session
 
 - A `cmod serve` starts only sessions whose record names its device.
 - **Another computer** starts one only after anyhost gives it the claim, by a move or by an open once the
   holder is gone. That writes `device`, so the first computer no longer starts it.
-- **The wiped Mac** gets the same device id, because it comes from the hardware's id. Once anyhost has
+- **The wiped Mac** gets the same device id. `measureDevice` hashes the hardware's `IOPlatformUUID` with
+  cmod's own key, and `device.json` only caches it. Run on this Mac with an empty store it answers
+  `6649fe3715ce42ba91d9ea8ff5b8f67f`, the id in use. Linux hashes `/etc/machine-id`, which a new install
+  replaces, so a wiped Linux computer is a new device, and an open there takes the claim. Once anyhost has
   copied the records and the transcripts back, it starts the sessions its claims still name.
-- **A Mac that was offline during a takeover** may start its old copy before it hears. anyhost's Pool
-  refuses that copy's rows and keeps the turn as a conflicted copy, as today.
+- **A Mac that slept or was offline during a takeover** wakes with the session still running, because
+  herdr-core keeps it. It gets `moved` and ends its process when it hears, from either of two places:
+  the copied record, or anyhost's Pool refusing its rows with 409.
+  - Until it can hear, two processes exist, as on a Kubernetes node cut off from its cluster. A person
+    on a plane keeps working for the same reason.
+  - Mail does not reach both. On each new connection a `cmod serve` reads the copied records before it
+    delivers mail that waited.
+  - When both wrote the record meanwhile, the claim's holder writes its own over the conflict.
 
 ### What waits on cmod serve today, and after
 
@@ -194,7 +261,7 @@ Nothing depends on an event that was missed, because each side states what is tr
 | prompt, tool call, tool result, turn end | registering, once per start | read the mods' listeners from their file |
 | tool call and Board post, in rulebook | `rulebook/Rules` asked through `cmod serve` | call a provider in the same session directly |
 | tool call, turn end, compaction | rulebook's and totalrecall's own programs | the same. Their address comes from the instance file |
-| prompt, in the cmod plugin | the sync of mods' rules, up to 60 s | sync after the turn starts, and add a changed rule to the next prompt |
+| prompt, in the cmod plugin | the sync of mods' rules, only when a rule file changed | the same. It reads files and never asks `cmod serve` |
 | message from another session | asked by `cmod serve` itself | the same. The message waits in the queue |
 | a key | nothing | nothing |
 
@@ -223,9 +290,11 @@ the gate. The three failures already traced ship first, in 33.5.2.
 1. `core/tests/session/record.test.ts`: every status with every event gives the table's answer.
 2. `cli/tests/serve.test.ts`: SIGKILL `cmod serve` in each status, end a turn and change the model while
    it is down, and start it. Each record is right, and the ended turn does not run again.
-3. On a computer with an empty home folder and the first one's device id, sign in to anyhost. The same
-   sessions start with the same conversation and settings. With a second computer on, each session has
-   one process across both.
+3. On one computer, run cmod and anyhost with an empty home folder, and hand over no device id. After
+   the sign-in, the same sessions start with the same conversation and settings.
+   - **Takeover:** suspend one computer with a session running, open it on a second, and change its model
+     from a third. Wake the first. The session has one process across all three, with that model, and
+     each mail sent meanwhile was answered once.
 4. With `cmod serve` under SIGSTOP and rulebook and totalrecall on, a session starts, takes a key, starts
    a turn, and runs a tool. Each takes at most 100 ms more than with no cmod plugin.
 5. Live, with every session Jordan has open: kill every cmod process, and compare each session's process
@@ -234,5 +303,5 @@ the gate. The three failures already traced ship first, in 33.5.2.
 ## Done when
 
 - Check 5 shows no difference.
-- Check 3 shows the same `cmod sessions list --json` on both computers.
+- Check 3 shows the same `cmod sessions list --json` before and after the wipe.
 - The release workflow prints both builds' speed and refuses a slower one.
