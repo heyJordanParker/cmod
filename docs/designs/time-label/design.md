@@ -62,7 +62,7 @@ time answers itself.
 ### Capabilities
 
 ```diff
-+ - A person reads one time the same way in every app, and points at it for its date and clock time.
++ - A person reads one time the same way in every app, and opens its date and clock time from the label.
 ```
 
 ### Precedent
@@ -99,7 +99,10 @@ app, `timeLabel` and `ago` in Claude Code, and `localTimeOf`, both `ago`, and `s
   on a phone.
 - **A press on a row's age still opens the row,** and a long press on the iPhone still opens the row's menu. Only a
   pointer that rests on the age shows the card.
-- **A chip in Claude Code stays true after it is drawn.** Its label can be up to a minute late.
+- **In Claude Code a press on a chip shows its date and clock time in the chip,** as "2 Nov 14:30" or "today 16:30", and
+  the next press shows "in 2h" again. A terminal has no card, and today that chip shows the clock time, so he keeps it.
+- **A chip in Claude Code stays true after it is drawn,** however far away its time is. Its label can be up to a minute
+  late.
 - **What stays as it is:** the day lines between posts, the days under a chart, when a snoozed row comes back, and how
   long until a usage limit resets. None of them is the time of a thing: they are headings, a choice, and a length.
 
@@ -117,13 +120,17 @@ the labels on screen again each minute, as the web app does for `ago` today.
 **Claude Code draws a chip again too.** A `ui.render` hook that reads a `mod.state` value draws again when the value
 changes. cmod-claude-code ran it: a chip on screen, one scrolled away and back, one in a resumed session, and one in a
 typed prompt each showed the new value. One redraw draws every row the mod styles, and costs 65 ms of CPU in a
-conversation of 229 messages. So each session runs one timer:
+conversation of 229 messages.
 
-| The nearest drawn chip is | The timer writes | It costs an idle session |
+So each session runs one timer, set to the next moment any drawn chip's label changes, and moved to the end of that
+minute. "5m ago" changes in a minute, "in 2h" within the hour, and "in 2d" within the day. The timer is set again after
+each redraw, so a chip that read "in 2d" reads "in 23h" a day later.
+
+| The drawn chips are | Redraws | An idle session pays |
 | --- | --- | --- |
-| under an hour away | each whole minute | 0.1% of a core |
-| under a day away | each whole hour | 65 ms an hour |
-| further away, or there is none | never | nothing |
+| one under an hour away | one a minute | 0.1% of a core |
+| ten, all over an hour away | at most ten an hour | 0.02% of a core |
+| over 30 days away, or none | none | nothing |
 
 The mod cannot tell that a chip was scrolled away, so that chip counts as drawn.
 
@@ -135,7 +142,9 @@ The mod cannot tell that a chip was scrolled away, so that chip counts as drawn.
    none in `cli/src/commands/board.ts`.
 3. Live on Jordan's Mac: one chip in the web app, Herdr, and Claude Code in the same minute, and one post's time in the
    first two, one picture of each. The same post at phone size, its time pressed, and a press on a row's age.
-4. In Claude Code, a chip drawn at "now" reads "2m ago" two minutes later, with no key pressed. An idle session with
+4. In Claude Code, a chip drawn at "now" reads "2m ago" two minutes later, with no key pressed, and a press shows its
+   clock time. A test with a fake clock moves an "in 2d" chip to "in 23h", "in 59m", and "now", each within a minute of
+   its change. An idle session with
    that chip uses at most 0.3% of a core.
 
 ## Done when
@@ -151,3 +160,5 @@ The mod cannot tell that a chip was scrolled away, so that chip counts as drawn.
 2. Every place that shows a time is listed, with what stays. Claude Code shows the clock time, because it draws once. The
    card with the full time stays, and a post's own time gets it.
 3. Claude Code shows a relative label too, and draws it again on one timer. A press on a row's age opens the row.
+4. The timer in Claude Code follows the next change of any chip, also one days away. A press on a chip there shows the
+   clock time.
