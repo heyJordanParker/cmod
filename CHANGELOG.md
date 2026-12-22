@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.12.1] - 2026-12-22
+
 ### Fixed
 
 - A session start on Linux restarts `cmod serve` no more. systemd holds the telemetry port together with `cmod serve`, and cmod read systemd as another program, so each start took the port out of the service and the next put it back, up to 4 restarts in 15 seconds.
