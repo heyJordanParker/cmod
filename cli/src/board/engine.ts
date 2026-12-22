@@ -5,6 +5,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import type { BoardAttachment, BoardLabelChange, BoardChannel, BoardChannels, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks, BoardVersion } from '@cmodjs/core/src/mod.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { listLineFiles, readLines } from './files.js'
+import { createPictures, madeOf, type BoardRepository, type PictureDocument } from './pictures.js'
 import { ifMissing } from '../files.js'
 import type { Database } from '../database.js'
 import { createStream, type Streamed } from './stream.js'
@@ -28,6 +29,9 @@ export type BoardOptions = {
   readonly canon?: (actor: string) => string
   readonly statusesOf?: (thread: string) => ThreadStatus[]
   readonly onWrite: (holder: Holder, entries: readonly BoardEntry[], isOwn: boolean) => Promise<void>
+  readonly report?: (error: unknown) => void
+  readonly repository?: BoardRepository
+  readonly fetchFull?: (device: string, id: string) => Promise<Buffer | undefined>
 }
 
 type Held = { readonly holder: Holder; log: Log }
@@ -535,10 +539,28 @@ export function createLocalBoard(options: BoardOptions) {
   }
 
   const attachmentKey = (id: string) => `a/${id}`
-  const storedOf = (id: string): { readonly attachment: BoardAttachment; readonly data: string } => {
-    const found = attachmentShape.test(id) ? database.get<{ attachment: BoardAttachment; data: string }>(attachmentKey(id)) : null
+  type Stored = { readonly attachment: BoardAttachment; readonly data?: string; readonly at?: string }
+  const storedOf = (id: string): Stored => {
+    const found = attachmentShape.test(id) ? database.get<Stored>(attachmentKey(id)) : null
     return found === null ? refuse('attachment_not_found', 404, `attachment not found: ${id}`) : found.body
   }
+  const picturesCursor = 'board-pictures'
+  const pictures = createPictures({
+    store,
+    device: options.device,
+    now,
+    after,
+    report: options.report ?? (() => undefined),
+    ...(options.repository === undefined ? {} : { repository: options.repository }),
+    ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }),
+    documentOf: (id) => database.get<Stored>(attachmentKey(id))?.body,
+    legacy: (since, limit) => database.changes({ since, limit, prefix: 'a/' }).map(({ sequence, document }) => ({ sequence, id: document.id.slice('a/'.length), document: document.body as PictureDocument })),
+    postedAt: (id) => {
+      for (const message of place.log.messages.values()) if (message.attachments.some((file) => file.id === id)) return Date.parse(message.createdAt)
+      return undefined
+    },
+    cursor: { get: () => Number(database.getLocal(picturesCursor) ?? 0), set: (sequence) => database.putLocal(picturesCursor, sequence) },
+  })
 
   return {
     deviceKey: device.device,
@@ -551,7 +573,16 @@ export function createLocalBoard(options: BoardOptions) {
       const bytes = Buffer.from(given['data'], 'base64')
       if (bytes.length > attachmentBytesMax) return refuse('file_too_large', 413, `data: a file is at most ${attachmentBytesMax / 1024 / 1024} MB`)
       const name = fileNameOf(given['name'])
-      const stored: BoardAttachment = { id: `${device.device}-f${randomBytes(16).toString('hex')}`, name, type: mediaTypeOf(given['type'], name), size: bytes.length }
+      const id = `${device.device}-f${randomBytes(16).toString('hex')}`
+      const type = mediaTypeOf(given['type'], name)
+      const made = pictures.isPicture(type) ? await madeOf(bytes) : undefined
+      if (made !== undefined) {
+        const picture: BoardAttachment = { id, name, type: 'image/webp', size: made.full.length }
+        await pictures.keep(id, made)
+        database.put({ id: attachmentKey(id), body: { attachment: picture, at: isoNow() }, base: null })
+        return picture
+      }
+      const stored: BoardAttachment = { id, name, type, size: bytes.length }
       database.put({ id: attachmentKey(stored.id), body: { attachment: stored, data: given['data'] }, base: null })
       return stored
     },
@@ -562,7 +593,10 @@ export function createLocalBoard(options: BoardOptions) {
     async download(as: string | null, id: string): Promise<BoardAttachment & { data: string }> {
       actorOf(as)
       const { attachment, data } = storedOf(id)
-      return { ...attachment, data }
+      if (data !== undefined) return { ...attachment, data }
+      const opened = await pictures.open(id)
+      if (opened === undefined) return refuse('attachment_not_found', 404, `picture ${id} is on no computer that answers, and R2 holds no small copy of it`)
+      return { ...attachment, size: opened.length, data: opened.toString('base64') }
     },
 
     holders: () => [place.holder],
@@ -570,6 +604,8 @@ export function createLocalBoard(options: BoardOptions) {
     settle: (_holder: Holder, text: string) => settled(place.log, text),
 
     cursor: headCursor,
+
+    startPictures: () => pictures.start(),
 
     async open(): Promise<void> {
       if (stream.read('e/').length === 0) await importFiles()

@@ -2,6 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { deflateSync } from 'node:zlib'
 import { join, relative } from 'node:path'
 import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardLabels, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads, BoardVersion } from '@cmodjs/core/src/mod.js'
 import { aliasOfRoot } from '../src/board/aliases.js'
@@ -9,7 +10,7 @@ import { claimFile } from '../src/board/claims.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
 import { openStore, type Database, type Store } from '../src/database.js'
 import { boardDatabase } from '../src/board/stream.js'
-import { deviceWaitMs, openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
+import { deviceWaitMs, openBoard, readBoard, type BoardOptions, type BoardPeer, type BoardRepository, type BoardSessions } from '../src/board/route.js'
 import type { Wake } from '../src/board/wake.js'
 import { retriedAfterDeadline } from '../src/board/retry.js'
 import { ifMissing } from '../src/files.js'
@@ -110,7 +111,7 @@ type Board = {
   deleteChannel(as: string | null, path: string): Promise<{ ok: true }>
 }
 
-async function boardOn(options: { readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
+async function boardOn(options: { readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
   const store = options.store ?? (await mkdtemp(join(tmpdir(), 'cmod-board-')))
   if (options.store === undefined) folders.push(store)
   const clock = options.clock ?? fakeClock()
@@ -142,6 +143,8 @@ async function boardOn(options: { readonly store?: string; readonly device?: str
     ...(options.changed === undefined ? {} : { changed: options.changed }),
     ...(options.told === undefined ? {} : { told: options.told }),
     ...(options.ask === undefined ? {} : { ask: options.ask }),
+    ...(options.repository === undefined ? {} : { repository: options.repository }),
+    ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }),
   })
   await served.opened
   return { board: served.implementation as unknown as Board, served, store, database, clock, wakes }
@@ -166,11 +169,13 @@ const linesOf = (database: Database) =>
 
 const devboxDevice = '0a1b2c3d4e5f40718293a4b5c6d7e8f9'
 
-async function linkedDevices(macSessions: Partial<BoardSessions> = {}, devboxSessions: Partial<BoardSessions> = {}) {
+type PictureStores = { readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull'] }
+
+async function linkedDevices(macSessions: Partial<BoardSessions> = {}, devboxSessions: Partial<BoardSessions> = {}, files: { readonly mac?: PictureStores; readonly devbox?: PictureStores } = {}) {
   const clock = fakeClock()
   const told: { mac: BoardEvent[]; devbox: BoardEvent[] } = { mac: [], devbox: [] }
-  const mac = await boardOn({ clock, sessions: macSessions, told: (event) => void told.mac.push(event) })
-  const devbox = await boardOn({ clock, device: devboxDevice, sessions: devboxSessions, told: (event) => void told.devbox.push(event) })
+  const mac = await boardOn({ clock, sessions: macSessions, told: (event) => void told.mac.push(event), ...files.mac })
+  const devbox = await boardOn({ clock, device: devboxDevice, sessions: devboxSessions, told: (event) => void told.devbox.push(event), ...files.devbox })
   const sync = () => {
     replicate(mac.database, devbox.database)
     replicate(devbox.database, mac.database)
@@ -1291,7 +1296,6 @@ test('inbox unfollow of a thread the reader started sticks, and a later reply of
   expect((await board.inboxItems(null, { unread: true })).items).toEqual([])
 })
 
-
 test('mark all reads every unread item of the reader at once, tasks included, and the unread count falls to 0', async () => {
   const { board } = await boardOn()
   await board.post(lead, 'dev', 'warm-up')
@@ -2204,4 +2208,137 @@ test('cmod board --board scratch writes to its own store and nothing to the defa
   expect(read.stdout).toContain('hello')
   expect(existsSync(join(store, 'boards', 'scratch', 'cmod.sqlite'))).toBe(true)
   expect(await readdir(join(store, 'board')).catch(ifMissing('none'))).toBe('none')
+})
+
+const pictureOf = (width: number, height: number): Buffer => {
+  const row = Buffer.alloc(1 + width)
+  for (let x = 0; x < width; x += 1) row[1 + x] = (x >> 3) & 255
+  const crc = (kind: string, data: Buffer) => {
+    const out = Buffer.alloc(4)
+    out.writeUInt32BE(Bun.hash.crc32(Buffer.concat([Buffer.from(kind), data])) >>> 0)
+    return out
+  }
+  const chunk = (kind: string, data: Buffer) => Buffer.concat([Buffer.from(Uint32Array.of(data.length).buffer).reverse(), Buffer.from(kind), data, crc(kind, data)])
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 0, 0, 0, 0], 8)
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk('IEND', Buffer.alloc(0))])
+}
+
+const widthOf = async (bytes: Uint8Array | string) => (await new Bun.Image(typeof bytes === 'string' ? new Uint8Array(Buffer.from(bytes, 'base64')) : new Uint8Array(bytes)).metadata()).width
+
+const fakeR2 = () => {
+  const kept = new Map<string, Buffer>()
+  const repository: BoardRepository = {
+    write: async (name, path) => void kept.set(name, await readFile(path)),
+    read: async (name, path) => {
+      const found = kept.get(name)
+      if (found === undefined) throw new Error(`R2 holds no ${name}`)
+      await writeFile(path, found)
+    },
+    list: async (prefix) => [...kept.keys()].filter((name) => name.startsWith(prefix)),
+    delete: async (names) => {
+      for (const name of names) kept.delete(name)
+    },
+  }
+  return { kept, repository }
+}
+
+const until = async (check: () => boolean) => {
+  for (let tries = 0; tries < 400 && !check(); tries += 1) await Bun.sleep(5)
+}
+
+test('a picture posted becomes two WebP files made at once: the full one of at most 2,576 px in a file of the computer that posted it, the small one of at most 1,000 px in R2, and nothing of it in the database', async () => {
+  const r2 = fakeR2()
+  const { board, store, database } = await boardOn({ repository: r2.repository })
+
+  const posted = await board.upload(worker, { data: pictureOf(5120, 3000).toString('base64'), name: 'after.png' })
+  await until(() => r2.kept.has(`board/${posted.id}`))
+  const downloaded = await board.download(lead, posted.id)
+  const stored = database.get<{ attachment: BoardAttachment; data?: string }>(`a/${posted.id}`)
+
+  expect([posted.type, posted.name, await widthOf(downloaded.data), downloaded.size]).toEqual(['image/webp', 'after.png', 2576, posted.size])
+  expect(posted.size).toBe((await readFile(join(store, 'attachments', posted.id))).length)
+  expect(await widthOf(r2.kept.get(`board/${posted.id}`) as Buffer)).toBe(1000)
+  expect(stored?.body.data).toBeUndefined()
+  expect(existsSync(join(store, 'attachments', `${posted.id}.small`))).toBe(false)
+})
+
+test('a picture of another computer opens from that computer in full, and as its small copy from R2 when that computer does not answer within 1 s, and the computer that opens it keeps nothing', async () => {
+  const r2 = fakeR2()
+  let reached = false
+  let answer: () => Promise<Buffer | undefined> = async () => undefined
+  const { mac, devbox, clock, sync } = await linkedDevices({}, {}, { mac: { repository: r2.repository }, devbox: { repository: r2.repository, fetchFull: () => answer() } })
+  const posted = await mac.board.upload(worker, { data: pictureOf(5120, 3000).toString('base64'), name: 'after.png' })
+  await until(() => r2.kept.has(`board/${posted.id}`))
+  sync()
+  const waited = async <Answer,>(reading: Promise<Answer>) => {
+    const done = { is: false }
+    void reading.finally(() => void (done.is = true))
+    while (!done.is) {
+      await Bun.sleep(1)
+      await clock.advance(1000)
+    }
+    return reading
+  }
+
+  answer = async () => Buffer.from((await mac.board.download(worker, posted.id)).data, 'base64')
+  const near = await devbox.board.download(lead, posted.id)
+  answer = () => new Promise(() => void (reached = true))
+  const silent = await waited(devbox.board.download(lead, posted.id))
+
+  expect([await widthOf(near.data), await widthOf(silent.data), reached]).toEqual([2576, 1000, true])
+  expect(await readdir(join(devbox.store, 'attachments')).catch(ifMissing([] as string[]))).toEqual([])
+})
+
+test('a picture full version more than a month old is deleted by the daily upkeep, and the picture then opens as its small copy', async () => {
+  const r2 = fakeR2()
+  const { board, store, clock } = await boardOn({ repository: r2.repository })
+  const posted = await board.upload(worker, { data: pictureOf(3000, 2000).toString('base64'), name: 'old.png' })
+  await until(() => r2.kept.has(`board/${posted.id}`))
+
+  await clock.advance(29 * 86_400_000)
+  const young = existsSync(join(store, 'attachments', posted.id))
+  await clock.advance(3 * 86_400_000)
+  const opened = await board.download(lead, posted.id)
+
+  expect([young, existsSync(join(store, 'attachments', posted.id)), await widthOf(opened.data)]).toEqual([true, false, 1000])
+})
+
+test('a picture stored in the database by an older cmod gets its full and small versions from the daily upkeep when its computer posted it, and only its small copy when another computer did, and its document stays', async () => {
+  const r2 = fakeR2()
+  const { board, store, database, clock } = await boardOn({ repository: r2.repository })
+  const old = async (id: string) => {
+    const attachment = { id, name: 'old.png', type: 'image/png', size: 1 }
+    database.put({ id: `a/${id}`, body: { attachment, data: pictureOf(4000, 2500).toString('base64') }, base: null })
+  }
+  const mine = '6649fe37-f00000000000000000000000000000001'
+  const theirs = 'abcdef12-f00000000000000000000000000000002'
+  await old(mine)
+  await old(theirs)
+  await board.post(worker, 'dev', { text: 'old shots', attachments: [mine, theirs] })
+
+  await clock.advance(10_000)
+  await until(() => r2.kept.has(`board/${mine}`) && r2.kept.has(`board/${theirs}`))
+
+  expect([await widthOf(r2.kept.get(`board/${mine}`) as Buffer), await widthOf(r2.kept.get(`board/${theirs}`) as Buffer)]).toEqual([1000, 1000])
+  expect([await widthOf(await readFile(join(store, 'attachments', mine))), existsSync(join(store, 'attachments', theirs))]).toEqual([2576, false])
+  expect([database.get(`a/${mine}`) === null, database.get(`a/${theirs}`) === null]).toEqual([false, false])
+  expect((await board.download(lead, theirs)).data).toBe(pictureOf(4000, 2500).toString('base64'))
+})
+
+test('a small copy that R2 did not take before cmod stopped is sent by the next start', async () => {
+  const r2 = fakeR2()
+  const down: BoardRepository = { ...r2.repository, write: async () => Promise.reject(new Error('R2 is not there')) }
+  const first = await boardOn({ repository: down, report: () => undefined })
+  const posted = await first.board.upload(worker, { data: pictureOf(3000, 2000).toString('base64'), name: 'late.png' })
+  await Bun.sleep(20)
+  expect(r2.kept.size).toBe(0)
+
+  const second = await boardOn({ store: first.store, repository: r2.repository })
+  await second.clock.advance(10_000)
+  await until(() => r2.kept.has(`board/${posted.id}`))
+
+  expect(await widthOf(r2.kept.get(`board/${posted.id}`) as Buffer)).toBe(1000)
 })

@@ -13,6 +13,7 @@ import { definitionOf, serveAgents } from '@cmodjs/core/src/runtime/serve-agents
 import type { AgentDefinition } from '@cmodjs/core/src/agent.js'
 import { agentsInterface, boardInterface, archiveInterface, databaseInterface, workspaceInterface, telemetryInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
+import { deviceKeyOf } from './board/ids.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
 import { contextOf } from '@cmodjs/core/src/runtime/mail-context.js'
@@ -471,7 +472,26 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     changed: (change) => routing.interfaces.emit(boardInterface, 'Change', change),
     told: (event) => routing.interfaces.emit(boardInterface, 'Event', event),
     ask: (write) => routing.ask(boardInterface, 'Post', write, timers, SessionId.parse(write.session)),
+    repository: {
+      write: async (name, path) => void (await repositoryCall('write', [name, { path }])),
+      read: async (name, path) => void (await repositoryCall('read', [name, { path }])),
+      list: async (prefix) => ((await repositoryCall('list', [prefix])) as readonly { readonly name: string }[]).map((each) => each.name),
+      delete: async (names) => void (await repositoryCall('delete', [names])),
+    },
+    fetchFull: async (key, id) => {
+      const own = device.device?.id ?? noDevice
+      const [peer] = (await routing.providers.list(boardInterface)).filter((provider) => provider.mod === cmodPluginName && provider.device !== undefined && provider.device.id !== own && deviceKeyOf(provider.device.id) === key)
+      if (peer === undefined) return undefined
+      const answered = (await routing.providers.call({ interface: boardInterface, method: 'download', args: [null, id], ...peer })) as { readonly data: string }
+      return Buffer.from(answered.data, 'base64')
+    },
   })
+  const repositoryCall = async (method: string, args: readonly unknown[]): Promise<unknown> => {
+    const own = device.device?.id ?? noDevice
+    const [provider] = (await routing.providers.list('cmod/Repository')).filter((each) => each.device === undefined || each.device.id === own)
+    if (provider === undefined) throw new Error('no program on this computer provides cmod/Repository, so a small copy of a picture waits for anyhost')
+    return routing.providers.call({ interface: 'cmod/Repository', method, args, ...provider })
+  }
   const boardMods = async () => boardModsOf(await routing.providers.list(boardInterface), device.device?.id ?? noDevice)
   const boardPeers = async (): Promise<BoardPeer[]> => (await boardMods()).map((provider) => boardPeerOf(provider, (method, args, signal) => routing.providers.call({ interface: boardInterface, method, args, ...provider }, signal)))
   const here = Promise.resolve({ id: device.device?.id ?? noDevice, name: device.device?.name ?? '' })

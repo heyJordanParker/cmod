@@ -10,6 +10,8 @@ import { readsOf, type BoardReads } from './reads.js'
 import { openStore, type Database } from '../database.js'
 import { boardDatabase, deviceOfKey, type Streamed } from './stream.js'
 import { attachmentShape, createLocalBoard, type LocalBoard } from './engine.js'
+export type { BoardRepository } from './pictures.js'
+import type { BoardRepository } from './pictures.js'
 import { byOf, sessionOfActor } from './identity.js'
 import { createInbox, type Inbox } from './inbox.js'
 import { isModChannel, isThreadId, type Holder } from './ids.js'
@@ -55,6 +57,8 @@ export type BoardOptions = {
   readonly changed?: (change: BoardChange) => void
   readonly told?: (event: BoardEvent) => void
   readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>
+  readonly repository?: BoardRepository
+  readonly fetchFull?: (device: string, id: string) => Promise<Buffer | undefined>
 }
 
 export type BoardPeer = { readonly key: string; readonly name: string; readonly call: (method: string, args: readonly unknown[], signal?: AbortSignal) => Promise<unknown> }
@@ -211,13 +215,14 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let hasScheduler = false
   const closing = new AbortController()
   const opened = (async () => {
-    engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, statusesOf: statuses.of, onWrite: heard, ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
+    engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
     inbox = createInbox({ stream: engine.stream, store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, canon, report })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: sessions.holds, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
     checks = createChecks({ device: engine.deviceKey, after, run: options.run ?? runInShell, blocked: () => engine.blockers(), checked: (id, command, exit) => engine.tasksChecked(id, command, exit), report })
     hasScheduler = true
     own = readsOf({ engine, inbox, scheduler })
     await engine.open()
+    engine.startPictures()
     await inbox.open()
     for (const { actor, until } of inbox.pauses()) holdPause(actor, until)
     for (const { actor, thread, until } of inbox.snoozes()) holdSnooze(actor, thread, until)
