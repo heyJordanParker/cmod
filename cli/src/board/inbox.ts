@@ -1,16 +1,19 @@
 import { join } from 'node:path'
 import type { BoardInboxItem, BoardInboxPage } from '@cmodjs/core/src/mod.js'
 import { listLineFiles, readLines } from './files.js'
+import { isAnswer } from './blockers.js'
 import type { Stream, Streamed } from './stream.js'
 import { isActor, person } from './identity.js'
 import { isChannelEntry, rootOf, threadOf, type BoardEntry, type Log, type Message, type ThreadEntry } from './record.js'
 import { inChannel, labelFiltersOf, matches, mentionsOf, messageView, refuse, titlesIn, type Author } from './views.js'
 
-type Reason = 'mention' | 'task' | 'thread' | 'channel' | 'reaction'
+type Reason = 'mention' | 'review' | 'answer' | 'task' | 'thread' | 'channel' | 'reaction'
 
 export type Arrival = { readonly actor: string; readonly entry: ThreadEntry; readonly reasons: readonly Reason[]; readonly isAsked: boolean }
 
-const reasonOrder: readonly Reason[] = ['mention', 'task', 'thread', 'channel', 'reaction']
+const reasonOrder: readonly Reason[] = ['mention', 'review', 'answer', 'task', 'thread', 'channel', 'reaction']
+
+const callsReader: ReadonlySet<Reason> = new Set(['mention', 'answer'])
 
 export type ReaderEntry =
   | { readonly type: 'channel.followed'; readonly channel: string; readonly at: string }
@@ -18,9 +21,10 @@ export type ReaderEntry =
   | { readonly type: 'inbox.paused'; readonly until: string | null; readonly at: string }
   | { readonly type: 'catchup.shown'; readonly thread: string; readonly at: string }
   | { readonly type: 'catchup.ended'; readonly at: string }
-  | { readonly type: 'thread.followed'; readonly thread: string; readonly by: 'asked' | 'posted' | 'mentioned'; readonly at: string }
+  | { readonly type: 'thread.followed'; readonly thread: string; readonly by: 'asked' | 'posted' | 'mentioned' | 'assigned'; readonly at: string }
   | { readonly type: 'thread.unfollowed'; readonly thread: string; readonly at: string }
-  | { readonly type: 'item.arrived'; readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly task?: 'assigned' | 'ready'; readonly at: string }
+  | { readonly type: 'item.arrived'; readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly task?: 'assigned' | 'ready' | 'review'; readonly at: string }
+  | { readonly type: 'item.settled'; readonly thread: string; readonly at: string }
   | { readonly type: 'item.read'; readonly thread: string; readonly through: string; readonly at: string }
   | { readonly type: 'item.unread'; readonly thread: string; readonly unread: readonly string[]; readonly at: string }
   | { readonly type: 'item.snoozed'; readonly thread: string; readonly until: string | null; readonly at: string }
@@ -29,7 +33,7 @@ export type ReaderEntry =
   | { readonly type: 'thread.saved'; readonly thread: string; readonly at: string }
   | { readonly type: 'thread.unsaved'; readonly thread: string; readonly at: string }
 
-type Item = { thread: string; reasons: Reason[]; unread: string[]; task: 'assigned' | 'ready' | null; snoozed: string | null; at: string; order: number; version: number }
+type Item = { thread: string; reasons: Reason[]; unread: string[]; mentions: string[]; task: 'assigned' | 'ready' | 'review' | null; snoozed: string | null; at: string; order: number; version: number }
 
 type Reader = {
   readonly actor: string
@@ -88,9 +92,10 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
         reader.threads.delete(entry.thread)
         return
       case 'item.arrived': {
-        const found = item ?? { thread: entry.thread, reasons: [], unread: [], task: null, snoozed: null, at: entry.at, order: reader.order, version: reader.order }
+        const found = item ?? { thread: entry.thread, reasons: [], unread: [], mentions: [], task: null, snoozed: null, at: entry.at, order: reader.order, version: reader.order }
         found.reasons = reasonOrder.filter((reason) => found.reasons.includes(reason) || entry.reasons.includes(reason))
         if (entry.message !== null && !found.unread.includes(entry.message)) found.unread = [...found.unread, entry.message].slice(-1000)
+        if (entry.message !== null && entry.reasons.some((reason) => callsReader.has(reason)) && !found.mentions.includes(entry.message)) found.mentions = [...found.mentions, entry.message].slice(-1000)
         if (entry.task !== undefined) found.task = entry.task
         found.snoozed = null
         found.at = entry.at
@@ -104,6 +109,11 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
         if (item === undefined) return
         item.unread = entry.through === entry.thread ? [] : item.unread.filter((id) => !isAtOrBefore(entry.thread, id, entry.through))
         if (entry.through === entry.thread || item.unread.length === 0) item.task = null
+        item.version = reader.order
+        return
+      case 'item.settled':
+        if (item?.task !== 'review') return
+        item.task = null
         item.version = reader.order
         return
       case 'item.unread':
@@ -208,10 +218,12 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
           }
         })
       const mentioned = new Set([...mentionsOf(payload.text)].flatMap((named) => (named.startsWith(person) ? [canon(named)] : handled(named))).filter(isActor))
-      for (const actor of new Set([...readers.keys(), ...mentioned])) {
+      const thread = [root, ...threadOf(log, root).replies]
+      const answered = new Set(payload.schedule === undefined ? thread.filter((asked) => isAnswer(log, asked, { id: payload.id, root: root.id, actor: payload.by.actor, replyTo: payload.replyTo }, canon, handled)).map((asked) => canon(asked.by.actor)) : [])
+      for (const actor of new Set([...readers.keys(), ...mentioned, ...answered])) {
         if (actor === writer && (payload.schedule === undefined || !mentioned.has(actor))) continue
         const reader = readerOf(actor)
-        const reasons: Reason[] = [...(mentioned.has(actor) ? (['mention'] as const) : []), ...(follows(reader, root) && !mutes(reader, root.channel) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) && !mutes(reader, root.channel) ? (['channel'] as const) : [])]
+        const reasons: Reason[] = [...(mentioned.has(actor) ? (['mention'] as const) : []), ...(answered.has(actor) ? (['answer'] as const) : []), ...(follows(reader, root) && !mutes(reader, root.channel) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) && !mutes(reader, root.channel) ? (['channel'] as const) : [])]
         if (reasons.length === 0) continue
         add(actor, { type: 'item.arrived', thread: root.id, message: payload.id, reasons, at })
       }
@@ -227,12 +239,24 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
     }
     if (entry.type === 'task.created' || entry.type === 'task.assigned') {
       const target = entry.payload.for
+      if (target !== null) add(target, { type: 'thread.followed', thread: entry.payload.id, by: 'assigned', at })
       if (target !== null && canon(target) !== canon(entry.payload.by.actor)) add(target, { type: 'item.arrived', thread: entry.payload.id, message: null, reasons: ['task'], task: 'assigned', at })
+      return out
+    }
+    if (entry.type === 'task.blockedByAdded') {
+      for (const cause of entry.payload.added) {
+        const asked = cause.kind === 'person' ? person : cause.kind === 'agent' ? cause.agent : undefined
+        if (asked !== undefined && canon(asked) !== canon(entry.payload.by.actor)) add(asked, { type: 'item.arrived', thread: entry.payload.id, message: null, reasons: ['review'], task: 'review', at })
+      }
+      return out
+    }
+    if (entry.type === 'task.blockedByRemoved') {
+      for (const key of entry.payload.removed) if (isActor(key) && readerOf(key).items.get(entry.payload.id)?.task === 'review') add(key, { type: 'item.settled', thread: entry.payload.id, at })
       return out
     }
     if (entry.type === 'task.ready' || entry.type === 'task.unblocked') {
       const root = log.messages.get(entry.payload.id)
-      if (root?.task === undefined || (entry.type === 'task.unblocked' && root.task.needs.length > 0)) return out
+      if (root?.task === undefined || (entry.type === 'task.unblocked' && root.task.blockedBy.length > 0)) return out
       const target = root.task.for
       for (const actor of new Set([...readers.keys(), ...(target === null ? [] : [target])])) {
         const reader = readerOf(actor)
@@ -256,6 +280,7 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
       first: messageView(found.root, authorOf, titlesIn(logs)),
       last: messageView(last, authorOf, titlesIn(logs)),
       unread: item.unread.length,
+      mentions: mentionsIn(item),
       unreadFrom: item.unread[0] ?? null,
       unreadTask: item.task,
       reasons: [...item.reasons],
@@ -272,6 +297,10 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
     const item = reader.items.get(found.root.id) ?? refuse('not_in_inbox', 404, `#${id} isn't in your inbox`)
     return { found, item }
   }
+
+  const mentionsIn = (item: Item) => item.unread.filter((id) => item.mentions.includes(id)).length
+
+  const callsYou = (item: Item) => mentionsIn(item) > 0 || item.task === 'review'
 
   const isUnread = (item: Item) => item.unread.length > 0 || item.task !== null
 
@@ -328,7 +357,7 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
       const before = query['before'] === undefined ? undefined : Number(query['before'])
       if (before !== undefined && !Number.isSafeInteger(before)) return refuse('invalid_cursor', 400, `${String(query['before'])} isn't a page of this inbox`)
       const labels = labelFiltersOf(query['label'])
-      const source: Item[] = list === 'cleared' ? [...reader.cleared.values()].map(({ item, order }) => ({ ...item, order })) : list === 'saved' ? [...reader.saved].map(([thread, { at, order }]) => ({ ...(reader.items.get(thread) ?? { thread, reasons: [], unread: [], task: null, snoozed: null, at, version: order }), order })) : [...reader.items.values()]
+      const source: Item[] = list === 'cleared' ? [...reader.cleared.values()].map(({ item, order }) => ({ ...item, order })) : list === 'saved' ? [...reader.saved].map(([thread, { at, order }]) => ({ ...(reader.items.get(thread) ?? { thread, reasons: [], unread: [], mentions: [], task: null, snoozed: null, at, version: order }), order })) : [...reader.items.values()]
       const ordered = source.sort((left, right) => right.order - left.order).filter((item) => before === undefined || item.order < before)
       const shown: BoardInboxItem[] = []
       let looked = 0
@@ -352,8 +381,8 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
         items: shown,
         cursor: String(reader.order),
         older: hasMore && lastLooked !== undefined ? String(lastLooked.order) : null,
-        mentions: counted.filter((item) => item.reasons.includes('mention') || item.reasons.includes('task')).length,
-        unread: counted.filter((item) => !item.reasons.includes('mention') && !item.reasons.includes('task')).length,
+        mentions: counted.filter(callsYou).length,
+        unread: counted.filter((item) => !callsYou(item)).length,
       }
     },
 
@@ -447,7 +476,7 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
       const { root } = located(id) ?? refuse('message_not_found', 404, `message not found: #${id}`)
       if (!reader.saved.has(root.id)) await append(reader, [{ type: 'thread.saved', thread: root.id, at: iso() }])
       const saved = reader.saved.get(root.id) as { readonly at: string }
-      return itemView(reader, reader.items.get(root.id) ?? { thread: root.id, reasons: [], unread: [], task: null, snoozed: null, at: saved.at, order: 0, version: reader.order }) as BoardInboxItem
+      return itemView(reader, reader.items.get(root.id) ?? { thread: root.id, reasons: [], unread: [], mentions: [], task: null, snoozed: null, at: saved.at, order: 0, version: reader.order }) as BoardInboxItem
     },
 
     async unsave(actor: string, id: string): Promise<{ ok: true }> {
@@ -466,7 +495,7 @@ export function createInbox({ stream, store, now, logs, authorOf, canon = (actor
       const reader = readerOf(actor)
       const { item } = itemOf(reader, id)
       const at = iso()
-      await append(reader, [...(reader.threads.has(item.thread) ? [] : [{ type: 'thread.followed' as const, thread: item.thread, by: 'asked' as const, at }]), { type: 'item.done', thread: item.thread, at }])
+      await append(reader, [{ type: 'item.done', thread: item.thread, at }])
       return { ok: true }
     },
 

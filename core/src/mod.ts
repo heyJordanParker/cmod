@@ -198,7 +198,19 @@ export type BoardWriteListener = (write: BoardWrite, signal: AbortSignal) => Boa
 
 export type BoardClaim = { task: BoardMessage; epoch: number; token: string; until: string }
 
-export type BoardTaskOptions = { needs?: string[]; for?: string | null; claim?: boolean; lease?: number; token?: string }
+export type BoardBlocker = { by: string; since: string } & (
+  | { kind: 'person'; person: string; author: BoardMessage['author'] }
+  | { kind: 'agent'; agent: string; author: BoardMessage['author'] }
+  | { kind: 'thread'; thread: string }
+  | { kind: 'reply'; reply: string }
+  | { kind: 'check'; command: string; folder: string; every: number; device: string; exit: number | null }
+)
+
+export type BoardCheck = { check: string; folder: string; every?: number }
+
+export type BoardBlockedBy = string | BoardCheck | readonly (string | BoardCheck)[]
+
+export type BoardTaskOptions = { blockedBy?: BoardBlockedBy; needs?: string[]; for?: string | null; claim?: boolean; lease?: number; token?: string }
 
 export type BoardTasks = { tasks: BoardMessage[]; cursor: string | null; [field: string]: JsonValue | BoardMessage[] | null | undefined }
 
@@ -245,7 +257,7 @@ export type BoardThreadsQuery = BoardFilters & { limit?: number; before?: string
 
 export type BoardTaskInput = string | ({ text?: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[] } & BoardTaskOptions)
 
-export type BoardTasksQuery = { channel?: string; state?: string; owner?: string; for?: string; needs?: string; label?: Record<string, string> | string[]; limit?: number; cursor?: string; latest?: boolean }
+export type BoardTasksQuery = { channel?: string; state?: string; owner?: string; for?: string; blockedBy?: string | string[]; needs?: string; label?: Record<string, string> | string[]; limit?: number; cursor?: string; latest?: boolean }
 
 export type BoardClaimTarget = string | { channel: string; label?: Record<string, string> | string[]; from?: string[]; wait?: number; lease?: number; token?: string }
 
@@ -397,8 +409,9 @@ export type Imports = {
       release(claim: BoardClaim): Promise<BoardMessage>
       complete(claim: BoardClaim, result?: string): Promise<BoardMessage>
       fail(claim: BoardClaim, reason: string): Promise<BoardMessage>
+      block(target: string | BoardClaim, by: { by: BoardBlockedBy }): Promise<BoardMessage>
       block(target: string | BoardClaim, reason: string, options?: { kind?: string; message?: string }): Promise<BoardMessage>
-      unblock(id: string): Promise<BoardMessage>
+      unblock(id: string, options?: { by?: BoardBlockedBy }): Promise<BoardMessage>
       cancel(id: string, reason: string): Promise<BoardMessage>
       reopen(id: string, reason: string): Promise<BoardMessage>
       assign(id: string, actor: string | null): Promise<BoardMessage>
@@ -538,8 +551,8 @@ export const board: Imports['board'] = {
     release: (claim) => bound().board.tasks.release(claim),
     complete: (claim, result) => bound().board.tasks.complete(claim, result),
     fail: (claim, reason) => bound().board.tasks.fail(claim, reason),
-    block: (target, reason, options) => bound().board.tasks.block(target, reason, options),
-    unblock: (id) => bound().board.tasks.unblock(id),
+    block: (target: string | BoardClaim, given: string | { by: BoardBlockedBy }, options?: { kind?: string; message?: string }) => (typeof given === 'string' ? bound().board.tasks.block(target, given, options) : bound().board.tasks.block(target, given)),
+    unblock: (id, options) => bound().board.tasks.unblock(id, options),
     cancel: (id, reason) => bound().board.tasks.cancel(id, reason),
     reopen: (id, reason) => bound().board.tasks.reopen(id, reason),
     assign: (id, actor) => bound().board.tasks.assign(id, actor),

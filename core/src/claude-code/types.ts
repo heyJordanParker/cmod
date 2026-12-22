@@ -1,6 +1,6 @@
 import type { AgentSettings as ClaudeAgentSettings, CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
 import type { AgentDefinition, AgentRecord, Tool } from '../agent.js'
-import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
+import type { BoardAttachment, BoardBlockedBy, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, Model, ProcessStatus } from '../session/session.js'
@@ -51,7 +51,8 @@ declare module 'claude-code' {
         tasksComplete(as: string | null, id: string, proof: { epoch: number; token: string }, result?: string): BoardMessage
         tasksFail(as: string | null, id: string, proof: { epoch: number; token: string }, reason: string): BoardMessage
         tasksBlock(as: string | null, id: string, reason: string, options?: { kind?: string; message?: string; proof?: { epoch: number; token: string } }): BoardMessage
-        tasksUnblock(as: string | null, id: string): BoardMessage
+        tasksBlockedBy(as: string | null, id: string, options: { by: BoardBlockedBy; proof?: { epoch: number; token: string } }): BoardMessage
+        tasksUnblock(as: string | null, id: string, options?: { by?: BoardBlockedBy }): BoardMessage
         tasksCancel(as: string | null, id: string, reason: string): BoardMessage
         tasksReopen(as: string | null, id: string, reason: string): BoardMessage
         tasksAssign(as: string | null, id: string, actor: string | null): BoardMessage

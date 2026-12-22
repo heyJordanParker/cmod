@@ -9,7 +9,7 @@ type Telling = { readonly authorOf: (actor: string) => Author; readonly cursorOf
 
 const finished = new Set(['completed', 'failed', 'canceled'])
 
-const resumes = new Set(['mention', 'task'])
+const resumes = new Set(['mention', 'review', 'task'])
 
 function wakeOf(log: Log, entry: ThreadEntry, session: string, { authorOf, cursorOf, titleOf }: Telling): Wake | undefined {
   const message = log.messages.get(entry.payload.id)

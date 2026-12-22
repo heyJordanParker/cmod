@@ -1,3 +1,4 @@
+import { isFinished, keyOf } from './blockers.js'
 import { mappedActors } from './canon.js'
 export const taskLabel = 'board.task'
 
@@ -9,12 +10,21 @@ export type Labels = Record<string, string>
 
 export type Attachment = { id: string; name: string; type: string; size: number }
 
+export type Cause =
+  | { readonly kind: 'person'; readonly person: string }
+  | { readonly kind: 'agent'; readonly agent: string }
+  | { readonly kind: 'thread'; readonly thread: string }
+  | { readonly kind: 'reply'; readonly reply: string }
+  | { readonly kind: 'check'; readonly command: string; readonly folder: string; readonly every: number; readonly device: string; readonly exit: number | null }
+
+export type Blocker = Cause & { readonly by: string; readonly since: string }
+
 export type Task = {
   state: TaskState
   owner: string
   by: string
   for: string | null
-  needs: string[]
+  blockedBy: Blocker[]
   epoch: number
   claim: { actor: string; until: string; token: string } | null
   blocked: { kind: string | null; reason: string; message: string | null } | null
@@ -58,7 +68,10 @@ export type ThreadEntry =
   | Of<'labels.changed', OnMessage & ByWhom & { readonly set: Labels; readonly unset: readonly string[] }>
   | Of<'task.created', OnTask & ByWhom & { readonly needs: readonly string[]; readonly for: string | null }>
   | Of<'task.assigned', OnTask & ByWhom & { readonly for: string | null }>
-  | Of<'task.ready', OnTask & { readonly for: string | null }>
+  | Of<'task.blockedByAdded', OnTask & ByWhom & { readonly added: readonly Cause[] }>
+  | Of<'task.blockedByRemoved', OnTask & ByWhom & { readonly removed: readonly string[]; readonly because?: string }>
+  | Of<'task.checked', OnTask & { readonly command: string; readonly exit: number }>
+  | Of<'task.ready', OnTask & { readonly for: string | null; readonly because?: string }>
   | Of<'task.claimed', OnTask & ByWhom & { readonly epoch: number; readonly until: string; readonly token: string }>
   | Of<'task.renewed', OnTask & ByWhom & { readonly epoch: number; readonly until: string }>
   | Of<'task.expired', OnTask & { readonly epoch: number }>
@@ -192,7 +205,7 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
     case 'task.created': {
       if (message.re !== null || message.task !== undefined) return undefined
       const { needs, by } = entry.payload
-      message.task = { state: needs.length > 0 ? 'waiting' : 'ready', owner: by.principal, by: by.actor, for: entry.payload.for, needs: [...needs], epoch: 0, claim: null, blocked: null, result: null, reason: null }
+      message.task = { state: needs.length > 0 ? 'waiting' : 'ready', owner: by.principal, by: by.actor, for: entry.payload.for, blockedBy: needs.map((thread) => ({ kind: 'thread', thread, by: by.actor, since: entry.at })), epoch: 0, claim: null, blocked: null, result: null, reason: null }
       return labeled(message)
     }
     default:
@@ -218,6 +231,24 @@ function foldTask(task: Task, entry: TaskEntry): boolean {
     case 'task.ready':
       if (task.state !== 'waiting') return false
       task.state = 'ready'
+      task.blockedBy = []
+      return true
+    case 'task.blockedByAdded': {
+      if (isFinished(task.state)) return false
+      const held = new Set(task.blockedBy.map(keyOf))
+      task.blockedBy = [...task.blockedBy, ...entry.payload.added.filter((cause) => !held.has(keyOf(cause))).map((cause) => ({ ...cause, by: entry.payload.by.actor, since: entry.at }))]
+      if (task.state !== 'blocked') task.state = 'waiting'
+      task.claim = null
+      return true
+    }
+    case 'task.blockedByRemoved': {
+      const left = task.blockedBy.filter((blocker) => !entry.payload.removed.includes(keyOf(blocker)))
+      if (left.length === task.blockedBy.length) return false
+      task.blockedBy = left
+      return true
+    }
+    case 'task.checked':
+      task.blockedBy = task.blockedBy.map((blocker) => (blocker.kind === 'check' && blocker.command === entry.payload.command ? { ...blocker, exit: entry.payload.exit } : blocker))
       return true
     case 'task.claimed': {
       const { epoch, until, token, by } = entry.payload
@@ -256,7 +287,7 @@ function foldTask(task: Task, entry: TaskEntry): boolean {
       return true
     case 'task.unblocked':
       if (task.state !== 'blocked') return false
-      task.state = task.needs.length > 0 ? 'waiting' : 'ready'
+      task.state = task.blockedBy.length > 0 ? 'waiting' : 'ready'
       task.blocked = null
       return true
     case 'task.canceled':
@@ -264,6 +295,7 @@ function foldTask(task: Task, entry: TaskEntry): boolean {
       task.state = 'canceled'
       task.claim = null
       task.blocked = null
+      task.blockedBy = []
       task.reason = entry.payload.reason
       return true
     case 'task.reopened':

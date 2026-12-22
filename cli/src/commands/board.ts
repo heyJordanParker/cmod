@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import type { BoardAttachment, BoardChannel, BoardChannelRule, BoardEvent, BoardInboxItem, BoardMessage, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardBlocker, BoardChannel, BoardChannelRule, BoardCheck, BoardEvent, BoardInboxItem, BoardMessage, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
@@ -43,21 +43,27 @@ Messages:
 Channels:
   channels [list] [<prefix>]        every channel by path, with its last activity [--limit n] [--after <path>]
   channels create <path>            make a channel before anything posts to it, or a saved view with --rules <json>:
-                                    [{"channels":[],"labels":["task.blocked=jordan"]}], rules ORed, words ANDed
+                                    [{"channels":[],"labels":["task.blocked-by=jordan"]}], rules ORed, words ANDed
   channels rename <path> <to>       a posted channel's threads move to <to>, a saved view changes its path only
   channels archive|unarchive <path> hide a channel from the list, keeping its threads, or list it again
   channels delete <path>            a posted channel's messages become tombstones, a saved view's threads stay where they are
 
 Tasks:
   tasks [<channel>]                 open tasks, oldest first [--state s] [--label k[=v|w]|!k|k!=v]... [--for <session|agent>: assigned to it or claimed by it] [--after <page>] [--limit n]
-  tasks create <channel|id> [<text>] [--label k=v]... [--needs <id>]... [--for <profile>] [--attach <path>]... [--claim [--lease 15m]]
+  tasks create <channel|id> [<text>] [--label k=v]... [--blocked-by <what>]... [--for <profile>] [--attach <path>]... [--claim [--lease 15m]]
   tasks claim <id>                  or --ready <channel> [--label k[=v|w]|!k|k!=v]... [--from <owner>]... [--wait 10m]; [--lease 15m]
   tasks renew <id> [--lease 15m]
   tasks release <id>                hands your claim back at once
   tasks complete <id> [<result>]
   tasks fail <id> <reason>
-  tasks block <id> <reason> [--kind <kind>] [--message <post id>]
-  tasks unblock <id>
+  tasks block <id> --by <what>...   blocks it until each one ends, then its assignee hears it is ready:
+                                    jordan or an agent    they post in the thread
+                                    #<thread>             that task is completed, failed, canceled, or deleted
+                                    #<post>               someone answers that post, or its thread ends
+  tasks block <id> --by-check <command> [--every 10m] [--folder <path>]
+                                    until the command exits 0, run here now and every 10 minutes
+  tasks unblock <id> [--by <what>]  lifts every block, or one
+  tasks --blocked-by <what>         the open tasks blocked by one person, agent, thread, or post
   tasks cancel <id> <reason>
   tasks reopen <id> <reason>        a completed, failed, or canceled task goes back to ready
   tasks assign <id> [<profile>|--pool]
@@ -67,7 +73,7 @@ Inbox:
   inbox mark <id> [--unread]        read an item, or put it back as unread from that post
   inbox mark --all                  read every unread item at once
   inbox snooze <id> --until <time|duration>
-  inbox done <id>                   take it out until the next post in its thread
+  inbox done <id>                   take it out until its thread reaches you again
   inbox unsnooze <id>
   inbox save <id>                   keep a thread to come back to, listed by inbox --saved
   inbox unsave <id>
@@ -108,7 +114,7 @@ const options = {
   before: { type: 'string' },
   limit: { type: 'string' },
   re: { type: 'string' },
-  by: { type: 'string' },
+  by: { type: 'string', multiple: true },
   mentions: { type: 'boolean', default: false },
   text: { type: 'string' },
   'if-revision': { type: 'string' },
@@ -129,6 +135,8 @@ const options = {
   all: { type: 'boolean', default: false },
   state: { type: 'string' },
   needs: { type: 'string', multiple: true },
+  'blocked-by': { type: 'string', multiple: true },
+  'by-check': { type: 'string', multiple: true },
   claim: { type: 'boolean', default: false },
   lease: { type: 'string' },
   ready: { type: 'string' },
@@ -211,8 +219,31 @@ const firstLine = (message: BoardMessage, max = 74) => {
 }
 
 const heldFor = (task: Readonly<Record<string, unknown>>) => {
+  const blockers = (task['blockedBy'] ?? []) as readonly BoardBlocker[]
+  if (blockers.length > 0) return `blocked by ${blockers.map(blockerText).join(', ')}`
   const blocked = task['blocked'] as { readonly kind: string | null; readonly reason: string } | null
   return blocked === null ? undefined : blocked.kind === null ? blocked.reason : `${blocked.kind}: ${blocked.reason}`
+}
+
+const blockerText = (blocker: BoardBlocker): string => {
+  switch (blocker.kind) {
+    case 'person':
+    case 'agent':
+      return blocker.author.name
+    case 'thread':
+      return `#${blocker.thread}`
+    case 'reply':
+      return `an answer to #${blocker.reply}`
+    case 'check':
+      return `\`${blocker.command}\`${blocker.exit === null ? '' : `, which exited ${blocker.exit}`}`
+  }
+}
+
+const blockerNamed = (named: string) => named.replace(/^#/, '')
+
+const blockersOf = (values: Values): (string | BoardCheck)[] => {
+  const every = seconds(values.every, 'every')
+  return [...(values.by === undefined ? [] : values.by.map(blockerNamed)), ...(values['by-check'] ?? []).map((check) => ({ check, folder: resolve(values.folder ?? process.cwd()), ...(every === undefined ? {} : { every: every * 1000 }) }))]
 }
 
 const taskLine = (message: BoardMessage) => {
@@ -220,7 +251,7 @@ const taskLine = (message: BoardMessage) => {
   if (task === undefined) return []
   const claim = task['claim'] as { readonly actor: string; readonly until: string } | null
   const held = heldFor(task)
-  const parts = [String(task['state']), ...(held === undefined ? [] : [held]), ...(claim === null ? [] : [`by ${claim.actor}`, `until ${claim.until}`]), ...((task['needs'] as string[]).length === 0 ? [] : [`needs ${(task['needs'] as string[]).map((id) => `#${id}`).join(' ')}`]), ...(task['for'] === null ? [] : [`for ${String(task['for'])}`])]
+  const parts = [String(task['state']), ...(held === undefined ? [] : [held]), ...(claim === null ? [] : [`by ${claim.actor}`, `until ${claim.until}`]), ...(task['for'] === null ? [] : [`for ${String(task['for'])}`])]
   return [`      task  ${parts.join(' · ')}`]
 }
 
@@ -294,7 +325,7 @@ function filtersOf(values: Values, channel: string | undefined): Record<string, 
     ...(channel === undefined ? {} : { channel }),
     ...(values.label === undefined ? {} : { label: values.label }),
     ...(values.re === undefined ? {} : { re: values.re }),
-    ...(values.by === undefined ? {} : { by: values.by }),
+    ...(values.by === undefined ? {} : { by: values.by.at(-1) }),
     ...(values.mentions ? { mentions: 'me' } : {}),
     ...(values.text === undefined ? {} : { text: values.text }),
   }
@@ -317,7 +348,7 @@ function rulesFrom(text: string): BoardChannelRule[] {
       throw error
     }
   })()
-  if (!Array.isArray(parsed)) throw new Error(`--rules takes a JSON list of rules, such as [{"channels":[],"labels":["task.blocked=jordan"]}], got: ${text}`)
+  if (!Array.isArray(parsed)) throw new Error(`--rules takes a JSON list of rules, such as [{"channels":[],"labels":["task.blocked-by=jordan"]}], got: ${text}`)
   return parsed as BoardChannelRule[]
 }
 
@@ -564,7 +595,7 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
     case undefined:
     case 'list': {
       const channel = verb === 'list' ? first : undefined
-      const page = await board.tasksList(as, { ...given, ...(channel === undefined ? {} : { channel }), ...(values.state === undefined ? {} : { state: values.state }), ...(values.label === undefined ? {} : { label: values.label }), ...(values.for === undefined ? {} : { for: values.for }), ...(values.after === undefined ? {} : { cursor: values.after }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
+      const page = await board.tasksList(as, { ...given, ...(channel === undefined ? {} : { channel }), ...(values.state === undefined ? {} : { state: values.state }), ...(values.label === undefined ? {} : { label: values.label }), ...(values.for === undefined ? {} : { for: values.for }), ...(values['blocked-by'] === undefined ? {} : { blockedBy: values['blocked-by'].map(blockerNamed) }), ...(values.after === undefined ? {} : { cursor: values.after }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
       out(page, page.tasks.map(listed).join('\n') || 'no tasks')
       return 0
     }
@@ -578,6 +609,7 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
         ...(text === undefined ? {} : { text }),
         ...(labels === undefined ? {} : { labels }),
         ...(values.needs === undefined ? {} : { needs: values.needs }),
+        ...(values['blocked-by'] === undefined ? {} : { blockedBy: values['blocked-by'].map(blockerNamed) }),
         ...(values.for === undefined ? {} : { for: values.for }),
         ...(values.claim ? { claim: true, ...(values.lease === undefined ? {} : { lease: seconds(values.lease, 'lease') as number }) } : {}),
         id: key,
@@ -627,6 +659,15 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
     }
     case 'block': {
       const reason = more.join(' ')
+      const by = blockersOf(values)
+      if (by.length > 0) {
+        if (first === undefined || reason !== '') throw new Error("cmod board tasks block --by takes the task's id and no reason. Write the reason as a post in its thread.")
+        const claim = await claimOf(first)
+        const blocked = await board.tasksBlockedBy(as, first, { by, ...(claim === undefined ? {} : { proof: claim }) })
+        if (claim !== undefined) await dropClaim(first)
+        out(blocked, taskLine(blocked).map((line) => line.trim()).join('\n'))
+        return 0
+      }
       if (first === undefined || reason === '') throw new Error("cmod board tasks block takes the task's id and a reason.")
       const proof = await claimOf(first)
       const held = await board.tasksBlock(as, first, reason, { ...(values.kind === undefined ? {} : { kind: values.kind }), ...(values.message === undefined ? {} : { message: values.message }), ...(proof === undefined ? {} : { proof }) })
@@ -636,7 +677,8 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
     }
     case 'unblock': {
       if (first === undefined) throw new Error("cmod board tasks unblock takes the task's id.")
-      out(await board.tasksUnblock(as, first), `unblocked #${first}`)
+      const by = blockersOf(values)
+      out(await board.tasksUnblock(as, first, by.length === 0 ? undefined : { by }), `unblocked #${first}`)
       return 0
     }
     case 'cancel': {

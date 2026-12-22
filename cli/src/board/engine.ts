@@ -9,8 +9,9 @@ import { ifMissing } from '../files.js'
 import type { Database } from '../database.js'
 import { createStream, type Streamed } from './stream.js'
 import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
-import { emptyLog, foldEntry, isChannelEntry, rootOf, threadOf, type BoardEntry, type By, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
+import { emptyLog, foldEntry, isChannelEntry, rootOf, threadOf, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
+import { causesOf, isAnswer, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
 import { actorIdOf as namedActor, byOf, person } from './identity.js'
 import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, refuse, type Author, type Cursor, type Filters } from './views.js'
 
@@ -71,7 +72,6 @@ const typesByExtension: Readonly<Record<string, string>> = {
   '.zip': 'application/zip',
 }
 
-const finished = (state: Task['state']) => state === 'completed' || state === 'failed' || state === 'canceled'
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex')
 const sameHash = (token: string, hash: string) => timingSafeEqual(Buffer.from(hashOf(token)), Buffer.from(hash))
 
@@ -316,7 +316,8 @@ export function createLocalBoard(options: BoardOptions) {
       const newer = ids.slice(ids.indexOf(input.after) + 1)[0]
       if (newer !== undefined) return refuse('newer_message', 409, `#${newer} came after #${input.after}`)
     }
-    const [entry] = await write(place, [posted(place, acting, { ...where, input, ...(schedule === undefined ? {} : { schedule }) })])
+    const reply = posted(place, acting, { ...where, input, ...(schedule === undefined ? {} : { schedule }) })
+    const [entry] = await write(place, [reply, ...(schedule === undefined ? answeredBlockers(acting, { id: reply.payload.id, root: root.id, actor: acting.by.actor, replyTo: where.replyTo }) : [])])
     return messageIn(place.log, (entry as PostedEntry).payload.id)
   }
 
@@ -365,10 +366,35 @@ export function createLocalBoard(options: BoardOptions) {
     if (task.state !== 'claimed' || task.epoch !== proof.epoch || task.claim === null || Date.parse(task.claim.until) <= now() || !sameHash(proof.token, task.claim.token)) return refuse('claim_lost', 409, `this claim on #${id} is over: claim it again`)
   }
 
-  const readyAfter = (log: Log, completed: string): Written[] =>
-    [...log.messages.values()]
-      .filter((message) => message.task?.state === 'waiting' && message.task.needs.includes(completed) && message.task.needs.every((need) => need === completed || log.messages.get(need)?.task?.state === 'completed'))
-      .map((message) => ({ type: 'task.ready', payload: { id: message.id, thread: message.id, for: (message.task as Task).for } }))
+  const endOf = (thread: string): string | undefined => {
+    const root = place.log.messages.get(thread)
+    if (root?.deleted === true) return 'was deleted'
+    if (root?.task === undefined || !finished(root.task.state)) return undefined
+    return root.task.state === 'completed' ? 'is completed' : `${root.task.state === 'failed' ? 'failed' : 'was canceled'}${root.task.reason === null ? '' : `: ${root.task.reason}`}`
+  }
+
+  const unblockedBy = (acting: Acting, ends: (blocker: Blocker, task: Message & { task: Task }) => boolean, because?: string): Written[] =>
+    [...place.log.messages.values()].flatMap((message): Written[] => {
+      if (message.task === undefined || message.deleted || finished(message.task.state)) return []
+      const task = message as Message & { task: Task }
+      const removed = task.task.blockedBy.filter((blocker) => ends(blocker, task)).map(keyOf)
+      if (removed.length === 0) return []
+      const named = { id: task.id, thread: task.id }
+      const why = because === undefined ? {} : { because }
+      const isReady = task.task.state === 'waiting' && removed.length === task.task.blockedBy.length
+      return [{ type: 'task.blockedByRemoved', payload: { ...named, removed, by: acting.by, ...why } }, ...(isReady ? [{ type: 'task.ready', payload: { ...named, for: task.task.for, ...why } } as Written] : [])]
+    })
+
+  const endedBlockers = (acting: Acting, thread: string, because?: string): Written[] =>
+    unblockedBy(acting, (blocker) => (blocker.kind === 'thread' && blocker.thread === thread) || (blocker.kind === 'reply' && rootOf(place.log, blocker.reply)?.id === thread), because)
+
+  const answeredBlockers = (acting: Acting, post: Post): Written[] =>
+    unblockedBy(acting, (blocker, task) => {
+      if (blocker.kind === 'person') return task.id === post.root && post.actor === person
+      if (blocker.kind === 'agent') return task.id === post.root && canonOf(post.actor) === canonOf(blocker.agent)
+      const asked = blocker.kind === 'reply' ? place.log.messages.get(blocker.reply) : undefined
+      return asked !== undefined && isAnswer(place.log, asked, post, canonOf)
+    })
 
   const claimEntries = (task: Message & { task: Task }, acting: Acting, lease: number, token: string): { readonly entries: Written[]; readonly until: string; readonly epoch: number } => {
     const until = new Date(now() + Math.min(lease, leaseRange[1]) * 1000).toISOString()
@@ -385,19 +411,16 @@ export function createLocalBoard(options: BoardOptions) {
 
   const actorIdOf = (value: string | null): string | null => (value === null ? null : namedActor(value))
 
-  const needsOf = (log: Log, value: unknown, self: string | null): string[] => {
-    if (value === undefined) return []
-    if (!Array.isArray(value) || value.some((need) => typeof need !== 'string')) return refuse('invalid_request', 400, 'needs: needs is a list of task ids')
-    const needs = [...new Set(value as string[])]
-    if (needs.length > 20) return refuse('invalid_request', 400, 'needs: a task waits for at most 20 tasks')
-    for (const need of needs) {
-      if (need === self) return refuse('invalid_needs', 400, `needs: #${need} is the task itself: it can't wait for itself`)
-      const task = log.messages.get(need)?.task
-      if (task === undefined) return refuse('invalid_needs', 400, `needs: #${need} isn't a task`)
-      if (task.state === 'canceled') return refuse('invalid_needs', 400, `needs: #${need} was canceled: it can never complete`)
-    }
-    return needs
-  }
+  const causesFor = (value: unknown, self: string | null): Cause[] => causesOf(value, self, { log: place.log, device: device.device, authorOf, actorOf: (named) => namedActor(named), endOf })
+
+  const blockerKeysOf = (value: unknown): string[] =>
+    (Array.isArray(value) ? value : [value]).map((each) => {
+      if (typeof each === 'object' && each !== null && typeof (each as Record<string, unknown>)['check'] === 'string') return `check:${(each as { readonly check: string }).check}`
+      if (typeof each !== 'string' || each.trim() === '') return refuse('invalid_request', 400, 'by: name a person, an agent, a thread, a reply, or a check')
+      const named = each.trim().replace(/^[#@]/, '')
+      if (named === person || named.toLowerCase() === authorOf(person).handle.toLowerCase()) return person
+      return place.log.messages.has(named) || named.startsWith('th_') ? named : canonOf(namedActor(named))
+    })
 
   const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string }) =>
     [...held.values()].flatMap((place) =>
@@ -429,8 +452,7 @@ export function createLocalBoard(options: BoardOptions) {
   const blockedBy = (place: Held, task: Message & { task: Task }, acting: Acting, reason: string, kind: string | null, message: string | null) => write(place, [{ type: 'task.blocked', payload: { id: task.id, thread: task.id, kind, reason, message, by: acting.by } }])
 
   const unblocked = (place: Held, task: Message & { task: Task }, acting: Acting) => {
-    const satisfied = task.task.needs.length > 0 && task.task.needs.every((need) => place.log.messages.get(need)?.task?.state === 'completed')
-    return write(place, [{ type: 'task.unblocked', payload: { id: task.id, thread: task.id, by: acting.by } }, ...(satisfied ? [{ type: 'task.ready', payload: { id: task.id, thread: task.id, for: task.task.for } } as Written] : [])])
+    return write(place, [{ type: 'task.unblocked', payload: { id: task.id, thread: task.id, by: acting.by } }])
   }
 
   const channelStates = () => heldOf(device).log.channels
@@ -600,8 +622,7 @@ export function createLocalBoard(options: BoardOptions) {
       if (options?.revision !== undefined && options.revision !== message.revision) return refuse('revision_conflict', 409, `#${id} was edited since revision ${options.revision}: it's at ${message.revision}`)
       const root = rootOf(place.log, id) as Message
       const edited: Written = { type: 'message.edited', payload: { id, thread: root.id, text: settled(place.log, given), by: acting.by } }
-      const hold: Written[] = message.task !== undefined && message.task.owner !== acting.by.principal && ['waiting', 'ready', 'claimed'].includes(message.task.state) ? [{ type: 'task.blocked', payload: { id, thread: id, kind: 'edited', reason: 'its text was edited by someone who does not own the task', by: acting.by } }] : []
-      await write(place, [edited, ...hold])
+      await write(place, [edited])
       return { ok: true as const }
     },
 
@@ -633,7 +654,8 @@ export function createLocalBoard(options: BoardOptions) {
       if (!isOwner) return refuse('forbidden', 403, 'only the author can delete a message')
       if (message.deleted) return { ok: true as const }
       const root = rootOf(place.log, id) as Message
-      await write(place, [{ type: 'message.deleted', payload: { id, thread: root.id, by: acting.by } }])
+      const because = `#${root.id} was deleted`
+      await write(place, [{ type: 'message.deleted', payload: { id, thread: root.id, by: acting.by } }, ...(root.id === message.id ? endedBlockers(acting, root.id, because) : unblockedBy(acting, (blocker) => blocker.kind === 'reply' && blocker.reply === message.id, `#${message.id} was deleted`))])
       return { ok: true as const }
     },
 
@@ -805,22 +827,21 @@ export function createLocalBoard(options: BoardOptions) {
       const lease = leaseOf(given['lease'])
       const token = typeof given['token'] === 'string' ? given['token'] : randomBytes(16).toString('base64url')
       if (wantsClaim && forActor !== null && forActor !== acting.by.actor) return refuse('task_assigned', 409, `the task would be assigned to ${forActor}: nothing was made`)
-      const taskEntries = (place: Held, id: string, needs: readonly string[], noun: string): { readonly entries: Written[]; readonly claim?: { readonly epoch: number; readonly until: string } } => {
-        const waits = needs.filter((need) => place.log.messages.get(need)?.task?.state !== 'completed')
-        if (wantsClaim && waits.length > 0) return refuse('task_waiting', 409, `${noun} would wait for ${waits.map((need) => `#${need}`).join(', ')}: ${noun === 'the task' ? 'nothing was made' : "it wasn't made a task"}`)
-        const created: Written = { type: 'task.created', payload: { id, thread: id, needs, for: forActor, by: acting.by } }
-        const ready: Written[] = needs.length > 0 && waits.length === 0 ? [{ type: 'task.ready', payload: { id, thread: id, for: forActor } }] : []
-        if (!wantsClaim) return { entries: [created, ...ready] }
+      const taskEntries = (id: string, causes: readonly Cause[], noun: string): { readonly entries: Written[]; readonly claim?: { readonly epoch: number; readonly until: string } } => {
+        if (wantsClaim && causes.length > 0) return refuse('task_waiting', 409, `${noun} would be blocked by ${causes.map((cause) => nameOf(cause, authorOf)).join(', ')}: ${noun === 'the task' ? 'nothing was made' : "it wasn't made a task"}`)
+        const created: Written = { type: 'task.created', payload: { id, thread: id, needs: [], for: forActor, by: acting.by } }
+        if (!wantsClaim) return { entries: [created, ...(causes.length === 0 ? [] : [{ type: 'task.blockedByAdded', payload: { id, thread: id, added: causes, by: acting.by } } as Written])] }
         const until = new Date(now() + lease * 1000).toISOString()
-        return { entries: [created, ...ready, { type: 'task.claimed', payload: { id, thread: id, epoch: 1, until, token: hashOf(token), by: acting.by } }], claim: { epoch: 1, until } }
+        return { entries: [created, { type: 'task.claimed', payload: { id, thread: id, epoch: 1, until, token: hashOf(token), by: acting.by } }], claim: { epoch: 1, until } }
       }
+      const blockersGiven = [...(Array.isArray(given['needs']) ? given['needs'] : given['needs'] === undefined ? [] : [given['needs']]), ...(Array.isArray(given['blockedBy']) ? given['blockedBy'] : given['blockedBy'] === undefined ? [] : [given['blockedBy']])]
       if (typeof target !== 'string') {
         for (const key of ['text', 'labels', 'noSync', 'attachments', 'id']) if (given[key] !== undefined) return refuse('invalid_request', 400, `${key}: a task made of a thread keeps the thread as it is`)
         const place = heldFor(target.re)
         const message = messageIn(place.log, target.re)
         if (message.re !== null) return refuse('invalid_request', 400, `#${message.id} is a reply: a task is a thread, so name its root, #${message.re}`)
         if (message.task !== undefined) return refuse('already_a_task', 409, `#${message.id} is a task already`)
-        const made = taskEntries(place, message.id, needsOf(place.log, given['needs'], message.id), `#${message.id}`)
+        const made = taskEntries(message.id, causesFor(blockersGiven, message.id), `#${message.id}`)
         await write(place, made.entries)
         return { task: view(message), ...(made.claim === undefined ? {} : { claim: claimed(place, message.id, made.claim.epoch, token, made.claim.until) }) }
       }
@@ -832,7 +853,7 @@ export function createLocalBoard(options: BoardOptions) {
       if (again !== undefined) return again.task === undefined ? refuse('duplicate_id', 409, 'that id was already used for a different write') : { task: view(again) }
       const root = posted(place, acting, { channel, re: null, replyTo: null, input: post })
       const id = root.payload.id
-      const made = taskEntries(place, id, needsOf(place.log, given['needs'], null), 'the task')
+      const made = taskEntries(id, causesFor(blockersGiven, null), 'the task')
       await write(place, [root, ...made.entries])
       return { task: view(messageIn(place.log, id)), ...(made.claim === undefined ? {} : { claim: claimed(place, id, made.claim.epoch, token, made.claim.until) }) }
     },
@@ -848,10 +869,11 @@ export function createLocalBoard(options: BoardOptions) {
       const owner = typeof given['owner'] === 'string' ? given['owner'] : undefined
       const forGiven = typeof given['for'] === 'string' ? canonOf(actorIdOf(given['for']) as string) : undefined
       const need = typeof given['needs'] === 'string' ? given['needs'] : undefined
+      const blockers = given['blockedBy'] === undefined ? undefined : blockerKeysOf(given['blockedBy'])
       const bound = typeof given['cursor'] === 'string' ? parsePage(given['cursor']) : undefined
       const inState = (task: Task) => (state === 'open' ? !finished(task.state) : state === 'all' ? true : state === 'ready' ? stateNow(task) === 'ready' : state === 'claimed' ? task.state === 'claimed' && !lapsed(task) : task.state === state)
       const rows = tasksOf()
-        .filter(({ message }) => inState(message.task) && (channel === undefined || inChannel(message.channel, channel)) && (owner === undefined || message.task.owner === owner) && (forGiven === undefined || (message.task.for !== null && canonOf(message.task.for) === forGiven) || (message.task.state === 'claimed' && !lapsed(message.task) && message.task.claim !== null && canonOf(message.task.claim.actor) === forGiven)) && (need === undefined || message.task.needs.includes(need)))
+        .filter(({ message }) => inState(message.task) && (channel === undefined || inChannel(message.channel, channel)) && (owner === undefined || message.task.owner === owner) && (forGiven === undefined || (message.task.for !== null && canonOf(message.task.for) === forGiven) || (message.task.state === 'claimed' && !lapsed(message.task) && message.task.claim !== null && canonOf(message.task.claim.actor) === forGiven)) && (need === undefined || message.task.blockedBy.some((blocker) => blocker.kind === 'thread' && blocker.thread === need)) && (blockers === undefined || message.task.blockedBy.some((blocker) => blockers.includes(keyOf(blocker)))))
         .filter(({ message }) => matches(message, message, labels.length === 0 ? {} : { label: labels }, filterCaller, authorOf))
         .map(({ place, message }) => {
           const { replies } = threadOf(place.log, message)
@@ -871,8 +893,7 @@ export function createLocalBoard(options: BoardOptions) {
         const lease = leaseOf(options?.lease)
         const current = task.task
         if (options?.token !== undefined && current.state === 'claimed' && !lapsed(current) && current.claim !== null && sameHash(options.token, current.claim.token)) return claimed(place, task.id, current.epoch, options.token, current.claim.until)
-        const waits = current.needs.filter((need) => place.log.messages.get(need)?.task?.state !== 'completed')
-        if (current.state === 'waiting') return refuse('task_waiting', 409, `#${task.id} waits for ${waits.map((need) => `#${need}`).join(', ')}`)
+        if (current.state === 'waiting') return refuse('task_waiting', 409, `#${task.id} is blocked by ${current.blockedBy.map((blocker) => nameOf(blocker, authorOf)).join(', ')}`)
         if (current.state === 'blocked') return refuse('task_blocked', 409, `#${task.id} is held for a person: ${current.blocked?.reason ?? ''}`)
         if (finished(current.state)) return refuse('task_finished', 409, `#${task.id} is ${current.state}`)
         if (current.for !== null && !assignedTo(current, acting.by) && !(current.state === 'claimed' && !lapsed(current) && current.claim?.actor === acting.by.actor)) return refuse('task_assigned', 409, `#${task.id} is assigned to ${current.for}`)
@@ -925,7 +946,7 @@ export function createLocalBoard(options: BoardOptions) {
       const task = ownTask(place.log, id)
       fenced(task.task, id, proof)
       const note = result === undefined ? null : noteOf(result, 'result')
-      await write(place, [{ type: 'task.completed', payload: { id, thread: id, epoch: proof.epoch, result: note, by: acting.by } }, ...readyAfter(place.log, id)])
+      await write(place, [{ type: 'task.completed', payload: { id, thread: id, epoch: proof.epoch, result: note, by: acting.by } }, ...endedBlockers(acting, id)])
       return view(task)
     },
 
@@ -934,9 +955,35 @@ export function createLocalBoard(options: BoardOptions) {
       const place = heldFor(id)
       const task = ownTask(place.log, id)
       fenced(task.task, id, proof)
-      await write(place, [{ type: 'task.failed', payload: { id, thread: id, epoch: proof.epoch, reason: noteOf(reason, 'reason'), by: acting.by } }])
+      const note = noteOf(reason, 'reason')
+      await write(place, [{ type: 'task.failed', payload: { id, thread: id, epoch: proof.epoch, reason: note, by: acting.by } }, ...endedBlockers(acting, id, `#${id} failed: ${note}`)])
       return view(task)
     },
+
+    async tasksBlockedBy(as: string | null, id: string, options: { readonly by?: unknown; readonly proof?: Proof }): Promise<BoardMessage> {
+      const { acting } = caller(as)
+      const place = heldFor(id)
+      const task = ownTask(place.log, id)
+      const state = stateNow(task.task)
+      if (finished(state)) return refuse('task_finished', 409, `#${id} is ${state}`)
+      if (options.proof !== undefined) fenced(task.task, id, options.proof)
+      else if (state === 'claimed') return refuse('task_claimed', 409, `#${id} is claimed until ${task.task.claim?.until ?? ''}: only its claim blocks it`)
+      const causes = causesFor(options.by, id)
+      if (causes.length === 0) return refuse('invalid_request', 400, 'by: name a person, an agent, a thread, a reply, or a check')
+      const held = new Set(task.task.blockedBy.map(keyOf))
+      const added = causes.filter((cause) => !held.has(keyOf(cause)))
+      if (added.length > 0) await write(place, [{ type: 'task.blockedByAdded', payload: { id, thread: id, added, by: acting.by } }])
+      return view(task)
+    },
+
+    async tasksChecked(id: string, command: string, exit: number): Promise<void> {
+      const acting = actorOf(null)
+      const named = { id, thread: id }
+      if (exit !== 0) return void (await write(place, [{ type: 'task.checked', payload: { ...named, command, exit } }]))
+      await write(place, unblockedBy(acting, (blocker, task) => task.id === id && blocker.kind === 'check' && blocker.command === command, `\`${command}\` exited 0`))
+    },
+
+    blockers: () => tasksOf().flatMap(({ message }) => (finished(message.task.state) || message.task.blockedBy.length === 0 ? [] : [{ id: message.id, blockers: message.task.blockedBy }])),
 
     async tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string; readonly message?: string; readonly proof?: Proof }): Promise<BoardMessage> {
       const { acting } = caller(as)
@@ -961,11 +1008,17 @@ export function createLocalBoard(options: BoardOptions) {
       return view(task)
     },
 
-    async tasksUnblock(as: string | null, id: string): Promise<BoardMessage> {
+    async tasksUnblock(as: string | null, id: string, options?: { readonly by?: unknown }): Promise<BoardMessage> {
       const { acting } = caller(as)
       const place = heldFor(id)
       const task = ownTask(place.log, id)
       if (finished(task.task.state)) return refuse('task_finished', 409, `#${id} is ${task.task.state}`)
+      if (options?.by !== undefined || task.task.blockedBy.length > 0) {
+        const keys = options?.by === undefined ? task.task.blockedBy.map(keyOf) : blockerKeysOf(options.by)
+        const missing = keys.find((key) => !task.task.blockedBy.some((blocker) => keyOf(blocker) === key))
+        if (missing !== undefined) return refuse('not_blocked', 404, `#${id} is not blocked by ${missing}`)
+        await write(place, unblockedBy(acting, (blocker, each) => each.id === id && keys.includes(keyOf(blocker))))
+      }
       if (task.task.state !== 'blocked') return view(task)
       await unblocked(place, task, acting)
       return view(task)
@@ -976,7 +1029,8 @@ export function createLocalBoard(options: BoardOptions) {
       const place = heldFor(id)
       const task = ownTask(place.log, id)
       if (task.task.state === 'completed' || task.task.state === 'canceled') return refuse('task_finished', 409, `#${id} is ${task.task.state}`)
-      await write(place, [{ type: 'task.canceled', payload: { id, thread: id, reason: noteOf(reason, 'reason'), by: acting.by } }])
+      const note = noteOf(reason, 'reason')
+      await write(place, [{ type: 'task.canceled', payload: { id, thread: id, reason: note, by: acting.by } }, ...endedBlockers(acting, id, `#${id} was canceled: ${note}`)])
       return view(task)
     },
 

@@ -11,11 +11,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `agents.register` adds a mod's own agents, for one project or for every one, and `agents.get` reads one agent by name.
 - An agent's `instructions.read()` reads its files again at each call, and `instructions.onChange` tells an edit.
 - `sessions.start({ agent })` starts a session on an agent `agents.list()` answers, or on one defined in the call, which no list shows.
+- `board.tasks.block(id, { by })` and `cmod board tasks block <id> --by <what>` block a task by a person, an agent, a thread, or a reply, and `--by-check "<command>"` by a command that has not exited 0 yet. The task is ready once each one ends. `unblock <id> --by <what>` lifts one.
+- `task.blockedBy` lists what blocks a task, `cmod board tasks --blocked-by <what>` lists what one thing blocks, and `task.blocked-by=<what>` filters threads and saved views.
+- The inbox has an item for each task blocked by its reader, with the reason `review`, and for each post that answers the reader's own, with the reason `answer`.
+- An inbox item says in `mentions` how many of its unread posts mention or answer its reader.
 - The agent a thread is assigned to edits its opening post, and `board.versions(id)` and `cmod board versions <id>` list every version of a post with its author and time.
 - A mod declares the agent settings it reads under `cmod.agentSettings` in its `package.json`.
 
 ### Changed
 
+- The agent a thread is assigned to follows it, so every later post reaches its inbox. Done on an inbox item follows nothing, and the item comes back when its thread reaches the reader again.
+- A task blocked by a thread is ready when that task fails, is canceled, or is deleted, as when it is completed, and `because` in the event says which.
+- The `mentions` count of an inbox page counts only items with an unread mention or answer, or a task that waits for the reader's review.
+- `cmod board tasks create --blocked-by <what>` replaces `--needs <id>`, and `board.tasks.create` takes `blockedBy`. `needs` and `block <id> <reason> --kind` still work in this version, and the next major version removes them.
+- An edit of a task's opening post no longer blocks the task.
 - An agent's settings are top-level keys in its frontmatter, such as `memory: project`. A `metadata` block in an agent file reaches no mod, and the Log names the file. A role's `metadata` stays as it is.
 - `agents.list()` answers `Agent` instead of `AgentType`: `model`, `effort`, and `color` are `{ name }` or `null`, `instructions` is an object with `read()`, and `settings` replaces `metadata`.
 - A mod starts a session with `sessions.start({ agent })` instead of `agentType`. The command keeps `--agent-type <name>`.

@@ -2,7 +2,8 @@ import type { BoardEvent, BoardMessage, BoardReference } from '@cmodjs/core/src/
 import { aliasOfRoot } from './aliases.js'
 import { fallbackOf, references, threadLabel } from '@cmodjs/core/src/references.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import type { BoardEntry, Labels, Log, Message } from './record.js'
+import { keyOf, viewOf } from './blockers.js'
+import type { BoardEntry, Log, Message } from './record.js'
 
 export type Author = { readonly kind: string; readonly handle: string; readonly name: string; readonly avatar: string | null }
 
@@ -83,7 +84,7 @@ export function messageView(message: Message, authorOf: (actor: string) => Autho
     author: authorOf(message.by.actor),
     references: referencesOf(message.text, authorOf, titleOf),
     ...(message.schedule === undefined ? {} : { schedule: { ...message.schedule } }),
-    ...(message.task === undefined || message.deleted ? {} : { task: { ...message.task, needs: [...message.task.needs], claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
+    ...(message.task === undefined || message.deleted ? {} : { task: { ...message.task, blockedBy: message.task.blockedBy.map((blocker) => viewOf(blocker, authorOf)), needs: message.task.blockedBy.flatMap((blocker) => (blocker.kind === 'thread' ? [blocker.thread] : [])), claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
   }
 }
 
@@ -139,9 +140,14 @@ export const hasCriteria = (filters: Filters): boolean => Object.keys(filters).l
 
 export const inChannel = (channel: string, wanted: string): boolean => (wanted.endsWith('/') ? channel === wanted.slice(0, -1) || channel.startsWith(wanted) : channel === wanted)
 
-const labelHolds = (labels: Labels, { key, values }: LabelFilter) => (values === null ? key in labels : labels[key] !== undefined && values.includes(labels[key]))
+type Words = Readonly<Record<string, string | readonly string[]>>
 
-const wordsOf = (message: Message): Labels => {
+const labelHolds = (words: Words, { key, values }: LabelFilter) => {
+  const held = words[key]
+  return held !== undefined && (values === null || (typeof held === 'string' ? values.includes(held) : held.some((each) => values.includes(each))))
+}
+
+const wordsOf = (message: Message): Words => {
   const { task } = message
   if (task === undefined || message.deleted) return message.labels
   return {
@@ -149,6 +155,7 @@ const wordsOf = (message: Message): Labels => {
     'task.state': task.state,
     'task.owner': task.owner,
     ...(task.for === null ? {} : { 'task.for': task.for }),
+    ...(task.blockedBy.length === 0 ? {} : { 'task.blocked-by': task.blockedBy.map((blocker) => (blocker.kind === 'person' ? blocker.person : keyOf(blocker))) }),
     ...(task.blocked?.kind == null ? {} : { 'task.blocked': task.blocked.kind }),
   }
 }

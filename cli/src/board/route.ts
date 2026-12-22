@@ -15,6 +15,7 @@ import { createInbox, type Inbox } from './inbox.js'
 import { isModChannel, isThreadId, type Holder } from './ids.js'
 import { changesOf, labelsOf, type LabelChange } from './labels.js'
 import { isChannelEntry, rootOf, type BoardEntry, type ThreadEntry } from './record.js'
+import { createChecks } from './blockers.js'
 import { createScheduler, runInShell, type Ran, type Scheduler, type Stored } from './schedules.js'
 import { createAliases } from './aliases.js'
 import { canonicalActorOf } from './canon.js'
@@ -179,7 +180,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const arrived = await inbox.endPause(actor)
     if (session === undefined || arrived.length === 0) return
     const isRunning = (await (sessions.runs?.(session) ?? false)) === true
-    if (!isRunning && !arrived.some(({ reasons }) => reasons.some((reason) => reason === 'mention' || reason === 'task'))) return
+    if (!isRunning && !arrived.some(({ reasons }) => reasons.some((reason) => reason === 'mention' || reason === 'review' || reason === 'task'))) return
     void sessions.wake({ session, text: `<board-event>${JSON.stringify({ type: 'inbox.resumed', items: arrived })}</board-event>` }).catch(report)
   }
   const wakeSnooze = async (actor: string, thread: string, until: string) => {
@@ -208,6 +209,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let engine: LocalBoard
   let inbox: Inbox
   let scheduler: Scheduler
+  let checks: ReturnType<typeof createChecks>
   let own: BoardReads
   let hasScheduler = false
   const closing = new AbortController()
@@ -215,6 +217,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, statusesOf: statuses.of, onWrite: heard, ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
     inbox = createInbox({ stream: engine.stream, store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, canon, report })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: sessions.holds, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
+    checks = createChecks({ device: engine.deviceKey, after, run: options.run ?? runInShell, blocked: () => engine.blockers(), checked: (id, command, exit) => engine.tasksChecked(id, command, exit), report })
     hasScheduler = true
     own = readsOf({ engine, inbox, scheduler })
     await engine.open()
@@ -223,6 +226,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const { actor, thread, until } of inbox.snoozes()) holdSnooze(actor, thread, until)
     if (closing.signal.aborted) return
     await scheduler.open()
+    checks.look()
     const pending: Streamed<unknown>[] = []
     const stop = options.database.onChange(({ sequence, document }) => {
       if (engine.stream.isOwn(document.id) || !/^[ers]\//.test(document.id)) return
@@ -297,7 +301,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     archiveChannel: (as, path) => engine.archiveChannel(as as string | null, path as string),
     unarchiveChannel: (as, path) => engine.unarchiveChannel(as as string | null, path as string),
     deleteChannel: (as, path) => engine.deleteChannel(as as string | null, path as string),
-    tasksCreate: (as, target, input) => engine.tasksCreate(as as string | null, target as string | { readonly re: string }, input),
+    tasksCreate: (as, target, input) => engine.tasksCreate(as as string | null, target as string | { readonly re: string }, input).finally(() => checks.look()),
     tasksList: (as, query) => own.tasksList(as as string | null, query as Readonly<Record<string, unknown>>),
     tasksClaim: (as, target, given) => engine.tasksClaim(as as string | null, target, given as { readonly lease?: number; readonly token?: string }),
     tasksRenew: (as, id, proof, lease) => engine.tasksRenew(as as string | null, id as string, proof as Proof, lease as number | undefined),
@@ -305,7 +309,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     tasksComplete: (as, id, proof, result) => engine.tasksComplete(as as string | null, id as string, proof as Proof, result as string | undefined),
     tasksFail: (as, id, proof, reason) => engine.tasksFail(as as string | null, id as string, proof as Proof, reason as string),
     tasksBlock: (as, id, reason, given) => engine.tasksBlock(as as string | null, id as string, reason as string, given as { readonly kind?: string; readonly message?: string; readonly proof?: Proof }),
-    tasksUnblock: (as, id) => engine.tasksUnblock(as as string | null, id as string),
+    tasksBlockedBy: (as, id, given) => engine.tasksBlockedBy(as as string | null, id as string, given as { readonly by?: unknown; readonly proof?: Proof }).finally(() => checks.look()),
+    tasksUnblock: (as, id, given) => engine.tasksUnblock(as as string | null, id as string, given as { readonly by?: unknown } | undefined),
     tasksCancel: (as, id, reason) => engine.tasksCancel(as as string | null, id as string, reason as string),
     tasksReopen: (as, id, reason) => engine.tasksReopen(as as string | null, id as string, reason as string),
     tasksAssign: (as, id, to) => engine.tasksAssign(as as string | null, id as string, to as string | null),
@@ -548,7 +553,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     tasksComplete: (as, id, proof, result) => onHolder(id as string, 'tasksComplete', [as, id, proof, result]),
     tasksFail: (as, id, proof, reason) => onHolder(id as string, 'tasksFail', [as, id, proof, reason]),
     tasksBlock: (as, id, reason, given) => onHolder(id as string, 'tasksBlock', [as, id, reason, given]),
-    tasksUnblock: (as, id) => onHolder(id as string, 'tasksUnblock', [as, id]),
+    tasksBlockedBy: (as, id, given) => onHolder(id as string, 'tasksBlockedBy', [as, id, given]),
+    tasksUnblock: (as, id, given) => onHolder(id as string, 'tasksUnblock', [as, id, given]),
     tasksCancel: (as, id, reason) => onHolder(id as string, 'tasksCancel', [as, id, reason]),
     tasksReopen: (as, id, reason) => onHolder(id as string, 'tasksReopen', [as, id, reason]),
     tasksAssign: (as, id, to) => onHolder(id as string, 'tasksAssign', [as, id, to]),
@@ -614,7 +620,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
     refreshed: (session) => statuses.refresh(session),
     close: async () => {
       closing.abort()
-      if (hasScheduler) await scheduler.close()
+      if (hasScheduler) {
+        checks.close()
+        await scheduler.close()
+      }
     },
   }
 }

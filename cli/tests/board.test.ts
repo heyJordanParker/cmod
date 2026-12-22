@@ -75,6 +75,9 @@ type Board = {
   tasksClaim(as: string | null, target: unknown, options?: unknown): Promise<BoardClaim | null>
   tasksComplete(as: string | null, id: string, proof: unknown, result?: string): Promise<BoardMessage>
   tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string; readonly message?: string }): Promise<BoardMessage>
+  tasksBlockedBy(as: string | null, id: string, options: { readonly by: unknown; readonly proof?: unknown }): Promise<BoardMessage>
+  tasksUnblock(as: string | null, id: string, options?: { readonly by?: unknown }): Promise<BoardMessage>
+  tasksFail(as: string | null, id: string, proof: unknown, reason: string): Promise<BoardMessage>
   tasksAssign(as: string | null, id: string, actor: string): Promise<BoardMessage>
   tasksCancel(as: string | null, id: string, reason: string): Promise<BoardMessage>
   tasksReopen(as: string | null, id: string, reason: string): Promise<BoardMessage>
@@ -607,7 +610,7 @@ test("the person's answer on a task blocked on them resumes the task's ended ass
   await board.reply(null, task.id, 'publish under @cmodjs')
 
   expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).type])).toEqual([[worker, 'task.unblocked']])
-  expect((await board.inboxItems(worker, {})).items).toMatchObject([{ thread: task.id, reasons: ['task'], unreadTask: 'ready' }])
+  expect((await board.inboxItems(worker, {})).items).toMatchObject([{ thread: task.id, reasons: ['task', 'thread'], unreadTask: 'ready' }])
 })
 
 test('a thread a session started wakes it at each reply while it runs, and resumes it no more once it ended', async () => {
@@ -985,6 +988,142 @@ test('completing a task makes the task that needs it ready', async () => {
   expect(await board.tasksClaim(worker, { channel: 'work' })).toMatchObject({ task: { id: review.id } })
 })
 
+const blockersOf = (message: BoardMessage) => (message.task as { readonly blockedBy: readonly { readonly kind: string }[] }).blockedBy
+const stateOf = (message: BoardMessage) => message.task?.['state']
+
+test('a task blocked by a thread is ready once that task is canceled, and its event says why', async () => {
+  const { board } = await boardOn()
+  const { task: fix } = await board.tasksCreate(lead, 'work', 'fix it')
+  const { task: review } = await board.tasksCreate(lead, 'work', { text: 'review it', for: worker })
+  const blocked = await board.tasksBlockedBy(lead, review.id, { by: fix.id })
+
+  await board.tasksCancel(lead, fix.id, 'the old page is gone')
+
+  expect(blocked.task).toMatchObject({ state: 'waiting', blockedBy: [{ kind: 'thread', thread: fix.id, by: `person+${lead}` }] })
+  expect((await board.thread(null, review.id)).message.task).toMatchObject({ state: 'ready', blockedBy: [] })
+  const { events } = await board.poll(null, { last: 100 })
+  expect(events.find((event) => event.type === 'task.ready')?.payload).toMatchObject({ because: `#${fix.id} was canceled: the old page is gone` })
+})
+
+test('a task blocked by the person and by an agent is ready once both have posted in its thread', async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
+  await board.tasksBlockedBy(lead, task.id, { by: ['person', worker] })
+
+  await board.reply(lead, task.id, 'one more note')
+  const both = await board.thread(null, task.id)
+  await board.reply(worker, task.id, 'the numbers are in')
+  const one = await board.thread(null, task.id)
+  await board.reply(null, task.id, 'ship it')
+  const none = await board.thread(null, task.id)
+
+  expect(blockersOf(both.message).map((each) => each.kind)).toEqual(['person', 'agent'])
+  expect([blockersOf(one.message).map((each) => each.kind), stateOf(one.message)]).toEqual([['person'], 'waiting'])
+  expect([blockersOf(none.message), stateOf(none.message)]).toEqual([[], 'ready'])
+})
+
+test('a task blocked by a reply is ready once someone answers that reply, and not at another post', async () => {
+  const { board } = await boardOn()
+  const talk = await board.post(lead, 'work', 'the design')
+  const question = await board.reply(lead, talk.id, `@[person+${worker}] which port?`)
+  const { task } = await board.tasksCreate(lead, 'work', 'open the port')
+  await board.tasksBlockedBy(lead, task.id, { by: question.id })
+
+  await board.reply(null, talk.id, 'looks good')
+  const before = await board.thread(null, task.id)
+  await board.reply(worker, talk.id, '8443')
+  const after = await board.thread(null, task.id)
+
+  expect([stateOf(before.message), stateOf(after.message)]).toEqual(['waiting', 'ready'])
+})
+
+test('a task blocked by a check runs it every 10 minutes in its folder, and is ready once it exits 0', async () => {
+  const ran: string[] = []
+  const exits = [1, 1, 0]
+  const { board, clock } = await boardOn({ run: async (command, folder) => (ran.push(`${folder} ${command}`), { exit: exits.shift() ?? 0, output: '' }) })
+  const { task } = await board.tasksCreate(lead, 'work', 'use the new release')
+  await board.tasksBlockedBy(lead, task.id, { by: { check: 'npm view pkg@2', folder: '/srv/app' } })
+
+  await clock.advance(0)
+  const first = await board.thread(null, task.id)
+  await clock.advance(600_000)
+  await clock.advance(600_000)
+  await clock.advance(600_000)
+
+  expect(blockersOf(first.message)).toMatchObject([{ kind: 'check', command: 'npm view pkg@2', exit: 1 }])
+  expect(stateOf((await board.thread(null, task.id)).message)).toBe('ready')
+  expect(ran).toEqual(['/srv/app npm view pkg@2', '/srv/app npm view pkg@2', '/srv/app npm view pkg@2'])
+})
+
+test('unblock lifts one blocker or all, and a blocker that can never end is refused', async () => {
+  const { board } = await boardOn()
+  const talk = await board.post(lead, 'work', 'a plain thread')
+  const { task: done } = await board.tasksCreate(lead, 'work', 'done')
+  await board.tasksCancel(lead, done.id, 'dropped')
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'ship it', blockedBy: ['person', worker] })
+
+  const one = await board.tasksUnblock(lead, task.id, { by: worker })
+  const kinds = blockersOf(one).map((each) => each.kind)
+  const all = await board.tasksUnblock(lead, task.id)
+
+  expect(kinds).toEqual(['person'])
+  expect(stateOf(all)).toBe('ready')
+  expect(await messageOf(board.tasksBlockedBy(lead, task.id, { by: done.id }))).toBe(`#${done.id} was canceled: dropped, so it blocks nothing`)
+  expect(await messageOf(board.tasksBlockedBy(lead, task.id, { by: talk.id }))).toBe(`#${talk.id} is no task, so it never ends: name the reply or the person you wait for`)
+  expect(await messageOf(board.tasksBlockedBy(lead, task.id, { by: task.id }))).toBe(`#${task.id} can't block itself`)
+})
+
+test("a task blocked by the person asks for him in his inbox until he posts, and lists under task.blocked-by", async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'approve the plan')
+  await board.tasksBlockedBy(lead, task.id, { by: 'person' })
+
+  const asked = await board.inboxItems(null, { unread: true })
+  const [blocker] = blockersOf(task) as readonly unknown[]
+  const handle = ((await board.thread(null, task.id)).message.task as { readonly blockedBy: readonly { readonly person: string }[] }).blockedBy[0]?.person
+  const listed = await board.threads(null, { label: `task.blocked-by=${handle}` })
+  const byQuery = await board.tasksList(null, { blockedBy: 'person' })
+  await board.reply(null, task.id, 'approved')
+  const answered = await board.inboxItems(null, { unread: true })
+
+  expect(blocker).toBeUndefined()
+  expect(asked.items).toMatchObject([{ thread: task.id, reasons: ['review'] }])
+  expect(listed.threads.map((each) => each.message.id)).toEqual([task.id])
+  expect(byQuery.tasks.map((each) => each.id)).toEqual([task.id])
+  expect(answered.items).toEqual([])
+})
+
+test("an assignee follows the thread it is given, and Done takes the item out without following", async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix the login bug', for: worker })
+  await board.inboxDone(worker, task.id)
+  await board.reply(null, task.id, 'it also fails on Safari')
+  const other = await board.post(lead, 'work', `@[person+${worker}] have a look`)
+  await board.inboxUnfollow(worker, other.id)
+  await board.inboxDone(worker, other.id)
+  await board.reply(null, other.id, 'a later note')
+
+  const page = await board.inboxItems(worker, { unread: true })
+
+  expect(page.items.map((each) => each['thread'])).toEqual([task.id])
+})
+
+test('an inbox item counts its unread posts that mention or answer the reader', async () => {
+  const { board } = await boardOn()
+  const root = await board.post(lead, 'work', `@[person+${worker}] which port is it?`)
+  await board.reply(null, root.id, 'a note')
+  await board.reply(worker, root.id, 'it is 8443')
+  await board.reply(null, root.id, `@[person+${lead}] use it`)
+
+  const before = await board.inboxItems(lead, { unread: true })
+  await board.inboxMark(lead, root.id)
+  await board.reply(null, root.id, 'one more note')
+  const after = await board.inboxItems(lead, { unread: true })
+
+  expect(before.items).toMatchObject([{ thread: root.id, unread: 3, mentions: 2 }])
+  expect(after.items).toMatchObject([{ thread: root.id, unread: 1, mentions: 0 }])
+})
+
 test('an event the Board makes by itself, such as a task turning ready, names the Board as its actor, so every event a feed reads has one', async () => {
   const { board } = await boardOn()
   const { task: fix } = await board.tasksCreate(lead, 'work', 'fix it')
@@ -1065,7 +1204,7 @@ test('starting a thread follows it and a reply or a mention follows nothing, one
   await board.reply(lead, root.id, 'another one')
 
   expect(mentioned).toEqual([[root.id, ['mention'], 1]])
-  expect(started).toEqual([[[idea.id, ['thread'], 1]], [[root.id, ['thread'], 1]]])
+  expect(started).toEqual([[[idea.id, ['thread'], 1]], [[root.id, ['answer', 'thread'], 1]]])
   expect(repliedOnly).toEqual([[], []])
   expect(await unread(worker)).toEqual([[root.id, ['mention', 'thread'], 1]])
 })
@@ -1863,7 +2002,7 @@ test("a reaction to a session's post reaches its inbox as an item with the reaso
   expect((await board.inboxItems(lead, {})).items).toEqual([])
 })
 
-test('inbox done moves an item to the cleared list, newest first, and the next post in its thread takes it back', async () => {
+test('inbox done moves an item to the cleared list, newest first, and the next post that reaches the reader takes it back', async () => {
   const clock = fakeClock()
   const { board } = await boardOn({ clock })
   const first = await board.post(lead, 'dev', `@[person+${worker}] first`)
@@ -1873,7 +2012,8 @@ test('inbox done moves an item to the cleared list, newest first, and the next p
   await board.inboxDone(worker, second.id)
 
   const cleared = await board.inboxItems(worker, { cleared: true })
-  await board.reply(lead, first.id, 'one more')
+  await board.reply(lead, second.id, 'a post for no one')
+  await board.reply(lead, first.id, `@[person+${worker}] one more`)
 
   expect(cleared.items).toMatchObject([{ thread: second.id, cleared: expect.any(String) }, { thread: first.id }])
   expect((await board.inboxItems(worker, { cleared: true })).items).toMatchObject([{ thread: second.id }])
@@ -1916,7 +2056,7 @@ test("inbox settings reads back the pause and the level of each channel the read
   expect((await board.inboxSettings(worker)).paused).toBeNull()
 })
 
-test('inbox done removes an item until the next post in its thread, and read, unread, and snooze keep their meanings', async () => {
+test('inbox done removes an item until the next post that reaches the reader, and read, unread, and snooze keep their meanings', async () => {
   const { board } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
   await board.tasksBlock(lead, task.id, 'which npm scope to publish under', { kind: 'jordan' })
@@ -1926,7 +2066,9 @@ test('inbox done removes an item until the next post in its thread, and read, un
   expect(await listed()).toEqual([task.id])
   await board.inboxDone(null, task.id)
   expect(await listed()).toEqual([])
-  await board.reply(lead, task.id, 'any answer yet?')
+  await board.reply(lead, task.id, 'a note for myself')
+  expect(await listed()).toEqual([])
+  await board.reply(lead, task.id, '@[person] any answer yet?')
 
   expect(await listed()).toEqual([task.id])
   await expect(board.inboxDone(null, 'missing-thread')).rejects.toMatchObject({ data: { code: 'message_not_found' } })

@@ -1,4 +1,4 @@
-import type { BoardClaim, BoardWrite, BoardWriteListener, Imports, InterfaceProvider } from '../mod.js'
+import type { BoardBlockedBy, BoardClaim, BoardWrite, BoardWriteListener, Imports, InterfaceProvider } from '../mod.js'
 
 type Served = InterfaceProvider<'cmod/Board'>
 
@@ -42,8 +42,12 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
       release: async (claim) => served().tasksRelease(await session(), claim.task.id, proof(claim)),
       complete: async (claim, result) => served().tasksComplete(await session(), claim.task.id, proof(claim), result),
       fail: async (claim, reason) => served().tasksFail(await session(), claim.task.id, proof(claim), reason),
-      block: async (target, reason, options) => (typeof target === 'string' ? served().tasksBlock(await session(), target, reason, options) : served().tasksBlock(await session(), target.task.id, reason, { ...options, proof: proof(target) })),
-      unblock: async (id) => served().tasksUnblock(await session(), id),
+      block: async (target: string | BoardClaim, given: string | { by: BoardBlockedBy }, options?: { kind?: string; message?: string }) => {
+        const id = typeof target === 'string' ? target : target.task.id
+        const held = typeof target === 'string' ? {} : { proof: proof(target) }
+        return typeof given === 'string' ? served().tasksBlock(await session(), id, given, { ...options, ...held }) : served().tasksBlockedBy(await session(), id, { by: given.by, ...held })
+      },
+      unblock: async (id, options) => served().tasksUnblock(await session(), id, options),
       cancel: async (id, reason) => served().tasksCancel(await session(), id, reason),
       reopen: async (id, reason) => served().tasksReopen(await session(), id, reason),
       assign: async (id, actor) => served().tasksAssign(await session(), id, actor),
