@@ -2901,6 +2901,7 @@ test('a SIGKILL right after a post that asks the person keeps the question and t
   const asked = (await read<BoardInboxPage>('board', 'inbox')).items.map((item) => [item.id, item.why, item.isUnread])
   const claim = await run(worker, 'board', 'tasks', 'claim', task.id)
   await run('', 'board', 'reply', task.id, 'under @cmodjs')
+  while (wakesOfLead() === 0) await Bun.sleep(10)
   const woken = wakesOfLead()
   await killSecond()
 
@@ -2912,7 +2913,7 @@ test('a SIGKILL right after a post that asks the person keeps the question and t
   expect(asked).toEqual([[task.id, 'question', true]])
   expect([claim.exitCode, claim.stderr]).toEqual([1, expect.stringContaining('is blocked by person')])
   expect([answered.message.task?.['state'], answered.replies.at(-1)?.text]).toEqual(['ready', 'under @cmodjs'])
-  expect([woken > 0, again]).toEqual([true, woken])
+  expect(again).toBe(woken)
 })
 
 test('an item done on one computer is done on the other, and each tells inbox.changed', async () => {
