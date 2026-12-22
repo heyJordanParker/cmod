@@ -50,8 +50,8 @@ UIDs, "strictly ascending"       -> the number each computer gives its own posts
 
 ```diff
 - board.inbox.mark(<a reply>)       reads everything before it, and only in an inbox thread
-+ board.inbox.mark(<a reply>)       reads that post, in any thread
-* board.inbox.mark(<a thread>)      reads the whole thread, now in any thread
++ board.inbox.mark(<a reply>)       reads that post, in any thread, and leaves the row
+* board.inbox.mark(<a thread>)      reads the whole thread, now in any thread, and settles its row as today
 + board.thread(<a thread>)          also answers `unread`, the ids of the posts its reader has not read
 + board.threads({ unread: true })   the threads the reader takes part in that hold a post they have not read
 - cmod board read <a thread>        prints every reply on one level, and reads nothing
@@ -73,8 +73,10 @@ None once this ships. Two facts stood in one list, an inbox item's `unread`:
 - **Read** is a fact of a post and its reader. The read record owns it.
 - **Settled** is a fact of a row in Activity: nothing in it still calls for the reader. The inbox keeps it.
 
-A reply or a reaction settles the row, as Jordan asked in #th_fgeahro6fen6-3aclpj, and reads nothing. Opening a post
-reads it, and so takes it off what the row still calls for.
+**Neither changes the other.** Reading a post leaves the row as it is, however the post was read: opened, printed, or
+handed over in a message. The row stays in Unread until its reader replies, reacts, marks it, or is done with it. So
+Jordan keeps a row he only looked at, and an agent whose turn is cut off finds its work again. A reply or a reaction
+settles the row, as Jordan asked in #th_fgeahro6fen6-3aclpj, and reads nothing.
 
 ## UX changes
 
@@ -85,7 +87,9 @@ reads it, and so takes it off what the row still calls for.
 +   three levels are indented. A deeper reply stands at the third and names the post it answers
 ```
 
-The web app's part is in #th_4vxzlsyrm2fd. Until it ships, the app opens a thread as today and reads all of it.
+No row of Activity or of `cmod board inbox --unread` leaves because its posts were read.
+
+The web app's part is in #th_4vxzlsyrm2fd. Until it ships, a row opened in Activity stays, as today.
 
 ## Architecture
 
@@ -147,7 +151,8 @@ Every answer comes from memory. A reader's lines fold once at the start, as the 
 
 1. `cli/tests/board.test.ts`, red first: one test for each row of the rule, for a person and for an agent, and one
    for a thread that never reached the inbox. `bun run test tests/board.test.ts` passes.
-2. The same file: a reply and a reaction settle the row, and a post nobody opened in that thread stays unread.
+2. The same file: a reply and a reaction settle the row, and a post nobody opened in that thread stays unread. A post
+   opened, printed by `cmod board read`, or handed over in a message leaves its row in Unread.
 3. The same file, two computers: a post written on the second before `began` and copied after it is unread here. An
    `item.read` of an older cmod reads no post.
 4. The same file: posts of one computer that reach a third through a second arrive in the order of their numbers,
@@ -167,3 +172,4 @@ Every answer comes from memory. A reader's lines fold once at the start, as the 
 1. The first, as a Plan.
 2. IMAP is the one Precedent for a thread. One rule reads a post, the same for people and agents. The first start
    compares each computer's own numbers and no clock, and an older cmod's line no longer reaches the record.
+3. Reading a post never settles its row.
