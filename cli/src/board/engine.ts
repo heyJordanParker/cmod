@@ -32,6 +32,7 @@ export type BoardOptions = {
   readonly report?: (error: unknown) => void
   readonly repository?: BoardRepository
   readonly fetchFull?: (device: string, id: string) => Promise<Buffer | undefined>
+  readonly compact?: () => void
 }
 
 type Held = { readonly holder: Holder; log: Log }
@@ -544,7 +545,7 @@ export function createLocalBoard(options: BoardOptions) {
     const found = attachmentShape.test(id) ? database.get<Stored>(attachmentKey(id)) : null
     return found === null ? refuse('attachment_not_found', 404, `attachment not found: ${id}`) : found.body
   }
-  const picturesCursor = 'board-pictures'
+  const picturesCursor = 'board-pictures-released'
   const pictures = createPictures({
     store,
     device: options.device,
@@ -554,7 +555,9 @@ export function createLocalBoard(options: BoardOptions) {
     ...(options.repository === undefined ? {} : { repository: options.repository }),
     ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }),
     documentOf: (id) => database.get<Stored>(attachmentKey(id))?.body,
-    legacy: (since, limit) => database.changes({ since, limit, prefix: 'a/' }).map(({ sequence, document }) => ({ sequence, id: document.id.slice('a/'.length), document: document.body as PictureDocument })),
+    legacy: (since, limit) => database.changes({ since, limit, prefix: 'a/' }).flatMap(({ sequence, document }) => (document.isDeleted ? [] : [{ sequence, id: document.id.slice('a/'.length), revision: document.revision, document: document.body as PictureDocument }])),
+    drop: (id, revision, attachment) => void database.put({ id: attachmentKey(id), body: { attachment: attachment as BoardAttachment }, base: revision }),
+    ...(options.compact === undefined ? {} : { compact: options.compact }),
     postedAt: (id) => {
       for (const message of place.log.messages.values()) if (message.attachments.some((file) => file.id === id)) return Date.parse(message.createdAt)
       return undefined

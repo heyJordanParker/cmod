@@ -59,6 +59,7 @@ export type BoardOptions = {
   readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>
   readonly repository?: BoardRepository
   readonly fetchFull?: (device: string, id: string) => Promise<Buffer | undefined>
+  readonly compact?: () => void
 }
 
 export type BoardPeer = { readonly key: string; readonly name: string; readonly call: (method: string, args: readonly unknown[], signal?: AbortSignal) => Promise<unknown> }
@@ -215,7 +216,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let hasScheduler = false
   const closing = new AbortController()
   const opened = (async () => {
-    engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
+    engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
     inbox = createInbox({ stream: engine.stream, store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, canon, report })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: sessions.holds, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
     checks = createChecks({ device: engine.deviceKey, after, run: options.run ?? runInShell, blocked: () => engine.blockers(), checked: (id, command, exit) => engine.tasksChecked(id, command, exit), report })

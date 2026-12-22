@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- A picture that an older cmod stored in the Board's database as text loses those bytes on the computer that posted it, once its small copy reads back from R2 and, for a picture of the last month, its full version is in `attachments/`. A picture that misses one keeps its bytes, and the log names it. The database file then shrinks by what it freed, in one pass of about 3 s per 300 MB, whenever it holds 16 MB or more of free space.
+
 ## [33.10.1] - 2026-12-22
 
 ### Fixed

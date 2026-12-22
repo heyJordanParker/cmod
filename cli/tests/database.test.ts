@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DeviceId } from '@cmodjs/core/src/ids.js'
@@ -134,4 +134,26 @@ test("changes with style all_docs lists every leaf revision of each document, so
 
   expect([leaves.length, mac.changes()[0]?.leaves]).toEqual([2, undefined])
   expect([studio.get('thread-1')?.revision, studio.conflicts('thread-1').length]).toEqual([mac.get('thread-1')?.revision, 1])
+})
+
+test('compact gives the file back the space of a body that a newer revision dropped, and leaves a store with little free space alone', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'cmod-store-'))
+  folders.push(folder)
+  const path = join(folder, 'cmod.sqlite')
+  const store = openStore(path)
+  const database = store.create({ name: 'board', isReplicated: true })
+  const bytesOf = () => statSync(path).size + (existsSync(`${path}-wal`) ? statSync(`${path}-wal`).size : 0)
+  const small = database.put({ id: 'a/small', body: { data: 'x'.repeat(1_000_000) }, base: null })
+  database.put({ id: 'a/small', body: {}, base: small.revision })
+  const beforeLittle = bytesOf()
+
+  store.compact()
+  const afterLittle = bytesOf()
+
+  const big = database.put({ id: 'a/big', body: { data: 'x'.repeat(24_000_000) }, base: null })
+  database.put({ id: 'a/big', body: {}, base: big.revision })
+  const beforeBig = bytesOf()
+  store.compact()
+
+  expect([afterLittle === beforeLittle, beforeBig > 24_000_000, bytesOf() < 2_000_000]).toEqual([true, true, true])
 })
