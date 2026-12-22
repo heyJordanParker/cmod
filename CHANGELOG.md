@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.4.0] - 2026-12-22
+
+### Added
+
+- Each `Agent` in a project's list has `isDefault`, which is `true` for the one a session runs as when its start names none. A harness's mod names it from `beforeList` with `defaultAgent: { name }`, or `null` for none.
+
+### Fixed
+
+- A session told to end right after a message to it answers that message first, and then ends. It ended while the message was on its way, and the message was lost.
+
 ## [33.3.1] - 2026-12-22
 
 ### Fixed
