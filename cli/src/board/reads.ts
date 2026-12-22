@@ -8,8 +8,15 @@ type Query = Readonly<Record<string, unknown>> | undefined
 
 export function readsOf({ engine, inbox, scheduler }: { readonly engine: LocalBoard; readonly inbox: Inbox; readonly scheduler: Scheduler }) {
   return {
-    thread: (as: string | null, id: string, range?: { readonly after?: string; readonly limit?: number }) => engine.thread(as, id, range),
-    threads: (as: string | null, query: Query) => engine.threads(as, query ?? {}),
+    thread: (as: string | null, id: string, range?: { readonly after?: string; readonly limit?: number }) => {
+      const thread = engine.thread(as, id, range)
+      return { ...thread, unread: inbox.unreadOf(byOf(as).actor, thread.message.id) }
+    },
+    threads: (as: string | null, query: Query) => {
+      if (query?.['unread'] !== true) return engine.threads(as, query ?? {})
+      const reader = byOf(as).actor
+      return engine.threads(as, query, (root) => inbox.unreadOf(reader, root).length > 0 && inbox.takesPart(reader, root))
+    },
     channels: (as: string | null, query: Query) => engine.channels(as, query ?? {}),
     tasksList: (as: string | null, query: Query) => {
       const page = engine.tasksList(as, query ?? {})

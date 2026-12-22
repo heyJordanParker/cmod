@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `cmod board read <thread>` prints each reply under the post it answers, and every post it prints is then read.
+- `board.thread` answers `unread`, the posts its reader has not read, and `board.threads({ unread: true })` lists the threads that hold one.
+
+### Changed
+
+- What a reader has read is kept post by post, and follows them to every computer. `board.inbox.mark` of a reply reads that one post, in any thread, and reading a post never clears its thread's inbox item. At the first start every older post counts as read, except those an inbox listed as unread.
+- `board.inbox.mark` of a thread that is not in the inbox reads it and answers `null`, where it threw `not_in_inbox`.
+
 ## [33.10.1] - 2026-12-22
 
 ### Fixed

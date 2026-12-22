@@ -215,10 +215,16 @@ export function createLocalBoard(options: BoardOptions) {
 
   const byKey = (one: { readonly id: string }, other: { readonly id: string }) => (one.id < other.id ? -1 : one.id > other.id ? 1 : 0)
 
+  const postKeys = new Map<string, string>()
+  const notePosts = (entries: readonly Streamed<BoardEntry>[]) => {
+    for (const { id, entry } of entries) if (entry.type === 'message.posted') postKeys.set(entry.payload.id, id)
+  }
+
   const refold = () => {
     const log = emptyLog(options.canon)
     const all = stream.read<BoardEntry>('e/')
     for (const { sequence, entry } of all) foldEntry(log, { ...entry, seq: sequence })
+    notePosts(all)
     place.log = log
     lastKey = all.at(-1)?.id ?? ''
     stream.observe([lastKey])
@@ -231,6 +237,7 @@ export function createLocalBoard(options: BoardOptions) {
     if (first === undefined) return entries
     if (first.id > lastKey) {
       for (const entry of entries) foldEntry(place.log, entry)
+      notePosts(sorted)
       lastKey = sorted.at(-1)?.id ?? lastKey
     } else refold()
     return entries
@@ -620,6 +627,8 @@ export function createLocalBoard(options: BoardOptions) {
       return onWrite(place.holder, entries, false)
     },
 
+    postKeys: (): ReadonlyMap<string, string> => postKeys,
+
     logOf: (holder: Holder): Log | undefined => (holder.kind === 'provider' ? undefined : place.log),
 
     homeOf,
@@ -740,13 +749,14 @@ export function createLocalBoard(options: BoardOptions) {
       return { message: view(root), replies: shown.map(view), labelChanges: labelChangesOf(place.log, root.id), statuses: options.statusesOf?.(root.id) ?? [], cursor: cursorText(headCursor()) }
     },
 
-    threads(as: string | null, query?: Readonly<Record<string, unknown>>): BoardThreads {
+    threads(as: string | null, query?: Readonly<Record<string, unknown>>, keeps: (root: string) => boolean = () => true): BoardThreads {
       const { filterCaller } = caller(as)
       const { limit: limitGiven, before } = query ?? {}
       const limit = limitGiven === undefined ? 50 : typeof limitGiven === 'number' && Number.isInteger(limitGiven) && limitGiven >= 1 && limitGiven <= 500 ? limitGiven : refuse('invalid_request', 400, 'limit: a page is 1 to 500 threads')
       const bound = typeof before === 'string' ? parsePage(before) : undefined
       const found = allThreads(filtersFor(filtersOf(query)), filterCaller)
         .filter((each) => bound === undefined || byPlace({ at: each.at, id: each.thread.root.id }, { at: bound[0], id: bound[1] }) < 0)
+        .filter((each) => keeps(each.thread.root.id))
         .sort((left, right) => byPlace({ at: left.at, id: left.thread.root.id }, { at: right.at, id: right.thread.root.id }))
       const page = found.slice(-limit)
       const oldest = page[0]

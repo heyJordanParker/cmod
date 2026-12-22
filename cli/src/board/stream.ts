@@ -25,6 +25,8 @@ export function entryKey(stream: string, at: string, device: string, number: num
 
 export const deviceOfKey = (id: string): string => id.split('/').at(-2) ?? ''
 
+export const numberOfKey = (id: string): number => parseInt(id.slice(id.lastIndexOf('/') + 1), 36)
+
 const timeOfKey = (id: string): number => Date.parse(id.split('/')[1] ?? '')
 
 export function createStream(database: Database, device: string): Stream {

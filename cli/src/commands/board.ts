@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import type { BoardAttachment, BoardBlocker, BoardChannel, BoardChannelRule, BoardCheck, BoardEvent, BoardInboxItem, BoardMessage, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardBlocker, BoardChannel, BoardChannelRule, BoardCheck, BoardEvent, BoardInboxItem, BoardMessage, BoardThread, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
@@ -21,7 +21,8 @@ export const help = `Usage: cmod board [--board <name>] <command> [arguments] [-
 ${summary}
 
 Messages:
-  read [<channel>|<id>]             the latest threads, a channel's, or one thread whole
+  read [<channel>|<id>]             the latest threads, a channel's, or one thread whole: each reply under
+                                    the post it answers, and every post it prints is then read
                                     [--label k[=v|w]|!k|k!=v]... [--re <id>] [--by <handle>] [--mentions] [--text <text>] [--limit n] [--before <page>]
   post <channel> [<text>]           a new thread [--label k=v]... [--file <path>|-] [--attach <path>]... [--no-sync] [--idempotency-key <key>]
   reply <id> [<text>]               a reply in a thread [--label k=v]... [--file <path>|-] [--attach <path>]... [--after <id>] [--idempotency-key <key>]
@@ -70,7 +71,8 @@ Tasks:
 
 Inbox:
   inbox                             what reached you, newest first [--unread|--read|--snoozed|--cleared|--saved] [--label k[=v|w]|!k|k!=v]... [--before <page>] [--limit n]
-  inbox mark <id> [--unread]        read an item, or put it back as unread from that post
+  inbox mark <id> [--unread]        read a thread and clear its item, or read one reply alone; --unread
+                                    puts that post and every later one back
   inbox mark --all                  read every unread item at once
   inbox snooze <id> --until <time|duration>
   inbox done <id>                   take it out until its thread reaches you again
@@ -281,10 +283,21 @@ async function saved(file: BoardAttachment & { readonly data: string }, target: 
   return path
 }
 
-const messageText = (message: BoardMessage, isReply = false) => {
-  const pad = isReply ? '    ' : '      '
+const threadText = ({ message, replies }: Pick<BoardThread, 'message' | 'replies'>) => {
+  const printed = new Set(replies.map((reply) => reply.id))
+  const under = new Map<string, BoardMessage[]>()
+  for (const reply of replies) {
+    const answered = reply.replyTo !== null && printed.has(reply.replyTo) ? reply.replyTo : message.id
+    under.set(answered, [...(under.get(answered) ?? []), reply])
+  }
+  const below = (answered: string, depth: number): string[] => (under.get(answered) ?? []).flatMap((reply) => [messageText(reply, Math.min(depth, 3), reply.replyTo !== null && reply.replyTo !== message.id && (depth > 3 || reply.replyTo !== answered) ? reply.replyTo : undefined), ...below(reply.id, depth + 1)])
+  return [messageText(message), ...below(message.id, 1)].join('\n')
+}
+
+const messageText = (message: BoardMessage, depth = 0, answers?: string) => {
+  const pad = depth === 0 ? '      ' : '    '.repeat(depth)
   const schedule = (message as BoardMessage & { schedule?: { readonly id: string } }).schedule
-  const head = `${isReply ? '  ↳ ' : ''}#${message.id}  ${message.author.name} · ${ago(message.createdAt)}${message.deleted ? ' (deleted)' : ''}${message.editedAt === null ? '' : ' (edited)'}${schedule === undefined ? '' : ` · scheduled ${schedule.id}`}${labelText(message)}`
+  const head = `${depth === 0 ? '' : `${'    '.repeat(depth - 1)}  ↳ `}#${message.id}  ${message.author.name} · ${ago(message.createdAt)}${message.deleted ? ' (deleted)' : ''}${message.editedAt === null ? '' : ' (edited)'}${schedule === undefined ? '' : ` · scheduled ${schedule.id}`}${labelText(message)}${answers === undefined ? '' : ` · answers #${answers}`}`
   const reacted = Object.entries(message.reactions).map(([emoji, actors]) => `${emoji} ${(actors as string[]).length}`)
   return [head, ...message.text.split('\n').map((line) => `${pad}${line}`), ...message.attachments.map((file) => `${pad}${attachmentText(file)}`), ...taskLine(message), ...(reacted.length === 0 ? [] : [`${pad}${reacted.join('   ')}`])].join('\n')
 }
@@ -447,7 +460,10 @@ export async function run(argv: string[]): Promise<number> {
       case 'read': {
         if (first !== undefined && isId(first)) {
           const thread = await board.thread(as, first, { ...given, ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
-          out(thread, [messageText(thread.message), ...thread.replies.map((reply) => messageText(reply, true))].join('\n'))
+          out(thread, threadText(thread))
+          const printed = new Set([thread.message, ...thread.replies].map((message) => message.id))
+          const unread = (thread.unread ?? []).filter((id) => printed.has(id))
+          if (unread.length > 0 && values.store === undefined) await board.inboxMarkPosts(as, unread)
           return 0
         }
         const page = await board.threads(as, { ...given, ...filtersOf(values, first), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }), ...(values.before === undefined ? {} : { before: values.before }) })

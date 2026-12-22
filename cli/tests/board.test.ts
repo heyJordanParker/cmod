@@ -9,7 +9,7 @@ import { aliasOfRoot } from '../src/board/aliases.js'
 import { claimFile } from '../src/board/claims.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
 import { openStore, type Database, type Store } from '../src/database.js'
-import { boardDatabase } from '../src/board/stream.js'
+import { boardDatabase, createStream, deviceOfKey } from '../src/board/stream.js'
 import { deviceWaitMs, openBoard, readBoard, type BoardOptions, type BoardPeer, type BoardRepository, type BoardSessions } from '../src/board/route.js'
 import type { Wake } from '../src/board/wake.js'
 import { retriedAfterDeadline } from '../src/board/retry.js'
@@ -2385,4 +2385,189 @@ test('a small copy that R2 did not take before cmod stopped is sent by the next 
   await until(() => r2.kept.has(`board/${posted.id}`))
 
   expect(await widthOf(r2.kept.get(`board/${posted.id}`) as Buffer)).toBe(1000)
+})
+
+const unreadOf = async (board: Board, as: string | null, id: string) => (await board.thread(as, id)).unread
+
+const inboxIds = async (board: Board, as: string | null) => (await board.inboxItems(as, { unread: true })).items.map((item) => item.id)
+
+test('a person and a session that open a post read that post alone, in a thread that never reached their inbox', async () => {
+  const { board } = await boardOn()
+  const root = await board.post(lead, 'work', { text: 'plan' })
+  const first = await board.reply(lead, root.id, 'one')
+  const second = await board.reply(lead, root.id, 'two')
+
+  const marked = [await board.inboxMark(worker, first.id), await board.inboxMark(null, second.id)]
+
+  expect([marked, await unreadOf(board, worker, root.id), await unreadOf(board, null, root.id)]).toEqual([[null, null], [root.id, second.id], [root.id, first.id]])
+})
+
+const readers = [
+  { named: 'a session', reader: worker, tag: `@[person+${worker}]` },
+  { named: 'a person', reader: null, tag: '@person' },
+]
+
+test.each(readers)('$named that marks a thread, catches up, or marks all reads every unread post of those threads, and a post marked unread is unread again with every later one', async ({ reader, tag }) => {
+  const { board } = await boardOn()
+  const threadOf = async (text: string) => {
+    const root = await board.post(lead, 'work', { text: `${text} ${tag}` })
+    return [root.id, (await board.reply(lead, root.id, `${text} again`)).id] as const
+  }
+  const [a, b, c] = [await threadOf('a'), await threadOf('b'), await threadOf('c')]
+
+  await board.inboxMark(reader, a[0])
+  const marked = [await unreadOf(board, reader, a[0]), await unreadOf(board, reader, b[0])]
+  await board.inboxCatchUp(reader)
+  await board.inboxCatchUp(reader)
+  const caughtUp = await unreadOf(board, reader, b[0])
+  await board.inboxMarkAll(reader)
+  const all = await unreadOf(board, reader, c[0])
+  await board.inboxMark(reader, a[1], { unread: true })
+  const again = await unreadOf(board, reader, a[0])
+
+  expect([marked, caughtUp, all, again]).toEqual([[[], [...b]], [], [], [a[1]]])
+})
+
+test.each(readers)('a reply and a reaction of $named settle the row and read nothing, and a reader is never behind on their own posts', async ({ reader, tag }) => {
+  const { board } = await boardOn()
+  const replied = await board.post(lead, 'work', { text: `look ${tag}` })
+  const unopened = await board.reply(lead, replied.id, `more ${tag}`)
+  const reacted = await board.post(lead, 'work', { text: `and ${tag}` })
+
+  await board.reply(reader, replied.id, 'on it')
+  await board.react(reader, reacted.id, 'thumbs_up')
+
+  expect(await inboxIds(board, reader)).toEqual([])
+  expect([await unreadOf(board, reader, replied.id), await unreadOf(board, reader, reacted.id)]).toEqual([[replied.id, unopened.id], [reacted.id]])
+})
+
+test('a post opened or handed over in a message is read, and its row stays in Unread', async () => {
+  const { board, served } = await boardOn()
+  const handed = await board.post(lead, 'work', { text: `look @[person+${worker}]` })
+  const opened = await board.post(lead, 'work', { text: 'plan' })
+  const reply = await board.reply(lead, opened.id, `see @[person+${worker}]`)
+
+  served.intake(worker, handed.id, 'look')
+  served.answering(worker, ['look'])
+  const held = await unreadOf(board, worker, handed.id)
+  served.answering(worker, [])
+  await board.inboxMark(worker, reply.id)
+
+  expect([held, await unreadOf(board, worker, handed.id), await unreadOf(board, worker, opened.id)]).toEqual([[handed.id], [], [opened.id]])
+  expect((await inboxIds(board, worker)).sort()).toEqual([handed.id, opened.id].sort())
+})
+
+test('the threads with a post the reader has not read are the ones they posted in, were tagged in, or follow', async () => {
+  const { board } = await boardOn()
+  const posted = await board.post(worker, 'work', { text: 'mine' })
+  await board.reply(lead, posted.id, 'answered')
+  const tagged = await board.post(lead, 'work', { text: `for @[person+${worker}]` })
+  const followed = await board.post(lead, 'work', { text: 'release notes' })
+  await board.inboxFollow(worker, followed.id)
+  await board.post(lead, 'work', { text: 'none of theirs' })
+  const listed = async () => (await board.threads(worker, { unread: true })).threads.map((each) => each.message.id).sort()
+
+  const before = await listed()
+  for (const root of [posted, tagged, followed]) await board.inboxMark(worker, root.id)
+
+  expect([before, await listed()]).toEqual([[posted.id, tagged.id, followed.id].sort(), []])
+})
+
+test("cmod board read prints each reply under the post it answers, three levels deep, and reads what it printed", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${worker}.jsonl`]: '' })
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  const as = (session: string) => async (...args: string[]) => (await cmodWith(home, { CLAUDE_CODE_SESSION_ID: session }, 'board', ...args)).stdout
+  const write = async (...args: string[]) => (JSON.parse(await as(lead)(...args, '--json')) as BoardMessage).id
+  await as(worker)('inbox')
+  const root = await write('post', 'work', `plan @[person+${worker}]`)
+  const a = await write('reply', root, 'a')
+  const b = await write('reply', a, 'b')
+  const c = await write('reply', b, 'c')
+  const d = await write('reply', c, 'd')
+  const e = await write('reply', root, 'e')
+  const unread = async (...range: string[]) => (JSON.parse(await as(worker)('read', root, ...range, '--json')) as BoardThread).unread
+
+  const all = await unread('--limit', '1')
+  const rest = await unread('--limit', '1')
+  const printed = (await as(worker)('read', root)).split('\n').flatMap((line) => {
+    const head = /^( *(?:↳ )?)#(\S+).*?( · answers #\S+)?$/.exec(line)
+    return head === null ? [] : [`${head[1]}#${head[2]}${head[3] ?? ''}`]
+  })
+  const left = await unread()
+  const row = JSON.parse(await as(worker)('inbox', '--unread', '--json')) as BoardInboxPage
+  serving.child.kill()
+  await serving.child.exited
+
+  expect([all, rest, left]).toEqual([[root, a, b, c, d, e], [a, b, c, d], []])
+  expect(printed).toEqual([`#${root}`, `  ↳ #${a}`, `      ↳ #${b}`, `          ↳ #${c}`, `          ↳ #${d} · answers #${c}`, `  ↳ #${e}`])
+  expect(row.items.map((item) => item.id)).toEqual([root])
+})
+
+test('at the first start everything read before it stays read, except the posts an inbox lists as unread, and the next start gives the same', async () => {
+  const first = await boardOn()
+  const root = await first.board.post(lead, 'dev', 'plan')
+  const listed = await first.board.reply(lead, root.id, `one @[person+${worker}]`)
+  await first.board.reply(lead, root.id, 'two')
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-files-'))
+  folders.push(store)
+  await mkdir(join(store, 'board', 'dev'), { recursive: true })
+  await writeFile(join(store, 'board', 'dev', `${root.id}.jsonl`), linesOf(first.database))
+  await mkdir(join(store, 'inbox'), { recursive: true })
+  await writeFile(join(store, 'inbox', `person+${worker}.jsonl`), `${JSON.stringify({ type: 'item.arrived', thread: root.id, message: listed.id, reasons: ['mention'], at: listed.createdAt })}\n`)
+
+  const { board } = await boardOn({ store })
+  const later = await board.reply(lead, root.id, 'three')
+  const again = await boardOn({ store })
+
+  expect([await unreadOf(board, worker, root.id), await unreadOf(board, null, root.id)]).toEqual([[listed.id, later.id], [later.id]])
+  expect([await unreadOf(again.board, worker, root.id), await unreadOf(again.board, null, root.id)]).toEqual([[listed.id, later.id], [later.id]])
+})
+
+test("a post a second computer wrote before this one began and copied here after it is unread, and an older cmod's read mark reads no post", async () => {
+  const devbox = await boardOn({ device: devboxDevice })
+  const early = await devbox.board.post(lead, 'dev', 'early')
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-'))
+  folders.push(store)
+  const copied = openStore(join(store, 'cmod.sqlite'))
+  replicate(devbox.database, copied.create({ name: boardDatabase, isReplicated: true }))
+  copied.close()
+  const late = await devbox.board.post(lead, 'dev', 'late')
+  const mac = await boardOn({ store })
+  createStream(devbox.database, devboxDevice).append('r', [{ type: 'item.read', thread: late.id, through: late.id, actor: 'person', at: late.createdAt }])
+
+  replicate(devbox.database, mac.database)
+
+  expect([await unreadOf(mac.board, null, early.id), await unreadOf(mac.board, null, late.id)]).toEqual([[], [late.id]])
+
+  const fresh = await boardOn({ device: 'f0e1d2c3b4a5968778695a4b3c2d1e0f' })
+  replicate(fresh.database, mac.database)
+
+  expect([await unreadOf(mac.board, null, early.id), await unreadOf(mac.board, null, late.id)]).toEqual([[], [late.id]])
+})
+
+test("the posts of one computer that reach a third through a second arrive in the order of their numbers, with the link cut and restored halfway", async () => {
+  const mac = await boardOn()
+  const devbox = await boardOn({ device: devboxDevice })
+  const third = await boardOn({ device: 'f0e1d2c3b4a5968778695a4b3c2d1e0f' })
+  const root = await mac.board.post(lead, 'dev', 'one')
+  const written = (database: Database) => database.changes().flatMap(({ document }) => (document.id.startsWith('e/') && deviceOfKey(document.id) === device ? [parseInt(document.id.slice(document.id.lastIndexOf('/') + 1), 36)] : []))
+  const held: number[][] = []
+  const carry = (isLinked: boolean) => {
+    replicate(mac.database, devbox.database)
+    if (isLinked) replicate(devbox.database, third.database)
+    held.push(written(third.database))
+  }
+
+  await mac.board.reply(lead, root.id, 'two')
+  carry(true)
+  await mac.board.reply(lead, root.id, 'three')
+  carry(false)
+  await mac.board.reply(lead, root.id, 'four')
+  carry(true)
+
+  const all = written(mac.database)
+  expect(all).toEqual([...all].sort((one, other) => one - other))
+  expect(held).toEqual([all.slice(0, 2), all.slice(0, 2), all])
 })

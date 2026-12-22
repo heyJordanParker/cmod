@@ -192,7 +192,7 @@ export type BoardLabelChange = { label: string; value: string | null; by: BoardA
 
 export type BoardThreadStatus = { actor: string; status: 'thinking'; since: string }
 
-export type BoardThread = { message: BoardMessage; replies: BoardMessage[]; labelChanges: BoardLabelChange[]; statuses: BoardThreadStatus[]; cursor: string }
+export type BoardThread = { message: BoardMessage; replies: BoardMessage[]; labelChanges: BoardLabelChange[]; statuses: BoardThreadStatus[]; cursor: string; unread?: string[] }
 
 export type BoardUnreached = { device: string; asOf: string | null }
 
@@ -213,7 +213,7 @@ export type BoardWriteAnswer = { text?: string; labels?: Record<string, string> 
 
 export type BoardWriteListener = (write: BoardWrite, signal: AbortSignal) => BoardWriteAnswer | void | Promise<BoardWriteAnswer | void>
 
-type BoardMethods = Omit<CmodInterfaces['cmod/Board']['methods'], 'versions' | 'inboxRestoreFollows' | 'tasksBlockedBy'>
+type BoardMethods = Omit<CmodInterfaces['cmod/Board']['methods'], 'versions' | 'inboxRestoreFollows' | 'inboxMarkPosts' | 'tasksBlockedBy'>
 
 type BoardMethodName = Extract<keyof BoardMethods, string>
 
@@ -282,7 +282,7 @@ export type BoardScheduleView = {
 
 export type BoardSchedulesQuery = { re?: string; channel?: string; all?: boolean }
 
-export type BoardThreadsQuery = BoardFilters & { limit?: number; before?: string }
+export type BoardThreadsQuery = BoardFilters & { unread?: boolean; limit?: number; before?: string }
 
 export type BoardTaskInput = string | ({ text?: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[] } & BoardTaskOptions)
 
@@ -340,7 +340,7 @@ export type InterfaceProvider<Name extends InterfaceName> = { readonly mod: stri
 
 export type BoardInbox = {
   items(query?: BoardInboxQuery): Promise<BoardInboxPage>
-  mark(id: string, options?: { unread?: boolean }): Promise<BoardInboxItem>
+  mark(id: string, options?: { unread?: boolean }): Promise<BoardInboxItem | null>
   markAll(): Promise<{ marked: number }>
   catchUp(options?: { keep?: boolean }): Promise<{ item: BoardInboxItem | null; left: number }>
   pause(until: string | null): Promise<{ until: string | null }>

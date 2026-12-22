@@ -65,7 +65,8 @@ declare module 'claude-code' {
         labels(as: string | null): BoardLabels
         poll(as: string | null, query?: BoardEventsQuery): BoardEvents
         inboxItems(as: string | null, query?: BoardInboxQuery): BoardInboxPage
-        inboxMark(as: string | null, id: string, options?: { unread?: boolean }): BoardInboxItem
+        inboxMark(as: string | null, id: string, options?: { unread?: boolean }): BoardInboxItem | null
+        inboxMarkPosts(as: string | null, posts: string[]): null
         inboxSnooze(as: string | null, id: string, until: string | null): BoardInboxItem
         inboxDone(as: string | null, id: string): { ok: true }
         inboxSave(as: string | null, id: string): BoardInboxItem

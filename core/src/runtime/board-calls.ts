@@ -12,7 +12,7 @@ export type AskedListener = Pick<Listening, 'id' | 'caller' | 'matcher' | 'timeo
 
 export const boardCallEvent = 'Call'
 
-const unheard: readonly string[] = ['versions', 'inboxRestoreFollows']
+const unheard: readonly string[] = ['versions', 'inboxRestoreFollows', 'inboxMarkPosts']
 
 export function boardMethodName(method: string): string {
   if (method === 'tasksBlockedBy') return 'tasks.block'
