@@ -22,6 +22,7 @@ const request = (session: string, minute: string, costUsd: number): StoredReques
 const sources = (openings: Readonly<Record<string, readonly ReturnType<typeof opening>[]>>, starts: Readonly<Record<string, ReturnType<CostSources['startOf']>>>): CostSources => ({
   openings: async (session) => openings[session] ?? [],
   tasksOfMail: () => undefined,
+  handedMail: () => undefined,
   startOf: (session) => starts[session] ?? {},
   placeOf: async () => ({}),
   commits: () => [],
@@ -70,4 +71,14 @@ test('a sum that holds a request priced from its tokens is inferred, and one of 
   const rows = await sumCosts([{ ...request(lead, '01', 1), isInferred: true }, request(lead, '02', 2), request(lead, '11', 4)], {}, ['task'], from)
 
   expect(rows.map(({ group, costUsd, isInferred }) => [group.task, costUsd, isInferred])).toEqual([[search, 4, false], [checkout, 3, true]])
+})
+
+test("a prompt another session hands over counts to the task its message was sent with, and a subagent's report to the turn that started it", async () => {
+  const handed = (minute: string, text: string) => [opening(lead, minute, `Another session sent a message:\n${text}`)].map((each) => ({ ...each, prompts: each.prompts.map(({ prompt, isFirst }) => ({ isFirst, prompt: { ...prompt, from: { type: 'session' } as const } })) }))[0]!
+  const from: CostSources = {
+    ...sources({ [lead]: [opening(lead, '00', `Build #${checkout}`), handed('10', 'Rerun the search tests'), handed('20', 'The review found nothing.')] }, { [reviewer]: { parent: lead, openedBy: 'toolu_1', openedAt: at('05') } }),
+    handedMail: (_session, { text }) => (text.includes('Rerun') ? { from: 'planner', tasks: [search] } : { from: reviewer, tasks: [] }),
+  }
+
+  expect(await byTask([request(lead, '11', 1), request(lead, '21', 2)], from)).toEqual([[checkout, 2], [search, 1]])
 })
