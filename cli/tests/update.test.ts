@@ -1,4 +1,6 @@
-import { Database } from 'bun:sqlite'
+import { SessionId } from '@cmodjs/core/src/ids.js'
+import { openStore } from '../src/database.js'
+import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { appendFile, rm, writeFile } from 'node:fs/promises'
@@ -50,7 +52,7 @@ esac
 
 const outside = { CLAUDE_CODE_SESSION_ID: '' }
 
-async function worker(status: 'idle' | 'busy' | 'ended', { isOwned, labels, exitRow }: { readonly isOwned: boolean; readonly labels?: Readonly<Record<string, string>>; readonly exitRow?: Readonly<Record<string, unknown>> }) {
+async function worker(status: 'idle' | 'busy' | 'ended', { isOwned, labels, exitRow, chosenAgent }: { readonly chosenAgent?: string; readonly isOwned: boolean; readonly labels?: Readonly<Record<string, string>>; readonly exitRow?: Readonly<Record<string, unknown>> }) {
   const home = await temporaryHome()
   const [current, next] = [exitRow === undefined ? spawned(['sleep', '60']) : spawned(['/bin/sh', '-c', `trap 'printf "%s\\n" '"'"'${row(home, exitRow).trimEnd()}'"'"' >> '"'"'${transcriptOf(home)}'"'"'; exit 0' TERM; while :; do sleep 1; done`]), spawned(['sleep', '60'])]
   await writeFiles(home, {
@@ -62,6 +64,11 @@ async function worker(status: 'idle' | 'busy' | 'ended', { isOwned, labels, exit
   })
   await writeFiles(home, { [transcriptOf(home).slice(home.length + 1)]: row(home, { type: 'user', uuid: 'u1', origin: { kind: 'human' }, message: { role: 'user', content: 'Port the parser' } }) + turnOn(home, 'claude-opus-5-5', 'a1') })
   expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
+  if (chosenAgent !== undefined) {
+    const store = openStore(join(home, '.local/share/cmod/cmod.sqlite'))
+    sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined).choose(SessionId.parse('worker'), { agentType: chosenAgent })
+    store.close()
+  }
   await startCmod(home, 'serve').waitForOutput('unix:')
   await cmod(home, 'sessions', 'list', '--running', '--json')
   return { home, current, next, resumed: await resumes(home) }
@@ -123,11 +130,8 @@ test.concurrent("an update of an ended session's agent type writes it, and the n
 })
 
 test.concurrent("an open of a session whose chosen agent the transcript does not hold yet runs the chosen agent", async () => {
-  const { home, resumed } = await worker('ended', { isOwned: false })
+  const { home, resumed } = await worker('ended', { isOwned: false, chosenAgent: 'jarvis' })
   await appendFile(transcriptOf(home), row(home, { type: 'agent-setting', agentSetting: 'cto' }))
-  const kept = new Database(join(home, '.local/share/cmod/mail.sqlite'))
-  kept.query("insert into choices (session, agentType) values ('worker', 'jarvis')").run()
-  kept.close()
 
   const opened = await cmodWith(home, outside, 'sessions', 'open', 'worker')
   const args = await resumed()
@@ -137,11 +141,8 @@ test.concurrent("an open of a session whose chosen agent the transcript does not
 })
 
 test.concurrent("the list and the next message's resume both take a kept agent choice the transcript does not hold yet", async () => {
-  const { home, resumed } = await worker('ended', { isOwned: false })
+  const { home, resumed } = await worker('ended', { isOwned: false, chosenAgent: 'jarvis' })
   await appendFile(transcriptOf(home), row(home, { type: 'agent-setting', agentSetting: 'cto' }))
-  const kept = new Database(join(home, '.local/share/cmod/mail.sqlite'))
-  kept.query("insert into choices (session, agentType) values ('worker', 'jarvis')").run()
-  kept.close()
 
   const listed = JSON.parse((await cmodWith(home, outside, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly { readonly id: string; readonly agentType?: string }[]
   await cmodWith(home, outside, 'sessions', 'send', 'worker', 'Go on')
