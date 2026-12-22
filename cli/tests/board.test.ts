@@ -719,7 +719,29 @@ test("the person's reply under an agent's post wakes that agent with no tag, als
   expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([[worker, 'which version has it?']])
 })
 
-test("the person's answer on a task blocked on them resumes the task's ended assignee, which finds the task ready", async () => {
+test("an untagged reply of the person in a finished thread wakes the agent its task is for, or else the thread's writer, also once it ended", async () => {
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix the typing lag', for: worker })
+  const claim = (await board.tasksClaim(worker, task.id)) as BoardClaim
+  await board.tasksComplete(worker, task.id, { epoch: claim.epoch, token: claim.token }, 'shipped')
+  const { task: unassigned } = await board.tasksCreate(lead, 'work', { text: 'fix the scroll' })
+  const taken = (await board.tasksClaim(null, unassigned.id)) as BoardClaim
+  await board.tasksComplete(null, unassigned.id, { epoch: taken.epoch, token: taken.token }, 'shipped')
+  const plain = await board.post(worker, 'work', { text: 'my notes on the lag' })
+  wakes.length = 0
+
+  await board.reply(null, task.id, 'QUOTE ME.')
+  await board.reply(null, unassigned.id, 'get them going')
+  await board.reply(null, plain.id, 'why?')
+
+  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([
+    [worker, 'QUOTE ME.'],
+    [lead, 'get them going'],
+    [worker, 'why?'],
+  ])
+})
+
+test("the person's answer on a task blocked on them reaches the task's ended assignee, which finds the task ready", async () => {
   const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
   const { task } = await board.tasksCreate(lead, 'work', { text: 'ship the release', for: worker })
   await board.tasksBlock(lead, task.id, 'which npm scope to publish under', { kind: 'jordan' })
@@ -727,7 +749,7 @@ test("the person's answer on a task blocked on them resumes the task's ended ass
 
   await board.reply(null, task.id, 'publish under @cmodjs')
 
-  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).type])).toEqual([[worker, 'task.unblocked']])
+  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).type])).toEqual([[worker, 'message.posted'], [worker, 'task.unblocked']])
   expect((await board.inboxItems(worker, {})).items).toMatchObject([{ thread: task.id, reasons: ['task', 'thread'], unreadTask: 'ready' }])
 })
 

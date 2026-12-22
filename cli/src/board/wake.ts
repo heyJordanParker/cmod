@@ -49,5 +49,12 @@ export function wakesOf(log: Log, entries: readonly ThreadEntry[], arrivals: rea
     if (poster !== null && telling.agentOf(poster) === telling.agentOf(session) && !(entry.type === 'message.posted' && entry.payload.schedule !== undefined)) continue
     if (isRunning(session) || isAsked || isAnsweredByPerson || reasons.some((reason) => resumes.has(reason))) wake(entry, session)
   }
+  for (const entry of entries) {
+    if (entry.type !== 'message.posted' || entry.payload.by.profile !== null || entry.payload.schedule !== undefined || wakes.some((made) => made.post === entry.payload.id)) continue
+    const root = rootOf(log, entry.payload.id)
+    if (root === undefined || root.id === entry.payload.id) continue
+    const reader = sessionOfActor(root.task?.for ?? '') ?? root.by.profile
+    if (reader !== null) wake(entry, reader)
+  }
   return wakes
 }
