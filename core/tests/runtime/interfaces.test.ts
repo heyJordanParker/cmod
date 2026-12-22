@@ -3918,6 +3918,67 @@ test("a mail to a session whose cmod plugin asks beforeMail goes where the answe
   serve.close()
 })
 
+test('a message that wakes a session whose program ends before it reads it reads as failed, and its sender is told', async () => {
+  const watched = watchedMail()
+  const wakes: unknown[] = []
+  const { serve, fetch, clock, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'sleeper' ? { ...sessionNamed('sleeper', false), lastAt: '1969-12-31T10:00:00.000Z' } : undefined), unheld: async (_session, action) => void wakes.push(action) } })
+  const sender = heldBy(fetch, planner.session)
+  await sender.hold()
+  const { app, send } = appOn(fetch)
+
+  clock.pass(1000)
+  await send('sleeper', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await watched.deliveredTimes(1)
+  await app.request(methodName(sessionsInterface, 'read'), ['sleeper', 'mail'])
+  clock.pass(60_000)
+  await watched.failedTimes(1)
+  await watched.deliveredTimes(2)
+
+  expect(wakes).toEqual(['send'])
+  expect(await computer.mail(SessionId.parse('sleeper'), {})).toMatchObject([{ id: 1, failure: expect.stringContaining('did not start') }])
+  expect(JSON.stringify(sender.acted)).toContain('was refused: Session sleeper did not start')
+  await app.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test('a message that wakes a session which reads it and ends within a minute stays delivered', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, clock, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'sleeper' ? sessionNamed('sleeper', false) : undefined), unheld: async () => undefined } })
+  const { app, send } = appOn(fetch)
+
+  await send('sleeper', { type: 'prompt', text: 'Rerun the deploy' })
+  await watched.deliveredTimes(1)
+  await app.request(methodName(sessionsInterface, 'read'), ['sleeper', 'mail'])
+  clock.pass(60_000)
+  await app.request(methodName(sessionsInterface, 'read'), ['sleeper', 'mail'])
+
+  const [mail] = await computer.mail(SessionId.parse('sleeper'), {})
+  expect([mail?.deliveredAt !== undefined, mail?.failure, reported]).toEqual([true, undefined, []])
+  await app.close()
+  serve.close()
+})
+
+test('a mail redirected to a session that does not start goes back to the session that redirected it, which gets it', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const orchestrator = heldBy(fetch, 'orchestrator', (input, action) => (action === 'askMail' && (input as { readonly mail: { readonly via: readonly string[] } }).mail.via.length === 0 ? { session: 'fork' } : null))
+  await orchestrator.holdAsking()
+  const { app, send } = appOn(fetch)
+
+  const starting = app.request('cmod/Sessions.start', [{ id: 'fork', title: 'Rerun the deploy' }]).catch(String)
+  await send('orchestrator', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  expect(await starting).toContain('no session')
+  await watched.deliveredTimes(1)
+
+  expect(actedOf(orchestrator).at(-1)).toEqual(['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }])
+  expect(await computer.mail(SessionId.parse('orchestrator'), {})).toMatchObject([{ id: 1, session: 'orchestrator', via: ['orchestrator', 'fork'] }])
+  expect(reported.map(String)).toEqual([expect.stringContaining('Mail 1 went back to session orchestrator')])
+  await app.close()
+  await orchestrator.plugin.close()
+  serve.close()
+})
+
 test("a beforeSend answer of the sending session's mods sets the mail's from and text before cmod stores it, the recipient sees only that from, and the sending side keeps the session that wrote it as sender", async () => {
   const watched = watchedMail()
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })

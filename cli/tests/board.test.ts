@@ -536,6 +536,14 @@ test('a label filter that starts with ! or holds != reads the threads that lack 
 
 const statusEventsOf = (told: readonly BoardEvent[]) => told.filter((event) => event.type === 'thread.status').map((event) => [event.payload['actor'], event.payload['status']])
 
+test('the Board names the session that wrote a post, so cmod serve can tell it the post failed to arrive, and no session for a post of the person', async () => {
+  const { board, served } = await boardOn({})
+  const root = await board.post(lead, 'work', { text: 'review the fix' })
+  const answer = await board.reply(null, root.id, 'looking')
+
+  expect([served.posterOf(root.id), served.posterOf(answer.id)]).toEqual([lead, undefined])
+})
+
 test('a session shows as thinking in a thread once its model answers the post it took, and its reply there clears it', async () => {
   const told: BoardEvent[] = []
   const { board, served, wakes, clock } = await boardOn({ told: (event) => void told.push(event) })

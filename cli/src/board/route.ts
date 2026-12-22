@@ -65,7 +65,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly refreshed: (session: string) => void; readonly close: () => Promise<void> }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly posterOf: (post: string) => string | undefined; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly refreshed: (session: string) => void; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -633,6 +633,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
     opened,
     sessionHere: (session) => hasScheduler && scheduler.sessionHere(session),
     titled,
+    posterOf: (post) => {
+      const id = aliases.in(post)
+      return engine.logFor(id)?.messages.get(id)?.by.profile ?? undefined
+    },
     intake: (session, post, text) => {
       taken.set(session, [...(taken.get(session) ?? []), { post: aliases.in(post), text }])
     },

@@ -699,6 +699,8 @@ export const registerWithinMs = 20_000
 
 const sweepMs = longestMs / 10
 
+const wokenCheckMs = 60_000
+
 const deviceGone: readonly number[] = [rpcCodes.unreached, rpcCodes.notProvided]
 
 export type SessionComputer = {
@@ -868,6 +870,7 @@ export function routeSessions({
   agents,
   onProvidersChange = () => undefined,
   onIntake = () => undefined,
+  onFailed = () => undefined,
   onTurn = () => undefined,
   onAnswering = () => undefined,
   onFilesWatched = () => undefined,
@@ -891,6 +894,7 @@ export function routeSessions({
   readonly agents?: Implementation
   readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
   readonly onIntake?: (mail: Mail) => void
+  readonly onFailed?: (mail: Mail) => void
   readonly onTurn?: (session: SessionId, change: 'ended' | 'status', isTurnOpen?: boolean) => void
   readonly onAnswering?: (session: SessionId, unsent: readonly string[]) => void
   readonly onFilesWatched?: () => void | Promise<void>
@@ -1669,6 +1673,7 @@ export function routeSessions({
     handedOver(mail.id)
     await computer.failed(mail.id, failure)
     heardMail({ ...mail, failure })
+    onFailed({ ...mail, failure })
     report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
     changed({ session: mail.session, part: 'mail' })
     const returnPath = mail.sender ?? mail.from
@@ -1871,6 +1876,15 @@ export function routeSessions({
   }
 
   const start = async (task: unknown): Promise<SessionData> => {
+    try {
+      return await startClaimed(task)
+    } catch (error) {
+      if (isObject(task) && SessionId.is(task['id'])) didNotStart(task['id'], `Session ${task['id']} did not start: ${messageOf(error)}`)
+      throw error
+    }
+  }
+
+  const startClaimed = async (task: unknown): Promise<SessionData> => {
     if (!isObject(task) || task['task'] === undefined) return begin(task)
     const { task: taskId, ...rest } = task
     if (typeof taskId !== 'string' || taskId === '') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes the id of a Board task as text when it gives a task.`)
@@ -1906,7 +1920,7 @@ export function routeSessions({
     return undefined
   }
 
-  type Unheld = { readonly to: 'wait' } | { readonly to: 'wake'; readonly ended: SessionData } | { readonly to: 'device'; readonly provider: ProviderIdentity }
+  type Unheld = { readonly to: 'wait' } | { readonly to: 'nowhere' } | { readonly to: 'wake'; readonly ended: SessionData } | { readonly to: 'device'; readonly provider: ProviderIdentity }
 
   const unheldRoute = async (session: SessionId): Promise<Unheld> => {
     const elsewhere = await runnerElsewhere(session)
@@ -1915,7 +1929,8 @@ export function routeSessions({
       return provider === undefined ? { to: 'wait' } : { to: 'device', provider }
     }
     const found = await computer.session(session, registeredSession, toldAt(), 'unheldRoute')
-    return found === undefined || found.isRunning ? { to: 'wait' } : { to: 'wake', ended: found }
+    if (found === undefined) return { to: 'nowhere' }
+    return found.isRunning ? { to: 'wait' } : { to: 'wake', ended: found }
   }
 
   const answers = new Map<SessionId, { readonly at: string; readonly text: string }>()
@@ -2128,6 +2143,41 @@ export function routeSessions({
     return undefined
   }
 
+  const unstarted = new Map<SessionId, string>()
+
+  const didNotStart = (session: SessionId, reason: string) => {
+    unstarted.set(session, reason)
+    after(longestMs, () => unstarted.delete(session))
+    void deliver(session).catch(report)
+  }
+
+  const returnMail = async (mail: Mail, reason: string) => {
+    const back = mail.via.at(-1)
+    if (back === undefined) return refuseMail(mail, reason)
+    const returned: Mail = { ...mail, session: back, via: [...mail.via, mail.session] }
+    await computer.amend(mail.id, { session: back, via: returned.via })
+    report(new Error(`Mail ${mail.id} went back to session ${back}, which had handed it to session ${mail.session}: ${reason}`))
+    changed({ session: mail.session, part: 'mail' })
+    changed({ session: back, part: 'mail' })
+    heardMail(returned, [mail.session])
+    void deliver(back).catch(report)
+  }
+
+  const checkWoken = (mail: Mail, wokenAt: number) =>
+    after(wokenCheckMs, () => {
+      void (async () => {
+        if (registrationOf(mail.session) !== undefined) return
+        await computer.indexed(mail.session)
+        const found = await computer.session(mail.session, registeredSession, toldAt(), 'checkWoken')
+        if (found?.isRunning === true) {
+          if (now() - wokenAt < longestMs) checkWoken(mail, wokenAt)
+          return
+        }
+        const readAt = Math.max(Date.parse(found?.lastAt ?? '') || 0, Date.parse(found?.lastTurn?.at ?? '') || 0)
+        if (readAt < wokenAt) await refuseMail(mail, `Session ${mail.session} did not start, so it never read this message. Send it again once the session runs.`)
+      })().catch(report)
+    })
+
   const deliver = (session: SessionId) =>
     inOrder(session, async () => {
       const done: MailId[] = []
@@ -2148,6 +2198,12 @@ export function routeSessions({
         const registration = registrationOf(session)
         if (isDraining(registration)) break
         const route: Unheld | { readonly to: 'registration'; readonly registration: Registration } = registration === undefined ? (unheld ??= await unheldRoute(session)) : { to: 'registration', registration }
+        if (route.to === 'nowhere') {
+          const reason = unstarted.get(session) ?? (mail.via.length > 0 && now() - Date.parse(mail.sentAt) > longestMs ? `Session ${session} did not start.` : undefined)
+          if (reason === undefined) break
+          await returnMail(mail, reason)
+          continue
+        }
         if (route.to === 'wait' || (route.to === 'wake' && route.ended.isHeadless)) break
         if (route.to === 'wake' && done.length > 0) break
         if (route.to === 'registration') {
@@ -2196,6 +2252,7 @@ export function routeSessions({
         onIntake({ ...mail, deliveredAt })
         if (mail.type === Prompt && (route.to === 'wake' || (route.to === 'registration' && route.registration.asksMail === true))) handedPrompt(session)
         changed({ session, part: 'mail' })
+        if (route.to === 'wake') checkWoken(mail, now())
         done.push(mail.id)
       }
     })
@@ -2697,13 +2754,14 @@ export function routeSessions({
       if (method === sessionActs.exited) {
         const { session, output } = (isObject(params) ? params : {}) as { readonly session?: unknown; readonly output?: unknown }
         if (!SessionId.is(session) || typeof output !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionActs.exited} takes the session whose program exited and what it last printed, as { session, output }.`)
-        const unstarted = await computer.unstarted(session)
-        if (unstarted === undefined) return { result: null }
+        const launch = await computer.unstarted(session)
+        if (launch === undefined) return { result: null }
         const text = `Session ${session} did not start. Its program exited${output === '' ? ' and printed nothing.' : ` and last printed:\n\n${output}`}`
         await computer.endSession(session, { ...endOf('lost'), message: text })
         changed({ session, part: 'running' })
-        if (unstarted.startedBy === undefined) report(new Error(text))
-        else await send(unstarted.startedBy, { type: Note, text, from: { session, title: '' } }, {})
+        didNotStart(session, text)
+        if (launch.startedBy === undefined) report(new Error(text))
+        else await send(launch.startedBy, { type: Note, text, from: { session, title: '' } }, {})
         return { result: null }
       }
       if (method === sessionActs.restart) {

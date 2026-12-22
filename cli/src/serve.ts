@@ -19,6 +19,7 @@ import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/se
 import { contextOf } from '@cmodjs/core/src/runtime/mail-context.js'
 import type { EndReason, HarnessChange, MailContext, ReleasePolicy, SessionEnd, SessionProcess, SessionStartWire } from '@cmodjs/core/src/session/session.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
+import { Note } from '@cmodjs/core/src/session/context/turn/message/note.js'
 import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import { isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
@@ -706,6 +707,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         writeAtomically(eventsPath(storeFolder(process.env)), `${JSON.stringify({ ceiling })}\n`).catch((error: unknown) => report('kept no event cursor, so the next start may give an event number again', error, 'warning')),
     },
     board: board.implementation,
+    onFailed: (mail) => {
+      const poster = mail.post === undefined ? undefined : board.posterOf(mail.post)
+      if (poster !== undefined) void routing.call(SessionId.parse(poster), 'send', { type: Note, text: `Your Board post #${mail.post} did not reach session ${mail.to}: ${mail.failure}` }).catch((error: unknown) => report('tell a poster that its Board post failed', error))
+    },
     onIntake: (mail) => mail.post === undefined || board.intake(mail.session, mail.post, mail.text),
     onAnswering: (session, unsent) => board.answering(session, unsent),
     onTurn: (session, change, isTurnOpen) => (change === 'ended' ? board.turnEnded(session) : isTurnOpen === true ? board.refreshed(session) : undefined),
@@ -2174,7 +2179,7 @@ function openMail(path: string, tasksFolder: string, records: SessionRecords): {
       queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from queue where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),
       handed: async (id, at, to) => void db.query('update queue set handedAt = ?, handedTo = ? where id = ?').run(at, to ?? null, id),
       delivered: async (id, at) => void db.query('update queue set deliveredAt = ? where id = ?').run(at, id),
-      failed: async (id, failure) => void db.query('update queue set failure = ? where id = ?').run(failure, id),
+      failed: async (id, failure) => void db.query('update queue set failure = ?, deliveredAt = null where id = ?').run(failure, id),
       discarded: async (id, reason, at) => void db.query('update queue set deliveredAt = ?, discarded = ? where id = ?').run(at, reason, id),
       mail: async (session, { last, id }) => db.query<MailRow, [string, number | null, number]>(`select * from (select * from queue where (session = ?1 or "from" = ?1 or sender = ?1 or json_extract(via, '$[0]') = ?1) and (?2 is null or id = ?2) order by id desc limit ?3) order by id`).all(session, id ?? null, last ?? -1).map(mailOf),
     },
