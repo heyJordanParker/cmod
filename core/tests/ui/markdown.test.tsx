@@ -269,7 +269,7 @@ test('a streamed indented code block draws the block after a blank line as a who
 })
 
 test('a link definition streamed after a block changes that block as a whole parse does', async () => {
-  expect(await streamedAgainstWhole('See [docs].\n\n[docs]: https://example.com "Docs"\n\nFact[^1].\n\n[^1]: Source')).toEqual([])
+  expect(await streamedAgainstWhole('[d].\n\n[d]: a.co "D"\n\nF[^1].\n\n[^1]: S')).toEqual([])
 })
 
 test("a markdown component that throws keeps Claude's drawing of its block", async () => {
