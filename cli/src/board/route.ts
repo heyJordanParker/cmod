@@ -121,7 +121,7 @@ export async function readBoard(options: { readonly store: string; readonly devi
     tasksList: async (as, query) => engine.tasksList(as, query),
     inboxItems: async (as, query) => {
       const page = await reads.inboxItems(as, query)
-      return { items: page.items, older: page.older, mentions: page['mentions'] ?? 0, unread: page['unread'] ?? 0 }
+      return { items: page.items, older: page.older, mentions: page['mentions'] ?? 0, unread: page['unread'] ?? 0, questions: page['questions'] ?? 0 }
     },
     schedules: async (as, query) => reads.schedules(as, query),
   }
@@ -165,6 +165,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     if (log === undefined) return
     const key = engine.deviceKey
     const arrivals = isOwn ? (await inbox.heard(log, entries).catch((error: unknown) => (report(error), []))).filter(({ actor }) => !inbox.isPaused(actor)) : []
+    inbox.noticed(log, entries)
     const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
     for (const wake of isOwn ? wakesOf(log, entries.filter((entry): entry is ThreadEntry => !isChannelEntry(entry)), arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [key]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session), titleOf: engine.titleOf }) : []) void sessions.wake({ ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }).catch(report)
@@ -218,7 +219,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const closing = new AbortController()
   const opened = (async () => {
     engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
-    inbox = createInbox({ stream: engine.stream, store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), postKeys: engine.postKeys, authorOf, canon, report })
+    inbox = createInbox({ stream: engine.stream, store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), postKeys: engine.postKeys, authorOf, canon, report, changed: (reader, thread, change) => options.told?.(aliases.out({ cursor: cursorText({}), type: 'inbox.changed', createdAt: new Date(now()).toISOString(), payload: { thread, change, reader }, actor: boardActor })) })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: sessions.holds, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
     checks = createChecks({ device: engine.deviceKey, after, run: options.run ?? runInShell, blocked: () => engine.blockers(), checked: (id, command, exit) => engine.tasksChecked(id, command, exit), report })
     hasScheduler = true
@@ -451,7 +452,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
 
   const inboxPage = async (as: unknown, query: unknown) => {
     const page = await own.inboxItems(as as string | null, query as Readonly<Record<string, unknown>> | undefined)
-    return { items: page.items, older: page.older, mentions: page['mentions'] ?? 0, unread: page['unread'] ?? 0 }
+    return { items: page.items, older: page.older, mentions: page['mentions'] ?? 0, unread: page['unread'] ?? 0, questions: page['questions'] ?? 0 }
   }
 
   const pollMerged = async (as: unknown, query: unknown) => {

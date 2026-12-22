@@ -12,6 +12,7 @@ import { createStream, type Streamed } from './stream.js'
 import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
 import { emptyLog, foldEntry, isChannelEntry, rootOf, threadOf, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
+import { hashtagChanges } from './asks.js'
 import { causesOf, isAnswer, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
 import { actorIdOf as namedActor, byOf, person } from './identity.js'
 import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, refuse, type Author, type Cursor, type Filters } from './views.js'
@@ -299,7 +300,7 @@ export function createLocalBoard(options: BoardOptions) {
       text: payload.schedule === undefined ? settled(place.log, payload.input.text) : payload.input.text,
       re: payload.re,
       replyTo: payload.replyTo,
-      labels: payload.input.labels,
+      labels: { ...hashtagChanges(payload.input.text, payload.input.labels).set, ...payload.input.labels },
       noSync: payload.input.noSync,
       ...(payload.input.attachments.length === 0 ? {} : { attachments: payload.input.attachments }),
       by: acting.by,
@@ -670,7 +671,9 @@ export function createLocalBoard(options: BoardOptions) {
       if (options?.revision !== undefined && options.revision !== message.revision) return refuse('revision_conflict', 409, `#${id} was edited since revision ${options.revision}: it's at ${message.revision}`)
       const root = rootOf(place.log, id) as Message
       const edited: Written = { type: 'message.edited', payload: { id, thread: root.id, text: settled(place.log, given), by: acting.by } }
-      await write(place, [edited])
+      const { set, unset } = hashtagChanges(given, message.labels)
+      const relabeled: Written[] = Object.keys(set).length === 0 && unset.length === 0 ? [] : [{ type: 'labels.changed', payload: { id, thread: root.id, set, unset, by: acting.by } }]
+      await write(place, [edited, ...relabeled])
       return { ok: true as const }
     },
 
@@ -942,7 +945,7 @@ export function createLocalBoard(options: BoardOptions) {
         const lease = leaseOf(options?.lease)
         const current = task.task
         if (options?.token !== undefined && current.state === 'claimed' && !lapsed(current) && current.claim !== null && sameHash(options.token, current.claim.token)) return claimed(place, task.id, current.epoch, options.token, current.claim.until)
-        if (current.state === 'waiting') return refuse('task_waiting', 409, `#${task.id} is blocked by ${current.blockedBy.map((blocker) => nameOf(blocker, authorOf)).join(', ')}`)
+        if (current.state === 'waiting' || current.blockedBy.some((blocker) => blocker.isAsked === true)) return refuse('task_waiting', 409, `#${task.id} is blocked by ${current.blockedBy.map((blocker) => nameOf(blocker, authorOf)).join(', ')}`)
         if (current.state === 'blocked') return refuse('task_blocked', 409, `#${task.id} is held for a person: ${current.blocked?.reason ?? ''}`)
         if (finished(current.state)) return refuse('task_finished', 409, `#${task.id} is ${current.state}`)
         if (current.for !== null && !assignedTo(current, acting.by) && !(current.state === 'claimed' && !lapsed(current) && current.claim?.actor === acting.by.actor)) return refuse('task_assigned', 409, `#${task.id} is assigned to ${current.for}`)
@@ -1019,7 +1022,7 @@ export function createLocalBoard(options: BoardOptions) {
       else if (state === 'claimed') return refuse('task_claimed', 409, `#${id} is claimed until ${task.task.claim?.until ?? ''}: only its claim blocks it`)
       const causes = causesFor(options.by, id)
       if (causes.length === 0) return refuse('invalid_request', 400, 'by: name a person, an agent, a thread, a reply, or a check')
-      const held = new Set(task.task.blockedBy.map(keyOf))
+      const held = new Set(task.task.blockedBy.filter((blocker) => blocker.isAsked !== true).map(keyOf))
       const added = causes.filter((cause) => !held.has(keyOf(cause)))
       if (added.length > 0) await write(place, [{ type: 'task.blockedByAdded', payload: { id, thread: id, added, by: acting.by } }])
       return view(task)

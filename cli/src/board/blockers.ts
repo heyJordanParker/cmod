@@ -41,7 +41,7 @@ export const nameOf = (cause: Cause, authorOf: (actor: string) => Author): strin
   }
 }
 
-export const viewOf = ({ by, since, ...cause }: Blocker, authorOf: (actor: string) => Author): BoardBlocker => ({
+export const viewOf = ({ by, since, isAsked: _isAsked, ...cause }: Blocker, authorOf: (actor: string) => Author): BoardBlocker => ({
   ...cause,
   ...(cause.kind === 'person' ? { author: authorOf(person) } : cause.kind === 'agent' ? { author: authorOf(cause.agent) } : {}),
   by,

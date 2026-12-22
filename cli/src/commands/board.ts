@@ -301,9 +301,10 @@ const messageText = (message: BoardMessage, depth = 0, answers?: string) => {
 const eventText = (event: BoardEvent) => (event.message === undefined ? `${event.type}  ${JSON.stringify(event.payload)}` : `${event.type}  #${event.message.id}  ${event.message.channel}  ${event.actor.name}: ${firstLine(event.message)}`)
 
 const inboxText = (item: BoardInboxItem) => {
-  const last = item['last'] as BoardMessage
+  const last = item.post ?? (item['last'] as BoardMessage)
   const first = item['first'] as BoardMessage
-  const note = [(item['reasons'] as string[]).join(', '), ...(item['unreadTask'] === null ? [] : [String(item['unreadTask'])]), ...(item['unread'] === 0 ? [] : [`${String(item['unread'])} unread`])]
+  const why = item.question ? `${item.question.label} waits since ${timeLabel(item.question.since)}` : item.why
+  const note = [...(why ? [why] : []), ...(item.why === undefined ? [(item['reasons'] as string[]).join(', ')] : []), ...(item['unreadTask'] === null ? [] : [String(item['unreadTask'])]), ...(item['unread'] === 0 ? [] : [`${String(item['unread'])} unread`])]
   return `#${first.id}  ${first.channel}  ${last.author.name}: ${firstLine(last, 60)}  (${note.join(' · ')})`
 }
 

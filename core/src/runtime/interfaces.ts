@@ -944,6 +944,12 @@ export function routeSessions({
   const isOfAgent = (session: SessionId | undefined, copy: SessionId) => session !== undefined && computer.agentOf(session) === computer.agentOf(copy)
   const hearsSession = ({ args, matcher, connection }: Listening & { readonly connection: Pick<Peer, 'request' | 'notify'> }, session: SessionId) =>
     !computer.isBranch(session) || args?.[0] === session || (isObject(matcher) && (matcher as Readonly<Record<string, unknown>>)['session'] === session) || isOfAgent(registrations.get(connection)?.session, session)
+  const hearsInbox = (listening: Listening & { readonly connection: Pick<Peer, 'request' | 'notify'> }, payload: unknown) => {
+    const session = registrations.get(listening.connection)?.session
+    if (listening.interface !== boardInterface || session === undefined || !isObject(payload) || payload['type'] !== 'inbox.changed') return true
+    const heard = payload['payload']
+    return isObject(heard) && [session, computer.agentOf(session)].some((each) => heard['reader'] === `person+${each}`)
+  }
   const draining = new WeakSet<Registration['connection']>()
   const callsOf = new Map<Registration['connection'], Set<Promise<unknown>>>()
   const isDraining = (registration: Registration | undefined) => registration !== undefined && draining.has(registration.connection)
@@ -2667,7 +2673,7 @@ export function routeSessions({
       const key = `${callingOf(connection)} ${method}${part}${asking}`
       calls.set(key, (calls.get(key) ?? 0) + 1)
     },
-    hears: (listening, payload) => (!isObject(payload) || !names.includes(listening.interface) || !SessionId.is(payload['session']) || hearsSession(listening, payload['session'])) && (!isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part'])),
+    hears: (listening, payload) => hearsInbox(listening, payload) && (!isObject(payload) || !names.includes(listening.interface) || !SessionId.is(payload['session']) || hearsSession(listening, payload['session'])) && (!isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part'])),
     replayed: (listening, payload) => {
       if (!names.includes(listening.interface) || listening.event !== 'Change' || !isObject(payload)) return payload
       const change = payload as SequencedChange

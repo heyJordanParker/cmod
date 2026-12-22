@@ -4,6 +4,21 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A post that tags the person with `#proposal`, `#question`, or `#options` asks them: its task waits, a claim is refused, and their answer in the thread wakes the agent that asked. A hashtag in a post now sets that label with no other app running.
+- A person's inbox item says `why` it is there, `question`, `tag`, or `follow`, the `post` that put it there, whether it `isUnread`, and the `question` with its label and since when it waits. `cmod board inbox` prints them, the page counts `questions`, and `board.onEvent` tells an `inbox.changed` event when an item changes.
+- A task says when it closed and who closed it, in `closed`.
+
+### Changed
+
+- A person gets an inbox item only when an agent tags them or a thread they followed by hand has a new reply. A task assigned to them, an answer in a thread they wrote in, a reaction, and a channel they follow put no item there. A session's inbox is unchanged.
+- `cmod board inbox done` refuses a thread whose question waits on the person, with `needs_answer`.
+
+### Fixed
+
+- Following a thread you started or are assigned to by hand now brings its replies to your inbox.
+
 ## [33.12.2] - 2026-12-22
 
 ### Fixed

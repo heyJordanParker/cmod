@@ -243,11 +243,11 @@ export type BoardTaskOptions = { blockedBy?: BoardBlockedBy; needs?: string[]; f
 
 export type BoardTasks = { tasks: BoardMessage[]; cursor: string | null; [field: string]: JsonValue | BoardMessage[] | null | undefined }
 
-export type BoardInboxItem = { id: string; [field: string]: JsonValue }
+export type BoardInboxItem = { id: string; why?: 'question' | 'tag' | 'follow' | null; post?: BoardMessage; isUnread?: boolean; question?: { label: 'proposal' | 'question' | 'options'; since: string } | null; [field: string]: JsonValue | BoardMessage | undefined }
 
 export type BoardInboxSettings = { paused: string | null; levels: Record<string, 'all' | 'mentions' | 'mute'> }
 
-export type BoardInboxPage = { items: BoardInboxItem[]; older: string | null; [field: string]: JsonValue }
+export type BoardInboxPage = { items: BoardInboxItem[]; older: string | null; questions?: number; [field: string]: JsonValue | BoardInboxItem[] | undefined }
 
 export type BoardScheduleEdit = { text?: string; in?: string; at?: string; every?: string; cron?: string }
 

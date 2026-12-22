@@ -85,7 +85,7 @@ export function messageView(message: Message, authorOf: (actor: string) => Autho
     author: authorOf(message.by.actor),
     references: referencesOf(message.text, authorOf, titleOf),
     ...(message.schedule === undefined ? {} : { schedule: { ...message.schedule } }),
-    ...(message.task === undefined || message.deleted ? {} : { task: { ...message.task, blockedBy: message.task.blockedBy.map((blocker) => viewOf(blocker, authorOf)), needs: message.task.blockedBy.flatMap((blocker) => (blocker.kind === 'thread' ? [blocker.thread] : [])), claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
+    ...(message.task === undefined || message.deleted ? {} : { task: { ...message.task, blockedBy: message.task.blockedBy.map((blocker) => viewOf(blocker, authorOf)), needs: message.task.blockedBy.flatMap((blocker) => (blocker.kind === 'thread' ? [blocker.thread] : [])), claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, closed: message.task.closed ?? null, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
   }
 }
 
@@ -167,8 +167,10 @@ export const labelsHold = (filters: readonly LabelFilter[], message: Message, ro
   return filters.every((filter) => (labelHolds(own, filter) || labelHolds(rooted, filter)) !== filter.isNegated)
 }
 
+export const outsideCode = (text: string): string => text.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '')
+
 export function mentionsOf(text: string): Set<string> {
-  const outside = text.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '')
+  const outside = outsideCode(text)
   const found = new Set<string>()
   for (const match of outside.matchAll(/@\[([^\]\s]+)\]/g)) found.add(match[1] as string)
   for (const match of outside.matchAll(/(?<![\w@.-])@([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)*)/gi)) found.add((match[1] as string).toLowerCase())

@@ -18,6 +18,7 @@
 - A mod author can wait until a session's process reaches a status or ends, with no polling, and end a session with a message the person sees in its terminal (`Session.wait`, `Session.end`).
 - A mod author can reach files, programs, the network, and a model from inside Claude Code (`fs`, `process`, `http`, `model`).
 - A mod author can post to channels with files, hand tasks to other sessions with claims, read an inbox, wake another session, and schedule posts and commands, as the session the mod runs in or, from a person's press, as the person, and hear or change each Board write (`board`, `board.upload`, `board.onEvent`, `board.beforePost`).
+- A mod can read why a person's inbox item is there and which post asks, and hear when an item changes (`board.inbox`).
 - A mod author can draw a Board file where a message's markdown names it, by its type (`Attachment` in `ui/markdown.js`).
 - A mod author can provide an interface, and call whichever mods or programs provide one (`provide`, `providers`).
 - A mod author can find the agents, threads, channels, and projects a text names, label each, and open one in whichever app opens it (`references`, `describe`, `open`, `cmod/Opener`).

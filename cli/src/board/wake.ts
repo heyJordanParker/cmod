@@ -44,7 +44,8 @@ export function wakesOf(log: Log, entries: readonly ThreadEntry[], arrivals: rea
     if (session === undefined) continue
     const poster = 'by' in entry.payload ? entry.payload.by.profile : null
     const replied = entry.type === 'message.posted' && poster === null && entry.payload.replyTo ? log.messages.get(entry.payload.replyTo)?.by.profile : undefined
-    const isAnsweredByPerson = replied !== undefined && replied !== null && telling.agentOf(replied) === telling.agentOf(session)
+    const answers = entry.type === 'message.posted' ? (log.messages.get(entry.payload.id)?.answered ?? []) : []
+    const isAnsweredByPerson = (replied !== undefined && replied !== null && telling.agentOf(replied) === telling.agentOf(session)) || answers.some((asker) => telling.agentOf(sessionOfActor(asker) ?? '') === telling.agentOf(session))
     if (!isOpen(entry) && !reasons.includes('mention') && !isAnsweredByPerson) continue
     if (poster !== null && telling.agentOf(poster) === telling.agentOf(session) && !(entry.type === 'message.posted' && entry.payload.schedule !== undefined)) continue
     if (isRunning(session) || isAsked || isAnsweredByPerson || reasons.some((reason) => resumes.has(reason))) wake(entry, session)
