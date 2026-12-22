@@ -4,6 +4,9 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { appendFile, chmod, mkdir, rename, stat, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
+import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
+import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import { claudeCodeHarness, sessionMetadataOf, settingsRow } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
@@ -947,7 +950,7 @@ esac
 })
 
 test.concurrent('a restart or a reload of a session whose program still waits on a startup dialog is refused with its terminal and the dialog, never answered as asleep', async () => {
-  const { home, client, act, stop } = await servedHome()
+  const { home, client, stopped } = await servedHome()
   await writeFiles(home, {
     'bin/hc': `#!/bin/sh
 case "$1" in
@@ -963,9 +966,8 @@ esac
   })
   const id = '7d8e9f00-0000-4000-8000-000000000009'
   await client.request('cmod/Sessions.start', [{ id, cwd: project(home) }])
-  const mail = new Database(join(home, '.local/share/cmod/mail.sqlite'))
-  mail.query('update launches set openedAt = ? where session = ?').run('2026-11-19T10:00:00.000Z', id)
-  mail.close()
+  await stopped()
+  const { act, stop } = await servedHome({}, home)
 
   const refused = await Promise.all(['restart', 'reload'].map((action) => act(action, id).catch((error: unknown) => (error as Error).message)))
   stop()
@@ -1772,12 +1774,11 @@ test.concurrent("a task's owner gets no ended notice while a message wakes the t
 })
 
 test('a session whose first process ended before it wrote down its parent and metadata keeps both when a message wakes it', async () => {
-  const { home, act, mailChanges, stop } = await servedHome()
-  const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))
-  database
-    .query("insert into launches (session, openedAt, harness, cwd, terminal, started) values ('ended', '2026-11-19T10:00:00.000Z', 'claude-code', ?1, 'gone', ?2)")
-    .run(project(home), JSON.stringify({ id: 'ended', parent: 'owner', forkedFrom: 'owner', metadata: { recall: { history: 'owner' } } }))
-  database.close()
+  const home = await servedFiles(await temporaryHome())
+  const store = openStore(join(home, '.local/share/cmod/cmod.sqlite'))
+  sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined).merge(SessionId.parse('ended'), { data: { id: 'ended', parent: 'owner', forkedFrom: 'owner', metadata: { recall: { history: 'owner' } } } as unknown as SessionData })
+  store.close()
+  const { act, mailChanges, stop } = await servedHome({}, home)
   const nextMailChange = await mailChanges('ended')
 
   await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
