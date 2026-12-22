@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { ifMissing } from '../files.js'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
-import type { BoardChannel, BoardChannels, BoardEvent, BoardEvents, BoardTasks, BoardUnreached, BoardThreads, BoardWrite, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardTasks, BoardUnreached, BoardThreads, BoardWrite, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface, type Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { readsOf, type BoardReads } from './reads.js'
@@ -164,10 +164,6 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
     for (const wake of isOwn ? wakesOf(log, entries.filter((entry): entry is ThreadEntry => !isChannelEntry(entry)), arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [key]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session), titleOf: engine.titleOf }) : []) void sessions.wake({ ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }).catch(report)
     for (const entry of entries) {
-      if (entry.type === 'message.posted') {
-        const root = rootOf(log, entry.payload.id)
-        if (root !== undefined) statuses.clearReply(root.id, entry.payload.by.actor)
-      }
       if (entry.type === 'task.renewed') continue
       const message = isChannelEntry(entry) ? undefined : log.messages.get(entry.payload.id)
       told(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf, engine.titleOf), authorOf)))
@@ -603,8 +599,26 @@ export function openBoard(options: BoardOptions): ServedBoard {
     await arriving
     return aliases.out(await method(...aliases.in(args)))
   }
+  const actorOf = (session: string) => `person+${sessions.actingAs?.(session) ?? session}`
+  const threadWrites: readonly string[] = ['edit', 'label', 'tasksClaim', 'tasksComplete', 'tasksFail', 'tasksBlock', 'tasksUnblock', 'tasksCancel', 'tasksReopen', 'tasksAssign']
+  const showWork = (name: string, session: unknown, target: unknown, answer: unknown) => {
+    if (typeof session !== 'string' || (name !== 'reply' && !threadWrites.includes(name))) return
+    const id = typeof target === 'string' ? target : (answer as BoardClaim | null)?.task.id
+    const log = id === undefined ? undefined : engine.logFor(id)
+    const root = id === undefined || log === undefined ? undefined : rootOf(log, id)
+    if (root !== undefined) statuses[name === 'reply' ? 'replied' : 'wrote'](root.id, actorOf(session), session)
+  }
   const implementation: Implementation = {
-    ...Object.fromEntries(Object.entries(methods).map(([name, method]) => [name, answered(async (as, ...given) => method(typeof as === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(as) : as, ...((await asWritten[name]?.(as, ...given)) ?? given)))])),
+    ...Object.fromEntries(
+      Object.entries(methods).map(([name, method]) => [
+        name,
+        answered(async (as, ...given) => {
+          const answer = await method(typeof as === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(as) : as, ...((await asWritten[name]?.(as, ...given)) ?? given))
+          showWork(name, as, given[0], answer)
+          return answer
+        }),
+      ]),
+    ),
     versions: answered((id) => onHolder(id as string, 'versions', [id])),
   }
 
@@ -623,15 +637,15 @@ export function openBoard(options: BoardOptions): ServedBoard {
       const waiting = held.filter(isUnsent)
       if (waiting.length === 0) taken.delete(session)
       else taken.set(session, waiting)
-      const actor = `person+${sessions.actingAs?.(session) ?? session}`
+      const actor = actorOf(session)
       for (const { post } of held.filter((each) => !isUnsent(each))) {
         const log = engine.logFor(post)
         const root = log === undefined ? undefined : rootOf(log, post)
         if (log === undefined || root === undefined || hasReplied(log, root, post, actor)) continue
-        statuses.set(root.id, actor, session)
+        statuses.answering(root.id, actor, session)
       }
     },
-    turnEnded: (session) => statuses.clearSession(session),
+    turnEnded: (session) => statuses.turnEnded(session),
     refreshed: (session) => statuses.refresh(session),
     close: async () => {
       closing.abort()

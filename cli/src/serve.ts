@@ -688,7 +688,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     board: board.implementation,
     onIntake: (mail) => mail.post === undefined || board.intake(mail.session, mail.post, mail.text),
     onAnswering: (session, unsent) => board.answering(session, unsent),
-    onTurn: (session, change) => (change === 'ended' ? board.turnEnded(session) : board.refreshed(session)),
+    onTurn: (session, change, isTurnOpen) => (change === 'ended' ? board.turnEnded(session) : isTurnOpen === true ? board.refreshed(session) : undefined),
     onFilesWatched: () => filesWatch.look(),
     onProvidersChange: async (name) => {
       if (name === harnessInterface) void hearHarnesses()

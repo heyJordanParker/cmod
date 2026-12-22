@@ -2,52 +2,68 @@ export type ThreadStatus = { readonly actor: string; readonly status: 'thinking'
 
 export const statusTimeoutMs = 120_000
 
-type Held = { readonly thread: string; readonly actor: string; readonly session: string; readonly since: string; until: number }
+type Focus = { readonly thread: string; readonly actor: string; readonly since: string }
+
+type Working = { focus?: Focus | undefined; until: number }
 
 export type Statuses = {
-  readonly set: (thread: string, actor: string, session: string) => void
+  readonly answering: (thread: string, actor: string, session: string) => void
+  readonly wrote: (thread: string, actor: string, session: string) => void
+  readonly replied: (thread: string, actor: string, session: string) => void
   readonly refresh: (session: string) => void
-  readonly clearSession: (session: string) => void
-  readonly clearReply: (thread: string, actor: string) => void
+  readonly turnEnded: (session: string) => void
   readonly of: (thread: string) => ThreadStatus[]
 }
 
 export function createStatuses({ now, after, told }: { readonly now: () => number; readonly after: (ms: number, run: () => unknown) => void; readonly told: (thread: string, actor: string, status: 'thinking' | null) => void }): Statuses {
-  const held = new Map<string, Held>()
-  const keyOf = (thread: string, actor: string) => `${thread}\n${actor}`
-  const drop = (each: Held) => {
-    if (held.delete(keyOf(each.thread, each.actor))) told(each.thread, each.actor, null)
+  const working = new Map<string, Working>()
+  const thinks = (thread: string, actor: string) => [...working.values()].some(({ focus }) => focus?.thread === thread && focus.actor === actor)
+  const focusOn = (session: Working, focus: Focus | undefined) => {
+    const left = session.focus
+    const isNew = focus !== undefined && !thinks(focus.thread, focus.actor)
+    session.focus = focus
+    if (left !== undefined && !thinks(left.thread, left.actor)) told(left.thread, left.actor, null)
+    if (isNew) told(focus.thread, focus.actor, 'thinking')
   }
-  const watch = (each: Held) => {
-    after(Math.max(0, each.until - now()), () => {
-      if (held.get(keyOf(each.thread, each.actor)) !== each) return
-      if (each.until > now()) watch(each)
-      else drop(each)
+  const end = (id: string) => {
+    const session = working.get(id)
+    working.delete(id)
+    if (session !== undefined) focusOn(session, undefined)
+  }
+  const watch = (id: string, session: Working) => {
+    after(Math.max(0, session.until - now()), () => {
+      if (working.get(id) !== session) return
+      if (session.until > now()) watch(id, session)
+      else end(id)
     })
   }
+  const refresh = (id: string): Working => {
+    const known = working.get(id)
+    if (known !== undefined) {
+      known.until = now() + statusTimeoutMs
+      return known
+    }
+    const session: Working = { until: now() + statusTimeoutMs }
+    working.set(id, session)
+    watch(id, session)
+    return session
+  }
+  const focusOf = (thread: string, actor: string): Focus => ({ thread, actor, since: new Date(now()).toISOString() })
   return {
-    set: (thread, actor, session) => {
-      const key = keyOf(thread, actor)
-      const known = held.get(key)
-      if (known !== undefined) {
-        known.until = now() + statusTimeoutMs
-        return
-      }
-      const each: Held = { thread, actor, session, since: new Date(now()).toISOString(), until: now() + statusTimeoutMs }
-      held.set(key, each)
-      told(thread, actor, 'thinking')
-      watch(each)
+    answering: (thread, actor, id) => {
+      const session = refresh(id)
+      if (session.focus === undefined) focusOn(session, focusOf(thread, actor))
     },
-    refresh: (session) => {
-      for (const each of held.values()) if (each.session === session) each.until = now() + statusTimeoutMs
+    wrote: (thread, actor, id) => {
+      const session = working.get(id)
+      if (session !== undefined && session.focus?.thread !== thread) focusOn(session, focusOf(thread, actor))
     },
-    clearSession: (session) => {
-      for (const each of held.values()) if (each.session === session) drop(each)
+    replied: (thread, actor, id) => {
+      const session = working.get(id)
+      if (session?.focus !== undefined) focusOn(session, session.focus.thread === thread ? undefined : focusOf(thread, actor))
     },
-    clearReply: (thread, actor) => {
-      const each = held.get(keyOf(thread, actor))
-      if (each !== undefined) drop(each)
-    },
-    of: (thread) => [...held.values()].filter((each) => each.thread === thread).map(({ actor, since }) => ({ actor, status: 'thinking' as const, since })),
+    refresh: (id) => void refresh(id),
+    turnEnded: end,
+    of: (thread) => [...new Map([...working.values()].flatMap(({ focus }) => (focus?.thread === thread ? [[focus.actor, { actor: focus.actor, status: 'thinking' as const, since: focus.since }] as const] : []))).values()],
   }
 }

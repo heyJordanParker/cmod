@@ -584,6 +584,37 @@ test("the thread list answers each thread's statuses, and three agents thinking 
   expect(Object.fromEntries(listed.map(({ message, statuses }) => [message.id, statuses.map((status) => status.actor).sort()]))).toEqual({ [root.id]: [`person+${worker}`, `person+${lead}`, 'person+third'], [other.id]: [] })
 })
 
+test('an agent woken by posts in two threads shows as thinking only in the one it works in, and nowhere once it posts there', async () => {
+  const told: BoardEvent[] = []
+  const { board, served, wakes } = await boardOn({ told: (event) => void told.push(event) })
+  const first = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
+  const second = await board.post(lead, 'work', { text: 'release it', labels: { wake: worker } })
+  for (const [index, text] of ['review the fix', 'release it'].entries()) served.intake(worker, (wakes[index] as Wake & { readonly post: string }).post, text)
+  const shown = async () => [(await board.thread(lead, first.id)).statuses.length, (await board.thread(lead, second.id)).statuses.length]
+  served.answering(worker, [])
+  const woken = await shown()
+  await board.label(worker, second.id, { set: { stage: 'release' } })
+  const labeled = await shown()
+  await board.reply(worker, first.id, 'reviewed')
+  const moved = await shown()
+  await board.reply(worker, first.id, 'merged too')
+  const posted = await shown()
+  await board.thread(worker, second.id)
+
+  expect({ woken, labeled, moved, posted, read: await shown() }).toEqual({ woken: [1, 0], labeled: [0, 1], moved: [1, 0], posted: [0, 0], read: [0, 0] })
+  expect(statusEventsOf(told).map(([, status]) => status)).toEqual(['thinking', null, 'thinking', null, 'thinking', null])
+})
+
+test('a write by an agent whose turn ended shows it as thinking nowhere', async () => {
+  const { board, served } = await boardOn()
+  const root = await board.post(lead, 'work', { text: 'review the fix' })
+  served.refreshed(worker)
+  served.turnEnded(worker)
+  await board.label(worker, root.id, { set: { stage: 'release' } })
+
+  expect((await board.thread(lead, root.id)).statuses).toEqual([])
+})
+
 test('typing tells every subscriber a person types in the thread and writes nothing', async () => {
   const told: BoardEvent[] = []
   const { board } = await boardOn({ told: (event) => void told.push(event) })

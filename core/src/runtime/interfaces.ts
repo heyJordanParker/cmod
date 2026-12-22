@@ -887,7 +887,7 @@ export function routeSessions({
   readonly agents?: Implementation
   readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
   readonly onIntake?: (mail: Mail) => void
-  readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void
+  readonly onTurn?: (session: SessionId, change: 'ended' | 'status', isTurnOpen?: boolean) => void
   readonly onAnswering?: (session: SessionId, unsent: readonly string[]) => void
   readonly onFilesWatched?: () => void | Promise<void>
   readonly cursors?: CursorStore
@@ -1010,7 +1010,7 @@ export function routeSessions({
 
   const changed = ({ session, part }: SessionsChange) => {
     if (part === 'tasks') openTasks = undefined
-    if (part === 'status') onTurn(session, 'status')
+    if (part === 'status') onTurn(session, 'status', registrationOf(session)?.told.status !== 'ready')
     const life = counts.get(session) ?? { epoch: lifeEpoch(), count: 0 }
     const count = life.count + 1
     counts.set(session, { epoch: life.epoch, count })
