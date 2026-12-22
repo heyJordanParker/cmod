@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.6.0] - 2026-12-22
+
+### Added
+
+- `cmod/Workspace` holds the spaces, tabs, and splits of all of a person's computers, so an app that draws them shows the same layout after any quit, and on every computer. `cmod workspace` prints it, and `cmod workspace close` closes panes.
+- `cmod/Archive`, which a mod provides, archives the session of a closed pane.
+
+### Fixed
+
+- `agents.list()`, `skills.list()`, and starting a session answer at once from what each mod last answered for the project. Each one asked every mod again before, and waited up to 10 s for a slow one. A mod that sees its files change calls `catalog.changed`, as before.
+- `cmod serve` no longer checks every watched file 2 to 4 times a second after one of them changes. It reads only the file that changed, so watching hundreds of files costs nothing while they stay the same.
+
 ## [33.5.3] - 2026-12-22
 
 ### Fixed
