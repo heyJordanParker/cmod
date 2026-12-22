@@ -1771,6 +1771,41 @@ test.concurrent("a task's owner gets no ended notice while a message wakes the t
   expect(owners.filter((each) => each.text.includes('[ended]'))).toEqual([])
 })
 
+test('a session whose first process ended before it wrote down its parent and metadata keeps both when a message wakes it', async () => {
+  const { home, act, mailChanges, stop } = await servedHome()
+  const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  database
+    .query("insert into launches (session, openedAt, harness, cwd, terminal, started) values ('ended', '2026-11-19T10:00:00.000Z', 'claude-code', ?1, 'gone', ?2)")
+    .run(project(home), JSON.stringify({ id: 'ended', parent: 'owner', forkedFrom: 'owner', metadata: { recall: { history: 'owner' } } }))
+  database.close()
+  const nextMailChange = await mailChanges('ended')
+
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  stop()
+
+  const settings = readFileSync(join(home, 'hc-args'), 'utf8').split('\n').find((line) => line.includes('CMOD_TASK')) ?? ''
+  const asked = JSON.parse(settings.slice(settings.indexOf('{'), settings.lastIndexOf('}') + 1)) as { readonly env: { readonly CMOD_TASK: string } }
+  expect(JSON.parse(asked.env.CMOD_TASK)).toMatchObject({ session: 'owner', forkedFrom: 'owner', metadata: { recall: { history: 'owner' } } })
+})
+
+test('a message wakes a session while another program reads the mail database', async () => {
+  const { home, act, mailChanges, stop } = await servedHome()
+  const reader = new Database(join(home, '.local/share/cmod/mail.sqlite'), { readonly: true })
+  reader.run('begin')
+  reader.query('select count(*) from sessions').get()
+  const nextMailChange = await mailChanges('ended')
+
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  stop()
+  reader.close()
+
+  expect(readFileSync(join(home, 'hc-args'), 'utf8')).toContain('--resume')
+})
+
 test('a launch whose terminal exits before Claude Code records a process frees its session at once, and the next message starts one process again', async () => {
   const home = await servedFiles(await temporaryHome())
   await writeFiles(home, { 'bin/claude': terminalClaude })

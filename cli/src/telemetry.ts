@@ -7,6 +7,7 @@ import type { Attributes, Request as ModelRequest } from '@cmodjs/core/src/telem
 import type { Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
 import { passConnections } from './activation.js'
+import { lockWaitMs } from './shards.js'
 import { canonicalId } from './board/aliases.js'
 import { costKeys, createTurns, mergedRows, missedReplies, needsTurns, otherWork, sumCosts, type Turn, type CostFilter, type CostKey, type CostRow, type CostSources } from './costs.js'
 
@@ -88,6 +89,7 @@ const windowOf = ({ since, until }: Window): [number, number] => [since === unde
 
 export function openTelemetry(path: string) {
   const sqlite = new Sqlite(path, { create: true })
+  sqlite.exec(`pragma busy_timeout = ${lockWaitMs}`)
   sqlite.exec('pragma journal_mode = wal')
   sqlite.exec('pragma synchronous = normal')
   sqlite.exec(schema)

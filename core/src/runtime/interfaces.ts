@@ -1457,8 +1457,9 @@ export function routeSessions({
       }),
     )
 
-  const continuationOf = async (row: KeptSession | undefined, isAsked: boolean): Promise<string | undefined> => {
-    if (row === undefined || !row.isTurnOpen || (isAsked && row.pausedWith === undefined)) return undefined
+  const continuationOf = async (row: KeptSession | undefined, isRunning: boolean): Promise<string | undefined> => {
+    if (row === undefined || !row.isTurnOpen || isRunning) return undefined
+    if (row.end !== undefined && row.end.reason !== 'shutdown' && row.pausedWith === undefined) return undefined
     const isRecent = row.continuedAt !== undefined && now() - Date.parse(row.continuedAt) <= continuationWindowMs
     if (isRecent && row.continuations >= maxContinuations) return undefined
     await computer.moveSession(row.session, { continuations: isRecent ? row.continuations + 1 : 1, continuedAt: new Date(now()).toISOString() })
@@ -1466,9 +1467,10 @@ export function routeSessions({
   }
 
   const restoreSession = async (session: SessionId, context: SessionContext, isAsked: boolean): Promise<SessionProcess> => {
-    note(`open of session ${session}, which ${(await computer.session(session, registeredSession, toldAt(), 'restoreSession'))?.isRunning === true ? 'runs' : 'sleeps'}, asked by ${isAsked ? await askedBy(context) : 'cmod serve restoring it'}`)
+    const isRunning = (await computer.session(session, registeredSession, toldAt(), 'restoreSession'))?.isRunning === true
+    note(`open of session ${session}, which ${isRunning ? 'runs' : 'sleeps'}, asked by ${isAsked ? await askedBy(context) : 'cmod serve restoring it'}`)
     const row = (await computer.keptSessions(session))[0]
-    const prompt = await continuationOf(row, isAsked)
+    const prompt = await continuationOf(row, isRunning)
     if (row?.pausedWith !== undefined) await computer.moveSession(session, { pausedWith: null })
     const opened = await computer.open(session, context, registeredSession, prompt)
     changed({ session, part: 'running' })

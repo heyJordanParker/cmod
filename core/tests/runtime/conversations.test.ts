@@ -1912,6 +1912,22 @@ test("a session Claude Code forks from another records its own start, so it neve
   expect(rows).toEqual([{ harness: claudeCodeHarness, isHeadless: true, metadata: {} }])
 })
 
+test('a session resumed before its first process wrote down its parent and metadata writes down the ones its start named', async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  startedAsTask({ recall: { history: 'starter' } })(fake)
+  fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
+  fake.fakes.process.spawn = () => printed('[]')
+  serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+
+  await router.dispatch('classic.SessionStart', { session_id: 'woken-session', source: 'resume' } as never, async () => ({}))
+  await fake.settle()
+
+  const rows = fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)))
+  expect(rows.map((row) => [row?.parent, row?.metadata])).toEqual([[SessionId.parse('starter'), { recall: { history: 'starter' } }]])
+})
+
 test('a relayed act names an action of @cmodjs/core 4.0.0 or 4.1.0, which this cmod knows, so it is never refused as unknown', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const actions = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort']

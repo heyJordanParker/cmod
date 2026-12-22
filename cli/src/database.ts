@@ -4,6 +4,7 @@ import type { JsonValue } from '@cmodjs/core/src/records.js'
 import { databaseInterface, type Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
+import { lockWaitMs } from './shards.js'
 import { ConflictError, isSameRevision, revisionText, winsOver, type Change, type ChangesOptions, type DatabaseInfo, type Document, type DocumentWrite, type Filter, type Revision, type RevisionsMissing, type RevisionsOffered } from '@cmodjs/core/src/store.js'
 
 const defaultRevisionLimit = 1000
@@ -60,6 +61,7 @@ const hashOf = (parent: Revision | null, isDeleted: boolean, body: JsonValue): s
 
 export function openStore(path: string): Store {
   const sqlite = new Sqlite(path, { create: true })
+  sqlite.exec(`pragma busy_timeout = ${lockWaitMs}`)
   sqlite.exec('pragma journal_mode = wal')
   sqlite.exec('pragma synchronous = normal')
   sqlite.exec(schema)

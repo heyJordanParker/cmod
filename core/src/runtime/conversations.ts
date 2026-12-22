@@ -1186,7 +1186,8 @@ export function serveConversations({
   const describeStart = async (id: SessionId, isNew: boolean) => {
     const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()])
     const started = startedMetadata(env, !isInteractive)
-    if (isNew || (started.forkedFrom !== undefined && (await heldMetadata()).forkedFrom !== started.forkedFrom)) {
+    const isUnwritten = !isStateUnread && conversation.state.metadata === undefined && (started.parent !== undefined || Object.keys(started.metadata).length > 0)
+    if (isNew || isUnwritten || (started.forkedFrom !== undefined && (await heldMetadata()).forkedFrom !== started.forkedFrom)) {
       const parent = started.parent ?? (await parentOf(id))
       if (session === id) await describe(() => ({ ...started, ...(parent === undefined ? {} : { parent }) }))
       const color = startedColor(env)

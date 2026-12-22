@@ -6576,6 +6576,30 @@ test('cmod serve restores after its restart each session that was open: the one 
   after.serve.close()
 })
 
+test('a pane that reopens a session before cmod serve restores it continues the turn the restart cut, and one it reopens after a deliberate end starts idle', async () => {
+  const mailbox = memoryMail()
+  const opens = opening()
+  const names = ['cut', 'left']
+  const computer = { ...noSessions, ...mailbox, session: (id: string) => (names.includes(id) ? sessionNamed(id, false) : undefined), open: opens.open('mac') } as never
+  const before = servedComputer({}, {}, { computer })
+  const held = names.map((name) => heldBy(before.fetch, name))
+  for (const each of held) await each.hold(true)
+  const [cut, left] = held as [(typeof held)[number], (typeof held)[number]]
+  await cut.plugin.request('$/status', { session: 'cut', status: 'busy' })
+  await left.plugin.request('$/status', { session: 'left', status: 'busy' })
+  await left.plugin.request('$/sessionEnd', { session: 'left', reason: 'prompt_input_exit' })
+  for (const each of held) await each.plugin.close()
+  before.serve.close()
+
+  const after = servedComputer({}, {}, { computer })
+  const { app } = appOn(after.fetch)
+  for (const name of names) await app.request(methodName(sessionsInterface, 'open'), [name])
+
+  expect(opens.opened).toEqual([['mac', 'cut', continuePrompt], ['mac', 'left', undefined]])
+  await app.close()
+  after.serve.close()
+})
+
 test('a session lost past lossGraceMs keeps its row with the end lost, its task wakes the parent with status lost, and cmod serve restarting does not reopen it, and until then the task stays open and the session reads as coming back', async () => {
   const watched = watchedMail()
   const opens = opening()

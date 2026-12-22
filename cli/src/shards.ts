@@ -18,6 +18,7 @@ const weekFile = /^(\d{4}-W\d{2})\.sqlite$/
 const dayMs = 86_400_000
 
 export const busyTimeoutMs = 120_000
+export const lockWaitMs = 5_000
 
 export const walLimitBytes = 16_777_216
 
