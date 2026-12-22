@@ -15,6 +15,15 @@ Source: Jordan, #th_lhvui7obzzho-318wpj: "agents need a programmable surface tha
 can render with our various UIs", and "let's build those as an artifact capability in" cmod, "where
 agents can build generic artifacts like claude code artifacts".
 
+Jordan corrected what one is for on 12-22:
+
+> our artifacts should be more like live widgets […] not just file embeds. File embeds are fine but they are
+> the exception, not the TYPICAL usecase.
+> <cite>Jordan, #th_nymvatfw4quj-34ykpj</cite>
+
+So the typical artifact is one small live widget about one thing, beside the text about that thing. A whole
+page or document is the exception.
+
 ## Modules
 
 - cmod core (`core/`): no change to its `Module.md`. Gains `artifacts`, and a post's `artifacts`.
@@ -55,7 +64,7 @@ Plan of its own:
 
 ```diff
   Where a post shows an artifact
-+   browser app    draws it there, live, and opens it full screen
++   browser app    draws it there, live, whole, and with no scroll bar of its own, and opens it full screen
 +   Herdr          Markdown: draws it there. A page: its title, and a press opens the browser app
 +   Claude Code    the same as Herdr
   An update redraws it in place and notifies nobody, as an edited post does.
@@ -72,6 +81,7 @@ publish an .html or .md file      -> cmod artifacts publish <file>
 publish again to the same URL     -> cmod artifacts publish <file> --to <id>
 earlier versions stay readable    -> cmod artifacts read <id> --version <n>
 a button copies a prompt back     -> a button fills the thread's reply box
+a widget's size in a chat         -> its page tells its height, as MCP Apps' `ui/notifications/size-changed`
 the page runs in a sandbox        -> the sandboxed frame the browser app has for HTML files
 the ⧉ pill and "open in browser"  -> a page's title in Claude Code and Herdr
 ```
@@ -101,6 +111,8 @@ artifacts.get(id).read(options?: { version?: number }): Promise<string>
 artifacts.get(id).versions(): Promise<ArtifactVersion[]>
 artifacts.get(id).delete(): Promise<void>
 artifacts.list(): Promise<Artifact[]>
+artifactPage(html: string): string
+type ArtifactMessage = { type: 'artifact.reply'; text: string } | { type: 'artifact.size'; height: number }
 ```
 
 - **Showing one.** A post carries it as it carries a file: `artifacts: [id]` beside `attachments`, and
@@ -109,7 +121,13 @@ artifacts.list(): Promise<Artifact[]>
 - **What a page can do.** It runs its own scripts, reaches no network, and calls one function,
   `artifact.reply(text)`. The client that frames it puts the text in the reply box of the thread that
   shows it. Nothing is sent until Jordan sends it, so no page writes a post as him. Outside a thread the
-  function does nothing. cmod documents this one function, and each client's frame supplies it.
+  function does nothing.
+- **How tall it is.** A client puts `artifactPage(html)` in its sandboxed frame. That adds one script, which
+  gives the page `artifact.reply` and posts an `ArtifactMessage` to the frame's parent. It posts
+  `artifact.size` with the height of the page's content once it loads and at each change, from a
+  `ResizeObserver`. The client makes the frame that tall, so it guesses nothing and the widget never scrolls
+  inside its box. The page's author calls nothing for it. The script is in cmod core because the page and
+  every client must agree on it, and it draws nothing.
 - **Storage.** Each publish is one entry of the Board's own log, about 400 bytes, which every device
   holds. It names the version's file, stored as a post's attachment is, wherever #th_cq5v5i5mgazq puts
   files. That Plan keeps a file on the computer that made it, and another computer fetches only the
@@ -124,11 +142,12 @@ artifacts.list(): Promise<Artifact[]>
 - **What agents are told.** `rules/replies.md` gains one section:
 
 ```markdown
-### Put a visual words cannot carry in an artifact, inside a formatted reply
-Write the chart, diagram, or page with controls as one .html or .md file, publish it with
-`cmod artifacts publish <file>`, and place it in the reply with `![title](artifact:<id>)` where it helps
-the person understand. Publish the file again with `--to <id>` when it changes.
-Never: the reply's own text in an artifact, or a second artifact for a new state.
+### Show what words cannot carry as one small live widget, beside the text about it
+Write one chart, diagram, or control about one thing as an .html or .md file, publish it with
+`cmod artifacts publish <file>`, and place it with `![title](artifact:<id>)` right under the text it is about.
+Let its height follow its content. Publish the file again with `--to <id>` when it changes.
+Never: a page that covers several topics, the reply's own text in an artifact, a fixed height or `100vh`, or
+a second artifact for a new state.
 ```
 
 ## Verification
@@ -140,7 +159,9 @@ Never: the reply's own text in an artifact, or a second artifact for a new state
    second, and no reader's `inbox --unread` gains an item.
 4. A publish from version 1 after version 2 exists is refused, and names version 2. A `delete` by an
    agent that is not the author is refused.
-5. A post with `![title](artifact:<id>)` answers the artifact's title, type, and version with the post.
+5. In a real page, content in `artifactPage` that grows from 200 to 900 pixels posts each height, and its
+   frame, sized from them, has no scroll bar. A press on its button posts `artifact.reply` with its text.
+6. A post with `![title](artifact:<id>)` answers the artifact's title, type, and version with the post.
 
 ## Done when
 
