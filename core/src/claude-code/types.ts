@@ -121,7 +121,6 @@ declare module 'claude-code' {
     }
     'cmod/HarnessSession': {
       methods: {
-        prompt(message: { type: 'prompt'; text: string; as?: 'person' }): void
         abort(options?: { task?: string }): void
         compact(options?: { keep?: string }): void
         reload(): void

@@ -84,7 +84,6 @@ test("a harness's mod answers the cmod plugin at once and sends the act's outcom
     name: 'demo',
     setup() {
       provide('cmod/HarnessSession', {
-        prompt: () => undefined,
         abort: () => undefined,
         compact: () => new Promise<void>((resolve) => (compacted = resolve)) as never,
         reload: () => undefined,
@@ -129,7 +128,7 @@ test('a sessions provider and a harness provider typed by the published contract
   expect(provider.startTask('orchestrator', { prompt: 'Port it.', title: 'Port the parser', harness: 'claude-code', effort: 'low', metadata: { anyhost: { effort: 'low' } } })).toMatchObject({ isBackground: true })
 })
 
-test('a harness provider typed by the published contract ends a session and names a request in GenAI terms, and its mod in a session prompts, stops, compacts, reloads, and calls a tool', () => {
+test('a harness provider typed by the published contract ends a session and names a request in GenAI terms, and its mod in a session stops, compacts, reloads, and calls a tool', () => {
   type Provided = CmodInterfaces['cmod/Harness']['methods']
   const asked: string[] = []
   const harness: Pick<Provided, 'end' | 'translate'> = {
@@ -137,7 +136,6 @@ test('a harness provider typed by the published contract ends a session and name
     translate: (record) => (record['event.name'] === 'request' ? { model: String(record['slug']), kind: 'turn', input: 1200, output: 80, cacheRead: 900, cacheCreation: 0, costUsd: 0.02, durationMs: 1400 } : null),
   }
   const inSession: CmodInterfaces['cmod/HarnessSession']['methods'] = {
-    prompt: (message) => void asked.push(`prompt ${message.text}`),
     abort: () => void asked.push('abort'),
     compact: (options) => void asked.push(`compact ${options?.keep ?? ''}`),
     reload: () => void asked.push('reload'),
@@ -145,13 +143,12 @@ test('a harness provider typed by the published contract ends a session and name
   }
   const worker = { id: 'worker', title: 'Port the parser', project: '/work/app', cwd: '/work/app', model: 'gpt-5', startedAt: '2026-12-05T10:00:00.000Z', lastAt: '2026-12-05T10:05:00.000Z', harness: 'codex', isHeadless: false, metadata: {}, isRunning: true }
 
-  inSession.prompt({ type: 'prompt', text: 'Port it.' })
   inSession.abort()
   inSession.compact({ keep: 'the parser plan' })
   inSession.reload()
 
   expect(harness.end(worker)).toEqual({ isEnded: true })
-  expect(asked).toEqual(['prompt Port it.', 'abort', 'compact the parser plan', 'reload', 'end worker'])
+  expect(asked).toEqual(['abort', 'compact the parser plan', 'reload', 'end worker'])
   expect(inSession.callTool({ name: 'Read' }, { path: 'a.ts' })).toBe('Read {"path":"a.ts"}')
   expect(harness.translate({ 'event.name': 'request', slug: 'gpt-5' })).toEqual({ model: 'gpt-5', kind: 'turn', input: 1200, output: 80, cacheRead: 900, cacheCreation: 0, costUsd: 0.02, durationMs: 1400 })
   expect(harness.translate({ 'event.name': 'heartbeat' })).toBeNull()

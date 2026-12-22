@@ -1,7 +1,7 @@
 import { hookTimes, recordAsk } from './hook-times.js'
 import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import type { EventInput, EventAnswer } from '../harness.js'
-import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, hookTimesMethod, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type JsonValue, type SessionMetadata } from '../records.js'
+import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, hookTimesMethod, isObject, mailLineOf, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type JsonValue, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
@@ -294,7 +294,17 @@ export function serveConversations({
     }
   }
   const hasTurnToRun = () => engineTurns.has('') || enteringPrompts > 0 || intoTurn.length > 0
-  const promptWith = (message: SessionSend) => whileEntering(() => askHarness('prompt', message)).catch(undelivered)
+  const enter = async ({ text, as }: SessionSend): Promise<void> => {
+    const line = as === Person ? undefined : mailLineOf(text)
+    if (line !== undefined) {
+      const appended = await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
+      if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the message: ${appended.deny}`)
+      void take(rowOfAppend({ uuid: appended.uuid, door: 'note', origin: { kind: 'plugin', name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ''), undefined).catch((error: unknown) => report('append', 'Missed a message', error))
+    }
+    const entered = await claude.prompt.submit({ text: line ?? text, ...(as === Person ? { asUser: true } : {}) })
+    if ('drop' in entered && typeof entered.drop === 'string') throw new Error(`Claude Code dropped the prompt: ${entered.drop}`)
+  }
+  const promptWith = (message: SessionSend) => whileEntering(() => enter(message)).catch(undelivered)
   type BackgroundTaskSummary = NonNullable<EventInput<'classic.Stop'>['background_tasks']>[number]
   const reportedJobs = new Map<string, readonly Job[]>()
   const heldJobs = new Map<string, Job>()

@@ -471,7 +471,6 @@ export function testMod<State extends object, Declared extends Options = Options
     await updated(isAsked === true ? listing : (call.input as PartsUpdate))
     return { isHeld }
   }
-  fake.adapter.appends = (row) => lifecycle.route('session.append', row, async ({ message, uuid }) => ({ message, uuid }))
   const appendRow = fake.claude.session.append
   fake.claude.session.append = async (args) => {
     const added = await appendRow(args)

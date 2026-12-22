@@ -2132,6 +2132,7 @@ function sessionsProvider(name: string, { isBroken = false, stopsAtStart = false
         sessions: () => {
           read.push('sessions')
           if (isGone) throw new RpcError(rpcCodes.closed, `${name} closed the connection.`)
+          if (isBroken) throw new RpcError(rpcCodes.internal, `The conversation index on ${name} is locked.`)
           return isSilent ? new Promise<never>(() => undefined) : [upgrade()]
         },
         session: (session: string) => {
@@ -2560,7 +2561,7 @@ test('a cmod serve that starts again finds its open background task on the devbo
   devbox.end()
   await settled(served.plugin)
 
-  expect(atlas.read).toContain('session bg-devbox')
+  expect(atlas.read).toContain('sessions')
   expect(whileRunning).toEqual([runningTask])
   expect(told).toMatchObject([{ type: 'taskEnd', task: { id: 'bg-devbox', closedAt: expect.any(String) } }])
   expect(devbox.listening()).toEqual([])
@@ -3713,29 +3714,30 @@ test('a tool the harness could not run answers a mod with its failure, and a ses
   expect(refused).toEqual({ deny: 'cmod-claude-code does not run in session test-session, so the session takes no callTool. Turn it on with cmod enable cmod-claude-code, then restart the session with cmod sessions restart test-session.' })
 })
 
-test('a message to an idle session, one a person typed elsewhere, and one a turn ended without reading each start a turn through the harness', async () => {
-  const asked: unknown[] = []
+test('a message to an idle session, one a person typed elsewhere, and one a turn ended without reading each start a turn, entered by the cmod plugin so its row draws as one line', async () => {
   const plugin = await connected(fakeServe(() => ({}), { device: async () => testDevice }), 'test-session')
-  plugin.fake.fakes.harness.prompt = async (message) => void asked.push(message)
+  const entered = () => plugin.fake.calls.filter(({ call, args }) => call === 'prompt.submit' || (call === 'session.append' && JSON.stringify(args).includes('cmod-message'))).map(({ call, args }) => [call, ...args])
   const send = (input: object) => plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input }, caller: 'demo' })
 
   await send({ type: 'prompt', text: mail })
+  await settled(plugin)
   await send({ type: 'prompt', text: 'Ship it', as: 'person' })
   await settled(plugin)
   await plugin.router.dispatch('turn.start', { text: 'Ship it', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
   await send({ type: 'prompt', text: 'Then tag it' })
   await settled(plugin)
-  const duringTurn = asked.length
+  const duringTurn = entered().length
   await plugin.router.dispatch('turn.complete', { turnId: 'turn-1', reason: 'answer', isAborted: false } as never, async () => ({}) as never)
   await settled(plugin)
 
-  expect(duringTurn).toBe(2)
-  expect(asked).toEqual([
-    { type: 'prompt', text: mail },
-    { type: 'prompt', text: 'Ship it', as: 'person' },
-    { type: 'prompt', text: 'Then tag it' },
+  expect(duringTurn).toBe(3)
+  expect(entered()).toEqual([
+    ['session.append', { message: { type: 'user', content: [{ type: 'text', text: mail }] } }],
+    ['prompt.submit', { text: mailLine }],
+    ['prompt.submit', { text: 'Ship it', asUser: true }],
+    ['prompt.submit', { text: 'Then tag it' }],
   ])
-  expect(plugin.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
+  expect(plugin.fake.calls.filter(({ call }) => call.startsWith('harness.'))).toEqual([])
 })
 
 test('a stop and a compaction reach the harness through its mod in the session while cmod serve is down', async () => {

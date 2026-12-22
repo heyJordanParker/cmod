@@ -78,7 +78,7 @@ export const sessionActs = {
   answering: '$/answering',
 } as const
 
-export type HarnessAct = 'prompt' | 'abort' | 'compact' | 'reload' | 'callTool'
+export type HarnessAct = 'abort' | 'compact' | 'reload' | 'callTool'
 
 export const terminalInterface = 'cmod/Terminal'
 
