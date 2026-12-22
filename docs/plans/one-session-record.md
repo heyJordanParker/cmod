@@ -60,6 +60,7 @@ The layout of windows is a system of its own, with tmux as its Precedent, in #th
 +   agent, model, effort, parent, metadata, and open turn.
 + A person can move a session off a computer that is down, from its backup, with the same command
 +   that moves any session.
++ A person confirms every move, and reads what will happen before it does.
 + A person can type, prompt, and run tools while cmod serve is stopped or stalled.
 + A session whose Claude Code crashes starts again by itself.
 ```
@@ -92,10 +93,12 @@ nodes/<node>/qemu-server/<id>.conf   -> the record's home, which only the presen
 qm migrate                           -> cmod sessions move
 the config lock "migrate"            -> the record's move
 a refused change while the owner is offline -> a refused change while the home is off
-restoring a guest from its backup, when its node is down -> cmod sessions move --from-backup
+the Migrate window, opened by every migration -> the confirmation of every move
+restoring a guest from its backup, when its node is down -> the same cmod sessions move, from the backup
 ```
 
-- As in Proxmox, a person confirms that the old home is off before a restore from its backup.
+- As in Proxmox, every move opens one window with the target and what will happen, and nothing moves before the
+  person confirms it.
 - Deviation: the old copy ends by itself when that computer returns, where Proxmox leaves it to the
   administrator <- Jordan: it acts "the same way any moved session" does
 
@@ -104,8 +107,8 @@ and that `cli/src/harness` is its own Module and copies Docker Engine. No other 
 
 ### API changes
 
-`cmod sessions move` and `session.move` gain `--from-backup` and `fromBackup`. `cmod/Move`, which anyhost
-provides, becomes one call that cmod's own move makes on the new home:
+`cmod sessions move <session> --to <computer>` keeps its form. `session.move` keeps its own, and answers once
+the person confirmed or cancelled. `cmod/Move`, which anyhost provides, becomes one call that cmod's own move makes on the new home:
 
 ```diff
   cmod/Move
@@ -118,13 +121,13 @@ R2. Two computers with no direct link, where a move works today, keep it: anyhos
 link they have. `folder` is where the session's project is on the new home, because its path can differ there.
 
 ```diff
-  cmod/Devices, a Device
-+   isOnline?: boolean
+  cmod/Move
++   backup(session): { takenAt } | null     the newest backup, for the confirmation
+  cmod/Sessions
++   events: Confirm { session, to, by, text, answer }     the app that shows the session draws it
++   confirm(session, answer: 'move' | 'cancel')
 ```
 
-anyhost sets it from Tailscale. It is absent when Tailscale does not run, or when anyhost cannot tell which
-of its computers this is. `devices()` will also list a computer with no link, so being listed never means
-being reached, and cmod learns that only by reaching it.
 Everything else in `cmod/Sessions` answers the same `SessionData`, read from
 the record. `process.status` keeps
 `starting`, which today already means that Claude Code runs and its plugin has not registered.
@@ -134,9 +137,6 @@ the record. `process.status` keeps
 
 - herdr-core, which keeps a terminal and its program alive with no cmod running.
 - cmod's Database, for the record.
-- Tailscale, through `isOnline` of anyhost's `cmod/Devices`. `cli/src/harness` reads it before a move from the
-  backup. Without Tailscale nothing tells a stalled computer from one that is off, and the person's answer is
-  the only guard, as it is in Proxmox.
 - anyhost, for everything that leaves the computer: it copies the `sessions` database between computers,
   backs up each conversation to R2, and restores one on a new home.
   - Its journal in R2 is the backup today. #th_ofzlchejknpd moves it to restic, and deletes a journal only
@@ -213,16 +213,31 @@ the new one. Until then it asks through `cmod serve`, as today.
   A session whose Claude Code crashes
 -   stays closed
 +   starts again in its pane, at most 3 times in 5 minutes
-  Moving a session off a computer that does not answer
--   fails
-+   a person is asked `Is Jordans-M2-MBP off? Its session would run twice.`, and yes moves it from the backup
-+   an agent is refused, and is told the command for the person
-+   while that computer is known to be on, everyone is refused and told so
+  Moving a session, whatever the state of its computer
+-   it moves at once, and fails when its computer does not answer
++   the person confirms it first, in the one window below. No answer moves nothing
++   a computer that does not answer is no failure: the session continues from its backup
 ```
 
+- **Every move opens the same window, and only its middle line depends on the computer:**
+
+  ```text
+  Move "Fix the login test" to mac-studio?
+
+  idle            It will stop on Jordans-M2-MBP and continue on mac-studio.
+  working         It will finish its current turn on Jordans-M2-MBP, then continue on mac-studio.
+  no answer       Jordans-M2-MBP is offline. It will continue on mac-studio from its last backup, 4 minutes ago.
+                  Anything newer opens as a separate session once Jordans-M2-MBP is back.
+  no backup       Jordans-M2-MBP is offline, and this session has no backup yet. [OK]
+
+                                                             [Cancel]  [Move]
+  ```
+
+  An agent's move opens it too, titled `<agent> wants to move "..." to mac-studio`, and the agent's call waits for
+  the answer. `cmod sessions move` typed in a terminal prints the same lines and asks `Move it? [y/N]`.
 - **Opening a session on another computer shows it from its home**, as today. It never moves it.
 - **A session whose home is off** shows its last messages, `Jordans-M2-MBP is off`, and the command that
-  moves it here from its backup. Sending to it waits for its home, as today. Any other change is refused
+  moves it here. Sending to it waits for its home, as today. Any other change is refused
   and names the computer, as today.
 - **A session moved off a computer that was down** leaves that computer when it returns, exactly as after
   any move: its process there ends, and its pane shows it from its new home.
@@ -332,13 +347,14 @@ decides, and a move needs the two computers and nothing in Cloudflare.
 | 2 | this computer as home, with its folder, `moves` one higher, `move` cleared, `restarting` | new home | the start is made |
 | 3 | `running` | new home | nothing to do |
 
-**A computer that does not answer may still be running.** So three checks come before step 1:
+**The person confirms every move, and the state of the home only picks which of the two tables runs.** cmod asks
+the home once. An answer within `deviceWaitMs`, 10 s, runs the first table. None runs this one, at once when no link to it is open. The window
+opens at once and fills its middle line when the home answered or the 10 s passed, and `Move` waits for that line.
 
-- It is refused while the home answers, because then a move works.
-- It is refused while the home's `isOnline` is true. That is a computer that stalls, and it is on. When
-  `isOnline` is absent, only the next check decides.
-- A person confirms that the computer is off: `Is Jordans-M2-MBP off? Its session would run twice.` An
-  agent's call is refused and names the command for the person.
+A home that does not answer may still be running, as when it stalls. Its session then runs there until it
+connects, and the operation Leave ends it and keeps what it wrote. Nothing is lost, so no state refuses a move.
+The confirmation is held by the call that asked, and nothing is written before the answer. A kill of
+`cmod serve` meanwhile closes the window, and the person moves it again.
 
 A computer that wakes waits for nothing, so its first prompt is as fast as any other. If a session was moved
 off it meanwhile, a turn can run there in the moment before it hears so. That turn becomes a session of its
@@ -507,7 +523,7 @@ the gate. The three failures already traced ship first, in 33.5.2.
    A model set on a stopped session is the model it starts with.
 3. On three test computers:
    - **Move:** with the relay refused, kill either `cmod serve` at each step. One process runs, on one computer, at every moment.
-   - **Backup:** stop the home, move its session with `--from-backup`, and start the home again. Its copy
+   - **Backup:** stop the home, move its session, and start the home again. Its copy
      ends, its pane shows the session from the new home, and each message was answered once. Do it once
      more with 20 changes written on the old home while it is cut off. The new home still wins.
    - **Wipe:** empty the home folder and sign in. `cmod sessions list --json` is the same as before.
