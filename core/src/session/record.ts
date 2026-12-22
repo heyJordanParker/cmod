@@ -1,6 +1,6 @@
 export type RecordStatus = 'created' | 'running' | 'restarting' | 'exited'
 
-export type RecordProcess = { readonly pid: number; readonly terminal?: string }
+export type RecordProcess = { readonly pid?: number; readonly terminal?: string }
 
 export type RecordStop = { readonly reason: 'end' | 'idle' | 'release'; readonly by?: string; readonly message?: string }
 
