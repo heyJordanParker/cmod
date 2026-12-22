@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.11.1] - 2026-12-22
+
 ### Fixed
 
 - A message whose two sessions both do not start fails and tells its sender. Since 33.10.0 cmod serve handed it from one to the other without end, which held a processor and took 14 GB of memory.
