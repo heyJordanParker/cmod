@@ -1395,7 +1395,7 @@ test('Settings lists the mods, marking only one that needs the person, and a pre
   await tested.shown.pane.press('back')
   const back = await shown()
 
-  expect(list).toEqual(['▄'.repeat(80), ` 0: Dashboard${' '.repeat(55)}9: Settings`, '▀'.repeat(80), '', '  cmod', '  ● demo 0.2.0', '', ' ↑↓ scroll  tab move  esc hide'])
+  expect(list).toEqual(['▄'.repeat(80), ` 0: Dashboard${' '.repeat(55)}9: Settings`, '▀'.repeat(80), '', '  cmod', '  cmod-claude-code', '  ● demo 0.2.0', '', ' ↑↓ scroll  tab move  esc hide'])
   expect(page).toContain('0.2.0 · A demo mod')
   expect(page).toContain('Needs setup: Sign in to GitHub')
   expect(back).toContain('  ● demo 0.2.0')
