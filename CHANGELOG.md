@@ -4,6 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [32.1.0] - 2026-12-22
+
+### Added
+
+- `cmod sessions send --task <board task>` and `session.send({ task })` count a message to a Board task, and `mail.context.tasks` names the tasks a message counts to: the one it was sent on, a Board event's thread, or each thread its text names.
+- Each commit a session cmod launched makes, amends, or rebases is recorded in its telemetry on git 2.54 and later, with no hook written to any repository.
+- Telemetry a session sends while `cmod serve` restarts is kept, because launchd or systemd holds `127.0.0.1:4318` for it. When another process holds that port, the Log names it.
+
+### Fixed
+
+- `cmod sessions send` and every read of a session answer within a second while a harness's program is stopped or does not answer. They waited 10 seconds, or as long as it stayed silent.
+- `cmod sessions end` ends a session that still waits on a startup dialog. It answered `No session` and left the program running.
+- `cmod board versions` lists every version of a post again. It answered `message not found` for each one in 32.0.0.
+
 ## [32.0.0] - 2026-12-22
 
 ### Added

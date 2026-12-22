@@ -564,7 +564,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "32.0.0";
+var coreVersion = "32.1.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -763,13 +763,15 @@ function mailLineOf(text) {
   const sender = posted !== undefined ? ` from ${posted.sender} in #${posted.channel}` : from === undefined ? "" : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`;
   return `Message ${id}${sender}${subject === "" ? "" : `: ${subject}`}`;
 }
-function boardPostOf(body) {
+function boardEventOf(body) {
   const opening = /^\s*<board-event>/.exec(body)?.[0];
   const end = body.lastIndexOf("</board-event>");
   if (opening === undefined || end < opening.length)
     return;
-  const event = body.slice(opening.length, end);
-  const parsed = JSON.parse(event);
+  return JSON.parse(body.slice(opening.length, end));
+}
+function boardPostOf(body) {
+  const parsed = boardEventOf(body);
   if (!isObject(parsed) || parsed["type"] !== "message.posted" || !isObject(parsed["message"]))
     return;
   const { channel, text, author } = parsed["message"];
@@ -4815,6 +4817,8 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
           throw new Error(`${name}: session ${id()} cannot send as itself to itself.`);
         if (message.as === Session && current.id === "")
           throw new Error(`${name}: as: Session sends from the session the code runs in, and a cmod run script runs in none.`);
+        if (message.task !== undefined && isHere())
+          throw new Error(`${name}: send takes task only for a message to another session, and ${id()} is this one.`);
         if (isHere()) {
           await sendHere(message);
           return { state: "delivered" };
@@ -13388,7 +13392,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-YpSC47/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-EdTbOT/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13823,7 +13827,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-YpSC47/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-EdTbOT/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14013,7 +14017,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-YpSC47/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-EdTbOT/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14362,7 +14366,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-YpSC47/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-EdTbOT/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15026,7 +15030,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-YpSC47/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-EdTbOT/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
