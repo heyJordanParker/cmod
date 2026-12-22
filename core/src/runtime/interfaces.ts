@@ -330,7 +330,7 @@ export function interfaceServer({
   readonly onListen?: (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening) => void | Promise<void>
   readonly onHeld?: (listening: Listening) => void | Promise<void>
   readonly extraMethod?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown, signal: AbortSignal) => { readonly result: unknown } | undefined | Promise<{ readonly result: unknown } | undefined>
-  readonly hears?: (listening: Listening, payload: unknown) => boolean
+  readonly hears?: (listening: Listening & { readonly connection: Pick<Peer, 'request' | 'notify'> }, payload: unknown) => boolean
   readonly onCall?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown) => void
   readonly initialOf?: (listening: Listening) => Promise<readonly Initial[]>
   readonly replayed?: (listening: Listening, payload: unknown) => unknown
@@ -383,7 +383,7 @@ export function interfaceServer({
 
   const keyOf = (name: string, event: string) => `${name}\n${event}`
 
-  const isHeard = (listening: Listening, args: readonly unknown[], payload: unknown) => listening.kind === 'on' && isHeardAt(listening, args, payload) && hears(listening, payload)
+  const isHeard = (listening: Listening & { readonly connection: Pick<Peer, 'request' | 'notify'> }, args: readonly unknown[], payload: unknown) => listening.kind === 'on' && isHeardAt(listening, args, payload) && hears(listening, payload)
 
   const listeningOf = (params: unknown): Listening => {
     if (!isObject(params) || typeof params['id'] !== 'string' || typeof params['interface'] !== 'string' || typeof params['event'] !== 'string' || (params['kind'] !== 'on' && params['kind'] !== 'before')) throw new RpcError(rpcCodes.invalidParams, `${listenMethod} takes { id, interface, event, kind }.`)
@@ -400,7 +400,7 @@ export function interfaceServer({
   }
 
   const replay = async (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening, after: number) => {
-    const missed = (recent.get(keyOf(listening.interface, listening.event))?.kept ?? []).filter((each) => each.cursor > after && isHeard(listening, each.args, each.payload))
+    const missed = (recent.get(keyOf(listening.interface, listening.event))?.kept ?? []).filter((each) => each.cursor > after && isHeard({ ...listening, connection }, each.args, each.payload))
     if (missed.length === 0) return
     const buffered: Kept[] = []
     const list = syncing.get(connection) ?? new Map<string, Kept[]>()
@@ -426,7 +426,7 @@ export function interfaceServer({
     syncing.set(connection, list)
     const at = recent.get(keyOf(listening.interface, listening.event))?.cursor ?? 0
     try {
-      for (const each of await initialOf(listening)) if (isHeard(listening, each.args, each.payload)) connection.notify(onMethod, { id: listening.id, payload: each.payload } satisfies Heard)
+      for (const each of await initialOf(listening)) if (isHeard({ ...listening, connection }, each.args, each.payload)) connection.notify(onMethod, { id: listening.id, payload: each.payload } satisfies Heard)
     } catch (error) {
       if (held.get(connection)?.delete(listening.id) === true) listed.clear()
       throw error
@@ -928,6 +928,16 @@ export function routeSessions({
   const lastTurns = new Map<string, NonNullable<Told['lastTurn']>>()
   const toldUrls = new Map<string, string>()
   const registrationOf = (session: string) => [...registrations.values()].find((registration) => registration.session === session)
+  const runningCopiesOf = (session: SessionId): readonly Registration[] => {
+    if (computer.isBranch(session)) return []
+    const copies = [...registrations.values()].filter((registration) => computer.isBranch(registration.session))
+    if (copies.length === 0) return []
+    const agent = computer.agentOf(session)
+    return copies.filter((copy) => computer.agentOf(copy.session) === agent)
+  }
+  const isOfAgent = (session: SessionId | undefined, copy: SessionId) => session !== undefined && computer.agentOf(session) === computer.agentOf(copy)
+  const hearsSession = ({ args, matcher, connection }: Listening & { readonly connection: Pick<Peer, 'request' | 'notify'> }, session: SessionId) =>
+    !computer.isBranch(session) || args?.[0] === session || (isObject(matcher) && (matcher as Readonly<Record<string, unknown>>)['session'] === session) || isOfAgent(registrations.get(connection)?.session, session)
   const draining = new WeakSet<Registration['connection']>()
   const callsOf = new Map<Registration['connection'], Set<Promise<unknown>>>()
   const isDraining = (registration: Registration | undefined) => registration !== undefined && draining.has(registration.connection)
@@ -1054,6 +1064,10 @@ export function routeSessions({
       )
     else if (lane.has(session)) afterPending(session, counted(() => emitChange(change)), lane)
     else void counted(() => emitChange(change))()
+    if ((part === 'status' || part === 'running') && computer.isBranch(session)) {
+      const instance = computer.agentSessions(computer.agentOf(session)).find((each) => registrationOf(each) !== undefined)
+      if (instance !== undefined) changed({ session: instance, part: 'status' })
+    }
     if (part === 'status' || part === 'running' || part === 'tasks' || part === 'mail') void moveTaskOf(session).catch(report)
     if (part === 'status' || part === 'running') void notified(session).catch(report)
     if (part === 'running' && held.get(session)?.claim !== undefined) void settle(session).catch(report)
@@ -1561,7 +1575,7 @@ export function routeSessions({
       const head = read === undefined ? (newest[0] as SessionData) : listedInstance ?? (await viewOf(read))
       const inside = newest.filter((each) => each.id !== head.id)
       const lastAt = [head, ...inside].map((each) => each.lastAt).reduce((latest, each) => (Date.parse(each) > Date.parse(latest) ? each : latest))
-      out.push({ ...head, isRunning: head.isRunning || inside.some((each) => each.isRunning), lastAt, branches: inside.map((each) => each.id) })
+      out.push({ ...head, isRunning: head.isRunning || inside.some((each) => each.isRunning), lastAt })
     }
     return out
   }
@@ -2360,7 +2374,9 @@ export function routeSessions({
     const shown = toldStatus(listed, registration)
     const told = isHeldForPerson(listed.id) && shown.process !== undefined ? { ...shown, process: { ...shown.process, status: 'waiting' as const }, waitingFor: { dialog: 'message' } } : shown
     const process = told.process === undefined ? undefined : { ...told.process, ...(told.process.status === 'ready' && awaitsTurn(told) ? { status: 'running' as const } : {}) }
-    return process === undefined ? told : { ...told, process }
+    if (process === undefined) return told
+    const isCopyWorking = !process.hasBackgroundWork && runningCopiesOf(listed.id).some((copy) => copy.told.status !== undefined && copy.told.status !== 'ready')
+    return { ...told, process: isCopyWorking ? { ...process, hasBackgroundWork: true } : process }
   }
 
   const toldStatus = <Listed extends StatusSource>(given: Listed, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): Listed & SessionStatusData => {
@@ -2389,6 +2405,17 @@ export function routeSessions({
     if (parent === undefined) return agentRows(all)
     const agent = computer.agentOf(parent)
     return all.filter((row) => row.id !== parent && (row.parent === parent || (row.agent === agent && computer.isBranch(row.id))))
+  }
+
+  const callAgent = async (asked: SessionId, action: string, input: unknown, context: SessionContext): Promise<unknown> => {
+    if (action === 'send' && context['task'] === undefined && computer.isBranch(asked)) {
+      const from = isObject(input) && isObject(input['from']) && SessionId.is(input['from']['session']) ? input['from']['session'] : undefined
+      const isReached = isOfAgent(from, asked) || computer.agentSessions(computer.agentOf(asked)).length === 0
+      return call(isReached ? asked : actingAs(asked), action, input, context)
+    }
+    const isElsewhere = agentIdPattern.test(asked) && (await agentElsewhere(asked)) !== undefined
+    if (!isElsewhere && (action === 'abort' || action === 'end')) await Promise.all(runningCopiesOf(resolvedSession(asked)).map((copy) => call(copy.session, action, null, context).catch(report)))
+    return call(asked, action, input, context)
   }
 
   const implementation: Implementation = {
@@ -2440,7 +2467,7 @@ export function routeSessions({
       })
     },
     notify: (session: unknown, options?: unknown) => notify(session, options),
-  ...Object.fromEntries(sessionActions.map((action) => [action, (session: unknown, input?: unknown, context?: unknown) => call(SessionId.parse(session), action, input ?? null, isObject(context) ? context : {})])),
+  ...Object.fromEntries(sessionActions.map((action) => [action, (session: unknown, input?: unknown, context?: unknown) => callAgent(SessionId.parse(session), action, input ?? null, isObject(context) ? context : {})])),
   }
 
   const showing = async (session: string) => {
@@ -2569,7 +2596,7 @@ export function routeSessions({
       const key = `${callingOf(connection)} ${method}${part}${asking}`
       calls.set(key, (calls.get(key) ?? 0) + 1)
     },
-    hears: (listening, payload) => !isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part']),
+    hears: (listening, payload) => (!isObject(payload) || !names.includes(listening.interface) || !SessionId.is(payload['session']) || hearsSession(listening, payload['session'])) && (!isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part'])),
     replayed: (listening, payload) => {
       if (!names.includes(listening.interface) || listening.event !== 'Change' || !isObject(payload)) return payload
       const change = payload as SequencedChange
@@ -2622,7 +2649,7 @@ export function routeSessions({
       if (pidAction !== undefined) {
         const [session, input, context] = Array.isArray(params) ? (params as readonly unknown[]) : []
         const callerPid = clientPids.get(connection)
-        return { result: await call(SessionId.parse(session), pidAction, input ?? null, { ...(isObject(context) ? context : {}), ...(callerPid === undefined ? {} : { callerPid }) }) }
+        return { result: await callAgent(SessionId.parse(session), pidAction, input ?? null, { ...(isObject(context) ? context : {}), ...(callerPid === undefined ? {} : { callerPid }) }) }
       }
       if (method === sessionActs.uiEvent) {
         const registration = registrations.get(connection)

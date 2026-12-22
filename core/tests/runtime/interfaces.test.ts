@@ -1660,7 +1660,57 @@ test("a session started asAgent names its parent, so every client nests it under
   serve.close()
 })
 
-test("a session list shows one row per agent: sessions that joined it asAgent sit inside its instance's row, which runs while any of them runs and reads the newest activity, and a read by id stays the session's own", async () => {
+test("outside an agent only the agent is seen: its copies' changes reach the agent's own session and a listener that names the copy, its row has background work while a copy works, abort reaches every copy, and a message to a copy reaches the agent unless the agent sent it", async () => {
+  const { serve, fetch, computer: served } = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => sessionNamed(session, true), start: async (task) => ({ id: SessionId.parse(String(task.id)), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-22T17:00:00.000Z' }) } })
+  const acts: string[] = []
+  const until = async (isMet: () => boolean) => {
+    while (!isMet()) await new Promise<void>((resolve) => void setTimeout(resolve, 1))
+  }
+  const textsTo = async (session: string) => (await served.mail(SessionId.parse(session), {})).filter((mail) => mail.to === session).map((mail) => mail.text)
+  const heard: Record<string, string[]> = { parent: [], app: [], naming: [] }
+  const connected = (name: string) =>
+    connectRpc({
+      call: addressCall(fetch, 'unix:/store/serve.sock'),
+      handle: async (method, params) => {
+        if (method === '$/act') acts.push(`${name} ${String((params as { readonly action: string }).action)}`)
+        if (method === '$/on') heard[name]?.push(((payload: SessionsChange) => `${payload.session} ${String(payload.status?.process?.hasBackgroundWork)}`)((params as { readonly payload: SessionsChange }).payload))
+        return null
+      },
+      clock: retriesAtOnce,
+    })
+  const [parent, app, naming, early, late] = ['parent', 'app', 'naming', 'early', 'late'].map(connected) as [ReturnType<typeof connected>, ReturnType<typeof connected>, ReturnType<typeof connected>, ReturnType<typeof connected>, ReturnType<typeof connected>]
+  await parent.request('$/registerSession', { session: 'parent', project: '/work/app', cwd: '/work/app' })
+  for (const [id, connection] of [['early', early], ['late', late]] as const) {
+    await app.request(methodName(sessionsInterface, 'start'), [{ id, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+    await connection.request('$/registerSession', { session: id, project: '/work/app', cwd: '/work/app' })
+  }
+  await parent.request('$/listen', { id: '1', interface: sessionsInterface, event: 'Change', kind: 'on', matcher: { part: 'status' } })
+  await app.request('$/listen', { id: '1', interface: sessionsInterface, event: 'Change', kind: 'on', matcher: { part: 'status' } })
+  await naming.request('$/listen', { id: '1', interface: sessionsInterface, event: 'Change', kind: 'on', matcher: { session: 'late', part: 'status' } })
+  const working = async () => (await app.request<SessionData>(methodName(sessionsInterface, 'session'), ['parent'])).process?.hasBackgroundWork === true
+
+  await late.request('$/status', { session: 'late', status: 'busy' })
+  await until(() => (heard['naming']?.length ?? 0) > 0 && (heard['app']?.length ?? 0) > 0)
+  const whileWorking = await working()
+  await late.request('$/status', { session: 'late', status: 'idle' })
+  await until(() => (heard['app']?.length ?? 0) > 1)
+  const afterWork = await working()
+  await app.request(methodName(sessionsInterface, 'send'), ['late', { type: 'prompt', text: 'From outside.' }])
+  await app.request(methodName(sessionsInterface, 'send'), ['late', { type: 'prompt', text: 'From inside.', from: { session: 'parent', title: 'Parent' } }])
+  await app.request(methodName(sessionsInterface, 'abort'), ['parent'])
+  await app.request(methodName(sessionsInterface, 'abort'), ['early'])
+
+  expect([whileWorking, afterWork]).toEqual([true, false])
+  expect(heard['app']?.filter((each) => !each.startsWith('parent '))).toEqual([])
+  expect(heard['naming']?.every((each) => each.startsWith('late '))).toBe(true)
+  expect(heard['parent']?.some((each) => each.startsWith('late '))).toBe(true)
+  expect(acts.filter((each) => each.endsWith(' abort')).toSorted()).toEqual(['early abort', 'early abort', 'late abort', 'parent abort'])
+  expect([await textsTo('parent'), await textsTo('late')]).toEqual([['From outside.'], ['From inside.']])
+  for (const each of [parent, app, naming, early, late]) await each.close()
+  serve.close()
+})
+
+test("a session list shows one row per agent: sessions that joined it asAgent show only as its instance's row, which runs while any of them runs and reads the newest activity, and a read by id stays the session's own", async () => {
   const at = (hour: number) => `2026-12-17T${String(hour).padStart(2, '0')}:00:00.000Z`
   const kept = new Map<string, SessionData>([
     ['parent', { ...sessionNamed('parent', false), lastAt: at(10) }],
@@ -1672,7 +1722,7 @@ test("a session list shows one row per agent: sessions that joined it asAgent si
   const computer: Computer = { ...noSessions, sessions: () => listed.flatMap((id) => kept.get(id) ?? []), session: (session) => kept.get(session), start: async (task) => ({ id: SessionId.parse(String(task.id)), title: 'Answer the mail', openedBy: '', openedAt: at(17) }) }
   const { serve, fetch } = servedComputer({}, {}, { computer })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
-  const list = async () => (await app.request<SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}])).map((row) => ({ id: row.id, isRunning: row.isRunning, lastAt: row.lastAt, branches: row.branches }))
+  const list = async () => (await app.request<SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}])).map((row) => ({ id: row.id, isRunning: row.isRunning, lastAt: row.lastAt, branches: 'branches' in row }))
   const read = (session: string) => app.request<SessionData>(methodName(sessionsInterface, 'session'), [session])
   for (const id of ['early', 'late']) await app.request(methodName(sessionsInterface, 'start'), [{ id, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
 
@@ -1685,14 +1735,14 @@ test("a session list shows one row per agent: sessions that joined it asAgent si
   const instanceGone = await list()
 
   expect(whole).toEqual([
-    { id: SessionId.parse('parent'), isRunning: true, lastAt: at(18), branches: [SessionId.parse('late'), SessionId.parse('early')] },
-    { id: SessionId.parse('other'), isRunning: false, lastAt: at(9), branches: undefined },
+    { id: SessionId.parse('parent'), isRunning: true, lastAt: at(18), branches: false },
+    { id: SessionId.parse('other'), isRunning: false, lastAt: at(9), branches: false },
   ])
   expect([parent.isRunning, parent.lastAt, late.instance]).toEqual([false, at(10), SessionId.parse('parent')])
   expect(withoutInstance.map((row) => row.id)).toEqual([SessionId.parse('parent'), SessionId.parse('other')])
   expect(instanceGone).toEqual([
-    { id: SessionId.parse('late'), isRunning: true, lastAt: at(18), branches: [SessionId.parse('early')] },
-    { id: SessionId.parse('other'), isRunning: false, lastAt: at(9), branches: undefined },
+    { id: SessionId.parse('late'), isRunning: true, lastAt: at(18), branches: false },
+    { id: SessionId.parse('other'), isRunning: false, lastAt: at(9), branches: false },
   ])
   await app.close()
   serve.close()

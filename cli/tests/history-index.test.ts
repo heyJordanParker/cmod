@@ -623,7 +623,7 @@ async function asResumedOn(home: string, project: string): Promise<void> {
   }
 }
 
-test('a resume links the transcript in as a summarized segment and opens only what the last compaction kept, every read and fresh index holds the whole conversation, a segment not yet in place reads nothing, and a move cut short reads whole and completes at the next resume', async () => {
+test('a resume links the transcript in as a summarized segment and opens only what the last compaction kept, every read and fresh index holds the whole conversation, a segment not yet in place reads nothing, a move cut short reads whole and completes at the next resume, and an archive another one overwrote hides only its own messages', async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
   const folder = join(home, projectFolder(project))
@@ -678,6 +678,11 @@ test('a resume links the transcript in as a summarized segment and opens only wh
   expect(JSON.parse(await readFile(join(folder, 's1/summarized.json'), 'utf8'))).toEqual(marked)
   expect(await json(home, 'read', 'messages', 's1', '--project', project)).toEqual(longer)
   expect(await json(home, 'read', 'messages', 's1', '--project', project, '--transcripts', join(home, '.claude'))).toEqual(longer)
+
+  await writeFiles(home, { [`${projectFolder(project)}/s1/summarized/1.jsonl`]: lines(beforeSecond) })
+  const isBeforeFirst = (message: { readonly text?: string }) => ['Remember BLUE-HERON', 'Noted.'].includes(message.text ?? '')
+  const pastBadArchive = (await json(home, 'read', 'messages', 's1', '--project', project, '--transcripts', join(home, '.claude'))) as readonly { readonly text?: string }[]
+  expect(pastBadArchive.map((message) => message.text)).toEqual((longer as readonly { readonly text?: string }[]).filter((message) => !isBeforeFirst(message)).map((message) => message.text))
 })
 
 test('a resume moves the transcript in the folder Claude Code resumes it from, though another project folder holds an older copy of the session', async () => {
