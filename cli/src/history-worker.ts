@@ -1,12 +1,12 @@
 import { SQLiteError } from 'bun:sqlite'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { checkoutsOf, repositories, forgetStale, getSession, indexSessions, isIndexed, listSessions, openHistory, readContexts, readGoal, readMessages, readOpenings, readReplies, readState, readTasks, readTurns, refreshSession, removeSession, titlesOf, repositoryAt, forgetRepository, placeOf, unrootedSessions, searchMessages, seedRepositories, setRepository, StaleIndex, sweepSessions, type History, type IndexAnswer, type IndexCall } from './history.js'
+import { backfillReplies, checkoutsOf, repositories, forgetStale, getSession, indexSessions, isIndexed, listSessions, openHistory, readContexts, readGoal, readMessages, readOpenings, readReplies, readState, readTasks, readTurns, refreshSession, removeSession, titlesOf, repositoryAt, forgetRepository, placeOf, unrootedSessions, searchMessages, seedRepositories, setRepository, StaleIndex, sweepSessions, type History, type IndexAnswer, type IndexCall } from './history.js'
 
 declare const self: Worker
 
 const reads = { listSessions, getSession, titlesOf, isIndexed, searchMessages, readMessages, readTurns, readOpenings, readReplies, readContexts, readTasks, readGoal, readState, repositoryAt, placeOf, unrootedSessions, checkoutsOf, repositories }
 
-const writes = { indexSessions, sweepSessions, refreshSession, forgetStale, removeSession, setRepository, forgetRepository, seedRepositories }
+const writes = { indexSessions, sweepSessions, backfillReplies, refreshSession, forgetStale, removeSession, setRepository, forgetRepository, seedRepositories }
 
 export type IndexReads = typeof reads
 

@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod telemetry sum` counts under `missing` the replies from before cmod 33.2.0 that have no request. It left them out, so a day read as if telemetry missed nothing. `--role` counts the missing replies of a session that never sent telemetry too.
+- A day from before a device received telemetry prints a sum on every device, priced from its sessions' tokens with a public price table and marked `~`. The first sum after this update waits while cmod reads the token counts of every older reply, which took 9 minutes for 1.8 million replies in 71 GB of conversations.
+
 ## [33.6.0] - 2026-12-22
 
 ### Added
