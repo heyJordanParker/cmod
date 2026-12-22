@@ -491,13 +491,18 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const id of ids as string[]) if (!attachmentShape.test(id)) return refuse('attachment_not_found', 404, `attachment not found: ${id}`)
     return { ...given, attachments: await Promise.all((ids as string[]).map((id) => local.attachment(as, id))) }
   }
-  const writtenInput = async (as: unknown, action: 'post' | 'reply', target: string, given: unknown) => {
-    const input = await filed(as, given)
+  const writtenInput = async (as: unknown, action: 'post' | 'reply', target: string, input: unknown) => {
     const fields = typeof input === 'string' ? { text: input } : ((input ?? {}) as { readonly text?: unknown; readonly labels?: Record<string, string> })
     const text = typeof fields.text === 'string' ? fields.text : ''
     const kept = await written(as, action, target, text, fields.labels)
     if (kept.text === text && kept.labels === fields.labels) return input
     return { ...fields, text: kept.text, ...(kept.labels === undefined ? {} : { labels: kept.labels }) }
+  }
+
+  const asWritten: Readonly<Record<string, (session: unknown, ...given: unknown[]) => Promise<unknown[]>>> = {
+    post: async (session, channel, given) => [channel, await writtenInput(session, 'post', channel as string, given)],
+    reply: async (session, id, given) => [id, await writtenInput(session, 'reply', id as string, given)],
+    edit: async (session, id, text, given) => [id, (await written(session, 'edit', id as string, text as string, undefined)).text, given],
   }
 
   const claimAnywhere = (as: unknown, target: unknown, given: unknown) => (typeof target === 'string' ? onHolder(target, 'tasksClaim', [as, target, given]) : local.tasksClaim(as, target, given))
@@ -506,14 +511,14 @@ export function openBoard(options: BoardOptions): ServedBoard {
     upload: (as, file) => local.upload(as, file),
     download: (as, id) => onHolder(id as string, 'download', [as, id]),
     post: async (as, channel, given) => {
-      const input = await writtenInput(as, 'post', channel as string, given)
+      const input = await filed(as, given)
       if (isModChannel(channel as string)) return onHolder(channel as string, 'post', [as, channel, input])
       return local.post(as, channel, input)
     },
-    reply: async (as, id, given) => onHolder(id as string, 'reply', [as, id, await writtenInput(as, 'reply', id as string, given)]),
+    reply: async (as, id, given) => onHolder(id as string, 'reply', [as, id, await filed(as, given)]),
     delete: (as, id) => onHolder(id as string, 'delete', [as, id]),
     move: (as, id, channel) => onHolder(id as string, 'move', [as, id, channel]),
-    edit: async (as, id, text, given) => onHolder(id as string, 'edit', [as, id, (await written(as, 'edit', id as string, text as string, undefined)).text, given]),
+    edit: (as, id, text, given) => onHolder(id as string, 'edit', [as, id, text, given]),
     label: (as, id, change) => onHolder(id as string, 'label', [as, id, change]),
     react: (as, id, emoji, given) => onHolder(id as string, 'react', [as, id, emoji, given]),
     schedule: async (as, target, input) => {
@@ -599,7 +604,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     return aliases.out(await method(...aliases.in(args)))
   }
   const implementation: Implementation = {
-    ...Object.fromEntries(Object.entries(methods).map(([name, method]) => [name, answered((as, ...given) => method(typeof as === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(as) : as, ...given))])),
+    ...Object.fromEntries(Object.entries(methods).map(([name, method]) => [name, answered(async (as, ...given) => method(typeof as === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(as) : as, ...((await asWritten[name]?.(as, ...given)) ?? given)))])),
     versions: answered((id) => onHolder(id as string, 'versions', [id])),
   }
 

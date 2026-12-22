@@ -1673,6 +1673,18 @@ test("a session's post, reply, and edit take the text and labels a beforePost li
   expect(asked.map(({ action, target, session }) => `${action} ${target} ${session}`)).toEqual([`post dev ${worker}`, `reply ${root.id} ${worker}`, `edit ${reply.id} ${worker}`])
 })
 
+test("a post of a session with an agent asks the session's own beforePost listeners, and is the agent's", async () => {
+  const asked: BoardWrite[] = []
+  const { board } = await boardOn({ sessions: { actingAs: () => lead }, ask: async (write) => (asked.push(write), []) })
+
+  const root = await board.post(worker, 'dev', 'deploy failed')
+  const reply = await board.reply(worker, root.id, 'retrying')
+  await board.edit(worker, reply.id, 'retried')
+
+  expect(asked.map(({ action, session }) => `${action} ${session}`)).toEqual([`post ${worker}`, `reply ${worker}`, `edit ${worker}`])
+  expect(root.by.actor).toBe(`person+${lead}`)
+})
+
 test('a beforePost refusal stops the post and says why', async () => {
   const { board } = await boardOn({ ask: async () => [{ refuse: 'no deploy talk on Fridays' }] })
 
