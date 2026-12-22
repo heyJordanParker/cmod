@@ -1,4 +1,4 @@
-import type { AgentDefinition, File, Hook, Project, SkillDefinition } from '../agent.js'
+import type { AgentDefinition, AgentName, File, Hook, Project, SkillDefinition } from '../agent.js'
 import { isObject } from '../records.js'
 import { beforeEvents, processEvents, sessionEvents } from '../session/session.js'
 import type { Catalog, Registered } from './agents.js'
@@ -75,6 +75,11 @@ const agentsOf = (agents: unknown): readonly AgentDefinition[] => {
   return definitions
 }
 
+const defaultAgentOf = (agent: unknown): readonly AgentName[] => {
+  if (!isNamed(agent)) throw new RpcError(rpcCodes.invalidParams, `defaultAgent takes { name } or null, and one mod answered ${JSON.stringify(agent)}.`)
+  return agent === null ? [] : [{ name: (agent as AgentName).name }]
+}
+
 const skillsOf = (skills: unknown): readonly SkillDefinition[] => {
   const definitions = listed(skills, 'Skill').map((skill) => checked<SkillDefinition>('a Skill', skillFields, skill))
   namedOnce('Skill', definitions)
@@ -90,10 +95,11 @@ const instructionsOf = (files: unknown): readonly File[] =>
   })
 
 function answeredOf(answer: unknown, project: Project): Registered[] {
-  if (!isObject(answer) || typeof answer['mod'] !== 'string' || answer['mod'] === '') throw new Error(`A beforeList listener of cmod/Agents answers { mod, agents, skills, hooks, instructions } with its own mod's name, and one answered ${JSON.stringify(answer)}.`)
-  const { mod, agents = [], skills = [], hooks = [], instructions = [] } = answer
+  if (!isObject(answer) || typeof answer['mod'] !== 'string' || answer['mod'] === '') throw new Error(`A beforeList listener of cmod/Agents answers { mod, agents, defaultAgent, skills, hooks, instructions } with its own mod's name, and one answered ${JSON.stringify(answer)}.`)
+  const { mod, agents = [], defaultAgent = null, skills = [], hooks = [], instructions = [] } = answer
   return [
     { mod, project, kind: 'agents', items: agentsOf(agents) },
+    { mod, project, kind: 'defaultAgent', items: defaultAgentOf(defaultAgent) },
     { mod, project, kind: 'skills', items: skillsOf(skills) },
     { mod, project, kind: 'hooks', items: hooksOf(hooks) },
     { mod, project, kind: 'instructions', items: instructionsOf(instructions) },

@@ -46,9 +46,10 @@ export type Listed<Item> = Item & { readonly project: Project | null }
 export type Agent = Listed<Omit<AgentDefinition, 'instructions'>> & {
   readonly instructions: Instructions
   readonly definedBy: AgentFile | AgentFolder | AgentMod
+  readonly isDefault: boolean
 }
 
-export type AgentRecord = Listed<AgentDefinition> & Pick<Agent, 'definedBy'>
+export type AgentRecord = Listed<AgentDefinition> & Pick<Agent, 'definedBy' | 'isDefault'>
 
 export type SkillDefinition = { readonly name: string; readonly description: string; readonly folder: Folder | null; readonly isUserInvocable?: boolean; readonly isAgentInvocable?: boolean }
 
@@ -63,8 +64,11 @@ export type Hook = {
   readonly definedIn: File
 }
 
+export type AgentName = Pick<AgentDefinition, 'name'>
+
 export type CatalogItems = {
   readonly agents?: readonly AgentDefinition[]
+  readonly defaultAgent?: AgentName | null
   readonly skills?: readonly SkillDefinition[]
   readonly hooks?: readonly Hook[]
   readonly instructions?: readonly File[]

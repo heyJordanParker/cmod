@@ -408,7 +408,7 @@ type AgentDefinition = {
   readonly settings: AgentSettings
 }
 type Listed<Item> = Item & { readonly project: Project | null }
-type Agent = Listed<Omit<AgentDefinition, 'instructions'>> & { readonly instructions: Instructions; readonly definedBy: AgentFile | AgentFolder | AgentMod }
+type Agent = Listed<Omit<AgentDefinition, 'instructions'>> & { readonly instructions: Instructions; readonly definedBy: AgentFile | AgentFolder | AgentMod; readonly isDefault: boolean }
 type Instructions = { readonly files: readonly File[]; read(): Promise<string>; onChange(listener: () => unknown): Subscription }
 type Tool = { readonly name: string; readonly pattern: string | null }
 type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly metadata: Metadata }
@@ -430,6 +430,7 @@ Roles copy Ansible's roles: an agent lists its roles in order, as a playbook doe
   Name a key no harness reads itself: `memory` in a `.claude/agents` file also turns on the agent memory Claude Code has of its own. When two mods declare one key, the first by name reads it, and the Log names both. A mod types its keys by adding to `AgentSettings` in `'claude-code'` in its own types file.
 - `register` adds agents to every project, and replaces every agent this mod registered before, so `register([])` removes them. A mod whose agents differ by project answers `beforeList`, below. A listed agent's `project` is the project it belongs to, or `null` when every project has it.
 - One name is one agent. The project's own files come first, then the agents mods answer for the project, then the person's own files, then agents registered for every project.
+- `isDefault` is `true` for the agent a session started in this project runs as when its start names none. The harness's mod answers it, as `defaultAgent` in `beforeList`, from the harness's own settings.
 - `instructions.read()` reads the files again at each call, so an edit shows with no new `list`.
 - A role an agent lists that no file holds is skipped, and the Log names it.
 - `onChange` runs when a role file or an agent changes, is added, or goes.
@@ -467,7 +468,7 @@ const [catalog] = await providers('cmod/Agents')
 catalog?.beforeList(async ({ project }) => ({ mod: 'my-harness', agents: await agentsOf(project), skills: await skillsOf(project) }))
 ```
 
-- The answer is a `CatalogAnswer`, `{ mod, agents?, skills?, hooks?, instructions? }`, with the mod's own name. It replaces the mod's last answer for that project.
+- The answer is a `CatalogAnswer`, `{ mod, agents?, defaultAgent?, skills?, hooks?, instructions? }`, with the mod's own name. `defaultAgent` is `{ name }`, or `null` when a session with no agent named runs none. It replaces the mod's last answer for that project.
 - A listener that answers nothing, fails, or passes its `timeoutMs` leaves its last answer in place.
 - `onChange` runs only when an answer differs from the last one. A mod that sees its files change calls `catalog.changed('<its name>')`, and each reader lists again.
 - A list of sessions asks nothing. It reads the answers cmod holds.

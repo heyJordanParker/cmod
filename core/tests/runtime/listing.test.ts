@@ -48,8 +48,8 @@ test('agents.list() answers a one-file agent and a folder agent, each with its r
 
   const listed = await agents.list()
   expect(listed.map(({ instructions: _instructions, ...agent }) => agent)).toEqual([
-    { name: 'app-orchestrator', description: 'The app orchestrator', roles: [orchestratorRole], model: { name: 'opus' }, effort: { name: 'high' }, color: null, tools: null, project: null, settings: { memory: 'project' }, definedBy: { type: 'agentFolder', folder: { path: folder } } },
-    { name: 'cto', description: 'Researches first', roles: [], model: null, effort: null, color: { name: 'red' }, tools: [{ name: 'Read', pattern: null }, { name: 'Bash', pattern: 'git *' }], project: null, settings: { readonly: true }, definedBy: { type: 'agentFile', file: { path: '/test/home/.agents/agents/cto.md' } } },
+    { name: 'app-orchestrator', description: 'The app orchestrator', roles: [orchestratorRole], model: { name: 'opus' }, effort: { name: 'high' }, color: null, tools: null, project: null, isDefault: false, settings: { memory: 'project' }, definedBy: { type: 'agentFolder', folder: { path: folder } } },
+    { name: 'cto', description: 'Researches first', roles: [], model: null, effort: null, color: { name: 'red' }, tools: [{ name: 'Read', pattern: null }, { name: 'Bash', pattern: 'git *' }], project: null, isDefault: false, settings: { readonly: true }, definedBy: { type: 'agentFile', file: { path: '/test/home/.agents/agents/cto.md' } } },
   ])
   expect(await Promise.all(listed.map((agent) => agent.instructions.read()))).toEqual(['Ship the app.\n\nThe app is a shop.\n\nRelease on Friday.', 'You are the CTO.'])
   expect(await roles.list()).toEqual([orchestratorRole])
@@ -114,6 +114,13 @@ test('an agent a mod answers for a project lists in that project alone, the firs
 
   expect((await agents.list()).map(({ name, project, definedBy }) => ({ name, project, definedBy }))).toEqual([{ name: 'explorer', project: { path: '/work/app' }, definedBy: { type: Mod, name: 'demo' } }])
   expect(await agents.get('explorer', { path: '/work/shop' })).toBeNull()
+})
+
+test('a project lists as its default the agent a harness runs there when a start names none', async () => {
+  await answering(() => ({ agents: [explorer], defaultAgent: { name: 'cto' } }), { '/test/home/.agents/agents/cto.md': role('Researches first', [], 'You are the CTO.') })
+
+  expect((await agents.list()).map(({ name, isDefault }) => ({ name, isDefault }))).toEqual([{ name: 'cto', isDefault: true }, { name: 'explorer', isDefault: false }])
+  expect((await agents.get('cto', { path: '/work/shop' }))?.isDefault).toBe(false)
 })
 
 test("a mod's new answer for a project replaces its last one, and the same answer again tells no change", async () => {

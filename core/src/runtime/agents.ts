@@ -1,4 +1,4 @@
-import { AgentFile, AgentFolder, type AgentDefinition, type AgentRecord, type File, type Hook, type Listed, type Project, type SkillDefinition, type Tool } from '../agent.js'
+import { AgentFile, AgentFolder, type AgentDefinition, type AgentName, type AgentRecord, type File, type Hook, type Listed, type Project, type SkillDefinition, type Tool } from '../agent.js'
 import type { FileMatch, Metadata, Role, RolePermissions } from '../mod.js'
 import { agentKeys } from '../records.js'
 import type { JsonValue } from '../session/session.js'
@@ -9,6 +9,7 @@ export type DeclaredSettings = { readonly mod: string; readonly keys: readonly s
 
 export type Registered = { readonly mod: string; readonly project: Project | null } & (
   | { readonly kind: 'agents'; readonly items: readonly AgentDefinition[] }
+  | { readonly kind: 'defaultAgent'; readonly items: readonly AgentName[] }
   | { readonly kind: 'skills'; readonly items: readonly SkillDefinition[] }
   | { readonly kind: 'hooks'; readonly items: readonly Hook[] }
   | { readonly kind: 'instructions'; readonly items: readonly File[] }
@@ -90,8 +91,9 @@ export function catalogOf({ found, home, root, registered = [], declared = [] }:
     }
   }
 
-  const add = (agent: AgentRecord) => {
-    if (!agents.has(agent.name)) agents.set(agent.name, agent)
+  const defaultAgent = here.flatMap((each) => (each.kind === 'defaultAgent' ? each.items : []))[0]?.name
+  const add = (agent: Omit<AgentRecord, 'isDefault'>) => {
+    if (!agents.has(agent.name)) agents.set(agent.name, { ...agent, isDefault: agent.name === defaultAgent })
   }
   for (const base of bases) {
     for (const [name, parts] of agentsUnder(base, found)) {
@@ -145,7 +147,7 @@ function agentsUnder(base: string, found: readonly CatalogFile[]): Map<string, A
   return agents
 }
 
-function agentOf(base: string, name: string, parts: AgentParts, roles: ReadonlyMap<string, Role>, errors: string[]): AgentRecord | undefined {
+function agentOf(base: string, name: string, parts: AgentParts, roles: ReadonlyMap<string, Role>, errors: string[]): Omit<AgentRecord, 'isDefault'> | undefined {
   const main = parts.agent ?? parts.file
   if (main === undefined) return undefined
   if (parts.agent !== undefined && parts.file !== undefined) errors.push(`${parts.file.path} and ${parts.agent.path} both define the agent ${name}, so only the folder does. Delete one.`)
