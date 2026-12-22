@@ -67,11 +67,12 @@ const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep
 
 const weekdayNames = ['Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Wed']
 
+const twoDigits = (value: number) => String(value).padStart(2, '0')
+
 const zonePartsOf = (time: Date) => {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).formatToParts(time).map((part) => [part.type, part.value]))
-  const [year, month, day] = [Number(parts['year']), Number(parts['month']), Number(parts['day'])]
-  const dayNumber = Date.UTC(year, month - 1, day) / 86_400_000
-  return { year, day, month: monthNames[month - 1] ?? '', weekday: weekdayNames[dayNumber % 7] ?? '', clock: `${parts['hour']}:${parts['minute']}`, dayNumber }
+  const [year, month, day] = [time.getFullYear(), time.getMonth(), time.getDate()]
+  const dayNumber = Date.UTC(year, month, day) / 86_400_000
+  return { year, day, month: monthNames[month] ?? '', weekday: weekdayNames[dayNumber % 7] ?? '', clock: `${twoDigits(time.getHours())}:${twoDigits(time.getMinutes())}`, dayNumber }
 }
 
 export function timeLabel(at: string, options: TimeLabelOptions = {}): string {

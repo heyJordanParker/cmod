@@ -206,3 +206,20 @@ test('timeLabel reads a time of a #time reference written to the minute', () => 
     expect(timeLabel('2026-12-22T12:25Z', { now: new Date('2026-12-22T12:30:00Z') })).toBe('5m ago')
   })
 })
+
+test('timeLabel reads every row where the runtime has no Intl, as Herdr runs a mod in QuickJS', () => {
+  const kept = Object.getOwnPropertyDescriptor(globalThis, 'Intl')
+  Reflect.deleteProperty(globalThis, 'Intl')
+  try {
+    inZone('Europe/Helsinki', () => {
+      const now = '2026-12-22T12:30:00Z'
+
+      expect(labelsOf('2026-12-22T12:25:00Z', now)).toEqual(['5m ago', '14:25'])
+      expect(labelsOf('2026-12-21T16:30:00Z', now)).toEqual(['20h ago', 'yesterday 18:30'])
+      expect(labelsOf('2026-12-19T12:30:00Z', now)).toEqual(['3d ago', 'Sat 19 Dec 14:30'])
+      expect(labelsOf('2025-11-02T12:30:00Z', now)).toEqual(['2 Nov 2025', '2 Nov 2025 14:30'])
+    })
+  } finally {
+    if (kept !== undefined) Object.defineProperty(globalThis, 'Intl', kept)
+  }
+})

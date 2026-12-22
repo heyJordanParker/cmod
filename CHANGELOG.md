@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `timeLabel` works where the runtime has no `Intl`, as in Herdr's QuickJS. It reads the reader's zone through `Date`'s local getters, so every label stays the same.
+
 ## [33.12.1] - 2026-12-22
 
 ### Fixed
