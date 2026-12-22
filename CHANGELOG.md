@@ -11,6 +11,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod telemetry sum` prints `missing`, the replies a session made with no request in its telemetry, and counts their tokens and no dollars. `telemetry.sum` answers it in each `CostRow`. A session that started before its telemetry was on shows up there instead of nowhere.
 - `CostRow.isInferred` is `true`, and `cmod telemetry sum` prints `~` before the cost, when a sum holds requests priced from their tokens and a public price table.
 
+### Fixed
+
+- The prompt an agent starts a session with counts to the thread it names in `cmod telemetry sum --by task`. It counted to `none`, as a prompt a person types does.
+
 ## [33.1.0] - 2026-12-22
 
 ### Added
