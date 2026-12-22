@@ -669,6 +669,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen, 
           return { ...(agent === undefined ? {} : { agent }), ...(found === undefined ? {} : { project: basename(found.repository ?? found.project) }) }
         },
         commits: (since) => commitsIn(telemetry, since),
+        replies: async (within) => index.readReplies({ ...within, device: (await device).device?.id ?? noDevice }),
       },
     }),
     programs: {

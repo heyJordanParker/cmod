@@ -1,9 +1,11 @@
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from 'bun:test'
+import { Database } from 'bun:sqlite'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commitHooks } from '../src/commits.js'
 import { capture, run } from '../src/process.js'
-import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawningTestLimitMs, writeFiles } from './cmod.js'
+import { openTelemetry } from '../src/telemetry.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
 import { deviceHome, listsDevices, stopAll } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -146,8 +148,38 @@ test("a session's commit and its amend are recorded beside the repository's own 
   }
 })
 
-const requestsOf = (session: string, requests: readonly { readonly at: string; readonly costUsd: number }[]) => ({
-  resourceLogs: [{ scopeLogs: [{ logRecords: requests.map(({ at, costUsd }) => ({ timeUnixNano: nanos(at), attributes: Object.entries({ 'event.name': 'api_request', 'session.id': session, model: 'claude-opus-5-6', query_source: 'repl_main_thread' }).map(([key, value]) => ({ key, value: text(value) })).concat([{ key: 'cost_usd', value: { doubleValue: costUsd } as never }, { key: 'duration_ms', value: { intValue: '1000' } as never }]) })) }] }],
+const requestsOf = (session: string, requests: readonly { readonly at: string; readonly costUsd: number; readonly tokens?: Readonly<Record<string, number>> }[]) => ({
+  resourceLogs: [{ scopeLogs: [{ logRecords: requests.map(({ at, costUsd, tokens = {} }) => ({ timeUnixNano: nanos(at), attributes: Object.entries({ 'event.name': 'api_request', 'session.id': session, model: 'claude-opus-5-6', query_source: 'repl_main_thread' }).map(([key, value]) => ({ key, value: text(value) })).concat([{ key: 'cost_usd', value: { doubleValue: costUsd } as never }, { key: 'duration_ms', value: { intValue: '1000' } as never }, ...Object.entries(tokens).map(([key, value]) => ({ key, value: { intValue: String(value) } as never }))]) })) }] }],
+})
+
+test('cmod telemetry sum counts each reply that has no request, with its tokens, and none a fork copied, from the last minute, or from another device', async () => {
+  const port = freePort()
+  const thread = 'th_aaaabbbbcccc'
+  const now = Date.now()
+  const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString()
+  const transcript = (home: string) => {
+    const row = (type: string, uuid: string, minutesAgo: number, fields: object) => ({ type, uuid, sessionId: 'worker', timestamp: at(minutesAgo), cwd: join(home, 'work'), ...fields })
+    const reply = (uuid: string, minutesAgo: number, output: number) => row('assistant', uuid, minutesAgo, { message: { id: `msg_${uuid}`, role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text: 'Done' }], usage: { input_tokens: 1, output_tokens: output, cache_read_input_tokens: 100, cache_creation_input_tokens: 10 } } })
+    return [row('user', 'u1', 60, { message: { role: 'user', content: `<cmod-message from="planner">\nBuild #${thread}\n</cmod-message>` } }), { ...reply('a1', 59, 1), forkedFrom: { sessionId: 'planner', messageUuid: 'a1' } }, reply('a2', 58, 2), reply('a3', 57, 3), reply('a3', 57, 4), row('attachment', 'n1', 40, { attachment: { type: 'hook_additional_context', hookName: 'SessionStart', content: [`<cmod_mod>\nAs of ${at(40)}, this session runs on linux, a linux x64 computer with the cmod device id dc896649b2c644849a1caf192c072c77.\n</cmod_mod>`] } }), row('user', 'u2', 39, { message: { role: 'user', content: 'Go on' } }), reply('a4', 38, 6), row('attachment', 'n2', 2, { attachment: { type: 'hook_additional_context', hookName: 'SessionStart', content: [`<cmod_mod>\nAs of ${at(2)}, this session runs on mac, a darwin arm64 computer with the cmod device id 11111111111111111111111111111111.\n</cmod_mod>`] } }), row('user', 'u3', 1, { message: { role: 'user', content: 'Go on' } }), reply('a5', 0, 5)].map((each) => JSON.stringify(each)).join('\n') + '\n'
+  }
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', (home) => ({ 'work/.keep': '', [`.claude/projects/${join(home, 'work').replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: transcript(home) }), { CMOD_TELEMETRY_PORT: port })
+  await cmodWith(mac.home, {}, 'sessions', 'index')
+  await exported(port, '/v1/logs', requestsOf('worker', [{ at: at(58), costUsd: 1, tokens: { input_tokens: 1, output_tokens: 2, cache_read_tokens: 100, cache_creation_tokens: 10 } }]))
+  const { rows } = JSON.parse((await cmod(mac.home, 'telemetry', 'sum', '--json', '--by', 'task')).stdout) as { readonly rows: readonly object[] }
+
+  expect(rows).toEqual([{ group: { task: thread }, costUsd: 1, isInferred: false, input: 2, output: 6, cacheRead: 200, cacheCreation: 20, requests: 1, missing: 1, activeMs: 1000 }])
+})
+
+test('the requests an older cmod stored are kept, each with the price its harness sent', async () => {
+  const path = join(await temporaryHome(), 'telemetry.sqlite')
+  const older = new Database(path)
+  older.exec("create table requests (trace text not null, span text not null, session text not null, at integer not null, model text not null, kind text not null, input integer not null, output integer not null, cacheRead integer not null, cacheCreation integer not null, costUsd real, durationMs integer, primary key (trace, span)); insert into requests values ('t', 's', 'worker', 1797900000000, 'claude-opus-5-6', 'turn', 1, 2, 3, 4, 5, 1000)")
+  older.close()
+  const telemetry = openTelemetry(path)
+  const kept = telemetry.requests({})
+  telemetry.close()
+
+  expect(kept).toEqual([{ session: 'worker', at: '2026-12-22T00:40:00.000Z', model: 'claude-opus-5-6', kind: 'turn', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000, isInferred: false }])
 })
 
 test('cmod telemetry sum counts each request to the thread its turn works on, a background report to the turn that started the work, a commit to the turns before it on its task, and one of a session that keeps no transcript to none', async () => {

@@ -1,4 +1,4 @@
-import type { Opening } from './history.js'
+import type { Opening, ReplyUsage } from './history.js'
 import { contextOf } from '@cmodjs/core/src/runtime/mail-context.js'
 import { Person } from '@cmodjs/core/src/session/context/turn/message/sender.js'
 import { canonicalId } from './board/aliases.js'
@@ -13,11 +13,13 @@ export type CostFilter = { readonly since?: string; readonly until?: string; rea
 export type CostRow = {
   readonly group: Readonly<Partial<Record<CostKey, string>>>
   readonly costUsd: number
+  readonly isInferred: boolean
   readonly input: number
   readonly output: number
   readonly cacheRead: number
   readonly cacheCreation: number
   readonly requests: number
+  readonly missing: number
   readonly activeMs: number
 }
 
@@ -29,7 +31,10 @@ export type CostSources = {
   startOf(session: string): { readonly task?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }
   placeOf(session: string): Promise<{ readonly agent?: string; readonly project?: string }>
   commits(since: string): readonly Commit[]
+  replies(within: { readonly since: string; readonly until: string }): Promise<readonly ReplyUsage[]>
 }
+
+export type MissedRequest = StoredRequest & { readonly isMissing: true }
 
 type Turn = { readonly session: string; readonly at: string; readonly tasks: readonly string[] }
 
@@ -90,7 +95,18 @@ function createTurns(sources: CostSources, since: string) {
   return turnAt
 }
 
-export async function sumCosts(requests: readonly StoredRequest[], filter: CostFilter, by: readonly CostKey[], sources: CostSources): Promise<readonly CostRow[]> {
+export function missedReplies(replies: readonly ReplyUsage[], requests: readonly StoredRequest[]): readonly MissedRequest[] {
+  const keyOf = ({ session, model, input, output, cacheRead, cacheCreation }: ReplyUsage | StoredRequest) => [session, model, input, output, cacheRead, cacheCreation].join(' ')
+  const sent = new Map<string, number>()
+  for (const request of requests) sent.set(keyOf(request), (sent.get(keyOf(request)) ?? 0) + 1)
+  return replies.flatMap(({ task, ...reply }) => {
+    const left = sent.get(keyOf({ task, ...reply })) ?? 0
+    sent.set(keyOf({ task, ...reply }), left - 1)
+    return left > 0 ? [] : [{ ...reply, kind: task === '' ? 'turn' : 'subagent', costUsd: null, durationMs: null, isInferred: false, isMissing: true }]
+  })
+}
+
+export async function sumCosts(requests: readonly (StoredRequest | MissedRequest)[], filter: CostFilter, by: readonly CostKey[], sources: CostSources): Promise<readonly CostRow[]> {
   const since = requests.reduce((earliest, { at }) => (at < earliest ? at : earliest), new Date().toISOString())
   const turnAt = createTurns(sources, since)
   const needsTurns = filter.task !== undefined || filter.commit !== undefined || by.includes('task') || by.includes('commit')
@@ -115,7 +131,7 @@ export async function sumCosts(requests: readonly StoredRequest[], filter: CostF
     return place
   }
   const task = filter.task === undefined ? undefined : canonicalId(filter.task)
-  type Group = { readonly group: CostRow['group']; readonly held: StoredRequest[] }
+  type Group = { readonly group: CostRow['group']; readonly held: (StoredRequest | MissedRequest)[] }
   const groups = new Map<string, Group>()
   for (const request of requests) {
     const turn = needsTurns ? await turnAt(request.session, request.at) : undefined
@@ -137,11 +153,13 @@ export async function sumCosts(requests: readonly StoredRequest[], filter: CostF
     .map(({ group, held }) => ({
       group,
       costUsd: total(held, (each) => each.costUsd ?? 0),
+      isInferred: held.some((each) => each.isInferred),
       input: total(held, (each) => each.input),
       output: total(held, (each) => each.output),
       cacheRead: total(held, (each) => each.cacheRead),
       cacheCreation: total(held, (each) => each.cacheCreation),
-      requests: held.length,
+      requests: held.filter((each) => !('isMissing' in each)).length,
+      missing: held.filter((each) => 'isMissing' in each).length,
       activeMs: lengthOfUnion(held.map((each) => [Date.parse(each.at) - (each.durationMs ?? 0), Date.parse(each.at)])),
     }))
     .toSorted((one, other) => other.costUsd - one.costUsd)
@@ -152,7 +170,7 @@ export function mergedRows(rows: readonly CostRow[]): readonly CostRow[] {
   for (const row of rows) {
     const key = JSON.stringify(row.group)
     const held = merged.get(key)
-    merged.set(key, held === undefined ? row : { group: row.group, costUsd: held.costUsd + row.costUsd, input: held.input + row.input, output: held.output + row.output, cacheRead: held.cacheRead + row.cacheRead, cacheCreation: held.cacheCreation + row.cacheCreation, requests: held.requests + row.requests, activeMs: held.activeMs + row.activeMs })
+    merged.set(key, held === undefined ? row : { group: row.group, costUsd: held.costUsd + row.costUsd, isInferred: held.isInferred || row.isInferred, input: held.input + row.input, output: held.output + row.output, cacheRead: held.cacheRead + row.cacheRead, cacheCreation: held.cacheCreation + row.cacheCreation, requests: held.requests + row.requests, missing: held.missing + row.missing, activeMs: held.activeMs + row.activeMs })
   }
   return [...merged.values()].toSorted((one, other) => other.costUsd - one.costUsd)
 }

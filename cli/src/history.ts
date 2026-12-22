@@ -6,6 +6,7 @@ import { devicePath } from '@cmodjs/core/src/records.js'
 import { dataFolder, holdsMetadata, isAtLeast, isObject, sessionMetadataFrom, settingsRow, storeFolder, type Metadata, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { ContextEnd, ContextStart } from '@cmodjs/core/src/session/context/context.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
+import type { Request } from '@cmodjs/core/src/telemetry.js'
 import { Message, messagesOf, rowOfLine, searchText, type Message as SessionMessage, type Unplaced } from '@cmodjs/core/src/session/context/turn/message/message.js'
 import { Note } from '@cmodjs/core/src/session/context/turn/message/note.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
@@ -51,8 +52,12 @@ export type Scope = { readonly project: string; readonly everyProject: boolean; 
 
 export type IndexedSession = SessionData & { readonly transcriptPath: string; readonly settings?: Metadata; readonly chosen?: { readonly model?: string; readonly effort?: string; readonly agentType?: string } }
 
-const schema = `
-create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
+const repliesTable = `
+create table replies (session text not null, id text not null, task text not null, device text, at text not null, model text not null, input integer not null, output integer not null, cacheRead integer not null, cacheCreation integer not null, primary key (session, id)) without rowid;
+create index replies_by_at on replies (at);
+`
+
+const schema = `${repliesTable}create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
 create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text, indexed_by integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text, built integer not null default 0, repository_root text, model_choice text, effort_choice text, agent_choice text);
 create table folders (id integer primary key, path text not null unique);
 create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
@@ -64,7 +69,7 @@ create table tasks (session text not null, id text not null, title text not null
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 30
+const indexVersion = 31
 
 const parseVersion = 4
 
@@ -76,6 +81,7 @@ const migrations: Readonly<Record<number, string>> = {
   28: 'alter table sessions add column model_choice text;\nalter table sessions add column effort_choice text;',
   29: "update sessions set model = '', indexed_by = 0 where model = '<synthetic>';",
   30: 'alter table sessions add column agent_choice text;',
+  31: repliesTable,
 }
 
 const syntheticModel = '<synthetic>'
@@ -378,6 +384,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     setRepository: written('setRepository'),
     forgetRepository: written('forgetRepository'),
     seedRepositories: written('seedRepositories'),
+    readReplies: read('readReplies', reads),
     repositoryAt: read('repositoryAt', reads),
     placeOf: read('placeOf', reads),
     unrootedSessions: read('unrootedSessions', reads),
@@ -756,6 +763,7 @@ export function readSession(history: History, transcripts: readonly Transcript[]
     let summary = emptySummary()
     const reached = new Map<string, number>()
     let pending = 0
+    const keepReply = replyKeeper(catalog, main.session)
     const stop = { isOutOfTime: false }
     let holding: Where | undefined
     const resting = (path: string, offset: number) => (holding?.transcript.path === path ? holding.line.offset : offset)
@@ -776,6 +784,7 @@ export function readSession(history: History, transcripts: readonly Transcript[]
       const { transcript, line, raw, changes } = step
       if (transcript.task === undefined) noteRow(summary, main.session, raw)
       saveChanges(history, writes, main.session, generation, located(step), step.released === undefined ? undefined : located(step.released), changes)
+      keepReply(transcript.task ?? '', raw, changes)
       holding = step.holding
       reached.set(transcript.path, line.offset + line.length + 1)
       pending += line.length
@@ -1264,7 +1273,7 @@ export function removeSession(history: History, session: SessionId): void {
 function forgetSession(history: History, session: SessionId, writes: ShardWrites): void {
   const { catalog } = history
   for (const week of sessionWeeks(catalog, session)) writes.forget(week, session)
-  for (const table of ['turns', 'contexts', 'tasks']) catalog.query(`delete from ${table} where session = ?`).run(session)
+  for (const table of ['turns', 'contexts', 'tasks', 'replies']) catalog.query(`delete from ${table} where session = ?`).run(session)
   catalog.query('update files set offset = 0 where session = ?').run(session)
   catalog.query('update sessions set state = null where id = ?').run(session)
 }
@@ -1272,7 +1281,7 @@ function forgetSession(history: History, session: SessionId, writes: ShardWrites
 function forgetTask(history: History, session: SessionId, task: string, writes: ShardWrites): void {
   const { catalog } = history
   for (const week of sessionWeeks(catalog, session)) writes.forget(week, session, `m.task = (select id from names where name = ${sqlText(task)})`)
-  for (const table of ['turns', 'contexts']) catalog.query(`delete from ${table} where session = ? and task = ?`).run(session, task)
+  for (const table of ['turns', 'contexts', 'replies']) catalog.query(`delete from ${table} where session = ? and task = ?`).run(session, task)
   catalog.query('update files set offset = 0 where session = ? and task = ?').run(session, task)
   const state = stateOf(catalog, session)
   const owner = state?.tasks[task]
@@ -1471,6 +1480,29 @@ export function readTurns(history: History, request: { readonly session: Session
   })
 }
 
+export type ReplyUsage = Pick<Request, 'model' | 'input' | 'output' | 'cacheRead' | 'cacheCreation'> & { readonly session: string; readonly task: string; readonly at: string }
+
+function replyKeeper(catalog: Database, session: SessionId): (task: string, raw: Raw, changes: readonly SessionChange[]) => void {
+  const keep = catalog.query('insert or replace into replies (session, id, task, device, at, model, input, output, cacheRead, cacheCreation) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  const ranOn = new Map<string, string | null>()
+  const deviceOf = (task: string) => {
+    const device = ranOn.get(task) ?? catalog.query<{ device: string | null }, [string, string]>("select json_extract(device, '$.id') as device from turns where session = ? and task = ? order by opened_at desc limit 1").get(session, task)?.device ?? null
+    ranOn.set(task, device)
+    return device
+  }
+  return (task, raw, changes) => {
+    for (const change of changes) if (change.type === TurnStart) ranOn.set(change.turn.prompt.task ?? '', change.turn.device?.id ?? null)
+    const counts = countsOfRow(raw)
+    const message = raw['message']
+    if (counts === undefined || raw['forkedFrom'] !== undefined || !isObject(message) || typeof message['id'] !== 'string' || typeof raw['timestamp'] !== 'string') return
+    keep.run(session, message['id'], task, deviceOf(task), raw['timestamp'], counts.model, counts.input, counts.output, counts.cacheRead, counts.cacheCreation)
+  }
+}
+
+export function readReplies(history: History, { since, until, device }: { readonly since: string; readonly until: string; readonly device: string }): ReplyUsage[] {
+  return history.catalog.query<ReplyUsage, [string, string, string]>('select session, task, at, model, input, output, cacheRead, cacheCreation from replies where at >= ? and at < ? and (device is null or device = ?) order by at').all(since, until, device)
+}
+
 export type Opening = { readonly at: string; readonly prompts: readonly { readonly prompt: Prompt; readonly isFirst: boolean }[] }
 
 type OpeningPlace = Place & { readonly type: string; readonly at: number }
@@ -1622,12 +1654,17 @@ export function readUsage(request: { readonly session: SessionId; readonly proje
   return usage ?? { model: '', contextWindow: {} }
 }
 
-export function usageOfRow(raw: Raw | undefined): Usage | undefined {
+function countsOfRow(raw: Raw | undefined): Pick<ReplyUsage, 'model' | 'input' | 'output' | 'cacheRead' | 'cacheCreation'> | undefined {
   const message = raw?.['type'] === 'assistant' && isObject(raw['message']) ? raw['message'] : undefined
   const counts = message !== undefined && isObject(message['usage']) ? message['usage'] : undefined
   if (message === undefined || counts === undefined || typeof message['model'] !== 'string' || message['model'] === syntheticModel) return undefined
   const count = (key: string) => (typeof counts[key] === 'number' ? counts[key] : 0)
-  return { model: message['model'], contextWindow: { tokenCount: count('input_tokens') + count('cache_creation_input_tokens') + count('cache_read_input_tokens') + count('output_tokens') } }
+  return { model: message['model'], input: count('input_tokens'), output: count('output_tokens'), cacheRead: count('cache_read_input_tokens'), cacheCreation: count('cache_creation_input_tokens') }
+}
+
+export function usageOfRow(raw: Raw | undefined): Usage | undefined {
+  const counts = countsOfRow(raw)
+  return counts === undefined ? undefined : { model: counts.model, contextWindow: { tokenCount: counts.input + counts.cacheCreation + counts.cacheRead + counts.output } }
 }
 
 function storedDevice(text: string): Device {

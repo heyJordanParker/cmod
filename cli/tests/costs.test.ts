@@ -17,7 +17,7 @@ const opening = (session: string, minute: string, text: string, isFirst = false)
   return { at: at(minute), prompts: [{ prompt, isFirst }] }
 }
 
-const request = (session: string, minute: string, costUsd: number): StoredRequest => ({ session, at: at(minute), model: 'claude-opus-5-6', kind: 'turn', input: 0, output: 0, cacheRead: 0, cacheCreation: 0, costUsd, durationMs: 1000 })
+const request = (session: string, minute: string, costUsd: number): StoredRequest => ({ session, at: at(minute), model: 'claude-opus-5-6', kind: 'turn', input: 0, output: 0, cacheRead: 0, cacheCreation: 0, costUsd, durationMs: 1000, isInferred: false })
 
 const sources = (openings: Readonly<Record<string, readonly ReturnType<typeof opening>[]>>, starts: Readonly<Record<string, ReturnType<CostSources['startOf']>>>): CostSources => ({
   openings: async (session) => openings[session] ?? [],
@@ -25,6 +25,7 @@ const sources = (openings: Readonly<Record<string, readonly ReturnType<typeof op
   startOf: (session) => starts[session] ?? {},
   placeOf: async () => ({}),
   commits: () => [],
+  replies: async () => [],
 })
 
 const byTask = async (requests: readonly StoredRequest[], from: CostSources) => (await sumCosts(requests, {}, ['task'], from)).map(({ group, costUsd }) => [group.task, costUsd])
@@ -55,4 +56,11 @@ test('a prompt that names two threads counts to several, and never to either', a
   const from = sources({ [lead]: [opening(lead, '00', `Compare #${checkout} and #${search}`)] }, {})
 
   expect([await byTask([request(lead, '01', 1)], from), (await sumCosts([request(lead, '01', 1)], { task: checkout }, [], from)).length]).toEqual([[['several', 1]], 0])
+})
+
+test('a sum that holds a request priced from its tokens is inferred, and one of only sent prices is not', async () => {
+  const from = sources({ [lead]: [opening(lead, '00', `Build #${checkout}`), opening(lead, '10', `Answer #${search}`)] }, {})
+  const rows = await sumCosts([{ ...request(lead, '01', 1), isInferred: true }, request(lead, '02', 2), request(lead, '11', 4)], {}, ['task'], from)
+
+  expect(rows.map(({ group, costUsd, isInferred }) => [group.task, costUsd, isInferred])).toEqual([[search, 4, false], [checkout, 3, true]])
 })

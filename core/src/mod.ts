@@ -137,11 +137,13 @@ export type CostKey = 'task' | 'agent' | 'project' | 'commit' | 'session' | 'mod
 export type CostRow = {
   readonly group: Readonly<Partial<Record<CostKey, string>>>
   readonly costUsd: number
+  readonly isInferred: boolean
   readonly input: number
   readonly output: number
   readonly cacheRead: number
   readonly cacheCreation: number
   readonly requests: number
+  readonly missing: number
   readonly activeMs: number
 }
 

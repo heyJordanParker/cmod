@@ -7,7 +7,7 @@ import type { Attributes, Request as ModelRequest } from '@cmodjs/core/src/telem
 import type { Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
 import { passConnections } from './activation.js'
-import { costKeys, mergedRows, sumCosts, type CostFilter, type CostKey, type CostRow, type CostSources } from './costs.js'
+import { costKeys, mergedRows, missedReplies, sumCosts, type CostFilter, type CostKey, type CostRow, type CostSources } from './costs.js'
 
 type Place = Pick<Device, 'id' | 'name'>
 
@@ -21,7 +21,7 @@ export const telemetryPort = (): number => Number(process.env['CMOD_TELEMETRY_PO
 
 export const telemetryEndpoint = (): string => `http://127.0.0.1:${telemetryPort()}`
 
-export type StoredRequest = ModelRequest & { readonly session: string; readonly at: string }
+export type StoredRequest = ModelRequest & { readonly session: string; readonly at: string; readonly isInferred: boolean }
 
 export type Span = {
   readonly trace: string
@@ -49,7 +49,7 @@ const schema = `
 create table if not exists spans (trace text not null, span text not null, parent text, name text not null, session text, start integer not null, end integer not null, attributes text not null, primary key (trace, span));
 create index if not exists spans_by_start on spans (start);
 create index if not exists spans_by_session on spans (session, start);
-create table if not exists requests (trace text not null, span text not null, session text not null, at integer not null, model text not null, kind text not null, input integer not null, output integer not null, cacheRead integer not null, cacheCreation integer not null, costUsd real, durationMs integer, primary key (trace, span));
+create table if not exists requests (trace text not null, span text not null, session text not null, at integer not null, model text not null, kind text not null, input integer not null, output integer not null, cacheRead integer not null, cacheCreation integer not null, costUsd real, durationMs integer, isInferred integer not null default 0, primary key (trace, span));
 create index if not exists requests_by_at on requests (at);
 create index if not exists requests_by_session on requests (session, at);
 create table if not exists translated (id integer primary key check (id = 1), upto integer not null);
@@ -67,6 +67,7 @@ export function openTelemetry(path: string) {
   sqlite.exec('pragma journal_mode = wal')
   sqlite.exec('pragma synchronous = normal')
   sqlite.exec(schema)
+  if (sqlite.query("select 1 from pragma_table_info('requests') where name = 'isInferred'").get() === null) sqlite.exec('alter table requests add column isInferred integer not null default 0')
   const insert = sqlite.query('insert or replace into spans (trace, span, parent, name, session, start, end, attributes) values (?, ?, ?, ?, ?, ?, ?, ?)')
   const keepRequest = sqlite.query('insert or replace into requests (trace, span, session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, durationMs) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   return {
@@ -109,9 +110,9 @@ export function openTelemetry(path: string) {
     },
     requests({ since, until, sessions }: { readonly since?: string; readonly until?: string; readonly sessions?: readonly string[] }): StoredRequest[] {
       return sqlite
-        .query<Omit<StoredRequest, 'at'> & { at: number }, [number, number, string | null]>('select session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, durationMs from requests where at >= ?1 and at < ?2 and (?3 is null or session in (select value from json_each(?3))) order by at')
+        .query<Omit<StoredRequest, 'at' | 'isInferred'> & { at: number; isInferred: number }, [number, number, string | null]>('select session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, durationMs, isInferred from requests where at >= ?1 and at < ?2 and (?3 is null or session in (select value from json_each(?3))) order by at')
         .all(since === undefined ? 0 : Date.parse(since), until === undefined ? Number.MAX_SAFE_INTEGER : Date.parse(until), sessions === undefined ? null : JSON.stringify(sessions))
-        .map((row) => ({ ...row, at: iso(row.at) }))
+        .map((row) => ({ ...row, at: iso(row.at), isInferred: row.isInferred === 1 }))
     },
     sessions: (): (string | null)[] => sqlite.query<{ session: string | null }, []>('select distinct session from spans').all().map((row) => row.session),
     prune(session: string | null, before: number): number {
@@ -219,6 +220,8 @@ const filterOf = (filter: unknown): TelemetryFilter => {
   return filter
 }
 
+const exportedWithinMs = 60_000
+
 const costFields: readonly string[] = ['since', 'until', 'task', 'agent', 'project', 'commit']
 
 const costAskOf = (filter: unknown, options: unknown): { readonly filter: CostFilter; readonly by: readonly CostKey[]; readonly isEvery: boolean } => {
@@ -250,13 +253,19 @@ export function serveTelemetry(telemetry: Telemetry, { here, rolesOf, others, tr
         ),
       ),
     )
+  const missedBy = async ({ since = iso(0), until, sessions }: { readonly since: string | undefined; readonly until: string | undefined; readonly sessions: readonly string[] | undefined }) => {
+    const exported = iso(Date.now() - exportedWithinMs)
+    const replies = (await costs.replies({ since, until: until === undefined || until > exported ? exported : until })).filter(({ session }) => sessions?.includes(session) ?? true)
+    return missedReplies(replies, telemetry.requests({ since: iso(Math.max(0, Date.parse(since) - exportedWithinMs)), sessions: [...new Set(replies.map((reply) => reply.session))] }))
+  }
   return {
     sum: async (given: unknown, options?: unknown): Promise<CostPage> => {
       const { filter, by, isEvery } = costAskOf(given, options)
       await translated()
       const sessions = await sessionsWithin(filter)
       const { since, until } = filter
-      const rows = await sumCosts(telemetry.requests({ ...(since === undefined ? {} : { since }), ...(until === undefined ? {} : { until }), ...(sessions === undefined ? {} : { sessions }) }), filter, by, costs)
+      const requests = telemetry.requests({ ...(since === undefined ? {} : { since }), ...(until === undefined ? {} : { until }), ...(sessions === undefined ? {} : { sessions }) })
+      const rows = await sumCosts([...requests, ...(await missedBy({ since, until, sessions }))], filter, by, costs)
       if (!isEvery) return { rows, unreached: [] }
       const pages = await everywhere((other) => other.sum(filter, by))
       return { rows: mergedRows([...rows, ...pages.flatMap((each) => ('page' in each ? each.page.rows : []))]), unreached: pages.flatMap((each) => ('unreached' in each ? [each.unreached] : [])) }

@@ -23,14 +23,15 @@ device in telemetry.sqlite, never backed up. A session keeps them for the
 telemetry.keep under cmod in its roles' metadata, such as 14d, and for good
 without one.
 
-sum adds up what model requests cost: dollars, tokens by kind, requests, and
-active time, one line for each group of --by, most dollars first. --by takes
+sum adds up what model requests cost: dollars, tokens by kind, requests, the
+replies telemetry missed, with their tokens and no dollars, and active time, one line for each group of --by, most dollars first. --by takes
 ${costKeys.join(', ')},
 once for each key to group by. A request counts to the Board task of the prompt
 that started its turn: the --task it was sent with, else the one thread the
 prompt names. A prompt that names several counts to several, and one that names
 none, or that a person typed, counts to none. A commit's cost holds every turn
-on its task since the session's commit before it.
+on its task since the session's commit before it. A cost with a ~ before it holds
+requests priced from their tokens, because their session sent no price.
 
 query prints each span and event, oldest first, with its device, session, name
 and duration. --session, --role, --name and --attribute narrow it, --since
@@ -134,8 +135,8 @@ function table(by: readonly CostKey[], rows: readonly CostRow[]): string[] {
   if (rows.length === 0) return ['No model requests.']
   const shown = (key: CostKey, value: string) => (key === 'commit' ? value.replace(/\b[0-9a-f]{40}\b/g, (sha) => sha.slice(0, 8)) : value)
   const lines = [
-    [...by, 'cost', 'input', 'output', 'cache read', 'cache write', 'requests', 'active'],
-    ...rows.map((row) => [...by.map((key) => shown(key, row.group[key] ?? 'none')), `$${row.costUsd.toFixed(2)}`, tokens(row.input), tokens(row.output), tokens(row.cacheRead), tokens(row.cacheCreation), String(row.requests), duration(row.activeMs)]),
+    [...by, 'cost', 'input', 'output', 'cache read', 'cache write', 'requests', 'missing', 'active'],
+    ...rows.map((row) => [...by.map((key) => shown(key, row.group[key] ?? 'none')), `${row.isInferred ? '~' : ''}$${row.costUsd.toFixed(2)}`, tokens(row.input), tokens(row.output), tokens(row.cacheRead), tokens(row.cacheCreation), String(row.requests), String(row.missing), duration(row.activeMs)]),
   ]
   const widths = lines[0]?.map((_, column) => Math.max(...lines.map((line) => line[column]?.length ?? 0))) ?? []
   return lines.map((line) => line.map((cell, column) => (column < by.length ? cell.padEnd(widths[column] ?? 0) : cell.padStart(widths[column] ?? 0))).join('  ').trimEnd())
