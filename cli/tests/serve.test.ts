@@ -512,7 +512,9 @@ test("cmod serve wakes a branch in the cmod sessions run pane that waits for it,
   stop()
   listener.stop(true)
 
-  expect(woke.map((text) => (JSON.parse(text) as { argv: string[] }).argv.includes('--resume'))).toEqual([true])
+  const [shell, script] = (JSON.parse(woke[0] ?? '{}') as { argv: string[] }).argv
+  expect([woke.length, shell]).toEqual([1, '/bin/sh'])
+  expect(await Bun.file(String(script)).text()).toContain("'--resume'")
   expect(existsSync(join(home, 'hc-args'))).toBe(false)
 })
 
