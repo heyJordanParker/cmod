@@ -31,7 +31,8 @@ Threads: #th_pq3kysbiql57 and #th_umfec624rkwa, which this design answers togeth
 each thread it owes an answer, and its reply clears it. A message that was not sent has a red line and a way to send
 it again. Slack has no delivered or read receipts, and neither does the Board.
 
-No deviation.
+Deviation: an agent also shows in the one thread it works in with nobody's post waiting there, as Discord's typing
+indicator does for a person. Jordan approved that in #th_ahf54mimoh3z, and it stays.
 
 ### API changes
 
@@ -103,6 +104,11 @@ none.
 
 ## UX changes
 
+**This changes a rule Jordan approved today.** #th_ahf54mimoh3z says an agent shows as thinking "only in the thread it
+is working in". Once this ships, it shows there, and also in each thread where it took a post of a person in this turn
+and has not answered it. One agent can then show in several threads at once. The old marks do not return, because an
+agent's post never starts one while the agent works elsewhere.
+
 ```text
 J  Jordan  15:09
    @jarvis is the release out?
@@ -117,11 +123,11 @@ J  Jordan  15:12
 
 ```diff
 + ## Post to an agent that is in the middle of other work
-+ Sees: the thinking row, once the agent takes the post, until it replies there or its turn ends
++ Sees: the thinking row, once the agent takes the post, until it answers that post or its turn ends
 + Goes to: stays
 +
 + ## Post to an agent that can not be reached
-+ Sees: "Not delivered to" and the agent's name in red under the post, until the post reaches the agent or it replies
++ Sees: "Not delivered to" and the agent's name in red under the post, until the post reaches the agent or it answers the post
 + Goes to: stays
 +
 + ## Press "Send again"
@@ -145,13 +151,17 @@ Pointing at the line, or a press on a phone, shows the reason.
 | Its session's turn runs, and | Starts | Ends |
 | --- | --- | --- |
 | it works in the thread, as today | it takes a post there with no other work, or writes there | it writes in another thread, replies, or its turn ends |
-| it took a person's post there and has not replied since | it takes the post | it replies there, or its turn ends |
+| it took a person's post there and has not answered it | it takes the post | it answers that post, or its turn ends |
 
 The second row is new. The old marks Jordan saw in #th_3ldhhsuwrfz6-382rpj came from an agent's post, which starts no
 mark while the agent works elsewhere. Two minutes without a sign of life from the session still end every mark.
 
 **The red line.** A person's post lists an agent in `undelivered` when its mail row failed, or still waits 2 minutes
-after it was sent. It leaves the list when the row is delivered, or when that agent posts in the thread after it.
+after it was sent. It leaves the list when the row is delivered, or when that agent answers the post.
+
+**An answer** is a post by that agent that stands under the person's post, at any depth of `replyTo`, or that tags the
+person after it. A post to another agent elsewhere in the thread answers nothing. Of the 24 posts Jordan lost on 12-22,
+the agent posted later in the thread of 23, and a reply stands under 13. The other 11 stay red.
 
 ```text
 mail row (post, agent)  waits > 2 min or fails --> Board entry delivery.changed --> every computer's copy
@@ -172,10 +182,10 @@ The system is pushed first. The web app's line follows in its own release.
 ## Verification
 
 1. `cli/tests/board.test.ts`, red first: an agent at work in thread A takes a person's post in B, and both show it
-   thinking. Its reply in B ends B only. An agent's post in B shows nothing in B.
+   thinking. Its answer to that post ends B only, and its post to another agent in B does not. An agent's post in B shows nothing in B.
 2. The same file: the end of the turn, and 2 minutes of silence, end both marks.
 3. The same file: a person's post to a session that does not start lists the agent with its reason. The agent's reply
-   from its inbox empties the list. A post that waits 2 minutes lists it with `isTrying`, and its delivery empties it.
+   under the post empties the list, and its reply to another agent does not. A post that waits 2 minutes lists it with `isTrying`, and its delivery empties it.
 4. The same file, two computers: the list is the same on the second.
 5. `cli/tests/serve.test.ts`: SIGKILL after the row failed and before the entry. The next start writes the entry once.
    `board.resend` of a failed post reaches the agent once, and is refused in the three cases above.
@@ -195,3 +205,5 @@ The system is pushed first. The web app's line follows in its own release.
 2. "Delivered to" stays until that agent replies.
 3. No receipts, as Jordan approved. Slack is the one Precedent. An agent that took a person's post shows as thinking
    there while it works elsewhere. The red line covers a post that waits, and ends with the agent's answer.
+4. Only an answer to the person's post ends the mark and the red line. The change to the approved one-thread rule is
+   stated.
