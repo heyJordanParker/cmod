@@ -2302,7 +2302,7 @@ test("a session tells cmod serve its model answers, naming each message the requ
   await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'here', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' })
   await step(0)
   await step(1, 'agent-1')
-  await here.router.dispatch('tool.call', { tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_1' } as never, async () => ({}) as never)
+  await here.router.dispatch('tool.call', { tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_1' }, async () => ({}) as never)
   await step(2)
   await settled(here)
 
