@@ -4,6 +4,7 @@ import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { SessionDevice } from '@cmodjs/core/src/runtime/interfaces.js'
 import { created, next, type RecordEvent, type RecordProcess, type RecordState, type RecordStop } from '@cmodjs/core/src/session/record.js'
 import { ConflictError } from '@cmodjs/core/src/store.js'
+import type { BoardListener } from '@cmodjs/core/src/runtime/board-calls.js'
 import type { Database } from './database.js'
 
 export const sessionsDatabase = 'sessions'
@@ -21,6 +22,7 @@ export type SessionRecord = {
   readonly data?: SessionData
   readonly chosen?: ChosenSettings
   readonly started?: SessionStarted
+  readonly boardListeners?: readonly BoardListener[]
 }
 
 export type Launch = { readonly session: SessionId; readonly openedAt: string; readonly harness: string; readonly cwd: string; readonly pid?: number; readonly terminal?: string; readonly listedAt?: string; readonly started?: SessionData }
@@ -113,6 +115,8 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
       change(to, (record) => ({ ...record, ...moved }))
       this.forget(from)
     },
+    boardListenersOf: (session: SessionId): readonly BoardListener[] => recordOf(session).boardListeners ?? [],
+    keepBoardListeners: (session: SessionId, boardListeners: readonly BoardListener[]): void => void change(session, (record) => ({ ...record, boardListeners })),
     startedOf: (session: SessionId): SessionData | undefined => recordOf(session).data,
     chosenOf: (session: SessionId): ChosenSettings | undefined => recordOf(session).chosen,
     chosen: (): readonly (readonly [SessionId, ChosenSettings])[] => [...records].flatMap(([session, { chosen }]) => (chosen === undefined ? [] : [[session, chosen] as const])),

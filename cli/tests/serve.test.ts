@@ -494,6 +494,36 @@ esac
   expect(noted).toMatch(/open of session ended: index getSession \d+ ms, waited \d+ ms for the worker/)
 })
 
+test("cmod serve started again still holds a running copy's Board call for its agent's own session, and the listener that comes back decides cmod board in the copy's shell", async () => {
+  const home = await servedFiles(await temporaryHome())
+  const stored = join(home, '.local/share/cmod')
+  const first = await servedHome({}, home)
+  await first.stopped()
+  const database = new Database(join(stored, 'mail.sqlite'))
+  database.query("insert into agents (id, createdAt) values ('ag_jarvisagent2', '2026-12-22T10:00:00.000Z')").run()
+  database.query("insert into agent_sessions (session, agent, at, isBranch) values ('jarvis', 'ag_jarvisagent2', '2026-12-22T10:00:00.000Z', 0), ('copy', 'ag_jarvisagent2', '2026-12-22T10:00:01.000Z', 1)").run()
+  database.close()
+  const store = openStore(join(stored, 'cmod.sqlite'))
+  sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined).keepBoardListeners(SessionId.parse('copy'), [{ caller: 'recall', matcher: { method: 'inbox.items' } }])
+  store.close()
+  const { client, stop } = await servedHome({}, home)
+  let isSettled = false
+
+  const reading = client.request('cmod/Board.inboxItems', ['copy', {}]).finally(() => void (isSettled = true))
+  await client.request('cmod/Board.channels', ['copy'])
+  const wasHeld = !isSettled
+  const jarvis = connectRpc({ call: addressCall(bunFetch, `unix:${join(stored, 'serve.sock')}`), handle: async (method) => (method === '$/before' ? { result: { items: [], older: null, mentions: 0, unread: 7 } } : null), clock: bunClock(true), keepsConnecting: true })
+  clients.push(jarvis)
+  await jarvis.request('$/registerSession', { session: 'jarvis', project: project(home), cwd: project(home) })
+  await jarvis.request('$/listen', { id: '1', interface: 'cmod/Board', event: 'Call', kind: 'before', caller: 'recall', matcher: { method: 'inbox.items' } })
+  const read = await reading
+  const printed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'copy' }, 'board', 'inbox', '--json')
+  stop()
+
+  expect([wasHeld, read]).toEqual([true, { items: [], older: null, mentions: 0, unread: 7 }])
+  expect(JSON.parse(printed.stdout)).toMatchObject({ unread: 7 })
+})
+
 test("cmod serve wakes a branch in the cmod sessions run pane that waits for it, and starts no terminal of its own", async () => {
   const { home, act, mailChanges, stop } = await servedHome()
   const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))

@@ -1,6 +1,6 @@
 import type { AgentSettings as ClaudeAgentSettings, CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
 import type { AgentDefinition, AgentRecord, File, Folder, Hook as HarnessHook, Listed, Project, SkillDefinition, Tool } from '../agent.js'
-import type { BoardAttachment, BoardBlockedBy, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
+import type { BoardAttachment, BoardBlockedBy, BoardCall, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { BoundKey, LinkedRules, Plugin, PluginChange, SettingChange, TextFile } from '../plugins.js'
 import type { Device } from '../session/context/turn/device.js'
@@ -79,7 +79,7 @@ declare module 'claude-code' {
         inboxPause(as: string | null, until: string | null): { until: string | null }
         inboxLevel(as: string | null, channel: string, level: string): { channel: string; level: string }
       }
-      events: { Change: BoardChange; Event: BoardEvent; Post: BoardWrite }
+      events: { Change: BoardChange; Event: BoardEvent; Post: BoardWrite; Call: BoardCall }
     }
     'cmod/Sessions': {
       methods: {

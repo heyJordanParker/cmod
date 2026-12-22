@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { defineMod, provide, providers, sessions, type Provided, type Session } from '../../src/mod.js'
+import { defineMod, provide, providers, sessions, type BoardCall, type Provided, type Session } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals, type TerminalRecord } from '../../src/runtime/interfaces.js'
 import { changeGapMs, deviceRestMs, deviceWaitMs, listenerMs } from '../../src/runtime/deadline.js'
@@ -297,6 +297,108 @@ test("a beforePost listener that did not answer its last ask is skipped for list
   const second = await Promise.race([post(), new Promise((resolve) => void setTimeout(() => resolve('waiting'), 50))])
 
   expect(second).toEqual([])
+})
+
+const boardOfCopies = async (computer: Partial<Computer> = memoryMail()) => {
+  const calls: unknown[][] = []
+  const board = {
+    label: async (...args: unknown[]) => (calls.push(['label', ...args]), { ok: true }),
+    inboxItems: async (...args: unknown[]) => (calls.push(['inboxItems', ...args]), { items: ['every thread'] }),
+    thread: async (...args: unknown[]) => (calls.push(['thread', ...args]), { replies: [] }),
+  }
+  const served = servedComputer({}, {}, { board, computer: { ...noSessions, session: (session) => sessionNamed(session, true), start: async (task) => ({ id: SessionId.parse(String(task.id)), title: 'Copy', openedBy: '', openedAt: '2026-12-22T16:00:00.000Z' }), ...computer } })
+  const plugin = async (session: string, decide?: (call: BoardCall) => unknown, listening: object = {}) => {
+    const client = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async (method, params) => (method === '$/before' ? decide?.((params as { payload: BoardCall }).payload) : null), clock: retriesAtOnce })
+    await client.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app' })
+    if (decide !== undefined) await client.request(listenMethod, { id: '1', interface: boardInterface, event: 'Call', kind: 'before', caller: 'recall', matcher: { method: { regexp: '^(label|inbox\\.items)$', flags: '' } }, ...listening })
+    return client
+  }
+  const shell = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const ask = (method: string, ...args: unknown[]) => shell.request(methodName(boardInterface, method), args).catch((error: unknown) => (error as Error).message)
+  const copy = (id: string) => shell.request(methodName(sessionsInterface, 'start'), [{ id, parent: 'jarvis', asAgent: true, title: 'Copy', prompt: 'Go.' }])
+  return { ...served, calls, plugin, ask, copy }
+}
+
+const turns = async () => {
+  for (let turn = 0; turn < 50; turn += 1) await Promise.resolve()
+  await new Promise<void>((resolve) => void setTimeout(resolve, 5))
+}
+
+test("board.beforeCall in the agent's own session answers a copy's inbox, changes its arguments, and refuses its label, and no call of another agent or method reaches it", async () => {
+  const { plugin, ask, copy, calls } = await boardOfCopies()
+  const heard: BoardCall[] = []
+  await plugin('jarvis', (call) => {
+    heard.push(call)
+    if (call.method === 'inbox.items') return { result: { items: [`only ${call.session}`] } }
+    return call.args[0] === 'th_mine' ? { args: ['th_mine', { set: { verdict: 'accepted', by: call.session } }] } : { refuse: 'another session answers this thread' }
+  })
+  await copy('copy')
+  await plugin('copy')
+  await plugin('other')
+
+  const inbox = await ask('inboxItems', 'copy', { unread: true })
+  const labeled = await ask('label', 'copy', 'th_mine', { set: { verdict: 'accepted' } })
+  const refusedLabel = await ask('label', 'copy', 'th_theirs', {})
+  await ask('thread', 'copy', 'th_mine')
+  await ask('label', 'other', 'th_theirs', {})
+  await ask('label', null, 'th_theirs', {})
+
+  expect(inbox).toEqual({ items: ['only copy'] })
+  expect(labeled).toEqual({ ok: true })
+  expect(refusedLabel).toBe('A beforeCall listener refused label: another session answers this thread')
+  expect(heard.map(({ session, method }) => `${session} ${method}`)).toEqual(['copy inbox.items', 'copy label', 'copy label'])
+  expect(calls).toEqual([['label', 'copy', 'th_mine', { set: { verdict: 'accepted', by: 'copy' } }], ['thread', 'copy', 'th_mine'], ['label', 'other', 'th_theirs', {}], ['label', null, 'th_theirs', {}]])
+})
+
+test("a copy's call waits while its agent's own session restarts, and the listener that comes back decides it", async () => {
+  const { plugin, ask, copy, calls } = await boardOfCopies()
+  const first = await plugin('jarvis', () => undefined)
+  await copy('copy')
+  await first.close()
+
+  const labeling = ask('label', 'copy', 'th_1', {})
+  await turns()
+  const writtenWhileAway = calls.length
+  await plugin('jarvis', () => ({ refuse: 'decided after the restart' }))
+
+  expect(writtenWhileAway).toBe(0)
+  expect(await labeling).toBe('A beforeCall listener refused label: decided after the restart')
+  expect(calls).toEqual([])
+})
+
+test("a copy's call is refused, and nothing is written, once its agent's own session is away for listenerMs, and a new cmod serve on the same store holds it too", async () => {
+  const kept = memoryMail()
+  const before = await boardOfCopies(kept)
+  await before.plugin('jarvis', () => undefined)
+  await before.copy('copy')
+  before.serve.close()
+  const { ask, calls, clock } = await boardOfCopies(kept)
+
+  const labeling = ask('label', 'copy', 'th_1', {})
+  const reading = ask('inboxItems', 'copy')
+  const own = ask('label', 'jarvis', 'th_1', {})
+  await turns()
+  clock.pass(listenerMs)
+
+  for (const answer of [await labeling, await reading, await own]) expect(answer).toMatch(/ is starting\. Run it again\.$/)
+  expect(calls).toEqual([])
+})
+
+test("a copy's call whose listener gives no answer in listenerMs is refused, and an agent with no copy waits for no missing listener", async () => {
+  const { plugin, ask, copy, calls, clock } = await boardOfCopies()
+  const alone = await plugin('alone', () => undefined)
+  await alone.close()
+  await plugin('jarvis', () => new Promise(() => undefined))
+  await copy('copy')
+
+  const free = await ask('label', 'alone', 'th_1', {})
+  const labeling = ask('label', 'copy', 'th_1', {})
+  await turns()
+  clock.pass(listenerMs)
+
+  expect(free).toEqual({ ok: true })
+  expect(await labeling).toMatch(/ is starting\. Run it again\.$/)
+  expect(calls).toEqual([['label', 'alone', 'th_1', {}]])
 })
 
 test("a session-code provider's ask returns what another mod's beforeCheck listener in the same session answers", async () => {
@@ -3171,7 +3273,7 @@ test("cmod serve tells the Board's events to every listener and asks a session's
   expect(told).toEqual([{ type: 'message.posted', cursor: 'c1' }])
   expect(workerAnswers).toEqual([{ text: 'deployed [checked]' }])
   expect(leadAnswers).toEqual([])
-  expect(refused).toBe('cmod/Board tells only Change, Event and Post.')
+  expect(refused).toBe('cmod/Board tells only Change, Event, Post and Call.')
   expect(reported).toEqual([])
   await app.close()
   serve.close()

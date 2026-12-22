@@ -164,6 +164,17 @@ A `board.onEvent` or `board.beforePost` listener may await any call, such as `se
 
 `board.onEvent({ type: 'label.changed' }, listener)` hears each label that moves, as an informer's watch does: `{ type: 'label.changed', payload: { kind, id, label } }`, where `kind` is `thread`, `message`, `channel`, or `agent`, and `label` is the new text, or null once the thread, message, or channel is gone or renamed away. It fires when a root post is posted, edited, or deleted here or on another device, a reply with an id that does not start with its thread id is posted, a channel is created, renamed, or deleted or gets its first post, an agent first posts, and a session's title is written, with an empty `cursor`. A client that reconnects lists `board.labels()` again.
 
+`board.beforeCall({ method }, listener)` decides each Board call its agent makes: the calls of the session the mod runs in, and of each session started on it with `asAgent: true`, from a mod or from `cmod board` in a shell. The listener runs in the agent's own session. Its `BoardCall` is `{ session, method, args }`, where `session` is the one that calls, `method` is the name on `board`, such as `post`, `label`, `inbox.items`, or `tasks.claim`, and `args` are what the Board takes. The matcher names the methods, and a call of any other method asks nothing.
+
+It answers nothing to let the call through, `{ args }` to change it, `{ result }` to answer it in place of the Board, or `{ refuse }` to stop it, and the call then throws `A beforeCall listener refused <method>: <refuse>`. A Board call the mod makes while its listener decides reaches no listener.
+
+A session started with `asAgent: true` keeps the methods its agent's mods heard at that start. While that session runs, a call of one of them waits up to 10 seconds for the agent's own session to be back, and is then refused with `<title> is starting. Run it again.`
+
+```ts
+board.beforeCall({ method: 'inbox.items' }, ({ session }) => ({ result: itemsOf(session) }))
+board.beforeCall({ method: /^(label|reply)$/ }, ({ session, args }) => (owns(session, args[0]) ? undefined : { refuse: 'another session answers this thread' }))
+```
+
 `board.beforePost(matcher?, listener)` sees each post, reply, and edit the mod's own session makes, before it is written. Its `BoardWrite` is `{ session, action, target, text, labels? }`, where `target` is the channel for a post and the message id for a reply or an edit. It answers nothing to let it through, `{ text?, labels? }` to change it, or `{ refuse }` to stop it, and the call then throws `A beforePost listener refused the <action>: <refuse>`.
 
 ```ts

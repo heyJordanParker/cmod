@@ -157,7 +157,7 @@ export const filesInterface = 'cmod/Files'
 
 export const boardInterface = 'cmod/Board'
 
-const boardEvents: readonly string[] = ['Change', 'Event', 'Post'] satisfies (keyof InterfaceProvider<'cmod/Board'> extends infer Key ? (Key extends `on${infer Event}` ? Event : never) : never)[]
+const boardEvents: readonly string[] = ['Change', 'Event', 'Post', 'Call'] satisfies (keyof InterfaceProvider<'cmod/Board'> extends infer Key ? (Key extends `on${infer Event}` ? Event : never) : never)[]
 
 
 export type ProgramsChange = { readonly mod: string; readonly program: string }
@@ -176,6 +176,7 @@ export type Listening = {
   readonly after?: string
   readonly initial?: Readonly<Record<string, unknown>>
   readonly provider?: ProviderIdentity
+  readonly caller?: string
 }
 
 export type MethodWork = { readonly method: string; readonly count: number; readonly ms: number; readonly maxMs: number }
@@ -682,6 +683,7 @@ export type ToldAt = ReadonlyMap<string, number>
 export type { Mail } from '../session/session.js'
 import type { Mail, MailContext } from '../session/session.js'
 import { taskContext, withContext } from './mail-context.js'
+import { boardCallEvent, heardBoard, type BoardListener } from './board-calls.js'
 
 class Undelivered extends Error {}
 
@@ -733,6 +735,8 @@ export type SessionComputer = {
   isBranch(session: SessionId): boolean
   isSingleInstance(agentType: string, cwd: string): boolean
   agentSessions(agent: string): readonly SessionId[]
+  boardListeners(session: SessionId): readonly BoardListener[]
+  keepBoardListeners(branch: SessionId, listeners: readonly BoardListener[]): void
   ranOn(session: SessionId): SessionDevice | undefined
   ran(session: SessionId): Promise<void>
   queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via' | 'context'> & { readonly context?: MailContext }): Promise<MailId>
@@ -946,6 +950,7 @@ export function routeSessions({
     const registration = registrations.get(connection)
     if (registration === undefined) return
     registrations.delete(connection)
+    heardCalls?.moved()
     toldShown.delete(registration.session)
     if (registrationOf(registration.session) === undefined) relisted(registration.session)
     changed({ session: registration.session, part: 'running' })
@@ -1719,7 +1724,10 @@ export function routeSessions({
     if (named === undefined || named === mine.name || named === mine.id) {
       const sent = held === undefined ? here : copiesOn(mine.id) ? { ...typedAs(held), ...here, cwd: held.data.project, harness: held.data.harness } : await forkedStart(here, held)
       const branch = parent !== undefined && asAgent ? SessionId.parse(typeof sent['id'] === 'string' ? sent['id'] : globalThis.crypto.randomUUID()) : undefined
-      if (branch !== undefined && parent !== undefined) computer.joinBranch(branch, parent)
+      if (branch !== undefined && parent !== undefined) {
+        computer.joinBranch(branch, parent)
+        computer.keepBoardListeners(branch, boardListenersOf(parent).map(({ caller, matcher }) => ({ ...(caller === undefined ? {} : { caller }), ...(matcher === undefined ? {} : { matcher }) })))
+      }
       const given = { ...sent, ...(branch === undefined ? {} : { id: branch, asAgent: true }), ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStartWire
       const started = await computer.start(typeof movedAgent === 'string' && Array.isArray(given.claims) ? { ...given, agent: movedAgent } : given)
       const session = SessionId.parse(started.id)
@@ -2239,6 +2247,34 @@ export function routeSessions({
     }
   }
 
+  const instanceOf = (session: SessionId): SessionId | undefined => {
+    if (!computer.isBranch(session)) return session
+    const sessions = computer.agentSessions(computer.agentOf(session))
+    return sessions.find((each) => registrationOf(each) !== undefined) ?? sessions[0]
+  }
+
+  const boardListenersOf = (session: SessionId) => {
+    const instance = instanceOf(session)
+    return interfaces.listeners(boardInterface, boardCallEvent).filter(({ kind, connection }) => kind === 'before' && instance !== undefined && registrations.get(connection)?.session === instance)
+  }
+
+  const heardCalls: ReturnType<typeof heardBoard> | undefined =
+    board === undefined
+      ? undefined
+      : heardBoard({
+          implementation: board,
+          listeners: (session) => boardListenersOf(session).map((listening) => ({ ...listening, isLive: () => registrations.has(listening.connection), ask: (payload, signal) => listening.connection.request(beforeMethod, { id: listening.id, payload } satisfies Heard, signal) })),
+          kept: (session) => computer.boardListeners(session),
+          nameOf: async (session) => {
+            const instance = instanceOf(session)
+            const found = instance === undefined ? undefined : await computer.session(instance, registeredSession, toldAt(), 'boardCall')
+            return found === undefined || found.title === '' ? 'The agent' : found.title
+          },
+          now,
+          after,
+          report,
+        })
+
   const actingAs = (session: SessionId): SessionId => (computer.isBranch(session) ? resolvedSession(SessionId.parse(computer.agentOf(session))) : session)
 
   const asItsAgent = async (mail: SentMail & { readonly from: SessionId }): Promise<SentMail> => {
@@ -2552,8 +2588,11 @@ export function routeSessions({
     },
     initialOf: async (listening) =>
       names.includes(listening.interface) && listening.event === 'Change' ? (await Promise.all(await listSessions(listening.initial))).map((data) => ({ args: [data.id], payload: { session: data.id, part: 'running', sequence: latestOf(data.id), data } satisfies SequencedChange })) : [],
-    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(database === undefined ? {} : { [databaseInterface]: database }), ...(workspace === undefined ? {} : { [workspaceInterface]: workspace }), ...(telemetry === undefined ? {} : { [telemetryInterface]: telemetry }), ...(agents === undefined ? {} : { [agentsInterface]: agents }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
-    onHeld: (listening) => (listening.interface === filesInterface ? onFilesWatched() : undefined),
+    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(database === undefined ? {} : { [databaseInterface]: database }), ...(workspace === undefined ? {} : { [workspaceInterface]: workspace }), ...(telemetry === undefined ? {} : { [telemetryInterface]: telemetry }), ...(agents === undefined ? {} : { [agentsInterface]: agents }), ...(heardCalls === undefined ? {} : { [boardInterface]: heardCalls.implementation }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
+    onHeld: (listening) => {
+      if (listening.interface === boardInterface) heardCalls?.moved()
+      return listening.interface === filesInterface ? onFilesWatched() : undefined
+    },
     onListen: (_connection, listening) => {
       if (listening.interface === uiInterface) {
         if (!uiEvents.includes(listening.event)) throw new RpcError(rpcCodes.methodNotFound, `${uiInterface} tells only Change, Redraw, Open, Close, and Notify.`)
@@ -3894,7 +3933,7 @@ export function serveProviders({
   const listen = (caller: string | undefined, { id, interface: named, kind, event, matcher, timeoutMs, onFailure, mod, program, session: providerSession, device: providerDevice }: ProvidedListen) => {
     if (caller === undefined) throw new Error('cmod hears no caller for this listener.')
     const key = `${caller}\n${id}`
-    const listening = { interface: named, kind, event, ...(matcher === undefined ? {} : { matcher }), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(onFailure === undefined ? {} : { onFailure }), provider: { mod, ...(program === undefined ? {} : { program }), ...(providerSession === undefined ? {} : { session: providerSession }), ...(providerDevice === undefined ? {} : { device: providerDevice }) } }
+    const listening = { interface: named, kind, event, ...(kind === 'before' ? { caller } : {}), ...(matcher === undefined ? {} : { matcher }), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(onFailure === undefined ? {} : { onFailure }), provider: { mod, ...(program === undefined ? {} : { program }), ...(providerSession === undefined ? {} : { session: providerSession }), ...(providerDevice === undefined ? {} : { device: providerDevice }) } }
     const sent = JSON.stringify(listening)
     const known = held.get(key)
     if (known?.sent === sent) return known.subscription.ready.then(() => null)

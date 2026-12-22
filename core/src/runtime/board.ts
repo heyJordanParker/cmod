@@ -1,14 +1,19 @@
-import type { BoardBlockedBy, BoardClaim, BoardWrite, BoardWriteListener, Imports, InterfaceProvider } from '../mod.js'
+import type { BoardBlockedBy, BoardCall, BoardClaim, BoardWrite, BoardWriteListener, Imports, InterfaceProvider, Subscription } from '../mod.js'
 
 type Served = InterfaceProvider<'cmod/Board'>
 
 export function createModBoard({ served, session, isPersonActing }: { readonly served: () => Served; readonly session: () => Promise<string>; readonly isPersonActing: () => boolean }): Imports['board'] {
-  const writer = async () => (isPersonActing() ? null : await session())
+  let deciding = 0
+  const asCaller = async (): Promise<string> => {
+    if (deciding === 0) return session()
+    return { session: await session(), isDeciding: true } as unknown as string
+  }
+  const writer = async () => (isPersonActing() ? null : await asCaller())
   const proof = ({ epoch, token }: BoardClaim) => ({ epoch, token })
   return {
-    upload: async ({ data, name, type }) => served().upload(await session(), { data: base64Of(data), name, ...(type === undefined ? {} : { type }) }),
+    upload: async ({ data, name, type }) => served().upload(await asCaller(), { data: base64Of(data), name, ...(type === undefined ? {} : { type }) }),
     download: async (id) => {
-      const { data, ...file } = await served().download(await session(), id)
+      const { data, ...file } = await served().download(await asCaller(), id)
       return { ...file, data: bytesOf(data) }
     },
     post: async (channel, input) => served().post(await writer(), channel, input),
@@ -19,57 +24,70 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
     move: async (id, channel) => served().move(await writer(), id, channel),
     label: async (id, change) => served().label(await writer(), id, change),
     react: async (id, emoji, options) => served().react(await writer(), id, emoji, options),
-    schedule: async (target, input) => served().schedule(await session(), target, input),
-    schedules: async (query) => served().schedules(await session(), query),
-    cancelSchedule: async (id) => served().cancelSchedule(await session(), id),
-    pauseSchedule: async (id) => served().pauseSchedule(await session(), id),
-    resumeSchedule: async (id) => served().resumeSchedule(await session(), id),
-    editSchedule: async (id, changes) => served().editSchedule(await session(), id, changes),
-    thread: async (id, range) => served().thread(await session(), id, range),
-    threads: async (query) => served().threads(await session(), query),
+    schedule: async (target, input) => served().schedule(await asCaller(), target, input),
+    schedules: async (query) => served().schedules(await asCaller(), query),
+    cancelSchedule: async (id) => served().cancelSchedule(await asCaller(), id),
+    pauseSchedule: async (id) => served().pauseSchedule(await asCaller(), id),
+    resumeSchedule: async (id) => served().resumeSchedule(await asCaller(), id),
+    editSchedule: async (id, changes) => served().editSchedule(await asCaller(), id, changes),
+    thread: async (id, range) => served().thread(await asCaller(), id, range),
+    threads: async (query) => served().threads(await asCaller(), query),
     typing: async (thread) => served().typing(await writer(), thread),
-    channels: async (query) => served().channels(await session(), query),
+    channels: async (query) => served().channels(await asCaller(), query),
     createChannel: async (path, options) => served().createChannel(await writer(), path, options),
     renameChannel: async (path, to) => served().renameChannel(await writer(), path, to),
     archiveChannel: async (path) => served().archiveChannel(await writer(), path),
     unarchiveChannel: async (path) => served().unarchiveChannel(await writer(), path),
     deleteChannel: async (path) => served().deleteChannel(await writer(), path),
     tasks: {
-      create: async (target, input) => served().tasksCreate(await session(), target, input),
-      list: async (query) => served().tasksList(await session(), query),
-      claim: async (target, options) => served().tasksClaim(await session(), target, options),
-      renew: async (claim, lease) => served().tasksRenew(await session(), claim.task.id, proof(claim), lease),
-      release: async (claim) => served().tasksRelease(await session(), claim.task.id, proof(claim)),
-      complete: async (claim, result) => served().tasksComplete(await session(), claim.task.id, proof(claim), result),
-      fail: async (claim, reason) => served().tasksFail(await session(), claim.task.id, proof(claim), reason),
+      create: async (target, input) => served().tasksCreate(await asCaller(), target, input),
+      list: async (query) => served().tasksList(await asCaller(), query),
+      claim: async (target, options) => served().tasksClaim(await asCaller(), target, options),
+      renew: async (claim, lease) => served().tasksRenew(await asCaller(), claim.task.id, proof(claim), lease),
+      release: async (claim) => served().tasksRelease(await asCaller(), claim.task.id, proof(claim)),
+      complete: async (claim, result) => served().tasksComplete(await asCaller(), claim.task.id, proof(claim), result),
+      fail: async (claim, reason) => served().tasksFail(await asCaller(), claim.task.id, proof(claim), reason),
       block: async (target: string | BoardClaim, given: string | { by: BoardBlockedBy }, options?: { kind?: string; message?: string }) => {
         const id = typeof target === 'string' ? target : target.task.id
         const held = typeof target === 'string' ? {} : { proof: proof(target) }
-        return typeof given === 'string' ? served().tasksBlock(await session(), id, given, { ...options, ...held }) : served().tasksBlockedBy(await session(), id, { by: given.by, ...held })
+        return typeof given === 'string' ? served().tasksBlock(await asCaller(), id, given, { ...options, ...held }) : served().tasksBlockedBy(await asCaller(), id, { by: given.by, ...held })
       },
-      unblock: async (id, options) => served().tasksUnblock(await session(), id, options),
-      cancel: async (id, reason) => served().tasksCancel(await session(), id, reason),
-      reopen: async (id, reason) => served().tasksReopen(await session(), id, reason),
-      assign: async (id, actor) => served().tasksAssign(await session(), id, actor),
+      unblock: async (id, options) => served().tasksUnblock(await asCaller(), id, options),
+      cancel: async (id, reason) => served().tasksCancel(await asCaller(), id, reason),
+      reopen: async (id, reason) => served().tasksReopen(await asCaller(), id, reason),
+      assign: async (id, actor) => served().tasksAssign(await asCaller(), id, actor),
     },
     inbox: {
-      items: async (query) => served().inboxItems(await session(), query),
-      mark: async (id, options) => served().inboxMark(await session(), id, options),
-      markAll: async () => served().inboxMarkAll(await session()),
-      catchUp: async (options) => served().inboxCatchUp(await session(), options),
-      pause: async (until) => served().inboxPause(await session(), until),
-      level: async (channel, level) => served().inboxLevel(await session(), channel, level),
-      snooze: async (id, until) => served().inboxSnooze(await session(), id, until),
-      done: async (id) => served().inboxDone(await session(), id),
-      save: async (id) => served().inboxSave(await session(), id),
-      unsave: async (id) => served().inboxUnsave(await session(), id),
-      settings: async () => served().inboxSettings(await session()),
-      follow: async (target) => served().inboxFollow(await session(), target),
-      unfollow: async (id) => served().inboxUnfollow(await session(), id),
+      items: async (query) => served().inboxItems(await asCaller(), query),
+      mark: async (id, options) => served().inboxMark(await asCaller(), id, options),
+      markAll: async () => served().inboxMarkAll(await asCaller()),
+      catchUp: async (options) => served().inboxCatchUp(await asCaller(), options),
+      pause: async (until) => served().inboxPause(await asCaller(), until),
+      level: async (channel, level) => served().inboxLevel(await asCaller(), channel, level),
+      snooze: async (id, until) => served().inboxSnooze(await asCaller(), id, until),
+      done: async (id) => served().inboxDone(await asCaller(), id),
+      save: async (id) => served().inboxSave(await asCaller(), id),
+      unsave: async (id) => served().inboxUnsave(await asCaller(), id),
+      settings: async () => served().inboxSettings(await asCaller()),
+      follow: async (target) => served().inboxFollow(await asCaller(), target),
+      unfollow: async (id) => served().inboxUnfollow(await asCaller(), id),
     },
-    labels: async () => served().labels(await session()),
-    poll: async (query) => served().poll(await session(), query),
+    labels: async () => served().labels(await asCaller()),
+    poll: async (query) => served().poll(await asCaller(), query),
     onEvent: ((...args: unknown[]) => (served().onEvent as (...given: unknown[]) => unknown)(...args)) as Imports['board']['onEvent'],
+    beforeCall: (matcher, listener, options) =>
+      (served().beforeCall as (...given: unknown[]) => Subscription)(
+        matcher,
+        async (call: BoardCall, signal: AbortSignal) => {
+          deciding += 1
+          try {
+            return await listener(call, signal)
+          } finally {
+            deciding -= 1
+          }
+        },
+        options,
+      ),
     beforePost: ((...args: unknown[]) => {
       const hasMatcher = typeof args[1] === 'function'
       const listener = (hasMatcher ? args[1] : args[0]) as BoardWriteListener

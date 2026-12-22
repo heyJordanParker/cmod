@@ -3,6 +3,7 @@ import { serveAgents } from '../runtime/serve-agents.js'
 import { agentIdOfName, MailId, mintAgentId, type SessionId } from '../ids.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { withContext } from '../runtime/mail-context.js'
+import type { BoardListener } from '../runtime/board-calls.js'
 import type { HttpInit, HttpResponse } from '../harness.js'
 import type { ModSession } from '../harness.js'
 import { callDeadline } from '../runtime/deadline.js'
@@ -69,12 +70,13 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'keepStartedBy' | 'keepStart' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'keepStartedBy' | 'keepStart' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
   const agentSessions: { readonly session: SessionId; agent: string; isBranch?: true }[] = []
   const forks = new Set<string>()
+  const boardListeners = new Map<SessionId, readonly BoardListener[]>()
   const agentOf = (session: SessionId, forkedFrom?: SessionId): string => {
     const known = agentSessions.find((each) => each.session === session)
     if (known !== undefined) return known.agent
@@ -143,6 +145,11 @@ export function memoryMail(): Mailbox {
       return agent
     },
     isBranch: (session) => agentSessions.some((each) => each.session === session && each.isBranch === true),
+    boardListeners: (session) => {
+      const agent = agentSessions.find((each) => each.session === session)?.agent
+      return agentSessions.flatMap((each) => (each.agent === agent && each.isBranch === true ? (boardListeners.get(each.session) ?? []) : []))
+    },
+    keepBoardListeners: (branch, listeners) => void boardListeners.set(branch, listeners),
     agentSessions: (agent) => agentSessions.filter((each) => each.agent === agent && each.isBranch !== true).map((each) => each.session),
     queue: async (mail) => queue(mail),
     amend: async (id, fields) => change(id, fields),
@@ -437,6 +444,8 @@ export function fakeServe(
       adoptAgent: (...args) => answer('adoptAgent')(...args),
       joinBranch: (...args) => answer('joinBranch')(...args),
       isBranch: (...args) => answer('isBranch')(...args),
+      boardListeners: (...args) => answer('boardListeners')(...args),
+      keepBoardListeners: (...args) => answer('keepBoardListeners')(...args),
       isSingleInstance: (...args) => answer('isSingleInstance')(...args),
     },
   })

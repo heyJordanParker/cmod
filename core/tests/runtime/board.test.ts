@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { board, defineMod, type BoardEvent, type View, type BoardWrite, type InterfaceProvider } from '../../src/mod.js'
+import { board, defineMod, type BoardCall, type BoardEvent, type View, type BoardWrite, type InterfaceProvider } from '../../src/mod.js'
 import { createModBoard } from '../../src/runtime/board.js'
 import { testMod } from '../../src/testing.js'
 import { Button } from '../../src/ui/elements.js'
@@ -23,6 +23,22 @@ test("a mod's beforePost hears only the writes of the session it runs in, with t
   expect(registered[0]?.matcher).toEqual({ action: 'post' })
   expect(own).toEqual({ text: 'deployed [checked]' })
   expect(other).toBeUndefined()
+})
+
+test("a Board call a mod makes while its beforeCall listener decides says so, and its next call does not", async () => {
+  const callers: unknown[] = []
+  let decide: (call: BoardCall, signal: AbortSignal) => unknown = () => undefined
+  const served = {
+    beforeCall: (_matcher: unknown, listener: typeof decide) => ((decide = listener), { remove: () => undefined }),
+    inboxItems: async (as: unknown) => (callers.push(as), { items: [], older: null, mentions: 0, unread: 0 }),
+  } as unknown as InterfaceProvider<'cmod/Board'>
+  const board = createModBoard({ served: () => served, session: async () => 'jarvis', isPersonActing: () => false })
+  board.beforeCall({ method: 'inbox.items' }, async () => ({ result: await board.inbox.items() }))
+
+  await decide({ session: 'copy', method: 'inbox.items', args: [] }, new AbortController().signal)
+  await board.inbox.items()
+
+  expect(callers).toEqual([{ session: 'jarvis', isDeciding: true }, 'jarvis'])
 })
 
 test("a test fakes cmod serve's Board, and every board.onEvent of the mod hears each Event the fake tells, and board.post reaches the fake", async () => {
