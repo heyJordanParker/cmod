@@ -148,6 +148,12 @@ export async function screenOfTerminal(terminal: string): Promise<string> {
   return (await herdrCore<{ readonly text: string }>('terminal.read', { terminal })).text
 }
 
+const outputLines = 20
+
+export async function outputOfTerminal(terminal: string): Promise<string> {
+  return (await screenOfTerminal(terminal)).split('\n').map((line) => line.trimEnd()).filter((line) => line !== '').slice(-outputLines).join('\n')
+}
+
 async function terminalOf(session: string, pidOf: (session: string) => number | undefined): Promise<string> {
   const found = await terminalOfPid(pidOf(session))
   if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} runs in a herdr-core terminal on this computer.`)

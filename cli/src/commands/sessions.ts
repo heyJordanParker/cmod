@@ -19,7 +19,7 @@ import type { ProcessStatus, SendReceipt, SessionProcess, Usage, WaitCondition }
 import { isObject, updateOf, withMetadataEntry } from '@cmodjs/core/src/records.js'
 import { deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
-import { harnessInterface, listeningOf, methodName, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, listeningOf, methodName, sessionActs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { agentIdPattern, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
@@ -33,6 +33,7 @@ import { attach, screenOf } from '../attach.js'
 import { runPane } from '../supervise.js'
 import { currentSession, whenParentEnds } from '../process.js'
 import { startingHere } from '../lookup.js'
+import { outputOfTerminal } from '../herdr.js'
 import { withScript, withServe, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
 
@@ -395,8 +396,14 @@ async function runPaneOf(rest: readonly string[], passed: readonly string[] | un
       const each = await script.sessions.get(id)
       return screenOf(each)
     })
+  const exited = async () => {
+    const terminal = process.env['HC_TERMINAL_ID']
+    const output = terminal === undefined ? '' : await outputOfTerminal(terminal)
+    await withServe('sessions', (client) => client.request(sessionActs.exited, { session: id, output }), (called) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `cmod sessions run answers no ${called}.`)))
+    return card()
+  }
   if (isWaiting) process.stdout.write(await card())
-  await runPane(session, isWaiting ? undefined : { argv: passed ?? [], cwd: process.cwd(), env: {} }, () => withScript('sessions', project, async (script) => void (await (await script.sessions.get(id)).open())).then(() => undefined), card)
+  await runPane(session, isWaiting ? undefined : { argv: passed ?? [], cwd: process.cwd(), env: {} }, () => withScript('sessions', project, async (script) => void (await (await script.sessions.get(id)).open())).then(() => undefined), exited)
   return 0
 }
 

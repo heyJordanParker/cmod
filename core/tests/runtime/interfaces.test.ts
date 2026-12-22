@@ -56,6 +56,7 @@ const noSessions: Computer = {
   visit: async () => undefined,
   remove: async () => undefined,
   stop: async () => false,
+  unstarted: async () => undefined,
   restart: (session) => Promise.reject(new Error(`No session ${session} on this computer.`)),
   open: () => Promise.reject(new Error('no session')),
   release: () => Promise.reject(new Error('no session')),

@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, realpath, rm, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { captured, cmodWith, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
+import { captured, cmodWith, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -857,6 +857,38 @@ esac
 
   expect([started.exitCode, started.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string }[]).filter((each) => each.id === id).map((each) => each.parent)).toEqual([parent])
+})
+
+test('a session whose program exits before the harness lists it reads as ended, and the session that started it gets what the program printed last', async () => {
+  const home = await backgroundHome()
+  const starter = '2b3c4d5e-0000-4000-8000-000000000002'
+  await writeFiles(home, {
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: starter, cwd: join(home, 'work'), kind: 'interactive', status: 'idle', startedAt: Date.now() }),
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; case "$line" in
+    *terminal.read*) printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"text":"\\n\\n--agent tester not found. Available agents: cto\\n\\n"}}' ;;
+    *) echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  esac ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  get) echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: starter }, 'sessions', 'start', 'Run the checks.', '--parent', starter, '--agent-type', 'tester', '--cwd', join(home, 'work'), '--json')
+  const { id } = JSON.parse(started.stdout) as { readonly id: string }
+
+  const pane = startCmodTyping(home, { HC_TERMINAL_ID: 't9' }, 'sessions', 'run', id, '--', 'sh', '-c', 'exit 1')
+  await pane.waitForOutput(id)
+  void pane.child.stdin.write('q')
+  await pane.child.stdin.flush()
+  await pane.done
+  const mail = await cmodWith(home, {}, 'sessions', 'read', 'mail', starter, '--json')
+  const running = await cmodWith(home, {}, 'sessions', 'list', '--running', '--every-project', '--json')
+
+  expect((JSON.parse(mail.stdout) as readonly { readonly text: string }[]).map((each) => each.text)).toEqual([`Session ${id} did not start. Its program exited and last printed:\n\n--agent tester not found. Available agents: cto`])
+  expect((JSON.parse(running.stdout) as readonly { readonly id: string }[]).map((each) => each.id)).toEqual([starter])
 })
 
 test('cmod sessions start inside a session with --parent lists the session --parent names as the parent, not the caller', async () => {

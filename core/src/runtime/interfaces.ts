@@ -69,6 +69,7 @@ export const sessionActs = {
   changed: '$/changed',
   status: '$/status',
   end: '$/sessionEnd',
+  exited: '$/exited',
   ui: '$/ui',
   uiEvent: '$/uiEvent',
   tasks: '$/tasks',
@@ -702,6 +703,7 @@ export type SessionComputer = {
   visit(session: SessionId, at: string, registeredSession: RegisteredSessionOf): Promise<void>
   remove(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   stop(session: SessionId, end: SessionEnd): Promise<boolean>
+  unstarted(session: SessionId): Promise<{ readonly startedBy?: SessionId } | undefined>
   restart(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf, prompt?: string): Promise<SessionProcess>
   start(task: SessionStartWire): Promise<TaskData>
@@ -2562,6 +2564,18 @@ export function routeSessions({
         if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.stop} stops the session it names, and it named none.`)
         const message = endMessageOf(params) ?? (await computer.keptSessions(named))[0]?.end?.message
         return { result: { isStopped: await computer.stop(named, endOf('end', isObject(params) && typeof params['by'] === 'string' ? params['by'] : undefined, message)) } }
+      }
+      if (method === sessionActs.exited) {
+        const { session, output } = (isObject(params) ? params : {}) as { readonly session?: unknown; readonly output?: unknown }
+        if (!SessionId.is(session) || typeof output !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionActs.exited} takes the session whose program exited and what it last printed, as { session, output }.`)
+        const unstarted = await computer.unstarted(session)
+        if (unstarted === undefined) return { result: null }
+        const text = `Session ${session} did not start. Its program exited${output === '' ? ' and printed nothing.' : ` and last printed:\n\n${output}`}`
+        await computer.endSession(session, { ...endOf('lost'), message: text })
+        changed({ session, part: 'running' })
+        if (unstarted.startedBy === undefined) report(new Error(text))
+        else await send(unstarted.startedBy, { type: Note, text, from: { session, title: '' } }, {})
+        return { result: null }
       }
       if (method === sessionActs.restart) {
         const named = isObject(params) && SessionId.is(params['session']) ? params['session'] : registrations.get(connection)?.session

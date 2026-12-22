@@ -910,6 +910,33 @@ test.concurrent('cmod serve keeps the replies cmod web serve before 7.0.0 marked
   expect(existsSync(join(home, '.local/share/cmod/web-read.json'))).toBe(false)
 })
 
+test.concurrent('a restart or a reload of a session whose program still waits on a startup dialog is refused with its terminal and the dialog, never answered as asleep', async () => {
+  const { home, client, act, stop } = await servedHome()
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; case "$line" in
+    *terminal.read*) printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"text":"\\nAllow external CLAUDE.md file imports?\\n\\n1. Yes   \\n2. No\\n"}}' ;;
+    *) echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  esac ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  get) echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const id = '7d8e9f00-0000-4000-8000-000000000009'
+  await client.request('cmod/Sessions.start', [{ id, cwd: project(home) }])
+  const mail = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  mail.query('update launches set openedAt = ? where session = ?').run('2026-11-19T10:00:00.000Z', id)
+  mail.close()
+
+  const refused = await Promise.all(['restart', 'reload'].map((action) => act(action, id).catch((error: unknown) => (error as Error).message)))
+  stop()
+
+  expect(refused).toEqual(['restart', 'reload'].map((action) => `Session ${id} still starts in the herdr-core terminal t9, so it takes no ${action} yet. Answer what its screen asks there with hc attach t9. Its screen shows:\n\nAllow external CLAUDE.md file imports?\n1. Yes\n2. No`))
+})
+
 test.concurrent('cmod serve refuses an action on a session no transcript names, on a session an older cmod plugin runs, the delete of a running session, and the visit of a session another device serves', async () => {
   const { act, stop } = await servedHome()
 

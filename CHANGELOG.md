@@ -52,6 +52,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - Listing and reading sessions answers after at most one more read of the running processes. Under steady calls, each call waited for the calls after it too, up to 4 minutes.
 - `cmod sessions end` and a mod's `end()` end a session's process while its harness restarts or does not answer. cmod recorded the end, and the process kept running.
 - `cmod sessions list --running` keeps the sessions of a harness that is restarting. They dropped out of the list until it answered again.
+- A session whose program exits before it starts, such as one started on an agent the harness does not have, reads as ended at once, and the session that started it gets a message with the last lines the program printed. It read as running for good.
+- `cmod sessions restart` and `cmod sessions reload` of a session that waits on a startup dialog name its terminal and show the dialog. They answered that the session is asleep.
 
 ## [31.0.6] - 2026-12-21
 

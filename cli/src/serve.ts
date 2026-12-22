@@ -27,7 +27,7 @@ import { dropClaim, keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
-import { herdrTerminals, killTerminal, watchTerminalWords, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
+import { herdrTerminals, killTerminal, outputOfTerminal, watchTerminalWords, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
 import { sharedPass } from './passes.js'
 import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSession, type Harness } from './launch.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
@@ -754,6 +754,8 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         const project = projectOf(session, context, registeredSession)
         const ranHere = async () => records.ranOn(session)?.id === ((await device).device?.id ?? noDevice)
         if (action === 'end' && (await ranHere())) return null
+        const starting = mail.launchOf(session)
+        if ((action === 'reload' || action === 'restart') && starting?.terminal !== undefined && starting.listedAt === undefined) throw new Error(`Session ${session} still starts in the herdr-core terminal ${starting.terminal}, so it takes no ${action} yet. Answer what its screen asks there with hc attach ${starting.terminal}. Its screen shows:\n\n${await outputOfTerminal(starting.terminal)}`)
         if (!hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         if (action === 'usage') return readUsage({ session, project, ...taskOf(context) })
         if (action === 'surfaces') return []
@@ -774,6 +776,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       },
       stop: stopped,
       restart,
+      unstarted: (session) => unstarted(session),
       start: async (task) => {
         if (task.id !== undefined && (runs(task.id) || hasTranscript(task.id, ''))) return { id: task.id, title: task.title ?? '', openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
         const started = await startOn((await device).device ?? { name: 'this computer' }, task, task.cwd, task.parent, task.id)
@@ -1007,6 +1010,15 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     for (const listener of runningListeners) listener()
     void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
     for (const wake of readWaiters.splice(0)) wake()
+  }
+  const unstarted: SessionComputer['unstarted'] = async (session) => {
+    await refreshRunning()
+    const launch = mail.launchOf(session)
+    if (launch === undefined || launch.listedAt !== undefined || launch.pid !== undefined) return undefined
+    const startedBy = mail.keptFor([session]).startedBy.get(session)
+    mail.endLaunch(session, launch.openedAt)
+    await refreshRunning()
+    return startedBy === undefined ? {} : { startedBy }
   }
   const endGoneLaunches = async () => {
     for (const each of mail.launches()) {
