@@ -564,7 +564,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "32.1.0";
+var coreVersion = "33.0.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -3412,7 +3412,8 @@ function unplacedOf(row, isInTask) {
   if (text.startsWith("<task-notification")) {
     const result = resultOf(text);
     const task = tagOf(text, "task-id");
-    return [{ ...base, type: Note, text: tagOf(text, "summary") ?? text, from: { type: Subagent, ...task === undefined ? {} : { id: task } }, ...result === undefined ? {} : { result } }];
+    const openedBy = tagOf(text, "tool-use-id");
+    return [{ ...base, type: Note, text: tagOf(text, "summary") ?? text, from: { type: Subagent, ...task === undefined ? {} : { id: task }, ...openedBy === undefined ? {} : { openedBy } }, ...result === undefined ? {} : { result } }];
   }
   if (interruption.test(text))
     return [];
@@ -10233,6 +10234,7 @@ async function createMod(definition, runtime) {
     }
     return below;
   });
+  const servedTelemetry = () => provided.serveProvider(telemetryInterface);
   const imports = {
     sessions: client.sessions,
     commands: {
@@ -10326,9 +10328,17 @@ async function createMod(definition, runtime) {
     },
     telemetry: {
       query: async (filter, options) => {
-        const page = await provided.serveProvider(telemetryInterface).query({ ...filter.since === undefined ? {} : { since: filter.since }, ...filter.name === undefined ? {} : { name: filter.name }, ...filter.limit === undefined ? {} : { limit: filter.limit }, ...filter.sessions === undefined ? {} : { sessions: [...filter.sessions] }, ...filter.roles === undefined ? {} : { roles: [...filter.roles] }, ...filter.attributes === undefined ? {} : { attributes: { ...filter.attributes } } }, options);
+        const page = await servedTelemetry().query({ ...filter.since === undefined ? {} : { since: filter.since }, ...filter.name === undefined ? {} : { name: filter.name }, ...filter.limit === undefined ? {} : { limit: filter.limit }, ...filter.sessions === undefined ? {} : { sessions: [...filter.sessions] }, ...filter.roles === undefined ? {} : { roles: [...filter.roles] }, ...filter.attributes === undefined ? {} : { attributes: { ...filter.attributes } } }, options);
         return { spans: page.spans.map((span) => ({ ...span, session: span.session === null ? null : SessionId.parse(span.session), device: { id: DeviceId.parse(span.device.id), name: span.device.name } })), unreached: page.unreached.map((device) => ({ id: DeviceId.parse(device.id), name: device.name })) };
-      }
+      },
+      sum: async ({ sessions, roles, ...filter }, { by, on }) => {
+        const page = await servedTelemetry().sum({ ...filter, ...sessions === undefined ? {} : { sessions: [...sessions] }, ...roles === undefined ? {} : { roles: [...roles] } }, { by: [...by], ...on === undefined ? {} : { on } });
+        return { rows: page.rows, unreached: page.unreached.map((device) => ({ id: DeviceId.parse(device.id), name: device.name })) };
+      },
+      onChange: (listener) => servedTelemetry().onChange(({ session }) => {
+        bind(imports);
+        return listener({ session: SessionId.parse(session) });
+      })
     },
     board: createModBoard({ served: () => provided.serveProvider(boardInterface), session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
     mods: {
@@ -13392,7 +13402,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-EdTbOT/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-NNqPvV/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13827,7 +13837,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-EdTbOT/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-NNqPvV/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14017,7 +14027,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-EdTbOT/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-NNqPvV/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14366,7 +14376,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-EdTbOT/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-NNqPvV/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15030,7 +15040,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-EdTbOT/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-NNqPvV/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

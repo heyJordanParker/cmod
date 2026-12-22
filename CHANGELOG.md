@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.0.0] - 2026-12-22
+
+### Added
+
+- `cmod telemetry sum` prints what sessions' model requests cost, by Board task, commit, agent, project, session, model, kind, or day, on this device or with `--every-device` on each one cmod reaches.
+- `telemetry.sum` answers the same rows to a mod or an app, and `telemetry.onChange` tells it when a session's cost changed.
+- `sessions.start({ parent, openedBy })` takes the id of the tool call that starts a session, so a subagent's cost counts to the turn that started it.
+
+### Changed
+
+- A listed Skill's `folder` is `Folder | null`, and `skills.register` takes `null`, for a Skill the harness holds in no folder, such as one built into its program. Read `skill.folder?.path`.
+
 ## [32.1.0] - 2026-12-22
 
 ### Added
