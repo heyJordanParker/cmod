@@ -69,8 +69,8 @@ none
 - **From the moment `ending` aborts, the closing steps get at most 5 s.** The process then ends with `process.exit`, whether they finished or not.
 - **When they finish sooner, it ends at once.**
 - **When the 5 s pass, it logs which step had not finished,** so a slow step gets a name.
-- **`reachServe` waits when the socket is there and refuses,** through `waitForServe`, until `callDeadline` passes. So a full queue costs a command
-  seconds and never its answer.
+- **`reachServe` waits when the socket is there and refuses,** through `waitForServe`, until `callDeadline` passes. So a full queue makes a command
+  wait, and it fails only when `cmod serve` stays away for 30 s.
 - **The queue stays as it is.** macOS sets its length, and no process of cmod runs between two runs of the service to empty it.
 - **Nothing is lost.** The Board, the mail, and the index are SQLite databases that commit each write before the call is answered.
 
@@ -83,7 +83,8 @@ none
 - A test with a socket whose queue is full, that nobody answers for 10 s: a Board read, a post, and `cmod sessions list` each wait and then answer.
   Each fails on `main` with `ECONNREFUSED`.
 - With no `serve.sock`, a command fails at once and names the fix, as today.
-- On Jordan's Mac with all its sessions open: 20 restarts of the service in a row, with a Board read every 100 ms, and no read refused.
+- On Mac Studio, in a test home with 200 connections that keep coming back: 20 restarts of the service in a row, with a Board read every 100 ms, and
+  no read refused. Jordan's Mac is measured once, at the update itself, because each restart there stops his sessions for seconds.
 - The programs `cmod serve` started end with it, as today.
 
 ## Done when
