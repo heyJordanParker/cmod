@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } fr
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
-import { claudeCodeHarness, dataFolder, parseDuration, devicePath, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, settingsRow, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, dataFolder, parseDuration, devicePath, recordsFolder, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, settingsRow, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, isUnder, isWatchedUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
@@ -31,6 +31,7 @@ import { dropClaim, keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
+import { registeredAdapters } from './adapters.js'
 import { herdrTerminals, killTerminal, outputOfTerminal, watchTerminals, exitOfTerminal, removeTerminal, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
 import { hasOldPane } from './old-panes.js'
 import { sharedPass, waitAtMost } from './passes.js'
@@ -86,7 +87,7 @@ export async function readHere(report: (doing: string, error: unknown) => void):
   }
 }
 
-export function serveSessions({ device, index, adapters, harnesses, report: reportOpen, otlpFd }: { readonly device: Pick<SessionData, 'device'>; readonly otlpFd: number | undefined; readonly index: HistoryIndex; readonly adapters: readonly Adapter[]; readonly harnesses: readonly string[]; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
+export function serveSessions({ device, index, adapters, harnesses, report: reportOpen, otlpFd }: { readonly device: Pick<SessionData, 'device'>; readonly otlpFd: number | undefined; readonly index: HistoryIndex; readonly adapters: readonly Adapter[]; readonly harnesses: readonly string[] | undefined; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
   let isClosed = false
   const report = (doing: string, error: unknown, level?: LogLevel) => (isClosed ? undefined : reportOpen(doing, error, level))
   const visitsPath = join(storeFolder(process.env), 'visited.json')
@@ -1076,18 +1077,29 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     for (const session of sessions) routing.interfaces.emit(telemetryInterface, 'Change', { session })
   })
   let areAdaptersStarted = false
-  const modProgramOf = (name: string): string | undefined => [join(programsFolder(), `cmod-${name}`)].find((path) => existsSync(path)) ?? Bun.which(`cmod-${name}`) ?? undefined
-  const served = () => harnesses.filter((name) => adapters.some((adapter) => adapterHarness(adapter.program) === name) || modProgramOf(name) !== undefined)
+  const readRegistered = () => registeredAdapters(storeFolder(process.env), (path, error) => report(`starts no adapter of ${path}, because it does not read`, error))
+  let registered = readRegistered()
+  const modAdapters = (): Adapter[] => {
+    if (harnesses === undefined && registered.length > 0) return registered.map(({ mod, program }) => ({ program, argv: [...cmodArgv(), 'program', mod, '--', join(programsFolder(), program), 'serve'] }))
+    return (harnesses ?? [claudeCodeHarness]).flatMap((name) => {
+      const mod = `cmod-${name}`
+      const program = [join(programsFolder(), mod)].find((path) => existsSync(path)) ?? Bun.which(mod)
+      return program === null ? [] : [{ program: mod, argv: [...cmodArgv(), 'program', mod, '--', program, 'serve'] }]
+    })
+  }
+  const served = () => (harnesses === undefined && registered.length > 0 ? registered.map(({ harness }) => harness) : [...adapters.map((adapter) => adapterHarness(adapter.program)), ...modAdapters().map(({ program }) => program.slice('cmod-'.length))])
   const stopPrograms = () => {
     isClosed = true
     for (const each of supervised.values()) each.close()
   }
   const superviseAdapters = (replaced: ReadonlySet<string>) => {
     if (!areAdaptersStarted || isClosed) return
-    for (const name of harnesses) {
-      const mod = `cmod-${name}`
-      const program = modProgramOf(name)
-      if (program !== undefined && !supervised.has(mod)) supervised.set(mod, keepRunning({ program: mod, argv: [...cmodArgv(), 'program', mod, '--', program, 'serve'] }, (error) => report(`restarts the ${mod} program`, error)))
+    const wanted = modAdapters()
+    for (const adapter of wanted) if (!supervised.has(adapter.program)) supervised.set(adapter.program, keepRunning(adapter, (error) => report(`restarts the ${adapter.program} program`, error)))
+    for (const [program, running] of supervised) {
+      if ([...wanted, ...adapters].some((adapter) => adapter.program === program)) continue
+      running.close()
+      supervised.delete(program)
     }
     for (const adapter of adapters) {
       const running = supervised.get(adapter.program)
@@ -1327,6 +1339,16 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       report: (error) => report("missed a change of Claude Code's installed plugins", error),
     }),
     filesWatch,
+    observe({
+      folders: () => [recordsFolder(storeFolder(process.env))],
+      isRecursive: false,
+      list: async () => (await readdir(recordsFolder(storeFolder(process.env))).catch(ifMissing([]))).map((name) => join(recordsFolder(storeFolder(process.env)), name)),
+      onChange: () => {
+        registered = readRegistered()
+        void hearHarnesses()
+      },
+      report: (error) => report('missed the setup or removal of a harness adapter', error),
+    }),
   ]
 
   const pendingRelease = new Map<SessionId, SessionEnd>()

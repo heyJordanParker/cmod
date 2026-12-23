@@ -11,6 +11,7 @@ export type InstallRecord = {
   scriptsSha256: string
   uninstall: string | null
   program: string | null
+  harness: string | null
   keys: Readonly<Record<string, string>>
   permissions: readonly string[] | null
   grantedOnUpdate: readonly string[]
@@ -23,6 +24,7 @@ export type Steps = {
   install?: string
   uninstall?: string
   program?: string
+  harness?: string
   hotkeys?: Hotkeys
   approve?: true
   permissions?: readonly string[]
@@ -156,7 +158,7 @@ export async function writeRecord(write: (path: string, text: string) => Promise
   await write(recordPath(store, record.name), `${JSON.stringify(record, null, 2)}\n`)
 }
 
-function parseRecord(text: string, path: string): InstallRecord {
+export function parseRecord(text: string, path: string): InstallRecord {
   const fix = `Delete ${path} and run cmod setup on the plugin again.`
   let value: unknown
   try {
@@ -172,6 +174,8 @@ function parseRecord(text: string, path: string): InstallRecord {
   if (uninstall !== null && typeof uninstall !== 'string') throw new Error(`${path} has an "uninstall" that is neither a path nor null. ${fix}`)
   const program = value['program']
   if (program !== null && typeof program !== 'string') throw new Error(`${path} has a "program" that is neither a command name nor null. ${fix}`)
+  const harness = value['harness'] ?? null
+  if (harness !== null && typeof harness !== 'string') throw new Error(`${path} has a "harness" that is neither a harness's name nor null. ${fix}`)
   const keys = value['keys'] ?? {}
   if (!isObject(keys) || Object.values(keys).some((command) => typeof command !== 'string')) throw new Error(`${path} has "keys" that are not key bindings. ${fix}`)
   const permissions = value['permissions'] ?? null
@@ -188,6 +192,7 @@ function parseRecord(text: string, path: string): InstallRecord {
     scriptsSha256: value['scriptsSha256'] as string,
     uninstall,
     program,
+    harness,
     keys: keys as Record<string, string>,
     permissions,
     grantedOnUpdate,
@@ -203,6 +208,9 @@ export function readSteps(pkg: unknown): Steps | undefined {
   if (!isObject(steps)) throw new Error('package.json has a "cmod" key that is not an object. Write "cmod": { "install": "./setup/install.sh", "uninstall": "./setup/uninstall.sh" }.')
   const program = steps['program']
   if (program !== undefined && (typeof program !== 'string' || !pluginName.test(program))) throw new Error('package.json "cmod.program" must be the program\'s command, such as "hello".')
+  const harness = steps['harness']
+  if (harness !== undefined && (typeof harness !== 'string' || !pluginName.test(harness))) throw new Error('package.json "cmod.harness" must be the name of the harness the mod\'s program adapts, such as "claude-code".')
+  if (harness !== undefined && program === undefined) throw new Error('package.json "cmod.harness" names the harness the mod\'s program adapts, so it goes with "cmod.program".')
   const approve = steps['approve']
   if (approve !== undefined && approve !== true) throw new Error(`package.json "cmod.approve" is ${JSON.stringify(approve)}. Write "approve": true, or leave it out.`)
   const permissions = readPermissions(steps)
@@ -210,6 +218,7 @@ export function readSteps(pkg: unknown): Steps | undefined {
     ...readCommand(steps, 'install'),
     ...readCommand(steps, 'uninstall'),
     ...(program === undefined ? {} : { program }),
+    ...(harness === undefined ? {} : { harness }),
     ...readHotkeys(steps['hotkeys']),
     ...readAgentSettings(steps['agentSettings']),
     ...(approve === true || permissions.includes('approve') ? { approve: true as const } : {}),

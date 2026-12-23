@@ -208,7 +208,8 @@ export async function readPlugin(claude: ModSession): Promise<Plugin> {
   const { name, root } = claude.plugin
   const read: ReadFile = (path) => claude.fs.read(path).catch(ifMissing(undefined))
   const [manifest, packageJson, store] = await Promise.all([readJson(read, `${root}/.claude-plugin/plugin.json`), readJson(read, `${root}/package.json`), cmodStore(claude)])
-  const version = isObject(manifest) && typeof manifest['version'] === 'string' ? manifest['version'] : undefined
+  const own = isObject(packageJson) && typeof packageJson['version'] === 'string' ? packageJson['version'] : undefined
+  const version = own ?? (isObject(manifest) && typeof manifest['version'] === 'string' ? manifest['version'] : undefined)
   const steps = readSteps(packageJson) ?? {}
   if (name === cmodPluginName) {
     const installed = await newestCmodVersion(claude)

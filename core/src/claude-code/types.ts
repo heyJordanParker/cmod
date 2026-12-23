@@ -4,7 +4,8 @@ import type { BoardAttachment, BoardBlockedBy, BoardCall, BoardChange, BoardChan
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { BoundKey, LinkedRules, Plugin, PluginChange, SettingChange, TextFile } from '../plugins.js'
 import type { Device } from '../session/context/turn/device.js'
-import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus, Refusal } from '../session/session.js'
+import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, HeldSession, ChangePage, ProcessStatus, Refusal } from '../session/session.js'
+import type { Message } from '../session/context/turn/message/message.js'
 import type { Attributes, Request } from '../telemetry.js'
 import type { Workspace, WorkspaceAnswer, WorkspaceChange, WorkspaceChanged } from '../workspace.js'
 
@@ -114,6 +115,9 @@ declare module 'claude-code' {
         end(session: SessionWire): { isEnded: boolean }
         translate(record: Attributes): Request | null
         list(): HarnessRunning[]
+        sessions(): HeldSession[]
+        changes(native: string, options: { after: string | null }): ChangePage
+        messages(places: string[]): (Message | null)[]
         launch(intent: LaunchIntent): { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
         fork(source: string, options?: { at?: string; native?: string }): string
         exportSession(native: string, to: { path: string; since?: string; isAll?: boolean }): { cursor: string }

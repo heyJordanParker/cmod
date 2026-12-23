@@ -124,6 +124,27 @@ const declaringCore = {
   'hooks/register.ts': "import { registerMod } from '../node_modules/@cmodjs/core/register.js'\nexport function register(addHook, options) {\n  registerMod(addHook, { name: 'demo', options: { branch: { title: 'Branch' } }, hotkeys: { runs: { title: 'Show the runs', default: 'ctrl+r' } }, setup() {} }, options)\n}\n",
 }
 
+test('cmod check writes the version plugin.json holds into package.json once, keeping the file as it was written, and refuses two versions that differ', async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  await writeFiles(home, { '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })
+  await writeFiles(root, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0' }),
+    'package.json': '{\n  "name": "demo",\n  "private": true\n}\n',
+  })
+
+  const first = await cmod(home, 'check', root)
+  const written = await readFile(join(root, 'package.json'), 'utf8')
+  const second = await cmod(home, 'check', root)
+  await writeFiles(root, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.3.0' }) })
+  const differing = await cmod(home, 'check', root)
+
+  expect(first.stdout).toContain('Checking the version…\n✔ Wrote the version 0.2.0\n')
+  expect(written).toBe('{\n  "name": "demo",\n  "private": true,\n  "version": "0.2.0"\n}\n')
+  expect(second.stdout).toContain('Checking the version…\n✔ package.json holds the version 0.2.0\n')
+  expect(differing.stdout).toContain('Checking the version…\n✘ package.json is at 0.2.0, and plugin.json is at 0.3.0\n    fix: Set "version" in .claude-plugin/plugin.json to 0.2.0, or raise it in package.json.\n')
+})
+
 test('cmod check writes the options defineMod declares into plugin.json userConfig and its hotkeys into package.json, keeping each file as it was written', async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')
@@ -138,7 +159,7 @@ test('cmod check writes the options defineMod declares into plugin.json userConf
   expect(await readFile(join(root, '.claude-plugin/plugin.json'), 'utf8')).toBe(
     '{\n    "name": "demo",\n    "version": "0.1.0",\n    "userConfig": {\n        "branch": {\n            "type": "string",\n            "title": "Branch",\n            "description": ""\n        }\n    }\n}\n',
   )
-  expect(JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))).toEqual({ name: 'demo', cmod: { hotkeys: { runs: { title: 'Show the runs', default: 'ctrl+r' } } } })
+  expect(JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))).toEqual({ name: 'demo', version: '0.1.0', cmod: { hotkeys: { runs: { title: 'Show the runs', default: 'ctrl+r' } } } })
 
   const again = await cmod(home, 'check', root)
 

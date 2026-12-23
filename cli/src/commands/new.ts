@@ -185,7 +185,7 @@ description: Explains what the ${name} mod does. Use when the user asks about th
 
 The ${name} mod counts the prompts of this session and shows the count in the Sidebar and below the prompt.
 `,
-    'package.json': json({ name, private: true, type: 'module', scripts: { test: 'bun test' }, cmod: { hotkeys: { toggle: { title: 'Show or hide the prompt count', default: 'alt+shift+p' } } }, dependencies: { '@cmodjs/core': process.env['CMOD_CORE'] || `^${coreVersion}` } }),
+    'package.json': json({ name, version: '0.1.0', private: true, type: 'module', scripts: { test: 'bun test' }, cmod: { hotkeys: { toggle: { title: 'Show or hide the prompt count', default: 'alt+shift+p' } } }, dependencies: { '@cmodjs/core': process.env['CMOD_CORE'] || `^${coreVersion}` } }),
     'rules/prompt-count.md': `When the person asks how many prompts this session has, read the count the ${name} mod shows below the prompt.
 `,
     'tsconfig.json': json({

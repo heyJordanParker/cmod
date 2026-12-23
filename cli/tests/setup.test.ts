@@ -36,7 +36,7 @@ test('setup --events with an install step that prints four progress lines emits 
   expect(result.exitCode).toBe(0)
   const store = join(home, '.local/share/cmod')
   const record = JSON.parse(await readFile(join(store, 'records/demo.json'), 'utf8'))
-  expect(record).toEqual({ name: 'demo', version: '0.1.0', root, installedAt: expect.any(String), scriptsSha256: sha256, uninstall: join(store, 'uninstall/demo/uninstall.sh'), program: null, keys: {}, permissions: [], grantedOnUpdate: [], installedBy: { session: process.env['CLAUDE_CODE_SESSION_ID'] || null, pid: process.pid } })
+  expect(record).toEqual({ name: 'demo', version: '0.1.0', root, installedAt: expect.any(String), scriptsSha256: sha256, uninstall: join(store, 'uninstall/demo/uninstall.sh'), program: null, harness: null, keys: {}, permissions: [], grantedOnUpdate: [], installedBy: { session: process.env['CLAUDE_CODE_SESSION_ID'] || null, pid: process.pid } })
   expect(await readFile(join(store, 'data/demo/runs'), 'utf8')).toBe(`ran in ${root} at 0.1.0\n`)
 })
 

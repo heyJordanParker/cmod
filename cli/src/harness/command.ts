@@ -13,11 +13,12 @@ export const summary = "Run a harness adapter, which provides cmod/Harness for c
 export const help = `Usage: cmod harness fake
        cmod harness fake run <session>
 
-cmod serve starts one adapter for each name in CMOD_HARNESSES, a comma-separated
-list that is claude-code by default, at its own start and again 1 second after
-it exits, as dockerd starts each runtime it was given with --add-runtime. A
-harness other than fake has no adapter in cmod: cmod serve starts the installed
-mod's program cmod-<name> serve instead, such as cmod-claude-code. An adapter
+cmod serve runs the program of each mod whose package.json names a harness with
+cmod.harness, from its setup until its removal, and again 1 second after it
+exits, as dockerd starts each runtime it was given with --add-runtime. While no
+mod names one, it runs the installed program cmod-claude-code. CMOD_HARNESSES,
+a comma-separated list, replaces both: it runs fake below, and the installed
+program cmod-<name> for every other name. An adapter
 connects to cmod serve as the cmod program harness-<name>, provides cmod/Harness
 for its harness, and tells a Change for each session whose record or transcript
 changed. It exits once cmod serve, its parent, exits.

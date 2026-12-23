@@ -1192,6 +1192,46 @@ test.concurrent('cmod serve runs one adapter for each name in CMOD_HARNESSES and
   expect([harnesses.exitCode, harnesses.stderr, JSON.parse(harnesses.stdout)]).toEqual([0, '', ['claude-code', 'fake']])
 })
 
+const adapterProgram = (harness: string) => `import { connect } from '${join(import.meta.dir, '..', '..', 'core', 'src')}/rpc.ts'
+import { provide } from '${join(import.meta.dir, '..', '..', 'core', 'src')}/mod.ts'
+await connect()
+provide('cmod/Harness', { capabilities: () => ({ harness: '${harness}', canFork: false, canResume: true }), list: () => [] })
+await new Promise(() => undefined)
+`
+
+test.concurrent('cmod serve runs the program of each mod whose record names a harness, starts one set up while it runs, and stops one removed', async () => {
+  const home = await temporaryHome()
+  const store = join(home, '.local/share/cmod')
+  const record = (name: string, harness: string) => JSON.stringify({ name, version: '0.1.0', root: join(home, 'dev', name), installedAt: '2026-12-22T10:00:00.000Z', scriptsSha256: '', uninstall: null, program: name, harness })
+  const programOf = (name: string) => `#!/bin/sh\nexec "${process.execPath}" "${join(home, `${name}.ts`)}"\n`
+  await writeFiles(home, {
+    'one-adapter.ts': adapterProgram('one'),
+    'two-adapter.ts': adapterProgram('two'),
+    '.local/share/cmod/programs/one-adapter': programOf('one-adapter'),
+    '.local/share/cmod/programs/two-adapter': programOf('two-adapter'),
+    '.local/share/cmod/records/one-adapter.json': record('one-adapter', 'one'),
+  })
+  for (const name of ['one-adapter', 'two-adapter']) await chmod(join(store, 'programs', name), 0o755)
+  const serving = startCmod(home, 'serve')
+  await serving.firstLine()
+  const changes = serveChanges(home)
+  const providersChange = await changes.listen('cmod/Providers', { interface: 'cmod/Harness' })
+  const harnesses = async () => ((await changes.request('$/providers', { interface: 'cmod/Harness' })) as readonly { readonly mod: string }[]).map(({ mod }) => mod).sort()
+  const became = async (expected: readonly string[]) => {
+    while (JSON.stringify(await harnesses()) !== JSON.stringify(expected)) await providersChange()
+    return harnesses()
+  }
+
+  const atStart = await became(['one-adapter'])
+  await writeFiles(store, { 'records/two-adapter.json': record('two-adapter', 'two') })
+  const afterSetup = await became(['one-adapter', 'two-adapter'])
+  await rm(join(store, 'records/one-adapter.json'))
+  const afterRemoval = await became(['two-adapter'])
+  serving.child.kill()
+
+  expect([atStart, afterSetup, afterRemoval]).toEqual([['one-adapter'], ['one-adapter', 'two-adapter'], ['two-adapter']])
+})
+
 test.concurrent('a harness that stops answering holds no read back: a session reads as the harness listed it last', async () => {
   const home = await temporaryHome()
   await fakeSession(home, 'worker', { status: 'running', pid: process.pid, cwd: project(home) })

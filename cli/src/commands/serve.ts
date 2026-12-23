@@ -196,7 +196,7 @@ export async function serve(): Promise<number> {
   await removeHerdrMod().catch((error: unknown) => report('removed no Herdr mod', error))
   void labelRunners().catch((error: unknown) => report('labeled no runner terminal', error))
   const index = openIndex()
-  const sessions = serveSessions({ device: await readHere(report), index, adapters: harnesses.filter((name) => name === fakeHarness).map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), harnesses, report, otlpFd: passedSockets.find(({ name }) => name === otlpSocket)?.fd })
+  const sessions = serveSessions({ device: await readHere(report), index, adapters: (harnesses ?? []).filter((name) => name === fakeHarness).map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), harnesses, report, otlpFd: passedSockets.find(({ name }) => name === otlpSocket)?.fd })
   const loop = { lateMs: 0, at: performance.now() }
   const loopTick = setInterval(() => {
     const at = performance.now()
@@ -298,7 +298,7 @@ export async function serve(): Promise<number> {
   const own = { request: () => Promise.reject(new Error('cmod serve hears its own cmod/Store and answers no request.')), notify: heard }
   await sessions.interfaces.handler(own)(listenMethod, { id: 'serve', interface: storeInterface, event: 'Change', kind: 'on', matcher: { part: ['preferences', 'plugins'] } }, ending.signal)
   check()
-  await waitForHarnesses(sessions.harnessesStarted, harnesses, report)
+  await waitForHarnesses(sessions.harnessesStarted, report)
   await forgetEndedBefores(store, new Set<string>(sessions.running().map((each) => each.session)))
   process.stdout.write(`unix:${socket}\n`)
   try {
@@ -343,18 +343,19 @@ const loopTickMs = 100
 
 const harnessWaitMs = 15_000
 
-function harnessesOf(listed: string | undefined): string[] {
-  const names = (listed ?? claudeCodeHarness).split(',').map((name) => name.trim())
-  if (names.some((name) => name === '') || new Set(names).size !== names.length) throw new Error(`CMOD_HARNESSES is a comma-separated list of distinct harness names, such as ${claudeCodeHarness}, not "${listed ?? ''}".`)
+function harnessesOf(listed: string | undefined): string[] | undefined {
+  if (listed === undefined) return undefined
+  const names = listed.split(',').map((name) => name.trim())
+  if (names.some((name) => name === '') || new Set(names).size !== names.length) throw new Error(`CMOD_HARNESSES is a comma-separated list of distinct harness names, such as ${claudeCodeHarness}, not "${listed}".`)
   return names
 }
 
-async function waitForHarnesses(started: Promise<void>, harnesses: readonly string[], report: (doing: string, error: unknown) => void): Promise<void> {
+async function waitForHarnesses(started: Promise<void>, report: (doing: string, error: unknown) => void): Promise<void> {
   let timer: Timer | undefined
   const late = new Promise<'late'>((resolve) => {
     timer = setTimeout(() => resolve('late'), harnessWaitMs)
   })
-  if ((await Promise.race([started, late])) === 'late') report(`starts sessions only once ${harnesses.map((name) => `cmod harness ${name}`).join(' and ')} provide cmod/Harness`, new Error(`they did not within ${harnessWaitMs / 1000} seconds`))
+  if ((await Promise.race([started, late])) === 'late') report('starts sessions only once each harness adapter provides cmod/Harness', new Error(`they did not within ${harnessWaitMs / 1000} seconds`))
   clearTimeout(timer)
 }
 
