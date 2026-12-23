@@ -22,6 +22,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session that is released stays open while a pane shows it or it holds text you have not sent. It no longer closes while you read it.
 - `cmod board tasks block <thread> --by <agent>`, `unblock`, `assign`, `create --for`, `tasks --blocked-by`, and `read --by` take an agent's id, short id, or name in any case, as an agent that posted on the Board holds it, so a block on an agent by its name ends once that agent posts. A name no agent has, or two agents have, is refused and says which.
 - A call to a harness provider ends after 30 s, and a call to `changePlugin`, `link`, `unlink`, `test`, or `types` after 600 s, where it waited without end.
 - A session that restarts or reloads stays one session: a message sent to it then enters it once it is up, where `cmod serve` started a second Claude Code process of it.

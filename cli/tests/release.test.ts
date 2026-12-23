@@ -11,6 +11,7 @@ import { releaseIdle, unreachedGraceMs, watchUnreached, type ReleaseWatch } from
 import type { Launch } from '../src/session-records.js'
 import type { Running } from '../src/running.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
+import { bunClock } from '@cmodjs/core/src/runtime/bun.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
 import { cmod, cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
@@ -308,19 +309,6 @@ test('cmod sessions wait --condition ended returns within seconds of a Claude Co
   expect(existsSync(join(home, '.claude/sessions/1.json'))).toBe(true)
 })
 
-test('a prompt sent to a session after release asked for it runs first, and the release ends the process once the session is ready', async () => {
-  const { home, endings } = await ownedHome()
-
-  await cmod(home, 'sessions', 'release', 'owned')
-  expect((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'owned', 'One more thing.')).exitCode).toBe(0)
-  expect(existsSync(ownedFile(home))).toBe(true)
-  await fakeSession(home, 'owned', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
-  await endings()
-
-  expect(existsSync(ownedFile(home))).toBe(false)
-  expect(endOf(home, 'owned')).toMatchObject({ endReason: 'release', endedBy: 'sessions' })
-})
-
 const hcResuming = (home: string) => `#!/bin/sh
 case "$1" in
   connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
@@ -527,4 +515,107 @@ test('releaseIdle releases an agent main session and its branch together, and ne
   expect(stopped).toEqual([])
   expect(await releaseIdle(agent)).toEqual([person, branch])
   expect(stopped).toEqual([person, branch])
+})
+
+const pluginOn = (home: string, handle: (method: string, params: unknown) => Promise<unknown> = async () => null) =>
+  connectRpc({
+    call: async (path, init) => {
+      const answer = await fetch(`http://localhost${path}`, { method: init.method, ...(init.body === undefined ? {} : { body: init.body, headers: { 'content-type': 'application/json' } }), unix: join(home, '.local/share/cmod/serve.sock') } as RequestInit)
+      return { status: answer.status, text: await answer.text() }
+    },
+    handle,
+    clock: bunClock(true),
+    keepsConnecting: true,
+  })
+
+async function ownedSessions() {
+  const home = await temporaryHome()
+  const agents = new Map(['owned', 'spare', 'third'].map((session) => [session, Bun.spawn(['/bin/sleep', '300'])]))
+  const record = (session: string, status: string, title = '') => fakeSession(home, session, { status, title, pid: agents.get(session)?.pid, startedAt: new Date(Date.now() - 5_000).toISOString() })
+  for (const session of agents.keys()) await record(session, 'running')
+  await writeFiles(home, {
+    'work/.keep': '',
+    '.local/share/cmod/processes.json': JSON.stringify(Object.fromEntries([...agents.keys()].map((session) => [session, { openedAt: new Date(Date.now() - 10_000).toISOString() }]))),
+  })
+  const serve = async () => {
+    const serving = startCmodWith(home, fakeHarness, 'serve')
+    await serving.waitForOutput('unix:')
+    await cmod(home, 'sessions', 'list', '--running', '--json')
+    return serving
+  }
+  const releaseWhenReady = async (session: string) => {
+    await cmod(home, 'sessions', 'release', session)
+    await record(session, 'ready')
+  }
+  const ended = (session: string) => agents.get(session)?.exited
+  const runs = (session: string) => agents.get(session)?.exitCode === null && agents.get(session)?.signalCode === null
+  return { home, serve, releaseWhenReady, record, ended, runs }
+}
+
+test('a released session a pane holds keeps running, also after cmod serve restarts, and ends once its pane closes', async () => {
+  const { home, serve, releaseWhenReady, ended, runs } = await ownedSessions()
+  const first = await serve()
+  await pluginOn(home).request('cmod/Workspace.change', [{ id: 'one', app: 'herdr', operations: [
+    { type: 'addSpace', space: { id: 'work', name: 'Work', order: 1, folder: home, computer: 'mac', mode: '' } },
+    { type: 'addTab', tab: { id: 'front', space: 'work', order: 1, name: 'Front', tiling: '', root: { id: 'pane-other', session: 'other' } } },
+    { type: 'addTab', tab: { id: 'behind', space: 'work', order: 2, name: 'Behind', tiling: '', root: { id: 'pane-focused', session: 'focused' } } },
+    { type: 'split', pane: { id: 'pane-owned', session: 'owned' }, beside: 'pane-focused', direction: 'row', isBefore: false },
+  ] }])
+
+  await releaseWhenReady('owned')
+  await releaseWhenReady('spare')
+  await ended('spare')
+  const heldWhileServed = runs('owned')
+  first.child.kill()
+  await first.done
+  await serve()
+  await releaseWhenReady('third')
+  await ended('third')
+  const heldAfterRestart = runs('owned')
+  await cmod(home, 'workspace', 'close', 'pane-owned')
+  await ended('owned')
+
+  expect({ heldWhileServed, heldAfterRestart }).toEqual({ heldWhileServed: true, heldAfterRestart: true })
+})
+
+test('a released session that holds text a person has not sent keeps running until the text is gone', async () => {
+  const { home, serve, releaseWhenReady, record, ended, runs } = await ownedSessions()
+  await serve()
+  let isHeld = true
+  const plugin = pluginOn(home, async () => ({ isHeld }))
+  await plugin.request('$/registerSession', { session: 'owned', project: home, cwd: join(home, 'work') })
+
+  await releaseWhenReady('owned')
+  await releaseWhenReady('spare')
+  await ended('spare')
+  const heldWithText = runs('owned')
+  isHeld = false
+  await record('owned', 'ready', 'Sent')
+  await ended('owned')
+  await plugin.close()
+
+  expect([heldWithText, endOf(home, 'owned')]).toMatchObject([true, { endReason: 'release' }])
+})
+
+test('a prompt sent to a released session, or typed in it, drops the release', async () => {
+  const { home, serve, releaseWhenReady, record, ended, runs } = await ownedSessions()
+  await serve()
+  const plugin = pluginOn(home)
+  await plugin.request('$/registerSession', { session: 'third', project: home, cwd: join(home, 'work') })
+  const told = (status: string) => plugin.request('$/status', { session: 'third', sentAt: Date.now(), status })
+
+  await told('busy')
+  await cmod(home, 'sessions', 'release', 'owned')
+  await cmod(home, 'sessions', 'release', 'third')
+  expect((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'owned', 'One more thing.')).exitCode).toBe(0)
+  await told('idle')
+  await told('busy')
+  await told('idle')
+  await record('owned', 'ready')
+  await record('third', 'ready')
+  await releaseWhenReady('spare')
+  await ended('spare')
+  await plugin.close()
+
+  expect([runs('owned'), runs('third')]).toEqual([true, true])
 })

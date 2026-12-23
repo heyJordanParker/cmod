@@ -1,6 +1,7 @@
 import type { SessionId } from '@cmodjs/core/src/ids.js'
 import type { ChosenSettings, JsonValue } from '@cmodjs/core/src/records.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
+import type { SessionEnd } from '@cmodjs/core/src/session/session.js'
 import type { SessionDevice } from '@cmodjs/core/src/runtime/interfaces.js'
 import { created, next, type RecordEvent, type RecordProcess, type RecordState, type RecordStop } from '@cmodjs/core/src/session/record.js'
 import { ConflictError } from '@cmodjs/core/src/store.js'
@@ -20,6 +21,7 @@ export type SessionRecord = {
   readonly openedAt?: string
   readonly listedAt?: string
   readonly restartOwedAt?: string
+  readonly releaseOnceIdle?: SessionEnd
   readonly data?: SessionData
   readonly chosen?: ChosenSettings
   readonly started?: SessionStarted
@@ -147,6 +149,10 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
     },
     restartsOwed: (): readonly SessionId[] => [...records].flatMap(([session, record]) => (isHome(record) && record.restartOwedAt !== undefined && record.openedAt === undefined && record.state?.stop === undefined ? [session] : [])),
     dropRestart: (session: SessionId): void => void change(session, (record) => (record.restartOwedAt === undefined ? record : unowed(without(record, 'restartOwedAt')))),
+    releaseOf: (session: SessionId): SessionEnd | undefined => recordOf(session).releaseOnceIdle,
+    releasesOwed: (): readonly (readonly [SessionId, SessionEnd])[] => [...records].flatMap(([session, record]) => (isHome(record) && record.releaseOnceIdle !== undefined ? [[session, record.releaseOnceIdle] as const] : [])),
+    keepRelease: (session: SessionId, releaseOnceIdle: SessionEnd): void => void change(session, (record) => ({ ...record, releaseOnceIdle })),
+    dropRelease: (session: SessionId): void => void change(session, (record) => (record.releaseOnceIdle === undefined ? record : without(record, 'releaseOnceIdle'))),
     moveLaunch(from: SessionId, to: SessionId): void {
       const moved = recordOf(from)
       change(to, (record) => ({ ...record, ...moved }))
