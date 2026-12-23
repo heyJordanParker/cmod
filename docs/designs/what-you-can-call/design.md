@@ -100,7 +100,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | posts, tasks, schedules, channels | 63,000 | on every computer | one thread has posts from three computers, so no single one can answer for it |
 | his own inbox | 3,500 | on every computer | he reads it on each |
-| what he set himself: pins, settled, snoozed, archives, tags, the order of his sidebar, settings, drafts | 1,460 | on every computer | they are his and no computer's, and he uses each app on all three |
+| what he set himself: pins, settled, snoozed, archives, tags, stages, sidebar order, settings, drafts | 1,460 | on every computer | they are his and no computer's, and he uses each app on all three |
 | the Workspace | 61 | on every computer | one layout for all |
 | the inbox of an agent | 121,000 | stays where the agent runs, and moves with its last session there | nobody else reads it. Its session on another computer reads it by rule 1 |
 | a change that waits for a computer | 0 | on every computer, until applied | he reads it on each |

@@ -31,8 +31,8 @@ cmod sessions
 - anyhost's list, tell, new, open, move, fork, sleep, restart, delete
 ```
 
-`end` ends a session now, whoever has it open. `release` says that its work is done, and it stays while a pane shows it or it holds text the person has not sent, by
-#th_k7mb65gunmtl. So an agent that is done calls `release`, and never `end`.
+`stop` stops the running turn, and the session goes on. `end` ends the session once its running turn ends, or now between turns, whoever has it open. `release` says that
+its work is done, and it stays while a pane shows it or it holds text the person has not sent, by #th_k7mb65gunmtl. So an agent that is done calls `release`, and never `end`.
 
 **What anyhost's session commands become:**
 
@@ -58,6 +58,7 @@ sessions alone, and `list` shows every computer's.
 | `--repository-url`, and `--parent ''` to take a session from its starter | cmod `update` | the same |
 | pinned | two pins. Jordan's is a record of anyhost. cmod's keeps the process of a session running. This Mac has 12 of each | one pin, his. A session he pinned is never put to sleep |
 | settled, snoozed until a time, archived, tags | records of anyhost, with a tool for settle and one for snooze | `--settled`, `--snoozed <time>`, `--archived`, `--tag` |
+| the stage it is in | `anyhost organize` | `--stage <name>`. Which stages exist is in `anyhost config` |
 | deleted | a record of anyhost, and `delete` of cmod | `delete`, and `open` brings it back from the backup, as today |
 | visited | a record of anyhost | set by the apps when he opens a session. No command |
 
