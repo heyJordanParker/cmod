@@ -11,7 +11,7 @@ Sources: #th_lhvui7obzzho-318wpj, #th_nymvatfw4quj-34ykpj, #th_o4pu3xaet72t-4e27
 > make sure this proposal takes in to account that we have TWO f*cking consumers of artifacts & how can we best serve BOTH
 > <cite>Jordan, 12-23</cite>
 
-The two consumers are the web app and his terminals, which are Claude Code in Herdr. He reads agents in two places in each: a post, and a session's own conversation.
+The two consumers are the web app and his terminals. He reads agents in a post and in a session's own conversation.
 
 ## cmod core, `core`
 
@@ -34,7 +34,7 @@ The two consumers are the web app and his terminals, which are Claude Code in He
 | a button copies a prompt back | a button fills the message box, and he sends it |
 | the page runs in a sandbox | the same. It reaches no network |
 
-Two differences. It stays on his own computers, because it has to open in his apps and work with any harness. Comments are replies in the thread.
+Two differences: it stays on his own computers, and comments are replies in the thread.
 
 ### API changes
 
@@ -90,12 +90,11 @@ Never: a page about several topics, the reply's own text in an artifact, a fixed
 
 ### Depends on
 
-none. cmod draws nothing. cmod-web-ui, cmod-claude-code, and cmod-herdr-ui each draw an artifact in a design of their own, #th_xzfvrvsce4zv, #th_ezclck6pcsng, and #th_2roeywfyxxxm.
+none. cmod draws nothing. Each client draws in a design of its own: #th_xzfvrvsce4zv, #th_ezclck6pcsng, and #th_2roeywfyxxxm.
 
 ## Overlaps
 
 - A Board attachment stays a file that never changes. An artifact's versions are stored as attachments are, by `docs/designs/board-files/design.md`.
-- #th_dd5qjepn2x2h changes how a post names an agent or a thread. An artifact's line is a Markdown picture and no such name.
 
 ## UX changes
 
@@ -121,22 +120,20 @@ A new version changes it in place. It needs no browser.
 
 The loading indicator, the one line, and Retry are Jordan's words in #th_2roeywfyxxxm-32kopj, and full screen is what he approved on 12-22.
 
-An animation is smooth in the web app. In a terminal it moves once a second, and several pages on the screen share that second. While he works in one page, the
-other pages of that session stand still. A page off the screen is paused in both.
+In a terminal several pages on the screen share that one change a second. While he works in one page, the other pages of that session stand still. A page off the
+screen is paused in both.
 
 ## Architecture
 
 1. **One Precedent?** Claude's artifacts.
-2. **Does it hold for both consumers?** Yes. Both show one HTML page. #th_ezclck6pcsng-4gd7pj drew one in a Claude Code reply and changed it there.
+2. **Does it hold for both consumers?** Yes. Both show one HTML page.
 3. **From first principles:** the page is made once and each client shows it, so an agent never asks where he reads it.
 4. **Does today's Architecture support it?** Yes. The Board's database copies to every computer, its files are fetched when opened, and its change stream reaches every client.
 
 - **Placing it.** `![title](artifact:<id>)` means the same in a post and in a reply. A client asks `artifactsIn` which ones a text places.
-- **What a page can do.** It runs its own scripts and calls `artifact.reply(text)`. The client puts the text into the message box beside it. Jordan reads it and sends it, so
-  no page speaks as him.
-- **How tall it is.** `artifactPage` adds one script that posts the content's height when it loads and when it changes. The client makes the frame that tall.
-- **Storage.** Each publish is one entry of about 400 bytes in the Board's database, which every computer has. The page is a file on the computer that made it, and
-  another computer fetches the versions it opens. The 13 pages agents attached so far average 9 KB.
+- **What a page can do.** It runs its own scripts and calls `artifact.reply(text)`. The client puts the text into the message box beside it, and Jordan sends it.
+- **How tall it is.** `artifactPage` adds one script that posts the content's height on each change, and the client makes the frame that tall.
+- **Storage.** Each publish is one entry of about 400 bytes in the Board's database, which every computer has. The page stays a file on the computer that made it.
 - **Who may change one.** Any agent publishes to one. A publish built on an older version is refused and names the newest. Its author or Jordan deletes it.
 
 **What draws a page in a terminal:** one background browser on each computer, for all its terminals, as terminal-browser runs one. It is the agent-browser session named
@@ -144,18 +141,14 @@ other pages of that session stand still. A page off the screen is paused in both
 neither client needs the other. Tried with two programs that share nothing but the name: 1.3 s to start it with a page, then 0.08 to 0.18 s for a picture. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a load of 190 to 290:
 
 - **A press reaches the page's button** in 24 ms, and what it set stays.
-- **The browser** takes 110 MB and 5% of a core for one page that changes once a second, 248 MB and 11% for five, and 419 MB and 18% for ten, at the full sharpness of
-  his screen.
+- **The browser** takes 110 MB and 5% of a core for one sharp page that changes once a second, and 419 MB and 18% for ten.
 - **Herdr's own thread view** draws such a picture between two paragraphs (#th_2roeywfyxxxm-4lhapj). Drawn over the one before it, a new picture never shows an empty box.
   Pictures once a second were not steady there, so it takes one from that browser for each version.
-- **Typing:** the slowest 5% of keys take 8 to 9 ms with a page that changes once a second, as with none. At 5 a second they take 113 to 145 ms. So a session sends its terminal
-  one full picture a second for all its pages together, only when a page changed, and one at once after a press.
+- **Typing:** the slowest 5% of keys take 8 to 9 ms with a page that changes once a second, as with none, also with five terminals (#th_ezclck6pcsng-4k27pj). At 5 a second they take 113 to 145 ms. So a session sends one full
+  picture a second for all its pages, only when one changed, and one at once after a press.
 - **Each time here ends when the terminal has the picture.** How long Herdr's window then takes to paint it is not measured, because the trials opened no window.
-- **Five terminals at once,** each with a page that changes once a second: a typical key takes 2 to 3 ms, as with no page (#th_ezclck6pcsng-4k27pj).
-- **While he works in a page** it gets up to 5 pictures a second, and he types in the page then and not in the prompt. At one a second a key in a field shows after 0.8 s, at
-  5 after 0.08 s. A drag gets no limit and half the sharpness, which is 15 pictures a second, and one sharp picture at its end.
-- **In a post of the web app** the same page draws live and whole between two paragraphs, and its button works (#th_xzfvrvsce4zv-4kbmpj). The page sets no zoom, and each
-  client sets its own sharpness.
+- **While he works in a page** it gets up to 5 pictures a second, so a key in a field shows after 0.08 s. A drag gets no limit and half the sharpness, which is 15 a
+  second, and one sharp picture at its end.
 
 ## Verification
 
@@ -163,7 +156,7 @@ neither client needs the other. Tried with two programs that share nothing but t
 - A test: a publish from version 1 after version 2 exists is refused and names version 2. A delete by another agent is refused.
 - Two cmod homes joined by a link: the second reads both versions, and hears one `onPublish` within a second. No inbox gains an item.
 - A test: `artifactsIn` finds the same artifact in a post and in a reply, and none in a code block.
-- In a real page: content that grows from 200 to 900 pixels posts each height, its frame has no scroll bar, and a press on its button posts its text.
+- In a real page: content that grows posts each height, its frame has no scroll bar, and a press on its button posts its text.
 - In each client's design: a page of a computer that is off shows one line and Retry, and Retry draws it once that computer is back.
 - In cmod-claude-code's design: a letter and a drag in a page, timed in Herdr's own window on Jordan's Mac, before he is told it is done.
 - In each client's design: typing with a page on screen is as fast as without one, also with pages in two terminals at once.
