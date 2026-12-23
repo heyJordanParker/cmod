@@ -1,0 +1,128 @@
+# One pace for every session at rest
+
+## Problem
+
+Jordan has about 40 sessions open and looks at a few. The mods in the others redraw at full pace.
+
+> Sessions that are idle and also sessions that are not focused can tune down their redraws.
+> <cite>Jordan, 12-22, #th_q5awvjdq37pw-3j01pj</cite>
+
+> make sure this isn't disparate work. Those are VERY f*cking connected ideas & should share 90% of their f*cking code.
+> <cite>Jordan, 12-22, #th_q5awvjdq37pw-3laupj</cite>
+
+What it costs, measured on his Mac on cmod 33.13.0:
+
+| Session | Processor time | Mods' own drawing |
+| --- | --- | --- |
+| Idle, no mods, empty conversation | 0.4 to 0.5% of a core | none |
+| Idle, every mod, empty conversation | 1.8% | not measured |
+| Idle, every mod, two of his own sessions | 2.2 to 2.3% | under 0.1%, 2 and 3 calls in 35 s |
+| Working, five of his own sessions | 7 to 22% | 0.1 to 1.4%, 111 to 418 calls in 35 s |
+
+So redraws are a small part of the cost, and this design does not promise a fast Mac. The saving is the drawing of mods in working
+sessions nobody looks at, and the reads a mod makes only to draw. The rest of the cost is in #th_xgqydsaojyaz.
+
+## The mod library
+
+### Capabilities
+
+```diff
++ - In a session at rest, a mod's lines redraw at most once a minute, and are up to date the moment a person looks at it or a turn starts in front of them.
++ - A mod can read whether its session is active, and hear when that changes, to hold the reads it makes only to draw.
+```
+
+### Precedent
+
+**VS Code's `window.state`,** the library's Precedent. It gives an extension `active`, and `onDidChangeWindowState`. The pace is
+Chrome's rule for a hidden tab: once a minute, and at once when it is shown.
+
+- Deviation: an idle session on the screen also slows its lines, where Chrome slows only hidden tabs <- Jordan asked for idle
+  sessions too. A view he has open there keeps its full pace.
+
+### API changes
+
+```diff
+  mod.sessions.current
++   isActive: boolean
++   onActiveChange(listener: (isActive: boolean) => unknown)
+```
+
+`mod.every` does not change. A mod that watches the outside world for Claude runs as today, in every session.
+
+### Depends on
+
+The cmod plugin, which tells each mod.
+
+## The cmod plugin and `cmod serve`
+
+### Capabilities
+
+none
+
+### API changes
+
+none. `show` of `cmod/UI` already carries what this needs.
+
+### Depends on
+
+none. Two reports of the sessions on the screen exist, and both stay as they are: anyhost sends `show` with `isVisible` for each split
+of the tab Herdr shows, every 5 seconds, and Herdr's Activity sends `show` with `isHost` for the session in focus.
+
+## Overlaps
+
+The usage line of cmod-claude-code takes its pace from this, and its own 30 second timer goes. #th_favgcvmnbl3r follows this one.
+`cmod sessions update --resting` stays what it is, which is why this API says active and not resting.
+
+## UX changes
+
+- A clock or a count in a mod's line can be up to a minute old in a session that is idle, or that nobody looks at.
+- Accounts, Machines, Settings, and every other view that is open stays live, in an idle session too.
+- A message, a turn, a key, or a look at the session brings every line up to date at once.
+
+## Architecture
+
+1. **One Precedent?** VS Code for the API, as the whole library, and Chrome's number for the pace.
+2. **Does it hold for the Module?** Yes.
+3. **From first principles:** a redraw is worth its cost only when somebody sees it. One place knows who sees a session, and one place
+   makes every redraw.
+4. **Does today's Architecture support it?** Yes. The cmod plugin hears `shown` from `cmod serve` and runs the turn's hooks. Every redraw of a
+   mod is a call of `invalidate('ui.render')` in `core/src/runtime`.
+
+```text
+active      =  a person sees the session, and a turn runs or a key, message, or press came in the last 30 seconds
+at rest     =  not active for 30 seconds
+sees        =  an app reports this session, or no app reports any session on this computer
+```
+
+| State | Store | Its one writer | Set | Ended |
+| --- | --- | --- | --- | --- |
+| Which app shows which session | `shownSets`, in memory of `cmod serve` | `show` of `cmod/UI` | each report | the app says so, or no report for 16 s |
+| A person sees this session | the cmod plugin of the session | `shown` from `cmod serve` | the first report | the last report ends, or `cmod serve` is gone, which counts as seen |
+| A turn runs, and the last key, message, or press | the cmod plugin of the session | its hooks | each event | 30 s after the last one |
+| `isActive` | each mod, from the cmod plugin | the cmod plugin | at once | 30 s after the last reason ends |
+
+- **Jordan works in his browser with Herdr beside it.** Herdr then reports nothing through anyhost, and Activity reports one session. The
+  others rest, and draw at once when he returns to Herdr. His words name sessions that are not focused.
+- **A report comes late on a busy Mac.** It lapses after 16 s, and rest begins 30 s after that. So one late report changes nothing.
+- **No app reports a session,** as in a plain terminal: every session there counts as seen.
+- **One `redraw()` in the library makes every redraw call.** At rest it keeps one request and makes it when the minute is over. Becoming active
+  makes it at once. Three things pass it at full pace: an open view, a question that waits for an answer, and a press.
+- **cmod-claude-code holds its pool reads while not active,** and reads once when it becomes active. It is the one mod whose reads were
+  measured as a cost, in #th_q5awvjdq37pw-38cvpj.
+- **A mod gets this with its next release,** because each mod bundles its own copy of the library.
+
+## Verification
+
+- A mod that asks for a redraw every second, in an unseen session with a turn and in an idle one on the screen: at most 2 redraws in 90 s.
+  In a session on the screen with a turn: one each second.
+- An unseen session is shown: its redraw comes within 100 ms. A turn starts in the idle one: the same.
+- A question opens in an unseen session: it draws at once.
+- Accounts open in an idle session: its bars move at full pace.
+- No app connected, a turn runs: full pace. `cmod serve` stopped while a session is unseen: full pace.
+- Reports stop for 20 s and come back: no redraw is held.
+- `mod.every` at 1 s in a session at rest: it still runs each second.
+
+## Done when
+
+- On Jordan's Mac, over 75 s, each session at rest redraws a mod's lines at most twice.
+- The processor time of the same sessions is posted before and after, side by side, whatever it shows.
