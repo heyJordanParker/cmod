@@ -26,6 +26,7 @@ export type ReaderEntry =
   | { readonly type: 'thread.followed'; readonly thread: string; readonly by: 'asked' | 'posted' | 'mentioned' | 'assigned'; readonly at: string }
   | { readonly type: 'thread.unfollowed'; readonly thread: string; readonly at: string }
   | { readonly type: 'thread.silenced'; readonly thread: string; readonly at: string }
+  | { readonly type: 'inbox.manual'; readonly at: string }
   | { readonly type: 'item.arrived'; readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly task?: 'assigned' | 'ready' | 'review'; readonly at: string }
   | { readonly type: 'item.settled'; readonly thread: string; readonly at: string }
   | { readonly type: 'item.read'; readonly thread: string; readonly through: string; readonly at: string }
@@ -57,6 +58,7 @@ type Reader = {
   readonly saved: Map<string, { readonly at: string; readonly order: number }>
   readonly levels: Map<string, 'all' | 'mentions' | 'mute'>
   readonly silenced: Map<string, string>
+  manual: string | undefined
   readonly follows: Map<string, { readonly from: string; until: string | null }[]>
   readonly done: Map<string, string>
   readonly putBack: Map<string, string>
@@ -79,7 +81,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
 
   const forgetTaking = (actor: string, root: string) => void takingHeld.get(actor)?.delete(root)
 
-  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, catchUp: { current: null, seen: [] }, threads: new Map(), items: new Map(), cleared: new Map(), saved: new Map(), levels: new Map(), silenced: new Map(), follows: new Map(), done: new Map(), putBack: new Map(), snoozes: new Map(), order: 0, marks: new Map(), began: null })
+  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, catchUp: { current: null, seen: [] }, threads: new Map(), items: new Map(), cleared: new Map(), saved: new Map(), levels: new Map(), silenced: new Map(), manual: undefined, follows: new Map(), done: new Map(), putBack: new Map(), snoozes: new Map(), order: 0, marks: new Map(), began: null })
 
   const personItems = new Map<string, Cached>()
 
@@ -129,6 +131,9 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
         reader.threads.delete(entry.thread)
         if (entry.at >= (reader.silenced.get(entry.thread) ?? '')) reader.silenced.delete(entry.thread)
         endFollow(reader, entry.thread, entry.at)
+        return
+      case 'inbox.manual':
+        if (reader.manual === undefined || entry.at < reader.manual) reader.manual = entry.at
         return
       case 'thread.silenced':
         forgetTaking(reader.actor, entry.thread)
@@ -250,12 +255,14 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
   }
 
   const loaded = (documents: readonly Streamed<ReaderEntry & { readonly actor: string }>[], isTelling = false) => {
+    const manual = readerOf(person).manual
     for (const { entry } of documents) {
       const { actor, ...line } = entry
       const reader = readerOf(actor)
       fold(reader, line)
       if (isTelling) told(reader, line)
     }
+    if (isTelling && readerOf(person).manual !== manual) for (const log of logs()) for (const message of log.messages.values()) if (message.re === null) refresh(message.id, true)
   }
 
   const readerOf = (named: string) => {
@@ -283,7 +290,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
     const reader = readerOf(person)
     const found = located(thread)
     const id = found?.root.id ?? thread
-    const item = found === undefined ? undefined : personItemOf(found.log, found.root, { follows: reader.follows.get(id) ?? [], isSilenced: reader.silenced.has(id), doneAt: reader.done.get(id), unreadAt: reader.putBack.get(id), snooze: reader.snoozes.get(id), isSaved: reader.saved.has(id) })
+    const item = found === undefined ? undefined : personItemOf(found.log, found.root, { follows: reader.follows.get(id) ?? [], isSilenced: reader.silenced.has(id), doneAt: reader.done.get(id), unreadAt: reader.putBack.get(id), snooze: reader.snoozes.get(id), isSaved: reader.saved.has(id), manualAt: reader.manual ?? iso() })
     const before = personItems.get(id)
     const key = item === undefined ? '' : JSON.stringify(item)
     if (key === (before?.key ?? '')) {
@@ -567,6 +574,11 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       }
       const held = stream.read<ReaderEntry & { readonly actor: string }>('r/')
       loaded(held)
+      if (readerOf(person).manual === undefined) {
+        const line: ReaderEntry = { type: 'inbox.manual', at: iso() }
+        fold(readerOf(person), line)
+        stream.append('r', [{ ...line, actor: person }])
+      }
       if (!held.some(({ id, entry }) => entry.type === 'reading.began' && stream.isOwn(id))) begin()
       for (const log of logs()) for (const message of log.messages.values()) if (message.re === null) refresh(message.id, false)
     },
