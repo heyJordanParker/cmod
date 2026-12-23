@@ -30,7 +30,7 @@ none
 ### Precedent
 
 GitHub Actions' own matrix, for running parts of a suite at the same time. Go's `testing/synctest`, for a test that waits for a time limit: the test gives the program its clock,
-and no test sleeps through a real one. Go's own `cmd/go` tests, for the program run inside the test: its test binary runs `main` for each command, with no second build.
+and no test sleeps through a real one. [oclif's own test kit](https://github.com/oclif/test), for a command run inside the test: its `runCommand` runs it in the test's process and answers what it printed.
 
 ### API changes
 
