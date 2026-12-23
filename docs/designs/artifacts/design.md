@@ -135,9 +135,9 @@ In a terminal all pages on the screen share that one change a second. While he w
 - **Storage.** Each publish is one entry of about 400 bytes in the Board's database, which every computer has. The page stays a file on the computer that made it.
 - **Who may change one.** Any agent publishes to one. A publish built on an older version is refused and names the newest. Its author or Jordan deletes it.
 
-**What draws a page in a terminal:** a background browser of the client that shows it, and no client uses another's. The program of cmod-claude-code runs one for all Claude
-Code terminals of the computer. It opens each page in a tab of its own and keeps that tab's id, so a key goes to the page he works in. The browser ends when no page is left on
-a screen, and by no timer. If it dies, each page shows the loading indicator and opens again. cmod-herdr-ui starts one only to take the picture of a new version. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a load of 190 to 290:
+**What draws a page in a terminal:** a background browser of the client that shows it, never another's. The program of cmod-claude-code runs one for all its terminals on the
+computer. Each page has a tab, kept by its id, so a key goes to the page he works in. A page keeps its tab while its session
+runs, paused off the screen, so what he set stays. The browser ends with the last session that has a page, and by no timer. If it dies, each page shows the loading indicator and opens again. cmod-herdr-ui starts one only to take the picture of a new version. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a load of 190 to 290:
 
 - **A press reaches the page's button** in 24 ms, and what it set stays.
 - **The browser** takes 110 MB and 5% of a core for one page, and 419 MB and 18% for ten.
@@ -157,8 +157,8 @@ a screen, and by no timer. If it dies, each page shows the loading indicator and
 - A test: `artifactsIn` finds the same artifact in a post and in a reply, and none in a code block.
 - In a real page: content that grows posts each height, its frame has no scroll bar, and a press on its button posts its text.
 - In the web app's design: what he pressed stays pressed in full screen and after it.
-- In cmod-claude-code's design: the browser ends with the last page on a screen, and a page opens again after its browser dies.
-- In each client's design: a page of a computer that is off shows one line and Retry, which draws it once that computer is back.
+- In cmod-claude-code's design: a filter he set is still set after he scrolls away and back, and a page opens again after its browser dies.
+- In each client's design: Retry draws a page once its computer is back.
 - In cmod-claude-code's design: a letter and a drag in a page, timed in Herdr's own window on Jordan's Mac, before he is told it is done.
 - In each client's design: typing with a page on screen is as fast as without one, also with two terminals.
 
