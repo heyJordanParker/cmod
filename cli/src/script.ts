@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { coreVersion, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { isConnectionGone, RpcUnreached, type RpcClient, type RpcHandler } from '@cmodjs/core/src/runtime/rpc.js'
-import { bunFetch, connectServe } from '@cmodjs/core/src/runtime/bun.js'
+import { acceptedFetch, connectServe } from '@cmodjs/core/src/runtime/bun.js'
 import type { ModSession } from '@cmodjs/core/src/harness.js'
 import { serveConversations } from '@cmodjs/core/src/runtime/conversations.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
@@ -119,7 +119,7 @@ export async function withScript<Value>(name: string, project: string, run: (scr
 function scriptClaude(name: string, call: (input: { readonly to: string; readonly method: string; readonly input?: unknown }) => Promise<unknown>): ModSession {
   const claude = {
     plugin: { name, root: process.cwd() },
-    http: { fetch: bunFetch },
+    http: { fetch: acceptedFetch },
     clock: {
       now: async () => Date.now(),
       after: (ms: number, fire: () => void) => {

@@ -221,10 +221,13 @@ export async function serve(): Promise<number> {
   await mkdir(dirname(socket), { recursive: true })
   const bound = `${socket}.${process.pid}`
   await rm(bound, { force: true })
+  const ending = new AbortController()
   const server = Bun.serve({
     unix: bound,
-    fetch(request) {
-      return answered(sessions.routes, request) ?? answeredOlderPlugin(request) ?? Response.json({ error: `cmod serve has no ${request.method} ${new URL(request.url).pathname}.` }, { status: 404 })
+    async fetch(request) {
+      const answer = await (answered(sessions.routes, request) ?? answeredOlderPlugin(request) ?? Response.json({ error: `cmod serve has no ${request.method} ${new URL(request.url).pathname}.` }, { status: 404 }))
+      if (ending.signal.aborted) answer.headers.set('connection', 'close')
+      return answer
     },
     ...({ idleTimeout: heldRequestSeconds } as object),
   })
@@ -238,7 +241,6 @@ export async function serve(): Promise<number> {
   const served = { isApiOn: false }
   const writeApps = () => writeAtomically(serveAppsPath(store), `${JSON.stringify({ url: apps.url, token: apps.token, ...(api === undefined ? {} : { api }) } satisfies ServeApps, null, 2)}\n`, { mode: 0o600 })
   await writeApps()
-  const ending = new AbortController()
   let step = 'finished its last check'
   ending.signal.addEventListener('abort', () => {
     setTimeout(() => {
@@ -308,6 +310,7 @@ export async function serve(): Promise<number> {
   } finally {
     step = 'answered the calls it took'
     await sessions.routes.drain()
+    const taken = passing?.stop(false)
     sessions.stopPrograms()
     step = "stopped the Board's schedules"
     await sessions.closeBoard().catch((error: unknown) => report('stopped the Board\'s schedules', error))
@@ -320,9 +323,11 @@ export async function serve(): Promise<number> {
     if (served.isApiOn) await stopServing('cmod', apiProgram).catch((error: unknown) => report('kept its API on your tailnet', error))
     step = 'closed its mail and records'
     sessions.close()
-    passing?.stop(true)
+    step = 'answered the connections it took'
+    await taken
     step = 'stopped its server'
-    await server.stop(true)
+    await server.stop()
+    await passing?.finished()
     step = 'stopped its apps server'
     await apps.stop()
     step = 'removed its socket and serve.json'

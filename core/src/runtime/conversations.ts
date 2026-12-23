@@ -844,12 +844,12 @@ export function serveConversations({
     const skipped: Skipped[] = []
     const items = await Promise.all(
       others.map(async ({ identity, peer }) => {
-        const asked = ask(peer).catch(async (error: unknown) => {
+        const asked = within(timeoutMs, ask(peer)).catch(async (error: unknown) => {
           if (!isConnectionGone(error) || local.client.isConnected) throw error
           await providedAgain(identity)()
-          return ask(peer)
+          return within(timeoutMs, ask(peer))
         })
-        const answered = await within(timeoutMs, asked).catch((error: unknown) => {
+        const answered = await asked.catch((error: unknown) => {
           if (error instanceof RpcError && error.code === rpcCodes.unreached) return late
           failed(error)
           return []

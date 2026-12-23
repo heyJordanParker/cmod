@@ -285,7 +285,7 @@ export function serveOtlp(telemetry: Telemetry, listens: { readonly port: number
     const passing = passConnections(listens.fd, listens.path)
     return {
       stop: () => {
-        passing.stop(true)
+        void passing.stop(true)
         void server.stop(true)
         rmSync(listens.path, { force: true })
       },

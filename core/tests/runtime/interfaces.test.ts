@@ -998,6 +998,57 @@ test("a request sent while cmod serve starts again, which the new cmod serve ans
   routes.close()
 })
 
+test('a poll sent on a connection made while cmod serve exits ends empty at once, so it keeps no connection open', async () => {
+  const routes = rpcRoutes({ handle: () => async () => null, now: () => Date.now() })
+  const ask = (method: string, path: string) => routes.route({ method, path, headers: {}, text: async () => '', signal: new AbortController().signal })
+  await routes.drain()
+
+  const connected = (await ask('POST', '/rpc/connect')) as { readonly json: { readonly connection: string } }
+  const polled = await ask('GET', `/rpc/${connected.json.connection}?wait=240000`)
+  routes.close()
+
+  expect(polled).toEqual({ status: 200, body: '[]' })
+})
+
+test('a request made on the connection after a lost one is sent, while a post on the lost one is still unanswered', async () => {
+  const served = () => rpcRoutes({ handle: () => async (method) => `answered ${method}`, now: () => Date.now() })
+  const first = served()
+  let routes = first
+  let answerHeld: (() => void) | undefined
+  let reachedHeld: () => void = () => undefined
+  let polledSecond: () => void = () => undefined
+  const isHeld = new Promise<void>((resolve) => void (reachedHeld = resolve))
+  const isSecondPolled = new Promise<void>((resolve) => void (polledSecond = resolve))
+  const send = fetchOf(() => routes)
+  const client = connectRpc({
+    call: addressCall(async (url, init) => {
+      if (answerHeld === undefined && init.method === 'POST' && !url.endsWith('/connect')) {
+        await new Promise<void>((resolve) => {
+          answerHeld = resolve
+          reachedHeld()
+        })
+      } else if (init.method === 'GET' && routes !== first) polledSecond()
+      return send(url, init)
+    }, 'unix:/store/serve.sock'),
+    handle: async () => null,
+    clock: retriesAtOnce,
+    retryMs: 0,
+  })
+  const lost = client.request('demo/Echo.echo', ['first']).catch((error: unknown) => error)
+  await isHeld
+  routes = served()
+  first.close()
+  await lost
+
+  const after = client.request<string>('demo/Echo.echo', ['second'])
+  await isSecondPolled
+  await new Promise<void>((resolve) => void setTimeout(resolve, 0))
+  answerHeld?.()
+
+  expect(await after).toBe('answered demo/Echo.echo')
+  await client.close()
+})
+
 test("an answer larger than Claude Code's 4 MiB fetch limit reaches the client whole, in parts each poll carries under the limit, and keeps the connection", async () => {
   const conversation = 'a long conversation '.repeat(300_000)
   const routes = rpcRoutes({ handle: () => async (method) => (method === 'demo/Read.everything' ? conversation : 'still connected'), now: () => Date.now() })

@@ -2109,6 +2109,7 @@ const retryDelays = new Set([1_000, 2_000, 4_000, 8_000, 16_000])
 async function servedThroughRestarts(first: FakeServe = fakeServe(() => ({}), { device: async () => testDevice }), configure: (fake: FakeClaude) => void = () => undefined) {
   let serve: FakeServe | undefined = first
   const retries: (() => void)[] = []
+  const deviceWaits: (() => void)[] = []
   const plugin = await connected(serve, 'here', {
     configure: (fake) => {
       configure(fake)
@@ -2116,6 +2117,7 @@ async function servedThroughRestarts(first: FakeServe = fakeServe(() => ({}), { 
       fake.fakes.clock.after = (ms, run) => {
         let isCancelled = false
         if (retryDelays.has(ms)) retries.push(run)
+        else if (ms === deviceWaitMs) deviceWaits.push(() => isCancelled || run())
         else if (ms < 1000) void Promise.resolve().then(() => isCancelled || run())
         return { cancel: () => void (isCancelled = true) }
       }
@@ -2123,6 +2125,7 @@ async function servedThroughRestarts(first: FakeServe = fakeServe(() => ({}), { 
   })
   return {
     plugin,
+    deviceWaits,
     async stop() {
       serve?.close()
       serve = undefined
@@ -2352,6 +2355,30 @@ test("a session list with timeoutMs answers this machine's sessions and leaves o
   expect(answer.value.skipped).toEqual([{ device: 'test-computer', reason: 'timeout' }])
   expect(Array.isArray(plain.value)).toBe(true)
   silent.close()
+})
+
+test('a session list made while cmod serve starts again waits deviceWaitMs anew for a provider it asks the cmod serve that came back, and lists its sessions', async () => {
+  const provided = async (sessions: () => Promise<unknown>) => {
+    const serve = fakeServe(() => ({}), { device: async () => testDevice })
+    const program = connectRpc({ call: addressCall(serve.fetch, 'unix:/store/serve.sock'), handle: async (method) => (method === `${sessionsInterface}.sessions` ? sessions() : null), clock: retriesAtOnce })
+    await program.request(providerActs.provide, { interface: sessionsInterface, mod: 'demo', program: 'elsewhere' })
+    return serve
+  }
+  let reached: () => void = () => undefined
+  let answer: (sessions: unknown) => void = () => undefined
+  const isAsked = new Promise<void>((resolve) => void (reached = resolve))
+  const served = await servedThroughRestarts(await provided(() => new Promise(() => reached())))
+  const asked = served.plugin.served.answer({ to: 'cmod', method: conversationMethods.sessions, input: { isReported: true }, caller: 'demo' })
+  await isAsked
+
+  await served.stop()
+  served.start(await provided(() => new Promise((resolve) => void (answer = resolve))))
+  await served.retry()
+  served.deviceWaits[0]?.()
+  answer([{ id: 'elsewhere-session', project: '/work/app', cwd: '/work/app', model: '', startedAt: '', lastAt: '', isRunning: true }])
+  const listed = (await asked) as { readonly value: { readonly sessions: readonly SessionData[]; readonly skipped: readonly unknown[] } }
+
+  expect([listed.value.sessions.map((each) => String(each.id)), listed.value.skipped]).toEqual([['elsewhere-session'], []])
 })
 
 test('a session list with no timeout given leaves out a provider that does not answer within deviceWaitMs, naming it', async () => {

@@ -79,33 +79,76 @@ function addressOf(call: 'getpeername' | 'getsockname', fd: number): string | un
   return address.subarray(2, address.indexOf(0, 2)).toString()
 }
 
-type Passed = { upstream: Socket; pending: Uint8Array; isDone: boolean }
+type Resolvers = ReturnType<typeof Promise.withResolvers<void>>
+type Passed = { upstream?: Socket; early: Uint8Array[] | undefined; pending: Uint8Array; isDone: boolean; isAsked: boolean; retry?: Timer; reached: Resolvers; closed: Resolvers }
+
+const checkMs = 20
+const quietMs = 200
 
 export function passConnections(fd: number, to: string) {
+  const passed = new Set<Bun.Socket<Passed>>()
+  let trafficAt = 0
   const flush = (client: Bun.Socket<Passed>) => {
-    const passed = client.data
-    if (passed.pending.length > 0) passed.pending = passed.pending.subarray(client.write(passed.pending))
-    if (passed.isDone && passed.pending.length === 0) client.end()
+    const { data } = client
+    if (data.pending.length > 0) data.pending = data.pending.subarray(client.write(data.pending))
+    if (data.isDone && data.pending.length === 0) client.end()
   }
-  const close = (client: Bun.Socket<Passed>) => void client.data.upstream.destroy()
+  const close = (client: Bun.Socket<Passed>) => {
+    clearTimeout(client.data.retry)
+    client.data.upstream?.destroy()
+    client.data.reached.resolve()
+    client.data.closed.resolve()
+    passed.delete(client)
+  }
+  const reach = (client: Bun.Socket<Passed>) => {
+    const upstream = connect(to)
+    let isQueueFull = false
+    client.data.upstream = upstream
+    upstream.once('connect', () => {
+      for (const chunk of client.data.early ?? []) upstream.write(chunk)
+      client.data.early = undefined
+      client.data.reached.resolve()
+    })
+    upstream.on('data', (chunk: Buffer) => {
+      trafficAt = performance.now()
+      client.data.isAsked = false
+      client.data.pending = Buffer.concat([client.data.pending, chunk])
+      flush(client)
+    })
+    upstream.on('error', (error: NodeJS.ErrnoException) => void (isQueueFull = client.data.early !== undefined && (error.code === 'ECONNREFUSED' || error.code === 'EAGAIN')))
+    upstream.on('close', () => {
+      if (isQueueFull && passed.has(client)) return void (client.data.retry = setTimeout(() => reach(client), checkMs))
+      client.data.isDone = true
+      client.data.reached.resolve()
+      flush(client)
+    })
+  }
   const socket: Bun.SocketHandler<Passed> = {
     open(client) {
-      const upstream = connect(to)
-      client.data = { upstream, pending: new Uint8Array(), isDone: false }
-      upstream.on('data', (chunk: Buffer) => {
-        client.data.pending = Buffer.concat([client.data.pending, chunk])
-        flush(client)
-      })
-      upstream.on('close', () => {
-        client.data.isDone = true
-        flush(client)
-      })
-      upstream.on('error', () => undefined)
+      client.data = { early: [], pending: new Uint8Array(), isDone: false, isAsked: false, reached: Promise.withResolvers(), closed: Promise.withResolvers() }
+      passed.add(client)
+      reach(client)
     },
-    data: (client, chunk) => void client.data.upstream.write(chunk),
+    data(client, chunk) {
+      trafficAt = performance.now()
+      client.data.isAsked = true
+      if (client.data.early === undefined) client.data.upstream?.write(chunk)
+      else client.data.early.push(Buffer.from(chunk))
+    },
     drain: flush,
     close,
     error: close,
   }
-  return Bun.listen<Passed>({ fd, socket } as never)
+  const listener = Bun.listen<Passed>({ fd, socket } as never)
+  const all = async (state: 'reached' | 'closed') => void (await Promise.all([...passed].map((client) => client.data[state].promise)))
+  const quiet = async () => {
+    while (passed.size > 0 && (performance.now() - trafficAt < quietMs || [...passed].some((client) => client.data.isAsked))) await Bun.sleep(checkMs)
+  }
+  return {
+    stop: (closesPassed: boolean) => {
+      listener.stop(closesPassed)
+      return all('reached').then(quiet)
+    },
+    finished: () => all('closed'),
+  }
 }

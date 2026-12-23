@@ -53,6 +53,7 @@ const cancelMethod = '$/cancelRequest'
 const partMethod = '$/part'
 
 const notTakenMethod = '$/notTaken'
+const drainingPollMs = 100
 
 function isCall(message: unknown): message is { readonly id: RpcId; readonly method: string } {
   const fields = typeof message === 'object' && message !== null ? (message as Readonly<Record<string, unknown>>) : {}
@@ -333,7 +334,7 @@ export function rpcRoutes({
       each.isUnpolled = false
       each.chars = chars
       if (each.outbox.length > 0) return resolve(takenWithin(each.outbox, chars))
-      const timer = wallClock.after(waitMs, () => answer('[]'))
+      const timer = wallClock.after(isDraining && !each.peer.isAnswering() ? drainingPollMs : waitMs, () => answer('[]'))
       const answer = (messages: string) => {
         timer.cancel()
         if (each.poll === answer) each.poll = undefined
@@ -563,7 +564,7 @@ export function connectRpc({
       }
     })().finally(() => {
       lane.flushing = undefined
-      if (lane.queued.length > 0 && current === link) flush(link, lane)
+      if (lane.queued.length > 0 && current !== undefined) flush(current, lane)
     })
   }
 

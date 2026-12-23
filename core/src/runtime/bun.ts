@@ -1,4 +1,5 @@
 import { serveSocketPath, storeFolder } from '../records.js'
+import { callDeadline } from './deadline.js'
 import { interfaceListeners, onMethod, type Listening } from './interfaces.js'
 import type { Yaml } from '../utils/metadata.js'
 import { addressCall, connectRpc, createPeer, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient, type RpcClock, type RpcHandler } from './rpc.js'
@@ -32,6 +33,18 @@ export async function bunFetch(url: string, init: BunInit = {}): Promise<{ reado
   return { status: answer.status, ok: answer.ok, headers: Object.fromEntries(answer.headers), text: await answer.text() }
 }
 
+const refusedRetryMs = 100
+
+export async function acceptedFetch(url: string, init: BunInit) {
+  for (const until = performance.now() + callDeadline.ms; ; await new Promise<void>((resolve) => void setTimeout(resolve, refusedRetryMs))) {
+    try {
+      return await bunFetch(url, init)
+    } catch (error) {
+      if ((error as { readonly code?: string }).code !== 'ECONNREFUSED' || performance.now() >= until) throw error
+    }
+  }
+}
+
 export function connectServe({
   handle,
   onConnect,
@@ -46,7 +59,7 @@ export function connectServe({
   readonly keepsConnecting?: boolean
 }): RpcClient {
   return connectRpc({
-    call: addressCall(bunFetch, `unix:${serveSocketPath(storeFolder(process.env))}`),
+    call: addressCall(acceptedFetch, `unix:${serveSocketPath(storeFolder(process.env))}`),
     pollWaitMs: longestPollMs,
     handle,
     ...(onConnect === undefined ? {} : { onConnect }),

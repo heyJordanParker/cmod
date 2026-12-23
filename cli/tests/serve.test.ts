@@ -1,7 +1,9 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
 import { appendFile, chmod, mkdir, rename, rm, stat, utimes } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
 import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
@@ -1686,6 +1688,8 @@ const instanceOf = (home: string) => join(storeOf(home), 'instances/cmod/cmod.js
 
 const copyOf = (home: string) => (existsSync(instanceOf(home)) ? (JSON.parse(readFileSync(instanceOf(home), 'utf8')) as { pid: number }).pid : undefined)
 
+const serviceLog = (home: string) => ['service-log', '.local/share/cmod/services/cmod/cmod.log'].map((file) => (existsSync(join(home, file)) ? readFileSync(join(home, file), 'utf8') : '')).join('')
+
 async function serviceServing(home: string, programs: Record<string, string> = {}, env: Record<string, string> = {}): Promise<number> {
   const executables = { cmod: cmodExecutable, 'cmod-claude-code': claudeCodeProgram, ...programs }
   await writeFiles(home, Object.fromEntries(Object.entries(executables).map(([name, text]) => [`.local/share/cmod/programs/${name}`, text])))
@@ -1796,7 +1800,7 @@ test.concurrent("a cmod serve the service starts while a cmod serve started by h
   const home = await temporaryHome()
   const byHand = startCmod(home, 'serve')
   await byHand.waitForOutput('unix:')
-  const logged = () => ['service-log', '.local/share/cmod/services/cmod/cmod.log'].map((file) => (existsSync(join(home, file)) ? readFileSync(join(home, file), 'utf8') : '')).join('')
+  const logged = () => serviceLog(home)
   const refusal = `cmod serve: process ${byHand.child.pid} already serves ${storeOf(home)}, and one cmod serve serves every session of this computer.`
 
   await writeFiles(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
@@ -2059,6 +2063,46 @@ test.concurrent('a Board read and a post held open while cmod serve exits are bo
   await exited
 
   expect(answers.map(({ exitCode, stderr }) => [exitCode, stderr])).toEqual([[0, ''], [0, '']])
+})
+
+test.concurrent('requests sent on connections taken before cmod serve exits are answered, and each then closes', async () => {
+  const home = await temporaryHome()
+  const copy = await serviceServing(home)
+  const socket = join(storeOf(home), 'serve.sock')
+  const ask = 'GET / HTTP/1.1\r\nHost: localhost\r\n\r\n'
+  const taken = () => {
+    const client = connect(socket)
+    const answers: string[] = []
+    client.on('data', (chunk) => void answers.push(chunk.toString()))
+    client.on('error', () => undefined)
+    return { client, answers, closed: once(client, 'close') }
+  }
+  const [halfSent, kept] = [taken(), taken()]
+  halfSent.client.write('POST /rpc HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n[')
+  kept.client.write(ask)
+  await once(kept.client, 'data')
+
+  process.kill(copy, 'SIGTERM')
+  await until(() => serviceLog(home).includes('exits, because'))
+  kept.client.write(ask)
+  await kept.closed
+  halfSent.client.write(']')
+  await halfSent.closed
+
+  expect(kept.answers.join('').split('HTTP/1.1 404').length - 1).toBe(2)
+  expect(kept.answers.at(-1)).toMatch(/connection: close/i)
+  expect(halfSent.answers.join('')).toStartWith('HTTP/1.1 ')
+})
+
+test.concurrent('a command whose request is refused after it reached cmod serve sends it again', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const served = await servedHome({}, home)
+  const env = await preloaded(home, "const ask = globalThis.fetch\nlet isRefused = false\nglobalThis.fetch = ((url, init) => {\n  if (isRefused || !String(url).endsWith('/rpc/connect')) return ask(url, init)\n  isRefused = true\n  return Promise.reject(Object.assign(new TypeError('ECONNREFUSED'), { code: 'ECONNREFUSED' }))\n}) as typeof fetch\n")
+
+  const { exitCode, stderr } = await cmodWith(home, env, 'board', 'channels')
+  await served.stopped()
+
+  expect([exitCode, stderr]).toEqual([0, ''])
 })
 
 test.concurrent('a command that finds serve.sock refused waits for the next cmod serve, and is answered', async () => {
