@@ -2723,7 +2723,6 @@ test("an agent's post that tags the person with #question waits on them, with th
   expect(waiting).toMatchObject({ questions: 1, items: [{ thread: root.id, why: 'question', isUnread: true, post: { id: asked.id }, question: { label: 'question', since: asked.createdAt } }] })
   await board.react(null, asked.id, 'thumbs_up')
   expect((await board.inboxItems(null, { unread: true })).items).toMatchObject([{ why: 'question', isUnread: true }])
-  await expect(board.inboxDone(null, root.id)).rejects.toMatchObject({ data: { code: 'needs_answer' } })
 
   wakes.length = 0
   await board.reply(null, root.id, 'yes')
@@ -2731,6 +2730,123 @@ test("an agent's post that tags the person with #question waits on them, with th
   expect(wakes.filter((wake) => wake.session === worker)).toHaveLength(1)
 })
 
+
+const clearedQuestion = async (board: Board, clock: ReturnType<typeof fakeClock>, root: string, text = '@[person] ship it today? #question') => {
+  const asked = await board.reply(worker, root, text)
+  await clock.advance(1_000)
+  await board.inboxDone(null, root)
+  await clock.advance(1_000)
+  return asked
+}
+
+test('Done on an open question takes it out of Unread and the count of questions, goes to Done as any item does, and leaves its task waiting and its agent asleep', async () => {
+  const { board, clock, wakes } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
+  await clock.advance(1_000)
+  const asked = await board.reply(lead, task.id, '@[person] which scope? #question')
+  const before = await board.inboxItems(null, { unread: true })
+  wakes.length = 0
+
+  await board.inboxDone(null, task.id)
+
+  expect(before).toMatchObject({ questions: 1 })
+  expect(await board.inboxItems(null, { unread: true })).toMatchObject({ questions: 0, items: [] })
+  expect((await board.inboxItems(null, {})).items).toEqual([])
+  expect((await board.inboxItems(null, { cleared: true })).items).toMatchObject([{ thread: task.id, why: 'question', isUnread: false, post: { id: asked.id }, question: { label: 'question', since: asked.createdAt } }])
+  expect((await board.thread(null, task.id)).message.task).toMatchObject({ state: 'waiting', blockedBy: [{ kind: 'person' }] })
+  expect((await board.tasksList(null, { blockedBy: 'person' })).tasks.map((each) => each.id)).toEqual([task.id])
+  expect(wakes).toEqual([])
+})
+
+test('a question asked after Done, or a block on the person, brings the item back to Unread at the newer one', async () => {
+  const { board, clock } = await boardOn()
+  const root = await board.post(worker, 'dev', { text: 'the checkout design' })
+  await clock.advance(1_000)
+  await clearedQuestion(board, clock, root.id)
+
+  const newer = await board.reply(worker, root.id, '@[person] and the refund? #question')
+
+  expect(await board.inboxItems(null, { unread: true })).toMatchObject({ questions: 1, items: [{ thread: root.id, why: 'question', isUnread: true, post: { id: newer.id }, question: { since: newer.createdAt } }] })
+})
+
+test('a tag that asks nothing brings a cleared question back as a tag, with the question still named and out of the count of questions', async () => {
+  const { board, clock } = await boardOn()
+  const root = await board.post(worker, 'dev', { text: 'the checkout design' })
+  await clock.advance(1_000)
+  const asked = await clearedQuestion(board, clock, root.id)
+
+  const tag = await board.reply(worker, root.id, '@[person] the build is green')
+
+  expect(await board.inboxItems(null, { unread: true })).toMatchObject({ questions: 0, mentions: 1, items: [{ thread: root.id, why: 'tag', isUnread: true, post: { id: tag.id }, question: { since: asked.createdAt } }] })
+})
+
+test('a reply that tags nobody brings a cleared question back only in a thread the person follows', async () => {
+  const { board, clock } = await boardOn()
+  const followed = await board.post(worker, 'dev', { text: 'the checkout design' })
+  const other = await board.post(worker, 'dev', { text: 'the refund design' })
+  await clock.advance(1_000)
+  await board.inboxFollow(null, followed.id)
+  await clock.advance(1_000)
+  await clearedQuestion(board, clock, followed.id)
+  await clearedQuestion(board, clock, other.id)
+
+  const reply = await board.reply(worker, followed.id, 'still working')
+  await board.reply(worker, other.id, 'still working')
+
+  expect(await board.inboxItems(null, { unread: true })).toMatchObject({ questions: 0, unread: 1, items: [{ thread: followed.id, why: 'follow', isUnread: true, post: { id: reply.id } }] })
+  expect((await board.inboxItems(null, { cleared: true })).items).toMatchObject([{ thread: other.id, why: 'question', isUnread: false }])
+})
+
+test('the Unread act puts a cleared question back, and the answer of the person ends it for good', async () => {
+  const { board, clock } = await boardOn()
+  const root = await board.post(worker, 'dev', { text: 'the checkout design' })
+  await clock.advance(1_000)
+  await clearedQuestion(board, clock, root.id)
+
+  await board.inboxMark(null, root.id, { unread: true })
+  const back = await board.inboxItems(null, { unread: true })
+  await clock.advance(1_000)
+  await board.inboxDone(null, root.id)
+  await clock.advance(1_000)
+  await board.reply(null, root.id, 'yes')
+
+  expect(back).toMatchObject({ questions: 1, items: [{ thread: root.id, why: 'question', isUnread: true }] })
+  expect((await board.inboxItems(null, { cleared: true })).items).toMatchObject([{ thread: root.id, question: null, isUnread: false }])
+  expect((await board.inboxItems(null, { unread: true })).items).toEqual([])
+})
+
+test('Done takes two open questions of one thread out of Unread together, and a third asked after it is the only one that counts', async () => {
+  const { board, clock } = await boardOn()
+  const root = await board.post(worker, 'dev', { text: 'the checkout design' })
+  await clock.advance(1_000)
+  await board.reply(worker, root.id, '@[person] ship it today? #question')
+  await clock.advance(1_000)
+  await board.reply(lead, root.id, '@[person] and the refund? #question')
+  await clock.advance(1_000)
+
+  await board.inboxDone(null, root.id)
+  const done = await board.inboxItems(null, { unread: true })
+  await clock.advance(1_000)
+  const third = await board.reply(worker, root.id, '@[person] one more? #question')
+
+  expect(done).toMatchObject({ questions: 0, items: [] })
+  expect(await board.inboxItems(null, { unread: true })).toMatchObject({ questions: 1, items: [{ thread: root.id, post: { id: third.id } }] })
+})
+
+test('a question marked done on one computer is done on the other', async () => {
+  const { mac, devbox, clock, sync } = await linkedDevices()
+  const root = await mac.board.post(worker, 'dev', '@[person] ship it today? #question')
+  sync()
+  await clock.advance(1_000)
+  const listed = await personItems(devbox.board, { unread: true })
+
+  await mac.board.inboxDone(null, root.id)
+  sync()
+
+  expect(listed).toEqual([[root.id, 'question', true]])
+  expect(await personItems(devbox.board, { unread: true })).toEqual([])
+  expect((await devbox.board.inboxItems(null, { cleared: true })).items).toMatchObject([{ thread: root.id, why: 'question' }])
+})
 
 const personItems = async (board: Board, query: Readonly<Record<string, unknown>> = {}) => (await board.inboxItems(null, query)).items.map((item) => [item['thread'], item['why'], item['isUnread']])
 

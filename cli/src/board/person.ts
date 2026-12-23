@@ -41,23 +41,26 @@ export function personItemOf(log: Log, root: Message, acts: PersonActs): PersonI
   const unread = reaches.filter((reach) => reach.at > lastAct && (closedAt === undefined || reach.why === 'tag')).at(-1)
   const isPutBack = latest(acts.unreadAt) > lastAct
   const shown = unread ?? reaches.at(-1)
-  const [question] = questions
-  if (question === undefined && shown === undefined && !acts.isSaved) return undefined
+  const [first] = questions
+  if (first === undefined && shown === undefined && !acts.isSaved) return undefined
   const isBack = isPutBack && latest(acts.unreadAt) > settledAt
+  // A person's Done clears every question asked before it, until the Unread act puts them back.
+  const asking = acts.doneAt !== undefined && !(latest(acts.unreadAt) > acts.doneAt) ? questions.filter((each) => each.since > (acts.doneAt as string)) : questions
+  const [question] = asking
   const isCleared = question === undefined && !isBack && settledAt !== '' && !reaches.some((reach) => reach.at > settledAt && (closedAt === undefined || reach.why === 'tag'))
-  const post = question?.post ?? shown?.post.id ?? posts.at(-1)?.id ?? root.id
+  const post = question?.post ?? shown?.post.id ?? first?.post ?? posts.at(-1)?.id ?? root.id
   const snooze = acts.snooze !== undefined && !questions.some((each) => each.since > (acts.snooze as { readonly at: string }).at) ? acts.snooze : null
   return {
     thread: root.id,
-    why: question === undefined ? (shown?.why ?? null) : 'question',
+    why: question !== undefined ? 'question' : unread !== undefined ? unread.why : first !== undefined ? 'question' : (shown?.why ?? null),
     post,
-    question: question ?? null,
+    question: question ?? first ?? null,
     questions,
     isUnread: question !== undefined || unread !== undefined || isPutBack,
-    isReached: question !== undefined || shown !== undefined,
-    reached: posts.filter((each) => questions.some((asked) => asked.post === each.id) || reaches.some((reach) => reach.post === each && reach.at > settledAt)).map((each) => each.id),
+    isReached: first !== undefined || shown !== undefined,
+    reached: posts.filter((each) => asking.some((asked) => asked.post === each.id) || reaches.some((reach) => reach.post === each && reach.at > settledAt)).map((each) => each.id),
     clearedAt: isCleared ? settledAt : null,
     snooze,
-    at: question?.since ?? shown?.at ?? log.messages.get(post)?.createdAt ?? root.createdAt,
+    at: question?.since ?? shown?.at ?? first?.since ?? log.messages.get(post)?.createdAt ?? root.createdAt,
   }
 }
