@@ -1,16 +1,17 @@
-# A session reaches a program on its own computer without asking `cmod serve`
+# A session asks once for the address of a program on another computer
 
 ## Problem
 
 `cmod serve` answers every session of a computer on one thread, so each call it need not get makes every other session wait.
 Source: #th_nzbbhhbyzizi, from Jordan's request in #th_2dvc6yekgv24.
 
-A mod that keeps one copy of its data for all computers reaches its program with `ready({ device })`, wherever that program runs. In 187 minutes of
-the log of `cmod serve` on Jordan's Mac, that call, `cmod/Programs.forward`, came 415 times a minute on average and 1,441 times in the worst minute.
-All calls of sessions together came about 1,200 times a minute, and took 79 ms each.
+totalrecall holds each chat on one computer, devbox, and its sessions on the Mac reach it with `ready({ device })`. From #time:2026-12-23T03:43Z to
+#time:2026-12-23T07:00Z, `cmod serve` on Jordan's Mac answered `cmod/Programs.forward` 80,551 times and carried 80,007 requests to devbox, and to no
+other computer. So each request to devbox costs two calls: one for the address, and one for the request itself.
 
-Nearly all of these name the computer the session runs on. For that computer `forward` reads the program's record and returns its address, which is
-what `ready()` with no device already does inside the session.
+The address of a program on another computer is a random code that `cmod serve` keeps in memory. A restart of `cmod serve` ends it, so
+`core/docs/jobs.md` tells a mod to ask before each use. The random code protects nothing: only the person's own user may open the socket it is used on,
+and any program of that user can ask for one.
 
 ## The mod library, `core`
 
@@ -20,21 +21,21 @@ none. "A mod author can find the devices its program runs on and reach the copy 
 
 ### Precedent
 
-VS Code's `env.asExternalUri`, which `core/docs/jobs.md` names for `ready({ device })`. For a program on the person's own machine it gives the address
-back as it is, and only a remote one gets a forwarded port.
+VS Code's `env.asExternalUri`, which `core/docs/jobs.md` names for `ready({ device })`: a program on the person's own machine keeps its own address, and
+a remote one gets a forwarded address that serves many requests.
 
 ### API changes
 
-none. `ready({ device })` keeps its arguments and its answer.
+`ready({ device })` keeps its arguments and its answer. The address it resolves for another computer will hold through a restart of `cmod serve`.
 
 ### Depends on
 
-`device.read()`, the session's own computer, which the session keeps.
+The cmod program, whose `cmod serve` carries the requests.
 
 ## Overlaps
 
-`ready()` with no device already follows the program's record. `ready({ device })` will use the same path when `device` is this computer, so there is
-one way to find a program here.
+`ready()` with no device already follows the program's record on this computer. `ready({ device })` will read the same record when `device` is this
+computer.
 
 ## UX changes
 
@@ -44,28 +45,36 @@ none
 
 1. **One Precedent?** VS Code's `asExternalUri`.
 2. **Does it hold for the Module?** Yes.
-3. **From first principles:** who already holds an answer does not ask for it.
-4. **Does today's Architecture support it?** Yes. The choice is one line in `ready` of `core/src/jobs/program.ts`.
+3. **From first principles:** an address that names its target needs no memory behind it, so it never ends and is asked for once.
+4. **Does today's Architecture support it?** Yes. The random codes and the two maps that hold them are deleted.
 
-- **`ready({ device })` with this computer's id or name reads the program's record itself,** at each call, as `ready()` does in a session that
-  follows a copy. So a program that restarted on another port is found at the next request.
-- **Any other computer goes to `cmod serve`,** as today.
-- **A program that does not run here answers as today:** the call fails and names the program and the computer, because `ready({ device })` waits for
-  no start.
+- **The address names its target:** `/programs/<device id>/<mod>/<program>`, each part percent-encoded, in place of `/programs/<random code>`.
+  `cmod serve` reads the target from the path, so an address given before its restart works after it.
+- **A session keeps the address of a device id once it has it.** A call that failed is not kept, and the next one asks again. A device asked by its name
+  asks each time, because a name can move to another computer.
+- **This computer's id reads the program's record in the session,** at each call, so a program that restarted on another port is found.
+- **A computer that is off answers as today:** the request gets a 502 that names the program, and works again once the computer is back.
+- **`oldestCmodVersion` becomes the release that ships this,** because an older `cmod serve` still gives an address that ends.
+
+The request itself still passes through `cmod serve`, because `cmod serve` holds the link to the other computer. So the calls of these requests fall by
+half, not to zero.
 
 ## Verification
 
-- A test makes 1,000 requests with this computer's id: no `cmod/Programs.forward` reaches `cmod serve`. It fails on `main` with 1,000.
-- The program restarts on another port between two requests: the second reaches the new one.
-- The program does not run here: the call fails with the same words as on `main`.
-- Another computer's id: one `forward`, as today.
-- In a test home with totalrecall turned on and a stand-in for the model, one session fetches and sends 100 summaries: `cmod serve` logs no `forward`.
+- A test makes 1,000 requests to a program on another computer: `cmod serve` gets 1 `cmod/Programs.forward`. It fails on `main` with 1,000.
+- `cmod serve` restarts between two of them: the second request reaches the program with no new `forward`. On `main` the kept address answers 404.
+- A mod, a program, and a device whose names hold `/`, `?`, and `%` are reached.
+- The other computer goes away and comes back: a 502, then an answer, at the same address.
+- This computer's id: no `forward`, and a program that restarted on another port is found.
+- Once installed on Jordan's Mac, with totalrecall built on that release: 10 minutes of the log of `cmod serve` show fewer than 1 `forward` for
+  100 `cmod/Programs fetch`, against 1 for 1 today.
 
 ## Done when
 
-- 1,000 requests of a mod to its own program on the same computer make no call to `cmod serve`, a restart of the program between two of them included.
-- A program on another computer is reached as today.
+- 1,000 requests of a session to its program on another computer make 1 `forward`, a restart of `cmod serve` between them included.
+- The log of Jordan's Mac shows it, as the last check above says.
 
 ## Revisions
 
 1. `ready({ device })` answers for this computer inside the session.
+2. The calls name devbox, not the Mac, as Jarvis counted. The address of another computer holds through restarts, and a session asks for it once.
