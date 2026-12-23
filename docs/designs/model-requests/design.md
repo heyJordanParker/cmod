@@ -129,6 +129,10 @@ unknown part too, once for each version of the harness.
 
 The `fake` harness gets a parser and a transport, with a form of its own, so a test proves that a mod reads no Claude Code.
 
+**What goes over the socket** is JSON over HTTP on a unix socket, so a carrier in any language can speak it. For each request the pool posts it, and the adapter answers with [an `AdapterAnswer`](types.md#what-the-adapter-answers-a-carrier): the request to send on or a finished reply, and what the reply then needs. A reply goes to the adapter the same way, whole or part by part.
+
+**A required middleware fails the request when it can't run,** also when the adapter is missing or the list can't come. The pool holds `isRequired` with its list, so it knows that without the adapter.
+
 ### Depends on
 
 `core`

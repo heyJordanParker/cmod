@@ -50,6 +50,20 @@ type ModelReply = { request: string; content: ModelPart[]; usage?: ModelUsage; i
 type ModelUsage = { input: number; output: number; cacheRead: number; cacheCreation: number }
 ```
 
+## What the adapter answers a carrier
+
+```ts
+type AdapterAnswer =
+  | { request: SentRequest; cacheKey?: string; reply: { copy: 'none' | 'whole' | 'parts'; isHeld: boolean } }
+  | { answered: SentReply }                 // a mod answered it, so the model is never called
+  | { failed: string }                      // a required mod could not run
+
+type SentReply = { request: string; status: number; headers: Record<string, string>; body: string }
+type ReplyPart = { request: string; index: number; event: string; isLast: boolean }
+```
+
+`reply` is the most that the mods of the list ask for together. `copy` says whether the adapter gets the reply not at all, whole at its end, or each part as it is written. `isHeld` says that the session waits until the adapter gives back the `SentReply` to send on.
+
 ## What holds for every harness
 
 1. **An unchanged request goes out with the same bytes,** as `JSON.stringify` writes its body. Each part and each message keeps the words around it in `native`. A mod can drop a part, or move it to another message, and each tag still closes.

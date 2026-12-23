@@ -18,3 +18,5 @@
 - A mod with an entry in the kept list is turned off: no turn waits for it.
 - total recall's cache tests give the same count of cached tokens as before.
 - A real session with recall on, after all releases: ten turns, a compaction, a branch, and recall turned off.
+- With the `fake` harness and a stand-in for the model: a mod answers a request, and the model is never called. A held reply reaches the session as the mod changed it. A part of a reply reaches the mod before the reply ends.
+- A required mod is away, and the request fails with its reason. So does one whose adapter is missing. Both options are still there after a restart of the session and of the pool.
