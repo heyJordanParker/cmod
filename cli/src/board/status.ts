@@ -13,17 +13,33 @@ export type Statuses = {
   readonly refresh: (session: string) => void
   readonly turnEnded: (session: string) => void
   readonly of: (thread: string) => ThreadStatus[]
+  readonly settle: (thread: string) => void
+  readonly settleActor: (actor: string) => void
 }
 
-export function createStatuses({ now, after, told }: { readonly now: () => number; readonly after: (ms: number, run: () => unknown) => void; readonly told: (thread: string, actor: string, status: 'thinking' | null) => void }): Statuses {
+export function createStatuses({ now, after, told, waiting }: { readonly now: () => number; readonly after: (ms: number, run: () => unknown) => void; readonly waiting: (thread: string) => ThreadStatus[]; readonly told: (thread: string, actor: string, status: 'thinking' | null) => void }): Statuses {
   const working = new Map<string, Working>()
-  const thinks = (thread: string, actor: string) => [...working.values()].some(({ focus }) => focus?.thread === thread && focus.actor === actor)
+  const shown = new Map<string, Map<string, string>>()
+  // A thread shows an agent while the agent works in it, and while a post of a person there waits for its answer.
+  const rowsOf = (thread: string): Map<string, string> => {
+    const rows = new Map<string, string>()
+    for (const { focus } of working.values()) if (focus?.thread === thread && !rows.has(focus.actor)) rows.set(focus.actor, focus.since)
+    for (const { actor, since } of waiting(thread)) if (!rows.has(actor)) rows.set(actor, since)
+    return rows
+  }
+  const settle = (thread: string) => {
+    const rows = rowsOf(thread)
+    const was = shown.get(thread) ?? new Map<string, string>()
+    if (rows.size === 0) shown.delete(thread)
+    else shown.set(thread, rows)
+    for (const actor of was.keys()) if (!rows.has(actor)) told(thread, actor, null)
+    for (const actor of rows.keys()) if (!was.has(actor)) told(thread, actor, 'thinking')
+  }
   const focusOn = (session: Working, focus: Focus | undefined) => {
     const left = session.focus
-    const isNew = focus !== undefined && !thinks(focus.thread, focus.actor)
     session.focus = focus
-    if (left !== undefined && !thinks(left.thread, left.actor)) told(left.thread, left.actor, null)
-    if (isNew) told(focus.thread, focus.actor, 'thinking')
+    if (left !== undefined) settle(left.thread)
+    if (focus !== undefined) settle(focus.thread)
   }
   const end = (id: string) => {
     const session = working.get(id)
@@ -70,6 +86,10 @@ export function createStatuses({ now, after, told }: { readonly now: () => numbe
     },
     refresh: (id) => void refresh(id),
     turnEnded: end,
-    of: (thread) => [...new Map([...working.values()].flatMap(({ focus }) => (focus?.thread === thread ? [[focus.actor, { actor: focus.actor, status: 'thinking' as const, since: focus.since }] as const] : []))).values()],
+    of: (thread) => [...rowsOf(thread)].map(([actor, since]) => ({ actor, status: 'thinking' as const, since })),
+    settle,
+    settleActor: (actor) => {
+      for (const [thread, rows] of shown) if (rows.has(actor)) settle(thread)
+    },
   }
 }

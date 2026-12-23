@@ -814,6 +814,7 @@ export type SessionRouting = {
   readonly routes: RpcRoutes
   readonly interfaces: InterfaceServer
   readonly providers: Pick<ProviderRouting, 'list' | 'call' | 'hear'>
+  readonly turnOf: (session: string) => { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined
   registeredSession: RegisteredSessionOf
   registeredSessions(): readonly RegisteredSession[]
   computerViewMods(): Promise<readonly string[]>
@@ -878,6 +879,7 @@ export function routeSessions({
   agents,
   onProvidersChange = () => undefined,
   onIntake = () => undefined,
+  onMail = () => undefined,
   onStuck,
   onTurn = () => undefined,
   onAnswering = () => undefined,
@@ -902,6 +904,7 @@ export function routeSessions({
   readonly agents?: Implementation
   readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
   readonly onIntake?: (mail: Mail) => void
+  readonly onMail?: (mail: Mail) => void
   readonly onStuck?: (mail: Mail) => Promise<void>
   readonly onTurn?: (session: SessionId, change: 'ended' | 'status', isTurnOpen?: boolean) => void
   readonly onAnswering?: (session: SessionId, unsent: readonly string[]) => void
@@ -2176,7 +2179,11 @@ export function routeSessions({
 
   const isWithProcess = (mail: Mail, pid: number | undefined) => mail.state === 'starting' || (mail.state === 'held' && (pid === undefined || mail.handedTo === undefined || mail.handedTo === pid))
 
-  const stated = (mail: Mail, state: MailState, change: MailChange = {}) => computer.stated(mail.id, { state, at: new Date(now()).toISOString(), ...change })
+  const stated = async (mail: Mail, state: MailState, change: MailChange = {}) => {
+    const at = new Date(now()).toISOString()
+    await computer.stated(mail.id, { state, at, ...change })
+    onMail({ ...mail, state, stateAt: at })
+  }
 
   const finish = async (mail: Mail) => {
     handedOver(mail.id)
@@ -3071,6 +3078,12 @@ export function routeSessions({
     interfaces,
     providers,
     registeredSession,
+    turnOf: (session: string): { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined => {
+      const registration = registrationOf(session)
+      if (registration === undefined) return undefined
+      const ended = registration.told.lastTurn ?? lastTurns.get(registration.session)
+      return { isOpen: registration.told.status !== undefined && registration.told.status !== 'ready', endedAt: ended === undefined ? undefined : Date.parse(ended.at) }
+    },
     registeredSessions: () => [...registrations.values()].map(({ session, project, cwd }) => ({ session, project, cwd })),
     drain,
     computerViewMods: async () => [...new Set((await localComputerViews()).map(({ mod }) => mod))],
