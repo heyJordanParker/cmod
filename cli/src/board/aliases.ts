@@ -21,9 +21,19 @@ const suffixOf = (id: string): string => id.slice(id.lastIndexOf('-') + 1)
 
 const mapped = (value: unknown, change: (text: string) => string): unknown => {
   if (typeof value === 'string') return change(value)
-  if (Array.isArray(value)) return value.map((each) => mapped(each, change))
+  if (Array.isArray(value)) {
+    const each: unknown[] = []
+    for (const item of value) each.push(mapped(item, change))
+    return each
+  }
   if (value === null || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return value
-  return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, mapped(each, change)]))
+  const copy: Record<string, unknown> = {}
+  for (const key of Object.keys(value)) {
+    const each = mapped((value as Record<string, unknown>)[key], change)
+    if (key === '__proto__') Object.defineProperty(copy, key, { value: each, enumerable: true, writable: true, configurable: true })
+    else copy[key] = each
+  }
+  return copy
 }
 
 export type Aliases = {
@@ -31,7 +41,7 @@ export type Aliases = {
   readonly in: <Value>(value: Value) => Value
 }
 
-export function createAliases(messageOf: (id: string) => Message | undefined, rootsOf: () => Iterable<string>, repliesOf: (root: string) => readonly string[]): Aliases {
+export function createAliases(messageOf: (id: string) => Message | undefined, rootOfAlias: (alias: string) => string | undefined, repliesOf: (root: string) => readonly string[]): Aliases {
   return {
     out: <Value>(value: Value) =>
       mapped(value, (text) => {
@@ -41,18 +51,15 @@ export function createAliases(messageOf: (id: string) => Message | undefined, ro
         const root = aliasOfRoot(message.re ?? message.id)
         return message.re === null ? root : `${root}-${suffixOf(text)}`
       }) as Value,
-    in: <Value>(value: Value) => {
-      let roots: Map<string, string> | undefined
-      return mapped(value, (text) => {
+    in: <Value>(value: Value) =>
+      mapped(value, (text) => {
         const found = threadId.exec(text)
         if (found === null) return text
-        roots ??= new Map(Array.from(rootsOf(), (each) => [aliasOfRoot(each), each]))
-        const root = roots.get(found[1] as string)
+        const root = rootOfAlias(found[1] as string)
         if (root === undefined) return text
         if (found[2] === undefined) return root
         const beside = `${root.slice(0, root.lastIndexOf('-'))}-${found[2]}`
         return messageOf(beside) === undefined ? (repliesOf(root).find((reply) => suffixOf(reply) === found[2]) ?? beside) : beside
-      }) as Value
-    },
+      }) as Value,
   }
 }

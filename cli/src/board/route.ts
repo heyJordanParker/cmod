@@ -385,8 +385,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
 
   const aliases = createAliases(
     (id) => engine.logFor(id)?.messages.get(id),
-    function* () {
-      for (const holder of engine.holders()) for (const message of engine.logOf(holder)?.messages.values() ?? []) if (message.re === null && !isThreadId(message.id)) yield message.id
+    (alias) => {
+      for (const holder of engine.holders()) {
+        const root = engine.logOf(holder)?.aliases.get(alias)
+        if (root !== undefined && !isThreadId(root)) return root
+      }
+      return undefined
     },
     (root) => engine.logFor(root)?.threads.get(root) ?? [],
   )

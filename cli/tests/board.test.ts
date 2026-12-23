@@ -2938,3 +2938,46 @@ test('an item done on one computer is done on the other, and each tells inbox.ch
   expect(changesOf(told.mac)).toContainEqual(['done', 'person'])
   expect(changesOf(told.devbox)).toContainEqual(['done', 'person'])
 })
+
+test('a post that names a thread shows its new title right after that thread is edited, and the title it had before after it is deleted', async () => {
+  const { board } = await boardOn()
+  const named = await board.post(worker, 'work', { text: 'Checkout is slow' })
+  const mention = await board.post(lead, 'work', { text: `see #${named.id}` })
+  const titleOf = async () => (await board.thread(lead, mention.id)).message.references.map((each) => each.label)
+
+  const first = await titleOf()
+  await board.edit(worker, named.id, 'Checkout times out')
+  const edited = await titleOf()
+  await board.delete(worker, named.id)
+
+  expect([first, edited, (await titleOf())[0] !== 'Checkout times out']).toEqual([['Checkout is slow'], ['Checkout times out'], true])
+})
+
+test('the threads with an unread post follow each post, mark, unmark, follow and unfollow of the reader', async () => {
+  const { board } = await boardOn()
+  const root = await board.post(worker, 'work', { text: 'mine' })
+  const listed = async () => (await board.threads(worker, { unread: true })).threads.map((each) => each.message.id)
+
+  const states = [await listed()]
+  await board.reply(lead, root.id, 'first answer')
+  states.push(await listed())
+  await board.inboxMark(worker, root.id)
+  states.push(await listed())
+  await board.reply(lead, root.id, 'second answer')
+  states.push(await listed())
+  await board.inboxMark(worker, root.id)
+  await board.inboxMark(worker, root.id, { unread: true })
+  states.push(await listed())
+  await board.inboxMark(worker, root.id)
+  await board.delete(lead, (await board.thread(worker, root.id)).replies.at(-1)?.id as string)
+  states.push(await listed())
+  const stranger = await board.post(lead, 'work', { text: 'none of theirs' })
+  await board.reply(lead, stranger.id, 'still none')
+  states.push(await listed())
+  await board.inboxFollow(worker, stranger.id)
+  states.push(await listed())
+  await board.inboxUnfollow(worker, stranger.id)
+  states.push(await listed())
+
+  expect(states).toEqual([[], [root.id], [], [root.id], [root.id], [], [], [stranger.id], []])
+})
