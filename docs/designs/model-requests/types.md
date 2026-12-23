@@ -16,7 +16,11 @@ type ModelRequest = {
   native: JsonValue                   // the rest, such as the model. Only the adapter reads it
 }
 
-type ModelMessage = { role: 'system' | 'user' | 'assistant' | 'tool'; content: ModelPart[] }
+type ModelMessage = {
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  content: ModelPart[]
+  native?: JsonValue                  // what the harness put on the message itself, such as its effort
+}
 
 type ModelPart = {
   source: PartSource
@@ -27,6 +31,7 @@ type ModelPart = {
   | { type: 'file'; mediaType: string; data: string; filename?: string }
   | { type: 'tool-call'; toolCallId: string; toolName: string; input: JsonValue }
   | { type: 'tool-result'; toolCallId: string; toolName: string; output: ModelPart[]; isError?: true }
+  | { type: 'other'; native: JsonValue }   // it has no text, and only the adapter reads it
 )
 
 type ModelTool = {
@@ -46,9 +51,11 @@ type ModelUsage = { input: number; output: number; cacheRead: number; cacheCreat
 | `source.type` | What it is | What else it names |
 | --- | --- | --- |
 | `prompt` | what the person typed | `isMidTurn`, when they typed it while the session worked |
-| `command` | a command the person ran | `name`, `arguments` |
+| `command` | a command the person ran, or what it printed | `name`, `arguments`, and `isOutput` for what it printed |
+| `attachment` | a file the person named in a prompt | `path` |
 | `skill` | the text of a Skill that was opened | `name` |
 | `note` | what a mod added | `mod` |
+| `hook` | what a hook printed that belongs to no mod | `event` |
 | `mail` | a message of another session | `from`, with its session, its agent, or its process |
 | `report` | what a subagent answered | `subagent`, `status` |
 | `instructions` | an instruction file | `path`, and `change`: `added`, `changed`, or `removed` |
@@ -56,14 +63,16 @@ type ModelUsage = { input: number; output: number; cacheRead: number; cacheCreat
 | `memory` | the harness's own memory | |
 | `summary` | what a compaction left | |
 | `state` | what the harness says of the session, such as the date or its mode | |
-| `harness` | the harness's own system prompt, and its request for a compaction | |
+| `harness` | the harness's own words: its system prompt, its request for a compaction, and the line it writes above a group of parts | |
 | `model` | what the model wrote: an answer, its reasoning, a tool call | |
 | `tool` | what a tool returned | |
 | `unknown` | what the adapter does not know | |
 
 One message of a harness often holds several sources, such as three files and the date in one block. Each is a part of its own, and `write` joins them again.
 
-A `list` with `change` holds only the entries that came or went. A tool that was loaded in the middle of a session has `isLoaded: true` in `tools`, wherever the harness says so.
+`source` is for reading. `write` sends the `text` of a part, so a mod that shortens a `list` changes its `text`, and a change to `entries` alone does nothing.
+
+A `list` with `change` holds only the entries that came or went. A tool that was loaded in the middle of a session has `isLoaded: true` in `tools`, wherever the harness says so. `isLoaded` decides what the model gets: a tool stays loaded when a mod drops the message that loaded it.
 
 ## Where each need of total recall stands
 
