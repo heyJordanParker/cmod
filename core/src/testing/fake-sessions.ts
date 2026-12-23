@@ -353,6 +353,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
         if (input['name'] !== undefined) throw new Error('a background task takes no name.')
         return startBackground(session, caller, title, fresh, input['metadata'])
       }
+      if (action !== 'callTool') throw new Error(`the test kit answers no ${action} for a session.`)
       if (session.data.id === current) return resultOf(place(), { name: String(input['name']), input: input['input'] as Readonly<Record<string, unknown>>, cwd: project() }, await callTool({ tool: String(input['name']), input: input['input'] as Record<string, unknown> }))
       return { id: '', type: ToolResult, at: now(), session: session.data.id, context: session.conversation.state.context, callId: '', name: '', input: {}, cwd: project(), files: noFiles, output: '', images: [], loadedTools: [], isError: false }
     },

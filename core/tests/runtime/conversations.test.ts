@@ -8,7 +8,7 @@ import type { Args, Caught, Frozen } from 'claude-code'
 import { defineMod, notInstalled, sessions, type Mod, type ModDefinition, type Subscription } from '../../src/mod.js'
 import type { CurrentSession } from '../../src/session/session.js'
 import { claudeCodeHarness, coreVersion, sessionMetadataOf, sessionMetadataText } from '../../src/records.js'
-import { MailId, SessionId } from '../../src/ids.js'
+import { MailId, ProcessId, SessionId } from '../../src/ids.js'
 import { serveCmodPlugin } from '../../src/register.js'
 import type { ModSession } from '../../src/harness.js'
 import { serveConversations } from '../../src/runtime/conversations.js'
@@ -307,6 +307,27 @@ test('a session asked for its hooks answers the times of the cmod plugin and of 
   }
 
   expect(await session.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'hooks', input: { mods: ['newer', 'older', 'slow'] } }, caller: 'cmod' })).toEqual({ value: { cmod: expect.any(Object), mods: { newer: times }, unanswered: { slow: 'slow did not answer in time, so Claude Code went on without it.' } } })
+})
+
+test('a session that releases, opens, or moves itself has cmod serve do it', async () => {
+  const asked: string[] = []
+  const serve = fakeServe(
+    () => ({
+      release: async (session) => void asked.push(`release ${session}`),
+      open: async (session) => {
+        asked.push(`open ${session}`)
+        return { id: ProcessId.of(7, '2026-12-23T20:00:00.000Z'), pid: 7, startedAt: '2026-12-23T20:00:00.000Z', status: 'ready', jobs: [], hasBackgroundWork: false, runner: { kind: 'detached' }, isOwned: true }
+      },
+    }),
+    { device: async () => testDevice },
+  )
+  const { served } = await connected(serve, 'test-session')
+  const act = (action: string, input: unknown) => served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action, input }, caller: 'demo' })
+
+  await act('release', null)
+  await act('open', null)
+  expect(await act('move', { to: { id: 'studio', name: 'studio' } })).toEqual({ deny: expect.stringContaining('cmod reaches no device studio, so session test-session stays where it is.') })
+  expect(asked).toEqual(['release test-session', 'open test-session'])
 })
 
 test("a session asked to restart with a draft in its box asks cmod serve to restart it with an empty box, and the cmod plugin that starts after it puts the draft back, unsent", async () => {

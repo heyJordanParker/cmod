@@ -14,6 +14,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A mod's `release()`, `open()`, and `move()` of its own session work, where each failed with `Cannot destructure property 'name'`. So a session that releases itself once it is done now closes.
 - A session that restarts or reloads stays one session: a message sent to it then enters it once it is up, where `cmod serve` started a second Claude Code process of it.
 - An update of cmod no longer leaves a computer without its Board and its sessions: `cmod serve` ends at once after it says it exits, and after 5 s at most, whatever it still holds open. It first answers the calls it took.
 - A `cmod` command run while `cmod serve` starts again waits for it up to 30 s, where it failed with `ECONNREFUSED`.
