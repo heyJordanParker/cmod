@@ -1600,6 +1600,26 @@ test("a provider that polls late keeps its connection and answers the call that 
   serve.close()
 })
 
+test("a call that waits on a program's old connection fails at once when the program provides again on a new connection, so its caller asks the new one", async () => {
+  const { serve, connect, fetch } = servedComputer()
+  const old = await rawProvider(fetch, 'echo')
+  const { client } = connect('caller')
+  const asked = client.request<string>(providerActs.call, { interface: 'demo/Echo', method: 'echo', args: ['ping'], mod: 'demo', program: 'echo' }).catch((error: unknown) => (error as Error).message)
+  await old.received()
+
+  const next = connect('demo', { mod: 'demo', program: 'echo' })
+  next.served.provide('demo/Echo', { echo: (text: string) => `new heard ${text}` })
+  await next.client.request('$/providers', { interface: 'demo/Echo' })
+  const failed = await asked
+  const answered = await client.request<string>(providerActs.call, { interface: 'demo/Echo', method: 'echo', args: ['again'], mod: 'demo', program: 'echo' })
+
+  expect(failed).toBe("The connection closed: demo's echo program started again")
+  expect(answered).toBe('new heard again')
+  await next.client.close()
+  await client.close()
+  serve.close()
+})
+
 test("a session's listener on a provider that is not there yet, as after cmod serve starts again, hears the provider once it provides, and reports nothing", async () => {
   const { serve, connect, reported } = servedComputer()
   const session = connect('session')

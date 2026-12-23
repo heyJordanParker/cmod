@@ -3343,6 +3343,7 @@ type ProviderEnd = {
   readonly listeners: InterfaceListeners
   readonly link: Pick<Peer, 'request'>
   connection: RpcConnection | undefined
+  replaced: AbortController
   names: Set<string>
   older: { readonly address: string; readonly client: RpcClient } | undefined
   readonly awaited: Set<{ readonly name: string | undefined; readonly provided: () => void }>
@@ -3436,10 +3437,17 @@ export function routeProviders({
       link: {
         request: <Result>(method: string, params?: unknown, signal?: AbortSignal) => {
           const peer = end.connection ?? end.older?.client
-          return peer === undefined ? Promise.reject(new RpcUnreached(`${named(identity)} does not run.`)) : peer.request<Result>(method, params, signal)
+          if (peer === undefined) return Promise.reject(new RpcUnreached(`${named(identity)} does not run.`))
+          const { signal: replaced } = end.replaced
+          return new Promise<Result>((resolve, reject) => {
+            const stop = () => reject(replaced.reason)
+            replaced.addEventListener('abort', stop, { once: true })
+            peer.request<Result>(method, params, signal === undefined ? replaced : AbortSignal.any([signal, replaced])).then(resolve, reject).finally(() => replaced.removeEventListener('abort', stop))
+          })
         },
       },
       connection: undefined,
+      replaced: new AbortController(),
       names: new Set(),
       older: undefined,
       awaited: new Set(),
@@ -3789,6 +3797,10 @@ export function routeProviders({
     const end = endOf({ mod: params['mod'], ...(typeof params['program'] === 'string' ? { program: params['program'] } : {}), ...(typeof params['session'] === 'string' ? { session: params['session'] } : {}) })
     const isNew = end.connection !== connection || !end.names.has(params['interface'])
     if (end.connection !== connection) {
+      if (end.connection !== undefined) {
+        end.replaced.abort(new RpcError(rpcCodes.closed, `The connection closed: ${named(end.identity)} started again`))
+        end.replaced = new AbortController()
+      }
       end.connection = connection
       end.names = new Set()
       void end.listeners.replay(end.link)

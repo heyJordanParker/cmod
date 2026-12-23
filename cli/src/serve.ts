@@ -1053,7 +1053,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
           void hearHarnesses()
         },
         (error: unknown) => {
-          if (!unnamed.has(key)) report(`could not ask ${provider.mod} which harness it runs, so cmod's own adapters serve every harness meanwhile`, error, 'warning')
+          if (!unnamed.has(key) && !isConnectionGone(error)) report(`could not ask ${provider.mod} which harness it runs, so cmod's own adapters serve every harness meanwhile`, error, 'warning')
           unnamed.add(key)
         },
       )
