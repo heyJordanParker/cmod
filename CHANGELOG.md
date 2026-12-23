@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A pane running `cmod sessions attach` follows a restarted session into its new terminal every time. When the new process was listed before the pane read the session again, the pane took the new process for the one that ended and stayed on its card until the next restart.
 - A session lists the roles of its agent when its recorded `project` is another repository than the folder it runs in. cmod finds the agent file from the session's `cwd` first, as it does when it starts the session.
 
 ## [33.13.0] - 2026-12-22
