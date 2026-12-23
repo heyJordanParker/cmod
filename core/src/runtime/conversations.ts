@@ -305,7 +305,7 @@ export function serveConversations({
     return { command, args }
   }
   type BackgroundTaskSummary = NonNullable<EventInput<'classic.Stop'>['background_tasks']>[number]
-  const reportedJobs = new Map<string, readonly Job[]>()
+  let reportedJobs: readonly Job[] = []
   const heldJobs = new Map<string, Job>()
   const jobOf = (summary: BackgroundTaskSummary): Job => ({
     id: summary.id,
@@ -319,24 +319,24 @@ export function serveConversations({
     ...(summary.name === undefined ? {} : { name: summary.name }),
   })
   const jobsNow = (): readonly Job[] => {
-    const reported = [...[...reportedJobs.values()].flat(), ...heldJobs.values()]
+    const reported = [...reportedJobs, ...heldJobs.values()]
     const known = new Set(reported.map((job) => job.id))
     const tracked = openTasks()
       .filter((task) => !known.has(task.id))
       .map((task): Job => ({ id: task.id, type: 'subagent', status: 'running', description: task.title, ...(task.agentType === undefined ? {} : { agentType: task.agentType }), startedAt: task.openedAt }))
     return [...reported, ...tracked]
   }
-  const reportJobs = (agent: string, summaries: readonly BackgroundTaskSummary[] | undefined) => {
+  const reportJobs = (summaries: readonly BackgroundTaskSummary[] | undefined) => {
     if (summaries === undefined) return
-    reportedJobs.set(agent, summaries.map(jobOf))
+    reportedJobs = summaries.map(jobOf)
     tellStatus()
   }
   const endJobOf = (row: Row) => {
     const text = textOf(row.content).trim()
     if (!text.startsWith('<task-notification')) return
     const id = tagOf(text, 'task-id')
-    if (id === undefined) return
-    for (const [agent, jobs] of reportedJobs) if (jobs.some((job) => job.id === id)) reportedJobs.set(agent, jobs.filter((job) => job.id !== id))
+    if (id === undefined || tagOf(text, 'status') === undefined) return
+    reportedJobs = reportedJobs.filter((job) => job.id !== id)
     tellStatus()
   }
   const tellStatus = () => {
@@ -535,7 +535,7 @@ export function serveConversations({
     for (const command of asked) await runCommand(command).catch((error: unknown) => report(command, unrun(command), error))
   }
   router.add('classic.Stop', async (e, next) => {
-    reportJobs('', e.background_tasks)
+    reportJobs(e.background_tasks)
     return endTurn({ reason: 'answered', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) })(await next(e), next.signal.aborted)
   })
   router.add('classic.StopFailure', async (e, next) => {
@@ -548,7 +548,7 @@ export function serveConversations({
     return endTurn({ reason: 'failed', failure: text })(await next(e))
   })
   router.add('classic.SubagentStop', async (e, next) => {
-    reportJobs(e.agent_id, e.background_tasks)
+    reportJobs(e.background_tasks)
     return endTurn({ reason: 'answered', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) }, AgentId.parse(e.agent_id))(await next(e), next.signal.aborted)
   })
   router.add('classic.Stop', async (e, next) => {

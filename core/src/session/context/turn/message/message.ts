@@ -115,6 +115,7 @@ function attachedContentOf(attachment: Readonly<Record<string, unknown>>): unkno
 export function rowOfAppend(append: { readonly uuid: string; readonly door: string; readonly origin: unknown; readonly message: { readonly type: Row['type']; readonly name?: string; readonly isMeta?: true; readonly content: readonly unknown[] } }, at: string, cwd: string): Row {
   const { message, origin } = append
   const text = textOf(message.content)
+  const note = message.name === queuedCommand && isObject(origin) && origin['kind'] === 'task-notification' ? /<task-notification>[\s\S]*<\/task-notification>/.exec(text)?.[0] : undefined
   const path = message.type === 'attachment' ? (attachmentTypeOf(message.name) !== undefined ? attachedPathOf(text) : instructionPathOf(text)) || undefined : undefined
   const model = isObject(origin) && origin['kind'] === 'model' && typeof origin['model'] === 'string' ? origin['model'] : undefined
   return {
@@ -124,7 +125,7 @@ export function rowOfAppend(append: { readonly uuid: string; readonly door: stri
     ...(message.name === undefined ? {} : { name: message.name }),
     isMeta: message.isMeta === true,
     isSummary: append.door === 'compaction',
-    content: message.content,
+    content: note === undefined ? message.content : [{ type: 'text', text: note }],
     origin,
     cwd,
     ...(path === undefined ? {} : { path }),

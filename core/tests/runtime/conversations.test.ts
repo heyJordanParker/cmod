@@ -3535,6 +3535,61 @@ test('a Stop with a background shell lists it as a job, and its task-notificatio
   expect([after?.jobs, after?.hasBackgroundWork]).toEqual([[], false])
 })
 
+const jobsTold = async () => {
+  const { fake, router } = await servedWithProcess({})
+  const bodies: string[] = []
+  fake.fakes.http.fetch = async (url, init) => {
+    bodies.push(String(init?.body ?? ''))
+    return fake.serve.fetch(url, init)
+  }
+  const told = async () => {
+    await fake.settle()
+    const messages = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: { readonly jobs?: readonly { readonly id: string }[] } }[]
+    return messages.filter((message) => message.method === '$/status').at(-1)?.params?.jobs?.map((job) => job.id)
+  }
+  const reported = (event: 'classic.Stop' | 'classic.SubagentStop', ids: readonly string[], fields: object = {}) =>
+    router.dispatch(event, { stop_hook_active: false, last_assistant_message: 'Done.', background_tasks: ids.map((id) => ({ id, type: 'shell', status: 'running', description: id })), ...fields } as never, async () => ({}))
+  const appended = async (uuid: string, message: object, door = 'delivery') => {
+    const append = { uuid, door, origin: { kind: 'task-notification' }, message }
+    await router.dispatch('session.append', append as never, async () => append as never)
+  }
+  return { told, reported, appended }
+}
+
+const endNote = '<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>suite failed with exit code 1</summary>\n</task-notification>'
+
+test('a background command that ends in the middle of a turn leaves the job list', async () => {
+  const { told, reported, appended } = await jobsTold()
+  await reported('classic.Stop', ['b1', 'b2'])
+
+  await appended('n1', { type: 'attachment', name: 'queued_command', content: [{ type: 'text', text: `<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event.\n\n${endNote}\n</system-reminder>` }] })
+
+  expect(await told()).toEqual(['b2'])
+})
+
+test('a job that several subagents report is listed once, and its end note takes it out', async () => {
+  const { told, reported, appended } = await jobsTold()
+  await reported('classic.Stop', ['b1'])
+  await reported('classic.SubagentStop', ['b1', 'b2'], { agent_id: 'agent-1', agent_type: 'general-purpose' })
+  await reported('classic.SubagentStop', ['b1', 'b2'], { agent_id: 'agent-2', agent_type: 'general-purpose' })
+  const during = await told()
+
+  await appended('n1', { type: 'user', content: [{ type: 'text', text: endNote }] })
+
+  expect([during, await told()]).toEqual([['b1', 'b2'], ['b2']])
+})
+
+test('a monitor stays listed after each event it reports, until its stream ends', async () => {
+  const { told, reported, appended } = await jobsTold()
+  await reported('classic.Stop', ['b1'])
+
+  await appended('n1', { type: 'user', content: [{ type: 'text', text: '<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: "ticker"</summary>\n<event>tick 1</event>\n</task-notification>' }] })
+  const during = await told()
+  await appended('n2', { type: 'user', content: [{ type: 'text', text: endNote }] })
+
+  expect([during, await told()]).toEqual([['b1'], []])
+})
+
 test("a mod's hold keeps the session's background work while it holds, and the session lists none once the mod lets go", async () => {
   const { fake, call, listed } = await servedWithProcess({})
   const bodies: string[] = []
