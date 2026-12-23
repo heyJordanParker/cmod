@@ -89,8 +89,8 @@ Docker Engine for the adapters, as in `cli/src/harness/Precedent.md`. Nothing de
 
 `read` asks the adapters of the computer it runs on. An adapter answers null to a request its harness did not write. `write` and `readReply` go to the adapter of the harness they name.
 
-- **An adapter is not connected yet:** `cmod serve` waits for each adapter installed there, as `localHarnesses` in `cli/src/serve.ts` does today. `read` answers null only when all of them looked. After 10 seconds it fails and names the missing one.
-- **`cmod serve` restarts during a call:** `modelRequests` sends the call again, within the same 10 seconds.
+- **An adapter is not connected yet:** `cmod serve` waits for each adapter installed there, as `localHarnesses` in `cli/src/serve.ts` does today. `read` answers null only when all of them looked. After 25 seconds it fails and names the missing one, because systemd on devbox starts a program again only after 10.
+- **`cmod serve` restarts during a call:** `modelRequests` sends the call again, within the same 25 seconds.
 
 The `fake` harness gets all three, with a form of its own, so a test proves that a mod reads no Claude Code.
 
