@@ -42,19 +42,12 @@ I ran OpenCode 2.6.7 with a small plugin against a stand-in for the model, two t
 
 These are the hooks `context`, `compaction`, and `http.response` of its plugin API. So its adapter can carry the requests itself, without oneclaude. total recall itself has not run there, because the adapter does not exist yet.
 
-## A turn takes as long as today
+## A turn is no slower than today
 
-A request makes the same trips as today. What is new is the parsing, inside total recall's program: reading a request of 605 KB and writing it back took 1.0 ms in the middle of 40, and at most 2.3 ms for 19 of
-20. total recall's own patterns, which read the same text today, go.
-
-| A turn, of the 527 I counted | Its requests | The parsing in all |
-| --- | --- | --- |
-| in the middle | 3 | 3 ms |
-| 9 of 10 are shorter than | 17 | 17 ms |
-| the longest | 89 | 0.09 s |
+A request goes from the pool to Claude Code's adapter, on to total recall, and back. Directly from program to program, that took 9 ms for 597 KB on devbox, the middle of 200. The one trip through `cmod serve` that it makes today takes 37 ms. A check on real requests has to show the same before this ships.
 
 **With recall off, nothing waits.** A session that never had recall sends nothing through cmod. When a person turns recall off, total recall removes its middleware. Its two tools stay in the list until the session restarts, because Claude Code cannot take a tool back, and they answer that recall is off. Today such a session still sends each request to total recall, to have the tools taken out.
 
 ## A program stops
 
-Recall needs the programs of today, and no new one. The adapter can restart or update while a session works, because its parser is a file that total recall's program has loaded.
+Recall needs the programs of today, and Claude Code's adapter on the pool's device. An update of the adapter interrupts no request, because the new one is ready before the old one stops. When the adapter is gone, a request waits up to 25 seconds and then goes out without recall.

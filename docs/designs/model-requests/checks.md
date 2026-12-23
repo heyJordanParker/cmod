@@ -6,8 +6,10 @@
 - The eight requests that total recall once misread pass through the adapter and then through total recall. Each has its test in total recall's `cli/tests/filter.test.ts`, and [person.md](person.md) lists them.
 - The example in the design changes a request of `fake`, and one of Claude Code, with the same code. Two mods change one request in their order.
 - A sentence of the harness is changed in a saved request: its part comes back `unknown` and whole. A turn whose start is not recognized has the purpose `unknown`.
-- 20 saved requests of 500 KB or more through total recall on devbox, before and after: the middle differs by less than 5 ms, and no request makes a trip that it does not make today.
-- The adapter restarts and updates while a session works: each request goes out with its memory, and the first one after the update is read by the new parser.
+- 20 saved requests of 500 KB or more, the whole way from the pool and back on devbox, before and after, and a turn of 89 requests: none is slower than today, in the middle and for 9 of 10.
+- The adapter updates during a request, 20 times: no request goes out unchanged, and the next one is read by the new version.
+- The same parts give the same bytes after a restart and after an update of the adapter.
+- A search of total recall finds no name of a harness. A search of every mod for one but its adapter does too.
 - total recall's program stays away: one request waits 25 seconds, the next ones do not wait, and once it is back the middleware runs again.
 - `cmod serve` restarts during each call, and each returns without an error. A reply that comes twice is in total recall's chat once.
 - The first request passes both middlewares, in their order, after each of these: a restart, a resume, a reload of the mods, a move to another device, `/clear`, a branch, and a restart of the pool.

@@ -15,7 +15,8 @@ type ModelRequest = {
   tools: ModelTool[]
   prompt: ModelMessage[]
   cacheKey?: string                   // requests with the same key go where their shared text is cached
-  native: Record<string, JsonValue>   // one key for each other setting, such as the model
+  settings: { model: string; reasoning?: string; effort?: string; speed?: string; toolChoice?: string }
+  native: Record<string, JsonValue>   // one key for each other setting
 }
 
 type ModelMessage = {
@@ -26,7 +27,7 @@ type ModelMessage = {
 
 type ModelPart = {
   source: PartSource
-  isCached?: true                     // the model's cache ends after this part, for as long as the harness chose
+  cachedFor?: '5m' | '1h'             // the model's cache ends after this part. A mod can set it, on four parts at most
   native?: JsonValue                  // the words around it. A part without it is new
 } & (
   | { type: 'text' | 'reasoning'; text: string }
@@ -107,7 +108,9 @@ A mod can compare the keys of a request's `native` to name what changed since th
 | the tools loaded since the start, and where | `isLoaded` in `tools`, and `tool-change` |
 | a subagent's answer, or that it started | `report`, `status`, `title` |
 | which mail it already logged | `id` of `mail` |
-| why a turn missed the cache | the keys of the request's `native` |
+| the model, reasoning, effort, speed, and tool choice | `settings` |
+| why a turn missed the cache | `settings`, `tools`, and the keys of the request's `native` |
+| the cache marks, and how long each holds | `cachedFor` |
 | the harness's own memory | `memory` |
 | where a mod's own prompt goes | a `system` part with the source `note`, which the adapter puts in its place |
 | the name the model sees for a mod's tool | `shownAs` |
