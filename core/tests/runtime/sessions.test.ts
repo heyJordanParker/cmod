@@ -259,6 +259,12 @@ test('open() resumes an ended session and answers its owned process, and release
   expect((await sessions.get(session.id)).isRunning).toBe(false)
 })
 
+test('the test kit refuses a session act it has no case for', async () => {
+  const session = await listedSession({ isRunning: true })
+
+  await expect(session.move({ to: { id: DeviceId.parse('5f0e8c2a9b7d4e31a6c4d2b0e8f71a93'), name: 'studio' } })).rejects.toThrow('the test kit answers no move for a session.')
+})
+
 test("a session reads the marks and the repository cmod serve sent for it, as typed fields", async () => {
   const session = await listedSession({ pinned: true, resting: false, repository: 'github.com/acme/app', repositoryUrl: 'git@github.com:acme/app.git', root: '/work/app' })
 

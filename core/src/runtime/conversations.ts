@@ -1503,12 +1503,14 @@ export function serveConversations({
       if (fork.at !== undefined) throw new Error('a fork through a message runs as a background session. Add isBackground: true.')
       return spawnTask(claude, fork, session)
     }
-    if (action === 'visit' || action === 'delete') return actOn(session, action, input, { caller })
-    const { name, input: toolInput } = input as ToolCallArgs
-    return resultOf(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await askHarness('callTool', { name }, toolInput).then((result) => ({ result: result as JsonValue }), (error: unknown) => {
-      if (isNotHeld(error) || isConnectionGone(error)) throw error
-      return { deny: messageOf(error) }
-    }))
+    if (action === 'callTool') {
+      const { name, input: toolInput } = input as ToolCallArgs
+      return resultOf(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await askHarness('callTool', { name }, toolInput).then((result) => ({ result: result as JsonValue }), (error: unknown) => {
+        if (isNotHeld(error) || isConnectionGone(error)) throw error
+        return { deny: messageOf(error) }
+      }))
+    }
+    return actOn(session, action satisfies 'visit' | 'delete' | 'open' | 'release' | 'move', input, { caller })
   }
 
   const abortTurn = async (input: unknown, task: string | undefined) => {
