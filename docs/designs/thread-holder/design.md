@@ -75,4 +75,4 @@ With real sessions in a test home at a load over 200: 5 sessions of one agent st
 
 ## Done when
 
-The checks pass, it is in a release, and total recall's listener is gone.
+The checks pass, and it is on `main`. #th_ykpwrg2lpvt2 removes total recall's listener once it is released.
