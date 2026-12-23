@@ -1652,7 +1652,7 @@ export function keepRunning({ program, argv }: Adapter, report: (error: unknown)
   }
 }
 
-type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; fromAgent: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; post: string | null; sentAt: string; state: MailState; stateAt: string | null; tries: number | null; nextAt: string | null; alarmedAt: string | null; key: string | null; byPerson: number | null; history: string | null; handedAt: string | null; handedTo: number | null; deliveredAt: string | null; failure: string | null; discarded: string | null; task: string | null; via: string | null; context: string | null }
+type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; fromAgent: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; post: string | null; sentAt: string; state: MailState; stateAt: string | null; tries: number | null; nextAt: string | null; alarmedAt: string | null; askedAt: string | null; heardAt: string | null; beforeMail: string | null; turnAt: string | null; key: string | null; byPerson: number | null; history: string | null; handedAt: string | null; handedTo: number | null; deliveredAt: string | null; failure: string | null; discarded: string | null; task: string | null; via: string | null; context: string | null }
 
 type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null; held: string | null; isForeground: number | null }
 
@@ -1845,6 +1845,12 @@ update queue set state = case when discarded is not null then 'taken' when failu
 update queue set state = 'withdrawn', failure = 'An older cmod handed this message to its session with no message id, so cmod does not send it again.' where state = 'held';
 pragma user_version = 38;`
 
+const mailTimed = `alter table queue add column askedAt text;
+alter table queue add column heardAt text;
+alter table queue add column beforeMail text;
+alter table queue add column turnAt text;
+pragma user_version = 39;`
+
 const mailRecords = `drop table launches;
 drop table choices;
 drop table started;
@@ -2014,6 +2020,7 @@ function openMail(path: string, tasksFolder: string, records: SessionRecords): {
     db.transaction(() => db.exec(mailRecords))()
   }
   if (version() === 37) db.transaction(() => db.exec(mailStates))()
+  if (version() === 38) db.transaction(() => db.exec(mailTimed))()
   const carryDefinition = (to: SessionId, from: SessionId) => void db.query('insert or ignore into defined_agents (session, agent) select ?1, agent from defined_agents where session = ?2').run(to, from)
   const agentOf = (session: SessionId, forkedFrom?: SessionId): string =>
     db.transaction(() => {
@@ -2119,6 +2126,10 @@ function openMail(path: string, tasksFolder: string, records: SessionRecords): {
       ...(row.tries === null ? {} : { tries: row.tries }),
       ...(row.nextAt === null ? {} : { nextAt: row.nextAt }),
       ...(row.alarmedAt === null ? {} : { alarmedAt: row.alarmedAt }),
+      ...(row.askedAt === null ? {} : { askedAt: row.askedAt }),
+      ...(row.heardAt === null ? {} : { heardAt: row.heardAt }),
+      ...(row.beforeMail === null ? {} : { beforeMail: JSON.parse(row.beforeMail) as NonNullable<Mail['beforeMail']> }),
+      ...(row.turnAt === null ? {} : { turnAt: row.turnAt }),
       ...(row.key === null ? {} : { key: row.key }),
       ...(row.byPerson === 1 ? { byPerson: true } : {}),
       ...(row.history === null ? {} : { history: row.history }),
@@ -2243,10 +2254,10 @@ function openMail(path: string, tasksFolder: string, records: SessionRecords): {
         ).map(keptTaskOf),
       queued: async (session) => db.query<MailRow, [string]>('select * from queue where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
       queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from queue where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),
-      stated: async (id, { state, at, handedTo, tries, nextAt, alarmedAt }) =>
+      stated: async (id, { state, at, handedTo, tries, nextAt, alarmedAt, askedAt, heardAt, beforeMail, turnAt }) =>
         void db
-          .query("update queue set history = iif(?2 is null, history, coalesce(history, '') || ?3 || ' ' || ?2 || ' ' || session || char(10)), state = coalesce(?2, state), stateAt = iif(?2 is null, stateAt, ?3), handedAt = iif(?2 = 'held', coalesce(handedAt, ?3), handedAt), handedTo = coalesce(?4, handedTo), tries = coalesce(?5, tries), nextAt = coalesce(?6, nextAt), alarmedAt = coalesce(?7, alarmedAt) where id = ?1")
-          .run(id, state ?? null, at ?? null, handedTo ?? null, tries ?? null, nextAt ?? null, alarmedAt ?? null),
+          .query("update queue set history = iif(?2 is null, history, coalesce(history, '') || ?3 || ' ' || ?2 || ' ' || session || char(10)), state = coalesce(?2, state), stateAt = iif(?2 is null, stateAt, ?3), handedAt = iif(?2 = 'held', coalesce(handedAt, ?3), handedAt), handedTo = coalesce(?4, handedTo), tries = coalesce(?5, tries), nextAt = coalesce(?6, nextAt), alarmedAt = coalesce(?7, alarmedAt), askedAt = coalesce(askedAt, ?8), heardAt = coalesce(?9, heardAt), beforeMail = coalesce(?10, beforeMail), turnAt = coalesce(?11, turnAt) where id = ?1")
+          .run(id, state ?? null, at ?? null, handedTo ?? null, tries ?? null, nextAt ?? null, alarmedAt ?? null, askedAt ?? null, heardAt ?? null, beforeMail === undefined ? null : JSON.stringify(beforeMail), turnAt ?? null),
       delivered: async (id, at) => void db.query("update queue set deliveredAt = ?1, state = 'taken', stateAt = ?1, history = coalesce(history, '') || ?1 || ' taken ' || session || char(10) where id = ?2").run(at, id),
       failed: async (id, failure) => void db.query("update queue set failure = ?, deliveredAt = null, state = 'failed' where id = ?").run(failure, id),
       discarded: async (id, reason, at) => void db.query("update queue set deliveredAt = ?1, discarded = ?2, state = 'taken', stateAt = ?1 where id = ?3").run(at, reason, id),

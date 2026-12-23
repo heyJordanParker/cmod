@@ -681,8 +681,8 @@ export type RegisteredSessionOf = (session: string) => RegisteredSession | undef
 export type ToldAt = ReadonlyMap<string, number>
 
 export type { Mail, MailState } from '../session/session.js'
-export type MailChange = { readonly state?: MailState; readonly at?: string; readonly handedTo?: number; readonly tries?: number; readonly nextAt?: string; readonly alarmedAt?: string }
-import type { Mail, MailContext, MailState } from '../session/session.js'
+export type MailChange = { readonly state?: MailState; readonly at?: string; readonly handedTo?: number; readonly tries?: number; readonly nextAt?: string; readonly alarmedAt?: string; readonly askedAt?: string } & Partial<DeliveryTimes>
+import type { DeliveryTimes, Mail, MailContext, MailState } from '../session/session.js'
 import { taskContext, withContext } from './mail-context.js'
 import { boardCallEvent, heardBoard, type BoardListener } from './board-calls.js'
 
@@ -2087,11 +2087,18 @@ export function routeSessions({
 
   const sendOf = (mail: Mail) => (senderOf(mail) === undefined ? { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) } : undefined)
 
+  const asking = (mail: Mail) => computer.stated(mail.id, { askedAt: new Date(now()).toISOString() })
+
+  const keepTimes = async (id: MailId, times: unknown) => {
+    if (isObject(times)) await computer.stated(id, times)
+  }
+
   const askedTogether = async (queued: readonly Mail[], registration: Registration): Promise<Map<MailId, unknown>> => {
     const answers = new Map<MailId, unknown>()
     const waiting = queued.filter((mail) => mail.handedAt === undefined && !asked.has(`${mail.id}@${mail.session}`))
     if (registration.asksMail !== true || waiting.length < 2) return answers
     try {
+      await Promise.all(waiting.map(asking))
       const given = await accepted(registration, sessionActs.act, { action: 'askMails', input: { asks: await Promise.all(waiting.map((mail) => askOf(mail, registration, sendOf(mail)))) } })
       if (Array.isArray(given) && given.length === waiting.length) waiting.forEach((mail, index) => answers.set(mail.id, given[index]))
     } catch (error) {
@@ -2110,6 +2117,7 @@ export function routeSessions({
     try {
       const given = prefetched ?? (await accepted(registration, sessionActs.act, { action: 'askMail', input: await askOf(mail, registration, send) }))
       if (isObject(given)) answer = given
+      await keepTimes(mail.id, answer['times'])
       if (answer['sent'] === true) sentWithAsk.add(mail.id)
     } catch (error) {
       if (error instanceof NotTaken) {
@@ -2312,6 +2320,7 @@ export function routeSessions({
           continue
         }
         if (route.to === 'registration') {
+          await asking(mail)
           const consulted = await consult(mail, route.registration, sendOf(mail), together.get(mail.id)).catch((error: unknown) => {
             if (error instanceof NotTaken) return null
             throw error
@@ -2369,10 +2378,13 @@ export function routeSessions({
       }
     })
 
-  const took = async (session: SessionId, ids: readonly number[]) => {
+  const took = async (session: SessionId, ids: readonly number[], times: Readonly<Record<string, unknown>>) => {
     const isTaken = await inOrder(session, async () => {
       const mails = (await computer.queued(session)).filter((each) => ids.includes(each.id))
-      for (const mail of mails) await finish(mail)
+      for (const mail of mails) {
+        await keepTimes(mail.id, times[mail.id])
+        await finish(mail)
+      }
       return mails.length > 0
     })
     if (!isTaken) return
@@ -2935,8 +2947,8 @@ export function routeSessions({
       }
       if (method === sessionActs.took) {
         const registration = registrations.get(connection)
-        const { session, text, ids } = (isObject(params) ? params : {}) as { readonly session?: unknown; readonly text?: unknown; readonly ids?: unknown }
-        if (registration !== undefined && registration.session === session) await took(registration.session, [...(typeof text === 'string' ? mailIdsIn(text) : []), ...(Array.isArray(ids) ? ids.map(Number) : [])])
+        const { session, text, ids, times } = (isObject(params) ? params : {}) as { readonly session?: unknown; readonly text?: unknown; readonly ids?: unknown; readonly times?: unknown }
+        if (registration !== undefined && registration.session === session) await took(registration.session, [...(typeof text === 'string' ? mailIdsIn(text) : []), ...(Array.isArray(ids) ? ids.map(Number) : [])], isObject(times) ? times : {})
         return { result: null }
       }
       if (method === sessionActs.end) {

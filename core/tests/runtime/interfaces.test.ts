@@ -7772,3 +7772,51 @@ test('a message for a session of another computer enters once when that computer
   await held.plugin.close()
   await devices.close()
 })
+
+test('a message keeps when its session was first asked and each stretch the session answers, though the first ask was dropped', async () => {
+  const times = { heardAt: '2026-12-11T10:00:00.050Z', beforeMail: [{ mod: 'totalrecall', ms: 31_000 }], turnAt: '2026-12-11T10:00:31.050Z' }
+  const watched = watchedMail()
+  const { fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  let asks = 0
+  const worker = heldBy(fetch, 'worker', (_input, action) => {
+    if (action !== 'askMail') return null
+    asks += 1
+    return asks === 1 ? new Promise<never>(() => undefined) : { sent: true, times }
+  })
+  await worker.holdAsking()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Ship it.' })
+  await worker.actedTimes(1)
+  const [first] = await computer.mail(SessionId.parse('worker'), {})
+  clock.pass(30_000)
+  clock.pass(60_000)
+  await watched.deliveredTimes(1)
+  const [kept] = await computer.mail(SessionId.parse('worker'), {})
+
+  expect(first?.askedAt).toBe(first?.sentAt)
+  expect([kept?.askedAt, kept?.heardAt, kept?.beforeMail, kept?.turnAt, kept?.state]).toEqual([first?.askedAt, times.heardAt, times.beforeMail, times.turnAt, 'taken'])
+  await app.close()
+  await worker.plugin.close()
+})
+
+test('a session that reports a message entered says its stretches with it, so a message no ask answered keeps them too', async () => {
+  const times = { heardAt: '2026-12-11T10:00:00.050Z', beforeMail: [{ mod: 'totalrecall', ms: 31_000 }], turnAt: '2026-12-11T10:00:31.050Z' }
+  const watched = watchedMail()
+  const { fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker', (_input, action) => (action === 'askMail' ? new Promise<never>(() => undefined) : null))
+  await worker.holdAsking()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Ship it.' })
+  await worker.actedTimes(1)
+  const told = worker.plugin.request('$/took', { session: 'worker', ids: [1], times: { 1: times } })
+  clock.pass(30_000)
+  await told
+  await watched.deliveredTimes(1)
+  const [kept] = await computer.mail(SessionId.parse('worker'), {})
+
+  expect([kept?.heardAt, kept?.beforeMail, kept?.turnAt]).toEqual([times.heardAt, times.beforeMail, times.turnAt])
+  await app.close()
+  await worker.plugin.close()
+})
