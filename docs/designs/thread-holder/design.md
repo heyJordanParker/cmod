@@ -29,12 +29,10 @@ A refused call names the holder and how to hand it the words, as total recall's 
 
 none
 
-## Total recall, another project
-
-Its `beforeCall` listener and its `conversations` list go. Where it opens a branch for a thread it calls `hold`. Its orchestrator owns that change.
-
 ## Overlaps
 
+- **Total recall, another project:** its `beforeCall` listener and its `conversations` list go. Where it opens a branch for a thread it calls `hold`. Its orchestrator owns
+  that change.
 - #th_pia56zvvioob names this as its last step. It touches neither starts nor messages, so it goes first.
 - `beforeCall` stays for a mod that decides a call in the session that makes it.
 
@@ -50,7 +48,7 @@ none
 4. **Does today's Architecture support it?** Yes. `cmod serve` knows each agent's sessions and which are branches, and which of them run.
 
 - **One table in `mail.sqlite`:** agent, thread, session. A session's row goes when the session is deleted.
-- **The rule is total recall's of today,** in `decide` of its `src/threads.ts`, applied by `cmod serve` to an agent that has a branch:
+- **The rule is total recall's of today,** in its `decide`, applied by `cmod serve` to an agent that has a branch:
   - A thread nobody holds goes to the session that first writes in it.
   - A session that writes in a thread another running session of its agent holds is refused.
   - When the holder has ended, the thread goes to the session that reads it, and a write before that read is refused with the thread to read.

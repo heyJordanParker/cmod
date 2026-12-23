@@ -90,7 +90,7 @@ Never: a page about several topics, the reply's own text in an artifact, a fixed
 
 ### Depends on
 
-none. cmod draws nothing. cmod-web-ui and cmod-claude-code each draw an artifact in a design of their own, #th_xzfvrvsce4zv and #th_ezclck6pcsng.
+none. cmod draws nothing. cmod-web-ui, cmod-claude-code, and cmod-herdr-ui each draw an artifact in a design of their own, #th_xzfvrvsce4zv, #th_ezclck6pcsng, and #th_2roeywfyxxxm.
 
 ## Overlaps
 
@@ -101,14 +101,14 @@ none. cmod draws nothing. cmod-web-ui and cmod-claude-code each draw an artifact
 
 None from cmod alone. What Jordan approves here, and each client then builds:
 
-| Where the text places it | The web app | Claude Code, in Herdr |
+| Where the text places it | The web app | Claude Code, and a thread in Herdr |
 | --- | --- | --- |
-| at rest | the page itself, live and whole, with no scroll bar of its own | a picture of the page, whole, in the text |
-| a new version | redraws in place, with no notification | the same, at most once a second |
-| he presses it | the button works | the page goes live there until he presses elsewhere, and its buttons work |
-| a button that answers | its text goes into the reply box, or into the session's message box in a conversation | its text goes into the prompt |
+| while he reads | the page itself, live and whole, with no scroll bar of its own | the same |
+| the page moves, or a new version comes | it changes in place, with no notification | the same, once a second at most |
+| he presses it | the button works | the same, and the page shows it at once. What he set stays |
+| a button that answers | its text goes into the reply box, or into the session's message box in a conversation | its text goes into the prompt, or into Herdr's reply box |
 
-Only one page is live in his terminals at a time, so many artifacts on screen cost pictures and no browser.
+An animation is smooth in the web app and moves once a second in a terminal. A page off the screen is paused in both.
 
 ## Architecture
 
@@ -125,8 +125,13 @@ Only one page is live in his terminals at a time, so many artifacts on screen co
   another computer fetches the versions it opens. The 13 pages agents attached so far average 9 KB.
 - **Who may change one.** Any agent publishes to one. A publish built on an older version is refused and names the newest. Its author or Jordan deletes it.
 
-**Why a picture at rest:** typing in Claude Code stayed fast up to 5 new pictures a second, and took over 2 s a key at 10. One a second is far from that. A browser for each
-page would run in every terminal he has open.
+**What draws a page in a terminal:** one background browser on each computer, for all its terminals, as terminal-browser runs one. It starts with the first page on the screen and
+ends with the last. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a load of 190 to 290:
+
+- **A press reaches the page's button** in 24 ms, and what it set stays.
+- **The browser** takes 69 MB and 1% of a core for one page that changes once a second, and 186 MB and 12% for ten.
+- **Typing:** the slowest 5% of keys take 8 to 9 ms with a page that changes once a second, as with none. At 5 a second they take 113 to 145 ms. So a session sends its terminal
+  one full picture a second for all its pages together, only when a page changed, and one at once after a press.
 
 ## Verification
 
@@ -135,7 +140,7 @@ page would run in every terminal he has open.
 - Two cmod homes joined by a link: the second reads both versions, and hears one `onPublish` within a second. No inbox gains an item.
 - A test: `artifactsIn` finds the same artifact in a post and in a reply, and none in a code block.
 - In a real page: content that grows from 200 to 900 pixels posts each height, its frame has no scroll bar, and a press on its button posts its text.
-- In #th_ezclck6pcsng, before Jordan reads this: a press inside a page in a Claude Code reply reaches its button, and the time and memory of the one live page.
+- In each client's design: typing with a page on screen is as fast as without one, also with pages in two terminals at once.
 
 ## Done when
 
