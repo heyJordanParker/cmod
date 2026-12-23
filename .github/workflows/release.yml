@@ -34,6 +34,8 @@ jobs:
           version=$(node -p "require('./.claude-plugin/plugin.json').version")
           [ "$GITHUB_REF_NAME" = "release-$version" ] || { echo "The branch is $GITHUB_REF_NAME but its version is $version. Name it release-$version, or raise the version on it."; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          own=$(node -p "require('./package.json').version")
+          [ "$own" = "$version" ] || { echo "package.json is $own but .claude-plugin/plugin.json is $version"; exit 1; }
           for package in core cli; do
             own=$(node -p "require('./$package/package.json').version")
             [ "$own" = "$version" ] || { echo "$package/package.json is $own but .claude-plugin/plugin.json is $version"; exit 1; }

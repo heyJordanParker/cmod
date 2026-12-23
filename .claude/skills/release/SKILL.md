@@ -7,7 +7,7 @@ description: Release a new cmod version, so npm, the GitHub release, and the cmo
 
 A person reads the GitHub release to learn what a version lets them do, and what they must change in their mod before they update. `cmod publish` writes the release's notes from the version's section of the root `CHANGELOG.md`, and refuses a version with no section. So the changelog is written before the release, by hand, for the people who use cmod.
 
-- `.claude-plugin/plugin.json`, `core/package.json`, and `cli/package.json` share one version.
+- `.claude-plugin/plugin.json`, `package.json`, `core/package.json`, and `cli/package.json` share one version.
 - Pushing `release-<version>` runs `.github/workflows/release.yml`, which runs every suite, creates the GitHub release and the tags `v<version>` and `cmod--v<version>` through `cmod publish`, publishes both npm packages, and puts the version's `marketplace.json` on `main` last. A run that stopped partway runs again and does only what is missing.
 - Pushing to `main` runs every suite and releases nothing, so `main` may hold work whose proof is still open.
 - A mod's `"cmod"` dependency range installs only from a `cmod--v<version>` tag on the `release` branch commit, so a release without it breaks every fresh install of a mod that names a range.

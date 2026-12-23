@@ -58,14 +58,14 @@ env HOME=<scratch home> bun run cli/src/main.ts check <scratch>/<name>
 
 ## Release
 
-`.claude-plugin/plugin.json`, `core/package.json`, and `cli/package.json` share one version, which is the version of the cmod program too. To release:
+`.claude-plugin/plugin.json`, `package.json`, `core/package.json`, and `cli/package.json` share one version, which is the version of the cmod program too. To release:
 
-1. Raise the version in all three files to the same new version, and `coreVersion` in `core/src/records.ts`, which a bundled mod reports when someone copies its error. A core test fails while it differs from `core/package.json`.
+1. Raise the version in all four files to the same new version, and `coreVersion` in `core/src/records.ts`, which a bundled mod reports when someone copies its error. A core test fails while it differs from `core/package.json`.
 2. Push to `main`.
 
 The [release workflow](.github/workflows/release.yml) then runs on GitHub:
 
-1. It fails when the three versions differ.
+1. It fails when the four versions differ.
 2. On Linux, it tests the lint rules in `lint/` and `@cmodjs/core`, checks `@cmodjs/cli`, checks and builds `@cmodjs/core` on the types in `types/`, and tests `@cmodjs/cli`.
 3. On Linux, it unpacks that `@cmodjs/core` into the cmod plugin's `node_modules` and tests the cmod plugin on it.
 4. On macOS, at the same time, it runs the tests that reach code only macOS runs: the keychain, the device a Mac reads, the launcher's macOS build, and `cmod try`'s Claude Code credentials.
