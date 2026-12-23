@@ -108,7 +108,7 @@ None from cmod alone. What Jordan approves here, and each client then builds:
 | he presses it | the button works | the same, and the page shows it at once. What he set stays |
 | a button that answers | its text goes into the reply box, or into the session's message box in a conversation | its text goes into the prompt, or into Herdr's reply box |
 
-An animation is smooth in the web app and moves once a second in a terminal. A page off the screen is paused in both.
+An animation is smooth in the web app. In a terminal it moves once a second, and several pages on the screen share that second. A page off the screen is paused in both.
 
 ## Architecture
 
@@ -130,6 +130,8 @@ ends with the last. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a lo
 
 - **A press reaches the page's button** in 24 ms, and what it set stays.
 - **The browser** takes 69 MB and 1% of a core for one page that changes once a second, and 186 MB and 12% for ten.
+- **Not measured:** that cost at the full sharpness of his screen, several terminals at once, and typing, a slider, or a drag inside a page. #th_ezclck6pcsng measures them before
+  he reads this.
 - **Typing:** the slowest 5% of keys take 8 to 9 ms with a page that changes once a second, as with none. At 5 a second they take 113 to 145 ms. So a session sends its terminal
   one full picture a second for all its pages together, only when a page changed, and one at once after a press.
 

@@ -8,7 +8,7 @@ message had arrived. Source: #th_t424rvc3gjz5.
 > why the F*CK do we have 20 of those identical fuckign posts??
 > <cite>Jordan, 12-23, #th_2cjdrkgtb4pd-4g7hpj</cite>
 
-Of 101 such messages, 96 are in the conversation they went to. Of the 72 whose time was read first, 23 had entered within 5 minutes, 45 within 15, and 4 later. So 5 minutes is an ordinary wait on a full Mac.
+Of 101 such messages, 100 are in the conversation they went to. Of the 72 whose time was read first, 23 had entered within 5 minutes, 45 within 15, and 4 later. So 5 minutes is an ordinary wait on a full Mac.
 
 ## cmod core, `core`
 

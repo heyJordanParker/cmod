@@ -41,6 +41,7 @@ its work is done, and it stays while a pane shows it or it holds text the person
 - anyhost sleep <session>           cmod sessions end <session>
 - anyhost tell <session> <text>     cmod sessions send <session> <text>
 - anyhost tell <session> --keys     cmod terminal press <session> <keys>
+- anyhost resume <session>          cmod sessions open --here <session>
 - anyhost show <session> <place>    cmod terminal show <session> <place>, with the same places
 - anyhost new <machine> <folder>    cmod sessions start --computer <name> --cwd <folder>
 - --device, on start and list       --computer
