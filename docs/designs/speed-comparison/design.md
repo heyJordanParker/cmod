@@ -43,7 +43,6 @@ rustc-perf, which times each version of the Rust compiler on a machine that runs
 ### API changes
 
 - `test:speed` runs in a workflow of its own, on each push to a branch named `speed-*`, and compares that commit with the newest release.
-- `test:speed v<last version> <test file>...` compares only those files. /release runs it so on Jordan's Mac.
 - It ends with 0, or with 1 when something is slower. A failed test no longer ends it with 2.
 
 ### Depends on
@@ -75,12 +74,12 @@ none
 - **A file over the limit runs alone, 3 times on each version in turns,** and only that second result names it. This is where the files of the first
   row drop out.
 - **The suite's limit is processor time alone, 5%.** Its wall time is printed and has no limit.
-- **When the suite is over that limit, each file runs alone once on each version,** and the result names the files whose processor time grew. The
-  rounds can not say it, because `bun run test` shares its processes between files.
+- **When the suite is over that limit, every file runs alone once on each version,** and the result names the files whose processor time is over
+  the file limit of today, 15% and half a second. This replaces the 3 runs of the files over the limit. The rounds can not name them, because
+  `bun run test` shares its processes between files.
 - **A file that fails in a round gives no time for that round.** One that fails in every round is named as not measured.
-- **What only a Mac runs is compared on Jordan's Mac at every release:** launchd services and reading processes with `ps`. /release runs the same
-  comparison there on `program.test.ts`, `serve.test.ts`, and `sessions.test.ts`, 3 rounds of each version in turns. Both versions get the same
-  load that way, and processor time does not grow with it.
+- **What only a Mac runs is not compared:** launchd and `/bin/ps`. The tests give every home a stand-in for `launchctl`, so today's comparison on Mac
+  Studio does not time launchd either. No release is known to have slowed this part, and each comparison would load the Mac Jordan works on.
 
 ## Verification
 
@@ -89,18 +88,19 @@ none
 - One old test that keeps a processor busy for 30 s: it ends with 1, and names the suite's processor time and that file.
 - 33.13.0 with 33.14.0: `attach.test.ts` is not named as slower, and its new test is listed with its time.
 - One test made to fail in one round: the result still goes by speed, and names the failed test.
-- On Jordan's Mac, the three files of 33.14.0 with themselves: it ends with 0. With 1 s of work added to the reading of processes with `ps`: it
-  ends with 1.
-- The Linux run ends within 60 minutes. The rounds take about 30, and the trial's slowest pair of files takes 9 more when run alone.
+- Each run ends within its limit of 90 minutes. The rounds take about 30 and the builds a few more. The busy run then takes 20 for every file alone. A
+  run with only slow files takes 9 for the slowest pair of files.
 
 ## Done when
 
-Every run above ends as it says, and the next release's thread holds both results from before its push.
+Every run above ends as it says, and the next release's thread holds the result from before its push.
 
 ## Revisions
 
 1. The comparison runs as many files at once as the test run, and a failed test ends it.
 2. It moves to GitHub's Linux runner, because Mac Studio is shared and scans each new program. A failed test no longer ends it, because the release's
    own test job does.
-3. The agent that releases judges the result before the push, so a new test stops nothing. A file counts only the tests both versions hold, the
-   suite counts only processor time, and the Mac's own part is compared at every release.
+3. The agent that releases judges the result before the push, so a new test stops nothing. A file counts only the tests both versions hold, and the
+   suite counts only processor time.
+4. The Mac's own part is not compared, and the design says so. The run that looks for a busy file replaces the 3 runs, uses today's file limit, and has
+   time to end.
