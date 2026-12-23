@@ -152,6 +152,9 @@ original drawings in roles, totalrecall, oneclaude, and cmod, is for Jordan to a
    - oneclaude no longer calls `mod.views.add` and `mod.widgets.add` (#th_7x3btd4vsg76), nor anyhost (#th_53egbzx24sgv), nor
      rulebook (#th_nsgrcarj4hy5).
    - Herdr draws what it shows from each mod's own API.
+   - No running session on a computer has a cmod plugin from before the release that draws no screens. Such a session asks `cmod/UI` for its
+     Settings, History, and Sidebar, so without it their keys would open nothing until a reload. The same release moves those three
+     keys, with any combo the person chose, to cmod-claude-code's commands.
 
 ## Verification
 
