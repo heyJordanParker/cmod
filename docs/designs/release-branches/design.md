@@ -52,8 +52,8 @@ A checkout that defines no `keep` driver merges `CHANGELOG.md` as text, as today
 
 ### Depends on
 
-- 33.14.0, #th_u3d7gflqi3wq, released from `main` the old way before this change is pushed. Every commit it holds is finished, so it needs
-  no branch, and it does not wait for this thread.
+- Nothing. 33.14.0, #th_u3d7gflqi3wq, waits for this change and is the first version released from a branch. `main` holds 00c28e90 since
+  03:26Z on 12-23, a commit of #th_3knsmjd2x6br, whose proof is still open, so `main` can not release 33.14.0 without it.
 
 ## Overlaps
 
@@ -73,23 +73,24 @@ none
 ```
 main            A --- B(unfinished) --- C(finished) --- marketplace.json + version
                                          \ cherry-pick          ^
-release-33.14.1 v33.14.0 -------------- C' --- version commit --+--> npm, GitHub, `release`
+release-33.14.0 v33.13.0 -------------- C' --- version commit --+--> npm, GitHub, `release`
 ```
 
 The `/release` Skill gets the steps in this order:
 
 1. Start `release-<version>` at the last version's tag.
 2. Cherry-pick the commits of each thread under `Ships:`, oldest first, with
-   `git -c merge.keep.driver=true cherry-pick --empty=drop <commits>`. `CHANGELOG.md` stays the branch's own, so no thread's line there
-   stops another's.
+   `git -c merge.keep.driver=true cherry-pick --empty=drop <commits>`. No thread's line in `CHANGELOG.md`
+   stops another's. A pick can still bring its line along, because Git asks the driver only when both sides changed the file.
 3. A clash in any other file is resolved on the branch, keeping only the lines the picked commit itself adds or changes. The fix waits for
    another thread only when those lines call code the branch lacks, which `tsc` or the fix's own tests show there.
-4. Raise the version, write its section of `CHANGELOG.md` from the shipped threads' lines on `main`, and run the gate there.
+4. Raise the version, take `CHANGELOG.md` back to the tag's, write the version's section from the shipped threads' lines on `main`, and
+   run the gate there.
 5. Push the branch. The workflow runs every suite on it and releases it.
 6. On `main`, raise the version and move the shipped lines from Unreleased to the version's section.
 
-GitHub runs the workflow file of the pushed branch, and the tag of 33.14.0 holds the old one, which answers only to `main`. So the first
-release branch picks this change's commit before any fix. Every later branch starts at a tag that holds it. No release ships `.github`.
+GitHub runs the workflow file of the pushed branch, and the tag of 33.13.0 holds the old one, which answers only to `main`. So the first
+release branch, 33.14.0's, picks this change's commit before any fix. Every later branch starts at a tag that holds it. No release ships `.github`.
 
 `/release` loses its rule that a breaking commit stays off `main` until its major version ships. Its reason was that `main` held what a
 patch could release. A finished breaking commit goes to `main` like any other, and a patch leaves it out by not picking it. The rule to
