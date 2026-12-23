@@ -46,7 +46,7 @@ import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTermi
 import { tearDownEndedDevelopmentMods } from './development-mods.js'
 import { hasExited, programsFolder, stopCopy } from './program.js'
 import { startTime } from './store.js'
-import { count, foldersIn, hasTranscript, readUsage, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
+import { count, foldersIn, hasTranscript, readUsage, sessionRootOf, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
 import { cachedRepository, checkoutRootOf, isGuarded, lookupRepository, repositoryOf, type Repository } from './repository.js'
 import { serveWorkspace } from './workspace/serve.js'
 import { openWorkspace, workspaceDatabase, type Answered } from './workspace/workspace.js'
@@ -165,7 +165,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'resume' })
     const owner = mail.parentOf(session)
     const harness = found?.harness ?? claudeCodeHarness
-    const cwd = found?.cwd || project || process.cwd()
+    const cwd = (found === undefined ? '' : sessionRootOf(found)) || project || process.cwd()
     const checkouts = await checkoutsOf(found)
     const started = unwrittenStart(session, found)
     if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...chosenFor(session, found), ...(started === undefined ? {} : { unwritten: startedAs(started) }), ...(owner === undefined ? {} : { owner }), ...(mail.computer.isBranch(session) ? { isBranch: true } : {}) }, pidSettled, withAgent), started))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
@@ -636,7 +636,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'open' })
       if (found === undefined || !hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
       const owner = mail.parentOf(session)
-      const cwd = found.cwd || project || process.cwd()
+      const cwd = sessionRootOf(found) || project || process.cwd()
       const checkouts = await checkoutsOf(found)
       const started = unwrittenStart(session, found)
       await launch(session, { harness: found.harness, cwd }, async () => {

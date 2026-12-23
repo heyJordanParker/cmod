@@ -737,6 +737,60 @@ esac
   expect(readFileSync(join(home, 'hc-label'), 'utf8').trimEnd().split('\n')).toEqual(['label', 't9', 'cmod.session=stuck', 'herdr.tab=main', 'tab.order=3'])
 })
 
+const movedSession = async (home: string, how: 'ran cd in a shell command' | 'used /cd') => {
+  const started = project(home)
+  const file = join(home, projectFolder(home), 'moved.jsonl')
+  const row = (uuid: string, cwd: string) => `${JSON.stringify({ type: 'user', uuid, sessionId: 'moved', timestamp: '2026-11-19T10:00:00.000Z', cwd, message: { role: 'user', content: 'Fix the login test' } })}\n`
+  if (how === 'ran cd in a shell command') {
+    const shell = join(started, 'sub')
+    await writeFiles(home, { 'work/app/sub/.keep': '' })
+    return { file, given: started, shell, move: () => appendFile(file, row('shell', shell)) }
+  }
+  const given = join(home, 'work/other')
+  const moved = join(home, '.claude/projects', given.replace(/[^A-Za-z0-9]/g, '-'), 'moved.jsonl')
+  return {
+    file,
+    given,
+    shell: started,
+    move: async () => {
+      await writeFiles(home, { 'work/other/.keep': '' })
+      await mkdir(dirname(moved), { recursive: true })
+      await rename(file, moved)
+      await appendFile(moved, `${JSON.stringify({ type: 'relocated', sessionId: 'moved', relocatedCwd: given })}\n${row('cd', given)}${row('shell', started)}`)
+    },
+  }
+}
+
+for (const how of ['ran cd in a shell command', 'used /cd'] as const)
+  for (const way of ['send', 'open', 'restart'] as const)
+    test.concurrent(`cmod sessions ${way} starts a session that ${how} in the folder it was last given`, async () => {
+      const home = await servedFiles(await temporaryHome())
+      const stuck = way === 'restart' ? Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' }) : undefined
+      const { file, given, shell, move } = await movedSession(home, how)
+      await writeFiles(home, {
+        [file.slice(home.length + 1)]: transcript('moved', project(home)),
+        'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t1","pid":${stuck?.pid ?? 0},"labels":{"cmod.session":"moved"}}]}}' ;;
+  label) exit 0 ;;
+  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; printf '{"pid":${process.pid},"sessionId":"moved","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/4.json"; echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+      })
+      const { act, stop } = await servedHome({}, home)
+      await move()
+      if (stuck !== undefined) await writeFiles(home, { '.claude/sessions/3.json': JSON.stringify({ pid: stuck.pid, sessionId: 'moved', cwd: shell, procStart: await procStartOf(stuck.pid), kind: 'interactive', status: 'idle' }) })
+
+      await act(way, 'moved', way === 'send' ? { type: 'prompt', text: 'Run it again' } : null)
+      await until(() => existsSync(join(home, 'hc-args')))
+      stop()
+      stuck?.kill()
+
+      const args = readFileSync(join(home, 'hc-args'), 'utf8').split('\n')
+      expect(args[args.indexOf('--cwd') + 1]).toBe(given)
+    })
+
 test.concurrent('cmod serve restarts a session no one has prompted yet as the agent chosen for it, under its own id, because it has no conversation to resume', async () => {
   const home = await temporaryHome()
   const fresh = '6d2fb9fe-c045-453c-83d4-3d6ffa8ca17a'
