@@ -110,8 +110,9 @@ Tried on clones of cmod, from the tag of 33.13.0:
 
 ### Before any version is public
 
-The whole workflow runs on a private copy of the repository, `cmod-release-trial`, with its own deploy key. Only its two npm steps differ,
-and run `npm publish --dry-run`. `cmod publish` takes the repository from `origin`, so its tags, release, and branches are the copy's own.
+The whole workflow runs on a public copy of the repository, `cmod-release-trial`, with its own deploy key. cmod's code is public already, and
+GitHub runs a public repository's workflows free. The copy holds only what cmod's `main` and tags hold, plus the trial's own commits. Its Site
+and Claude Code workflows are off. Only its two npm steps differ, and run `npm publish --dry-run`. `cmod publish` takes the repository from `origin`, so its tags, release, and branches are the copy's own.
 There:
 
 - With an unfinished commit on `main`, `release-<version>` holding one finished fix goes out whole: the GitHub release has every file, the
