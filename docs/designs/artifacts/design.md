@@ -101,14 +101,17 @@ none. cmod draws nothing. cmod-web-ui, cmod-claude-code, and cmod-herdr-ui each 
 
 None from cmod alone. What Jordan approves here, and each client then builds:
 
-| Where the text places it | The web app | Claude Code, and a thread in Herdr |
+| Where the text places it | The web app | Claude Code |
 | --- | --- | --- |
 | while he reads | the page itself, live and whole, with no scroll bar of its own | the same |
 | the page moves, or a new version comes | it changes in place, with no notification | the same, once a second at most |
 | he presses it | the button works | the same, and the page shows it at once. What he set stays |
 | he types in a field of it | at once | each key shows in about 0.08 s |
 | he drags in it | smooth | about 15 steps a second in a softer picture, and sharp again 0.2 s after he lets go |
-| a button that answers | its text goes into the reply box, or into the session's message box in a conversation | its text goes into the prompt, or into Herdr's reply box |
+| a button that answers | its text goes into the reply box, or into the session's message box in a conversation | its text goes into the prompt |
+
+**A thread in Herdr's own sidebar** shows the page as a picture, whole and in its place in the text, and draws it again when a new version comes. A press on it opens the
+thread in the web app, where the page is live.
 
 An animation is smooth in the web app. In a terminal it moves once a second, and several pages on the screen share that second. While he works in one page, the
 other pages of that session stand still. A page off the screen is paused in both.
@@ -134,8 +137,8 @@ ends with the last. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a lo
 - **A press reaches the page's button** in 24 ms, and what it set stays.
 - **The browser** takes 110 MB and 5% of a core for one page that changes once a second, 248 MB and 11% for five, and 419 MB and 18% for ten, at the full sharpness of
   his screen.
-- **Not measured, and measured before he reads this:** a page in Herdr's own thread view, and how Herdr's window paints one, in #th_2roeywfyxxxm. Every run so far drew the
-  page through Claude Code.
+- **Herdr's own thread view** draws such a picture between two paragraphs (#th_2roeywfyxxxm-4lhapj). Drawn over the one before it, a new picture never shows an empty box.
+  Pictures once a second were not steady there, so it takes one for each version and is not live.
 - **Typing:** the slowest 5% of keys take 8 to 9 ms with a page that changes once a second, as with none. At 5 a second they take 113 to 145 ms. So a session sends its terminal
   one full picture a second for all its pages together, only when a page changed, and one at once after a press.
 - **Five terminals at once,** each with a page that changes once a second: a typical key takes 2 to 3 ms, as with no page (#th_ezclck6pcsng-4k27pj).
