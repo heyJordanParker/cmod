@@ -21,6 +21,9 @@
 
 What it does stands beside the state, and only while it runs: `ready`, `working`, or `waiting` for the person.
 
+**An end or a restart that is asked during a turn waits for the turn to finish,** as today, also when the session asks it for itself. Until then the session stays `running`, with
+what was asked noted in its record. After a restart it goes on with its work.
+
 **Not heard from** is in no row. A session that is silent, or missing from Claude Code's list, keeps its state.
 
 ## A message
