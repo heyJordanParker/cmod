@@ -81,10 +81,14 @@ none
   with the branch's id, because the branch runs the same mods and each registers there for its own session. So the Board knows from the first moment that this listener
   is coming, and a call before it waits. A listener that names no session is copied as today.
 - **A listener on that list decides or the call stops,** as today. One that answers too late, or fails, refuses the call with its own reason. So no write passes the rule.
-- **The wait for a branch's own listener ends on a fact, not after 10 s.** VS Code does the same: a command waits until its extension has started. It ends when:
-  - the mod registers, which decides the call
-  - the mod fails to start in that branch. Its library tells cmod serve so, and the call is refused with that reason, as "totalrecall did not start in this session: <why>"
-  - the agent's own command ends, or the branch does
+- **The wait for a branch's own listener ends when the mod has started there.** The library tells cmod serve once for each session, after `setup` has returned and its
+  listeners are registered: the mod started, or it failed and why. VS Code does the same: a command waits until its extension has started, then runs or is not found.
+  - It started with a listener that hears the call: that listener decides.
+  - It started with none: the call goes through. A mod that names its main session to decide only that session's calls works as today, and `session` keeps its meaning.
+  - It failed to start: the call is refused, as "totalrecall did not start in this session: <why>".
+  - The agent's command or the branch ends: the wait ends with it.
+- **So a listener that must hear a session's first call is registered in `setup`.** `core/docs/board.md` says so. Total recall registers after two reads today. In
+  #th_ykpwrg2lpvt2 it registers in `setup` and makes the two reads when a call comes. A read that is late or fails then refuses the call with its reason, by the rule above.
 - **A call to cmod serve has a 30 s deadline.** `cmod board` asks again when it passes during this wait, with the same key, so a post is written once and the agent sees one
   command that took longer. `retriedAfterDeadline` in `cli/src/board/retry.ts` does it once today.
 
@@ -97,6 +101,8 @@ Tests in `core/tests/runtime/board.test.ts`, red first:
 - A branch's call that comes 40 s, on the test's clock, before its mod registers waits, and is then decided by it. A post made that way is on the Board once.
 - A branch whose own listener answers too late is refused, and the write does not happen.
 - A branch whose mod fails to start is refused with that mod's reason, at once.
+- A branch whose mod started and registered nothing has its call go through, at once.
+- A listener whose own read fails refuses the call with that reason, and no post is made.
 - Two branches write in one thread before either has registered: one writes, and the other is refused by the mod's rule.
 - Two sessions `put` the same new document at once: one holds it, and the other gets `ConflictError`.
 
@@ -111,4 +117,5 @@ The checks pass, and it is on `main`.
 
 - 1 to 3, on `main`: `board.hold` kept the holder of a thread and total recall's rule in the Board.
 - 4: the call is decided in the session that makes it. `board.hold` and the rule are out.
-- 5: a branch's list of listeners names its own from the start, and its wait ends on a fact, never with "is starting".
+- 5: a branch's list of listeners names its own from the start, and its wait never ends with "is starting".
+- 6: the wait ends when the mod has started there, also when it registered no listener.
