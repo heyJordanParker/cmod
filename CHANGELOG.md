@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.18.0] - 2026-12-23
+
+### Added
+
+- A program outside a session, such as Herdr's session pane, writes a failure to the Log with `cmod/Log.add({ mod, id, level, message, details, at, version?, contact?, session? })`. `cmod log <mod>` and Settings show it with the time it failed, its versions, and its contact. A failure the program adds again counts once.
+
+### Changed
+
+- A message that has reached no session of its agent files a thread on the Board after 1 hour, where it filed one after 5 minutes.
+
 ## [33.17.0] - 2026-12-23
 
 ### Added

@@ -563,7 +563,7 @@ function countedLog(earlier, entry) {
   return [{ ...entry, count: (same?.count ?? 0) + 1, firstAt: same?.firstAt ?? same?.at ?? entry.at }, ...earlier.filter((each) => !isSame(each))].slice(0, loggedFailures);
 }
 function versionsLine({ mod, core, cmod, program, claudeCode }) {
-  return [mod === undefined ? undefined : `mod ${mod}`, core === undefined ? undefined : `@cmodjs/core ${core}`, `cmod ${cmod}`, program === undefined ? undefined : `cmod program ${program}`, `Claude Code ${claudeCode}`].filter((part) => part !== undefined).join(" · ");
+  return [mod === undefined ? undefined : `mod ${mod}`, core === undefined ? undefined : `@cmodjs/core ${core}`, `cmod ${cmod}`, program === undefined ? undefined : `cmod program ${program}`, claudeCode === undefined ? undefined : `Claude Code ${claudeCode}`].filter((part) => part !== undefined).join(" · ");
 }
 function logReport(entry) {
   const seen = (entry.count ?? 1) > 1 ? `${entry.count} times${entry.session === undefined ? "" : ` in session ${entry.session}`}, first at ${entry.firstAt ?? entry.at}` : undefined;
@@ -595,7 +595,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.17.0";
+var coreVersion = "33.18.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -14056,7 +14056,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5Ajjoi/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-80I6Qr/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14491,7 +14491,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5Ajjoi/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-80I6Qr/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14681,7 +14681,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5Ajjoi/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-80I6Qr/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15030,7 +15030,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5Ajjoi/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-80I6Qr/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15725,7 +15725,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-5Ajjoi/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-80I6Qr/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
