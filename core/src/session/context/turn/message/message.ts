@@ -68,6 +68,10 @@ export function isQueuedPeer(message: Pick<Prompt, 'from' | 'text'>): boolean {
 
 const interruption = /^\[Request interrupted by user( for tool use)?\]$/
 
+export function isInterruption(text: string): boolean {
+  return interruption.test(text)
+}
+
 const memoryPath = /^Contents of (.+?)(?: \([^)\n]*\))?:\r?$/m
 
 export function instructionPathOf(text: string): string {

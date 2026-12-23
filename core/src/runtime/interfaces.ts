@@ -2,7 +2,7 @@ import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceN
 import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
 import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
-import type { SessionData, TaskData } from '../session/conversation.js'
+import type { SessionData, TaskData, TurnData } from '../session/conversation.js'
 import type { Message } from '../session/context/turn/message/message.js'
 import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
@@ -2723,6 +2723,8 @@ export function routeSessions({
       if (options['exports'] !== undefined) return read
       const saved = part === 'tasks' && Array.isArray(read) && (options['task'] === undefined || options['all'] === true) ? [...(read as TaskData[]), ...(await computer.tasks({ parent: session })).map(taskDataOf)].toSorted((first, second) => first.openedAt.localeCompare(second.openedAt)) : read
       const registration = registrationOf(session)
+      const ended = registration?.told.lastTurn
+      if (part === 'turns' && options['task'] === undefined && ended !== undefined) return (saved as TurnData[]).map((turn) => (turn.closedAt === undefined && turn.openedAt <= ended.at ? { ...turn, closedAt: ended.at, reason: ended.reason } : turn))
       if (part !== 'tasks' || registration === undefined) return saved
       return registration.connection.request(sessionActs.tasks, { saved, options }).catch((error: unknown) => {
         if (error instanceof RpcError && error.code === rpcCodes.methodNotFound) return saved
