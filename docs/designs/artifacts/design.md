@@ -131,8 +131,8 @@ ends with the last. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a lo
 - **A press reaches the page's button** in 24 ms, and what it set stays.
 - **The browser** takes 110 MB and 5% of a core for one page that changes once a second, 248 MB and 11% for five, and 419 MB and 18% for ten, at the full sharpness of
   his screen.
-- **Not measured:** several terminals at once, and typing, a slider, or a drag inside a page. #th_ezclck6pcsng measures them before
-  he reads this.
+- **Not measured, and measured before he reads this:** several terminals at once, and typing, a slider, or a drag inside a page, in #th_ezclck6pcsng. A page in Herdr's own
+  thread view, and how Herdr's window paints one, in #th_2roeywfyxxxm. Every run so far drew the page through Claude Code.
 - **Typing:** the slowest 5% of keys take 8 to 9 ms with a page that changes once a second, as with none. At 5 a second they take 113 to 145 ms. So a session sends its terminal
   one full picture a second for all its pages together, only when a page changed, and one at once after a press.
 
