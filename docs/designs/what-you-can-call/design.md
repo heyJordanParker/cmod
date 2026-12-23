@@ -140,7 +140,7 @@ anyhost, for the copying.
 
 ### Capabilities
 
-None changes. A person can read and message a session whose device is off, by cmod's list.
+None changes. A person can read a session whose device is off, by cmod's list.
 
 ### Precedent
 
@@ -153,7 +153,6 @@ None in cmod-herdr-ui. The screen for a session whose device is off is drawn by 
 ```text
 read messages     its history to the first turn, and the time of the backup it is from
 device list       why the device can't be reached, and since when
-send              a message he types there, which waits until the device is on
 sessions move     moves it here, once he confirmed in the move window
 ```
 
