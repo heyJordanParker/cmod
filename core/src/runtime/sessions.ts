@@ -77,7 +77,7 @@ export function pickedColor(args: string): string | undefined {
   return resetColors.includes(picked) ? undefined : picked
 }
 
-const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'commands', 'abort', 'end', 'visit', 'delete', 'compact', 'reload', 'restart', 'rename', 'forkSession', 'update', 'open', 'release', 'move', 'draft', 'hooks', 'askMail', 'askMails', 'askSend', 'tellMail'] as const
+const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'commands', 'abort', 'end', 'visit', 'delete', 'compact', 'reload', 'restart', 'rename', 'forkSession', 'update', 'open', 'release', 'move', 'draft', 'hooks', 'askMail', 'askMails', 'askSend', 'askHeld', 'tellMail'] as const
 
 export type Act = (typeof acts)[number]
 

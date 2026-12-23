@@ -165,6 +165,8 @@ export type SessionSend = {
 
 export type MailContext = { readonly tasks: readonly string[] }
 
+export type MailState = 'queued' | 'sent' | 'starting' | 'held' | 'taken' | 'withdrawn' | 'failed'
+
 export type Mail = {
   readonly id: MailId
   readonly session: SessionId
@@ -182,8 +184,16 @@ export type Mail = {
   readonly post?: string
   readonly context: MailContext
   readonly sentAt: string
+  readonly state?: MailState
+  readonly stateAt?: string
   readonly handedAt?: string
   readonly handedTo?: number
+  readonly tries?: number
+  readonly nextAt?: string
+  readonly alarmedAt?: string
+  readonly key?: string
+  readonly byPerson?: true
+  readonly history?: string
   readonly deliveredAt?: string
   readonly failure?: string
   readonly discarded?: string

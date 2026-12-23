@@ -832,6 +832,8 @@ function isTextList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string')
 }
 
+export const mailIdsIn = (text: string): number[] => [...text.matchAll(new RegExp(`<${mailTag} [^>]*?(?:(?<= )id="|--reply-to )(\\d+)"`, 'g'))].map((match) => Number(match[1]))
+
 export function mailLineOf(text: string): string | undefined {
   const opening = new RegExp(`^<${mailTag} ([^>]*)>`).exec(text)?.[1]
   if (opening === undefined) return undefined

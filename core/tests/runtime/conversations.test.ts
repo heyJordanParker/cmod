@@ -1592,12 +1592,15 @@ test('an end asked while a prompt enters, before its turn starts, waits for that
 test('an end asked while a prompt handed to the idle session is still on its way waits for that prompt and its turn, and then stops the session', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
-  fake.fakes.fs = fakeFiles({})
+  fake.fakes.fs = fakeFiles({ '/store/data/cmod/mail/test-session.json': JSON.stringify({ held: { '1': { text: 'Review the Plan', pid: 4242 } }, taken: [] }) })
+  fake.fakes.process.hookEnv = async () => ({ CLAUDE_PID: '4242' })
   const stops: string[] = []
   fake.fakes.serve.stop = async (session) => (stops.push(session), true)
   const session = SessionId.parse('test-session')
   const at = new Date(await fake.claude.clock.now()).toISOString()
-  fake.fakes.serve.queued = async () => [{ id: MailId.parse(1), session, to: session, type: 'prompt', text: 'Review the Plan', via: [], asUser: false, context: { tasks: [] }, sentAt: at, handedAt: at }]
+  let isDelivered = false
+  fake.fakes.serve.delivered = async () => void (isDelivered = true)
+  fake.fakes.serve.queued = async () => isDelivered ? [] : [{ id: MailId.parse(1), session, to: session, type: 'prompt', text: 'Review the Plan', via: [], asUser: false, context: { tasks: [] }, sentAt: at, state: 'held', stateAt: at, handedAt: at }]
   const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
   await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
   await fake.settle()
@@ -1607,6 +1610,8 @@ test('an end asked while a prompt handed to the idle session is still on its way
   const beforeTaken = [...stops]
   await router.dispatch('prompt.submit', { text: 'Review the Plan', origin: { kind: 'peer' }, wait: false } as never, async () => {
     await router.dispatch('turn.start', { text: 'Review the Plan', turnId: 'turn-1' }, async () => ({}) as never)
+    fake.fakes.session.messages = async () => [{ uuid: 'entered', role: 'user', text: 'Review the Plan' }] as never
+    await router.dispatch('turn.step', { turnId: 'turn-1' } as never, async () => ({}) as never)
     return { text: 'Review the Plan' }
   })
   await fake.settle()
@@ -2179,7 +2184,7 @@ test("a mod's prompt to another running session reaches it as Claude Code's own 
   await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })
   await settled(here, other)
 
-  expect(sent).toEqual([{ to: { sessionId: 'other' }, text: 'Rerun the deploy' }])
+  expect(sent).toEqual([{ to: { sessionId: 'other' }, text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }])
   expect(other.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
 })
 
@@ -2375,7 +2380,7 @@ test('a messages or turns request that carries the reader reaches cmod serve wit
   expect(reads).toEqual([{ part: 'messages', reader: 'parent' }, { part: 'turns', reader: 'parent' }])
 })
 
-test("a session tells cmod serve it took a peer's message when the message enters its conversation as a prompt, and not when Claude Code only holds it for its person", async () => {
+test("a session tells cmod serve the id of a peer's message once its row is in the conversation, and not while Claude Code holds it", async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const took: unknown[] = []
   const spy: FakeServe['fetch'] = (url, init) => {
@@ -2384,15 +2389,20 @@ test("a session tells cmod serve it took a peer's message when the message enter
     return serve.fetch(url, init)
   }
   const here = await connected({ ...serve, fetch: spy }, 'here')
-  const text = '<cross-session-message from="uds:/tmp/cc-socks/1.sock">Rerun the deploy</cross-session-message>'
+  const rows: { role: 'user'; text: string; toolUses: never[] }[] = []
+  here.fake.fakes.session.messages = async () => rows
+  const text = '<cross-session-message from="uds:/tmp/cc-socks/1.sock">\n<cmod-message id="7">\nRerun the deploy\n</cmod-message>\n</cross-session-message>'
+  const step = () => here.router.dispatch('turn.step', { turnId: 'turn-1', index: 0 }, async () => undefined)
 
-  await here.router.dispatch('session.receive', { origin: { kind: 'peer', plugin: 'cmod' }, text } as never, async () => ({ text }))
+  await here.router.dispatch('prompt.submit', { origin: { kind: 'peer' }, text, wait: false } as never, async () => ({ text }))
+  await step()
   await settled(here)
   const held = [...took]
-  await here.router.dispatch('prompt.submit', { origin: { kind: 'peer' }, text, wait: false } as never, async () => ({ text }))
+  rows.push({ role: 'user', text, toolUses: [] })
+  await step()
   await settled(here)
 
-  expect({ held, took }).toEqual({ held: [], took: [{ session: 'here', text }] })
+  expect({ held, took }).toEqual({ held: [], took: [{ session: 'here', ids: [7] }] })
 })
 
 test("a session tells cmod serve its model answers, naming each message the request does not hold yet, and nothing for a subagent's request", async () => {

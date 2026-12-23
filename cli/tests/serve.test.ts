@@ -759,7 +759,7 @@ test.concurrent('two messages that reach an ended session at once wake it once, 
     [2, 'queued'],
   ])
   expect(mail.map((each) => [each.id, typeof each.deliveredAt])).toEqual([
-    [1, 'string'],
+    [1, 'undefined'],
     [2, 'undefined'],
   ])
   expect(woken(home).claude).toEqual(['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'])
@@ -1911,8 +1911,7 @@ test('a launch whose terminal exits before Claude Code records a process frees i
   await nextMailChange()
   await writeFiles(home, { 'hc-finished-t9': '' })
   await act('send', 'ended', { type: 'prompt', text: 'Try once more' })
-  await nextMailChange()
-  await nextMailChange()
+  while (runsOf(home) < 2) await Bun.sleep(10)
   stop()
 
   expect(runsOf(home)).toBe(2)
