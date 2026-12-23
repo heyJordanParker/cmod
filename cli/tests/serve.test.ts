@@ -644,6 +644,48 @@ test("cmod serve started again still holds a running copy's Board call for its a
   expect(JSON.parse(printed.stdout)).toMatchObject({ unread: 7 })
 })
 
+test("cmod serve answers cmod board inbox of 5 copies starting at once, each decided by the listener its own mod registers, while its agent's own session answers nothing", async () => {
+  const home = await servedFiles(await temporaryHome())
+  const stored = join(home, '.local/share/cmod')
+  const first = await servedHome({}, home)
+  await first.stopped()
+  const copies = ['c1', 'c2', 'c3', 'c4', 'c5']
+  const database = new Database(join(stored, 'mail.sqlite'))
+  database.query("insert into agents (id, createdAt) values ('ag_jarvisagent3', '2026-12-22T10:00:00.000Z')").run()
+  database.query("insert into agent_sessions (session, agent, at, isBranch) values ('jarvis', 'ag_jarvisagent3', '2026-12-22T10:00:00.000Z', 0)").run()
+  for (const copy of copies) database.query(`insert into agent_sessions (session, agent, at, isBranch) values ('${copy}', 'ag_jarvisagent3', '2026-12-22T10:00:01.000Z', 1)`).run()
+  database.close()
+  const store = openStore(join(stored, 'cmod.sqlite'))
+  const records = sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined)
+  for (const copy of copies) records.keepBoardListeners(SessionId.parse(copy), [{ caller: 'recall', matcher: { method: 'inbox.items', session: copy } }])
+  store.close()
+  const { client, stop } = await servedHome({}, home)
+  const socket = `unix:${join(stored, 'serve.sock')}`
+  const mod = async (session: string, answers: boolean) => {
+    const connection = connectRpc({ call: addressCall(bunFetch, socket), handle: async (method) => (method === '$/before' ? (answers ? { result: { items: [], older: null, mentions: 0, unread: copies.indexOf(session) + 1 } } : new Promise(() => undefined)) : null), clock: bunClock(true), keepsConnecting: true })
+    clients.push(connection)
+    await connection.request('$/registerSession', { session, project: project(home), cwd: project(home) })
+    await connection.request('$/listen', { id: '1', interface: 'cmod/Board', event: 'Call', kind: 'before', caller: 'recall', matcher: { method: 'inbox.items', session } })
+    await connection.request('$/started', { caller: 'recall' })
+  }
+  let isSettled = false
+  const held = client.request('cmod/Board.inboxItems', ['c1', {}]).finally(() => void (isSettled = true))
+  const reading = copies.map((copy) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: copy }, 'board', 'inbox', '--json'))
+  await client.request('cmod/Board.channels', ['c1'])
+  const wasHeld = !isSettled
+
+  await mod('jarvis', false)
+  await Promise.all(copies.map((copy) => mod(copy, true)))
+  const printed = await Promise.all(reading)
+  const read = await held
+  stop()
+
+  expect(wasHeld).toBe(true)
+  expect(read).toMatchObject({ unread: 1 })
+  expect(printed.map(({ stdout }) => (JSON.parse(stdout) as { unread: number }).unread)).toEqual([1, 2, 3, 4, 5])
+  expect(printed.map(({ stderr }) => stderr)).toEqual(['', '', '', '', ''])
+})
+
 test.concurrent("cmod serve wakes an ended task on a message as a sub-agent of its owner's herdr-core terminal", async () => {
   const home = await temporaryHome()
   await writeFiles(home, {

@@ -1192,7 +1192,7 @@ test('a view opened in setup reaches the cmod plugin with the first list of part
   await lifecycle.start(fake.claude, given({ ...pending, name: 'demo', isInstalled: true }))
   await fake.settle()
 
-  expect(told).toEqual([{ to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [{ id: 'hello', title: 'Hello', place: 'sidebar' }, { id: 'log', title: 'Log' }] }, requests: [{ open: 'hello' }], isStart: true } }])
+  expect(told).toEqual([{ to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [{ id: 'hello', title: 'Hello', place: 'sidebar' }, { id: 'log', title: 'Log' }] }, requests: [{ open: 'hello' }], isStart: true } }, { to: 'cmod', method: 'cmod:startedProvided', input: {} }])
 })
 
 function loggingFailures(fake: ReturnType<typeof fakeClaude>, answer: unknown): unknown[] {
@@ -3309,7 +3309,7 @@ test('a SessionStart answered before the limit cancels its timer', async () => {
 
   expect(await answer).toEqual({ additionalContext: ['<demo_mod>\ndemo saw startup\n</demo_mod>'] })
   expect(sources).toEqual(['startup'])
-  expect(timers).toEqual([{ ms: 5_000, isCancelled: true }])
+  expect(timers.filter(({ ms }) => ms > 0)).toEqual([{ ms: 5_000, isCancelled: true }])
 })
 
 test("a prompt that arrives while a mod that just installed still runs its setup passes on at the start limit, as a SessionStart does, so Claude Code never stops the hook for running past its budget", async () => {

@@ -15,7 +15,7 @@ import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
 import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerRestMs, listenerOf, longestMs } from './deadline.js'
-import { cmodPluginName, isInstalling, whileCmodInstalls } from './dependencies.js'
+import { cmodPluginName, isInstalling, isNoMethod, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods, sessionMark } from './sessions.js'
 import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields, withStatus as withStatusFields } from './session-copies.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
@@ -28,6 +28,8 @@ export type InterfaceName = `${string}/${string}`
 export const listenMethod = '$/listen'
 
 export const unlistenMethod = '$/unlisten'
+
+export const startedMethod = '$/started'
 
 export const onMethod = '$/on'
 export const batchMethod = '$/batch'
@@ -197,7 +199,7 @@ export type ListenOptions = { readonly timeoutMs?: number; readonly onFailure?: 
 
 export type Provider = { readonly mod: string; readonly program: string; readonly address: string; readonly provides: readonly string[] }
 
-export const interfaceMethods = { providers: 'cmod:providers', provider: 'cmod:provider', provided: 'cmod:provided', listen: 'cmod:listenProvided', unlisten: 'cmod:unlistenProvided', tell: 'cmod:tellProvided', ask: 'cmod:askProvided', heard: 'cmod:heard' } as const
+export const interfaceMethods = { providers: 'cmod:providers', provider: 'cmod:provider', provided: 'cmod:provided', listen: 'cmod:listenProvided', started: 'cmod:startedProvided', unlisten: 'cmod:unlistenProvided', tell: 'cmod:tellProvided', ask: 'cmod:askProvided', heard: 'cmod:heard' } as const
 
 export const providerActs = { provide: '$/provide', unprovide: '$/unprovide', providers: '$/providers', provider: '$/provider', call: '$/call', link: '$/link' } as const
 
@@ -549,6 +551,7 @@ export type Registering = Subscription & { readonly ready: Promise<void> }
 export type InterfaceListeners = {
   listen(request: Pick<Peer, 'request'>, listening: Omit<Listening, 'id'>, listener: Listener, synced?: Synced): Registering
   handler(method: string, params: unknown, signal: AbortSignal): { readonly result: unknown } | undefined | Promise<{ readonly result: unknown }>
+  started(request: Pick<Peer, 'request'>, caller: string, error?: string): Promise<void>
   replay(request: Pick<Peer, 'request'>): Promise<void>
   followProviders(request: Pick<Peer, 'request'>): Subscription
 }
@@ -558,6 +561,7 @@ export const unlistenGraceMs = 2000
 export function interfaceListeners({ report: reportAll, clock }: { readonly report: (error: unknown) => void; readonly clock?: RpcClock }): InterfaceListeners {
   const registered = new Map<string, Registered>()
   const shared = new Map<string, Registered>()
+  const startedMods = new Map<string, string | null>()
   let next = 0
   const sharedKey = ({ interface: name, event, args, matcher, provider }: Omit<Listening, 'id'>) => JSON.stringify([name, event, args ?? [], matcher ?? null, provider ?? null],(_key, value: unknown) => (isObject(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value))
   const report = (error: unknown) => {
@@ -573,6 +577,14 @@ export function interfaceListeners({ report: reportAll, clock }: { readonly repo
       (error: unknown) => {
         each.isPending = (error instanceof RpcError && error.code === rpcCodes.notProvided) || isInstalling(error)
         if (!each.isPending) report(error)
+      },
+    )
+
+  const tellStarted = (request: Pick<Peer, 'request'>, caller: string, error: string | null) =>
+    request.request(startedMethod, { caller, ...(error === null ? {} : { error }) }).then(
+      () => undefined,
+      (failure: unknown) => {
+        if (!(failure instanceof RpcError && failure.code === rpcCodes.methodNotFound)) report(failure)
       },
     )
 
@@ -628,8 +640,13 @@ export function interfaceListeners({ report: reportAll, clock }: { readonly repo
       }
       return Promise.all(answers).then(([result]) => ({ result: result ?? null }))
     },
+    started(request, caller, error) {
+      startedMods.set(caller, error ?? null)
+      return tellStarted(request, caller, error ?? null)
+    },
     async replay(request) {
       await Promise.all([...registered.values()].map((each) => send(request, each)))
+      await Promise.all([...startedMods].map(([caller, error]) => tellStarted(request, caller, error)))
     },
     followProviders: (request) =>
       listeners.listen(request, listeningOf(providersInterface, 'on', 'Change', [], undefined), (told: ProvidersChange) => {
@@ -690,7 +707,7 @@ export type { Mail, MailState } from '../session/session.js'
 export type MailChange = { readonly state?: MailState; readonly at?: string; readonly handedTo?: number; readonly tries?: number; readonly nextAt?: string; readonly alarmedAt?: string; readonly askedAt?: string } & Partial<DeliveryTimes>
 import type { DeliveryTimes, Mail, MailContext, MailState } from '../session/session.js'
 import { taskContext, withContext } from './mail-context.js'
-import { boardCallEvent, heardBoard, type BoardListener } from './board-calls.js'
+import { boardCallEvent, heardBoard, type BoardListener, type Started } from './board-calls.js'
 
 class Undelivered extends Error {}
 
@@ -1770,7 +1787,7 @@ export function routeSessions({
       const branch = parent !== undefined && asAgent ? SessionId.parse(typeof sent['id'] === 'string' ? sent['id'] : globalThis.crypto.randomUUID()) : undefined
       if (branch !== undefined && parent !== undefined) {
         computer.joinBranch(branch, parent)
-        computer.keepBoardListeners(branch, boardListenersOf(parent).map(({ caller, matcher }) => ({ ...(caller === undefined ? {} : { caller }), ...(matcher === undefined ? {} : { matcher }) })))
+        computer.keepBoardListeners(branch, boardListenersOf(parent).map(({ caller, matcher }) => ({ ...(caller === undefined ? {} : { caller }), ...(matcher === undefined ? {} : { matcher: namedFor(matcher, branch, [parent, instanceOf(parent)]) }) })))
       }
       const given = { ...sent, ...(branch === undefined ? {} : { id: branch, asAgent: true }), ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStartWire
       const started = await computer.start(typeof movedAgent === 'string' && Array.isArray(given.claims) ? { ...given, agent: movedAgent } : given)
@@ -2480,13 +2497,36 @@ export function routeSessions({
     return interfaces.listeners(boardInterface, boardCallEvent).filter(({ kind, connection }) => kind === 'before' && instance !== undefined && registrations.get(connection)?.session === instance)
   }
 
+  const boardListenersFor = (session: SessionId) => {
+    const instance = instanceOf(session)
+    return interfaces.listeners(boardInterface, boardCallEvent).flatMap((listening) => {
+      const registered = registrations.get(listening.connection)?.session
+      return listening.kind === 'before' && registered !== undefined && (registered === session || registered === instance) ? [{ ...listening, isOwn: registered === session }] : []
+    })
+  }
+
+  const startedMods = new WeakMap<object, Map<string, string | null>>()
+  const startedIn = (session: SessionId, caller: string | undefined): Started | undefined => {
+    const connection = registrationOf(session)?.connection
+    const error = connection === undefined || caller === undefined ? undefined : startedMods.get(connection)?.get(caller)
+    return error === undefined ? undefined : { error }
+  }
+
+  const namedFor = (matcher: SentMatcher, branch: SessionId, named: readonly (SessionId | undefined)[]): SentMatcher => {
+    if (typeof matcher !== 'object' || matcher === null || Array.isArray(matcher)) return matcher
+    const session = (matcher as Readonly<Record<string, SentMatcher>>)['session']
+    return typeof session === 'string' && named.some((each) => each === session) ? { ...matcher, session: branch } : matcher
+  }
+
   const heardCalls: ReturnType<typeof heardBoard> | undefined =
     board === undefined
       ? undefined
       : heardBoard({
           implementation: board,
-          listeners: (session) => boardListenersOf(session).map((listening) => ({ ...listening, isLive: () => registrations.has(listening.connection), ask: (payload, signal) => listening.connection.request(beforeMethod, { id: listening.id, payload } satisfies Heard, signal) })),
+          listeners: (session) => boardListenersFor(session).map((listening) => ({ ...listening, isLive: () => registrations.has(listening.connection), ask: (payload, signal) => listening.connection.request(beforeMethod, { id: listening.id, payload } satisfies Heard, signal) })),
           kept: (session) => computer.boardListeners(session),
+          started: startedIn,
+          isRegistered: (session) => registrationOf(session) !== undefined,
           nameOf: async (session) => {
             const instance = instanceOf(session)
             const found = instance === undefined ? undefined : await computer.session(instance, registeredSession, toldAt(), 'boardCall')
@@ -2888,6 +2928,15 @@ export function routeSessions({
       if (listening.event !== 'Change') throw new RpcError(rpcCodes.methodNotFound, listening.interface === providersInterface || isServed(listening.interface) ? `${listening.interface} tells only Change.` : `${listening.interface} tells only Change, because a mod hears only the session it runs in.`)
     },
     extraMethod: async (connection, method, params) => {
+      if (method === startedMethod) {
+        const told = isObject(params) ? params : {}
+        if (typeof told['caller'] !== 'string') throw new RpcError(rpcCodes.invalidParams, `${startedMethod} takes { caller, error? }.`)
+        const known = startedMods.get(connection) ?? new Map<string, string | null>()
+        known.set(told['caller'], typeof told['error'] === 'string' ? told['error'] : null)
+        startedMods.set(connection, known)
+        heardCalls?.moved()
+        return { result: null }
+      }
       const program = programMethodOf(method)
       if (program !== undefined) return answerProgram(connection as RpcConnection, method, program, params)
       if (method === sessionActs.initialize) {
@@ -4052,6 +4101,7 @@ export type Provided = Subscription & { readonly ready: Promise<void>; tell(even
 export type Providers = {
   provided(): readonly string[]
   provide(name: string, methods: Implementation): Provided
+  started(error?: string): Promise<void>
   providers(name: string): Promise<Readonly<Record<string, unknown>>[]>
   serveProvider(name: string, at?: ProviderIdentity): Readonly<Record<string, unknown>>
   answer(method: string, input: unknown, caller: string, signal: AbortSignal): Promise<unknown> | undefined
@@ -4152,6 +4202,12 @@ export function createProviders({ name, call, changed, after, report, held, sess
     )
   return {
     provided: () => [...provided.keys()],
+    async started(error) {
+      await Promise.allSettled([...listening.values()].flatMap((pending) => [...pending]))
+      await toCmod(interfaceMethods.started, error === undefined ? {} : { error }).catch((failure: unknown) => {
+        if (!isNoMethod(cmodPluginName, interfaceMethods.started, failure)) report(failure)
+      })
+    },
     cancel: (replyTo) => replyingTo.get(replyTo)?.abort(new Error(`${name}: the cmod plugin cancelled this listener.`)),
     provide(named, methods) {
       checkInterfaceName(named)
@@ -4279,6 +4335,7 @@ export function serveProviders({
       if (method === interfaceMethods.providers) return listed(String(asked['name']))
       if (method === interfaceMethods.provider) return waitForProvider(asked)
       if (method === interfaceMethods.listen) return new Promise((resolve) => resolve(listenFor(caller, input as ProvidedListen)))
+      if (method === interfaceMethods.started) return listeners.started(serve, String(caller), typeof asked['error'] === 'string' ? asked['error'] : undefined).then(() => null)
       if (method === interfaceMethods.unlisten) return Promise.resolve(stopListening(caller, String(asked['id'])))
       if (method === interfaceMethods.tell) return Promise.resolve(sessionListeners.tell(String(caller), input as ProvidedTell))
       if (method === interfaceMethods.ask) return sessionListeners.ask(String(caller), input as ProvidedTell)

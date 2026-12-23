@@ -1456,19 +1456,25 @@ async function createMod<State extends object, Declared extends Options>(definit
       if (program !== undefined && !names.has(`service:${program}`)) await runCmod(claude, ['program', definition.name, '--remove-service', '--', program], session)
     }
   }
-  await failsAs('its state did not load', () => modState.load())
-  await failsAs('its options did not load', () => modOptions.load(root))
-  const missing = modOptions.missing
-  if (missing.length > 0) throw new MissingOptions(missing, missing.map((key) => definition.options?.[key]?.title ?? key))
-  agentType = await failsAs('its session info did not load', async () => (await claude.session.info()).agentType)
-  await failsAs('the details of its session did not load', () => followCurrent(session, undefined))
-  if (definition.name !== cmodPluginName) await heardSession()
-  bind(imports)
-  const returned = await failsAs('its setup function threw', () => definition.setup(mod))
-  conversations?.ready()
-  api = apiOf(definition.name, returned)
-  await failsAs('its open panes did not load', () => area.restorePanes())
-  await client.subscribed()
+  try {
+    await failsAs('its state did not load', () => modState.load())
+    await failsAs('its options did not load', () => modOptions.load(root))
+    const missing = modOptions.missing
+    if (missing.length > 0) throw new MissingOptions(missing, missing.map((key) => definition.options?.[key]?.title ?? key))
+    agentType = await failsAs('its session info did not load', async () => (await claude.session.info()).agentType)
+    await failsAs('the details of its session did not load', () => followCurrent(session, undefined))
+    if (definition.name !== cmodPluginName) await heardSession()
+    bind(imports)
+    const returned = await failsAs('its setup function threw', () => definition.setup(mod))
+    conversations?.ready()
+    api = apiOf(definition.name, returned)
+    await failsAs('its open panes did not load', () => area.restorePanes())
+    await client.subscribed()
+    if (definition.name !== cmodPluginName) void provided.started()
+  } catch (error) {
+    if (definition.name !== cmodPluginName) void provided.started(messageOf(error))
+    throw error
+  }
   area.started()
   void removeUndeclaredServices().catch((error: unknown) => report({ id: 'program:services', message: 'Could not stop a service it no longer runs', error }))
   return { mod, added, imports, raise: client.raise, settingsLoaded, area }
