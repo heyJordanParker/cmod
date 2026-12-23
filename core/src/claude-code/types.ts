@@ -3,10 +3,10 @@ import type { AgentDefinition, AgentRecord, File, Folder, Hook as HarnessHook, L
 import type { BoardAttachment, BoardBlockedBy, BoardCall, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Contact } from '../records.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
-import type { BoundKey, LinkedRules, Plugin, PluginChange, SettingChange, TextFile } from '../plugins.js'
+import type { BoundKey, LinkedRules, Plugin, PluginChange, Release, SettingChange, TextFile } from '../plugins.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, HeldSession, ChangePage, ProcessStatus, Refusal } from '../session/session.js'
-import type { Message } from '../session/context/turn/message/message.js'
+import type { Unplaced } from '../session/context/turn/message/message.js'
 import type { Attributes, Request } from '../telemetry.js'
 import type { Workspace, WorkspaceAnswer, WorkspaceChange, WorkspaceChanged } from '../workspace.js'
 
@@ -112,13 +112,13 @@ declare module 'claude-code' {
     }
     'cmod/Harness': {
       methods: {
-        capabilities(): { harness: string; canFork: boolean; canResume: boolean }
+        capabilities(): { harness: string; canFork: boolean; canResume: boolean; sessionVariable?: string }
         end(session: SessionWire): { isEnded: boolean }
         translate(record: Attributes): Request | null
         list(): HarnessRunning[]
         sessions(): HeldSession[]
         changes(native: string, options: { after: string | null }): ChangePage
-        messages(places: string[]): (Message | null)[]
+        messages(native: string, places: string[]): (Unplaced | null)[]
         launch(intent: LaunchIntent): { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
         fork(source: string, options?: { at?: string; native?: string }): string
         exportSession(native: string, to: { path: string; since?: string; isAll?: boolean }): { cursor: string }
@@ -133,10 +133,11 @@ declare module 'claude-code' {
         test(checkout: Folder): Refusal | { hasTests: boolean }
         types(checkout: Folder): TextFile[]
         pluginFiles(checkout: Folder, use: 'link' | 'release'): TextFile[]
+        releaseFiles(release: Release): TextFile[]
         changeSettings(mod: Pick<Plugin, 'name'>, changes: SettingChange[]): File[]
         hotkeys(): BoundKey[]
         bindKeys(mod: Pick<Plugin, 'name'>, keys: BoundKey[]): { bound: BoundKey[]; kept: BoundKey[] }
-        linkRules(project: Project, mods: Plugin[]): LinkedRules[]
+        linkRules(project: Project, mods: { name: string; folder?: Folder }[]): { linked: LinkedRules[]; placed: string[]; removed: string[]; watched: (File | Folder)[] }
         configRoot(): Folder
       }
       events: { Change: { readonly native: string; readonly part: 'discovered' | 'messages' | 'status' | 'ended' | 'running' } }

@@ -44,6 +44,9 @@ export const harnessInterface = 'cmod/Harness'
 
 export const harnessSessionInterface = 'cmod/HarnessSession'
 
+// The calls of an adapter that run a program of Claude Code's, which can take minutes. Every other call of a harness ends after callDeadline.
+const longHarnessCalls: ReadonlySet<string> = new Set(['changePlugin', 'link', 'unlink', 'test', 'types'])
+
 export const devicesInterface = 'cmod/Devices'
 
 export const styleInterface = 'cmod/Style'
@@ -892,7 +895,7 @@ export function routeSessions({
   readonly computer: SessionComputer
   readonly device: () => Promise<Pick<Device, 'id' | 'name'>>
   readonly now: () => number
-  readonly after: (ms: number, run: () => void) => unknown
+  readonly after: ModSession['clock']['after']
   readonly report: (error: unknown) => void
   readonly note?: (text: string) => void
   readonly aliases?: readonly string[]
@@ -3315,7 +3318,7 @@ export function routeProviders({
   changed: toldChanged,
 }: {
   readonly now: () => number
-  readonly after: (ms: number, run: () => void) => unknown
+  readonly after: ModSession['clock']['after']
   readonly isOwn: (name: string) => boolean
   readonly listsSelf: (name: string) => boolean
   readonly changed: ChangedProviders
@@ -3871,6 +3874,10 @@ export function routeProviders({
     if (found !== undefined) return found
     const target = await targetOf(name, asked.mod === undefined ? undefined : { ...asked, mod: asked.mod })
     const sent = Array.isArray(args) ? args : []
+    if (target !== undefined && name === harnessInterface) {
+      const deadline = longHarnessCalls.has(method) ? { ms: longestMs } : callDeadline
+      return beforeDeadline({ after }, deadline, methodName(name, method), (passed) => target.link.request(methodName(name, method), sent, signal === undefined ? passed : AbortSignal.any([signal, passed])))
+    }
     if (target !== undefined) return target.link.request(methodName(name, method), sent, signal)
     if (caller === undefined) throw new Error(`cmod serve answers its own ${name} on a connection.`)
     return own(caller)(methodName(name, method), sent, signal ?? caller.signal)

@@ -43,11 +43,17 @@ export const programSockets = '/test/programs/'
 
 export const fakeHome = '/test/home'
 
-export type ServeClock = { now(): number; after(ms: number, run: () => void): unknown }
+export type ServeClock = { now(): number; after(ms: number, run: () => void): { cancel(): void } }
 
 declare function setTimeout(run: () => void, ms: number): { unref(): unknown }
 
-const realClock: ServeClock = { now: () => Date.now(), after: (ms, run) => setTimeout(run, ms).unref() }
+const realClock: ServeClock = {
+  now: () => Date.now(),
+  after: (ms, run) => {
+    const timer = setTimeout(run, ms).unref()
+    return { cancel: () => clearTimeout(timer) }
+  },
+}
 
 declare function clearTimeout(timer: unknown): void
 
