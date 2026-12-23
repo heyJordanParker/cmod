@@ -116,7 +116,7 @@ sessions alone, and `list` shows every device's.
 | --- | --- | --- |
 | a session of this device | 0.14 s | the same. It asks nobody |
 | a session of another one | one round trip more | the same. cmod knows from the running list whom to ask, and asks only that one |
-| the list of every project | 1.4 to 2.9 s, of which 2.3 s are this device alone | the same. #th_k6wue2k5qbtp and #th_xgqydsaojyaz make it faster. Another device's list is kept here in memory, as today, and is never waited for |
+| the list of every project | 1.4 to 2.9 s, of which 2.3 s are this device alone | the same. #th_k6wue2k5qbtp and #th_xgqydsaojyaz make it faster. Another device's list is kept here, as today, and is never waited for. It will be on disk too, so a restart here with that device off still shows its sessions, by [one-record](../one-record/design.md) |
 | a session of a device that is off | not measured, because all three are on | measured in the checks below |
 
 ## The Board
