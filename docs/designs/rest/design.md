@@ -59,6 +59,10 @@ The cmod plugin, which tells each mod.
 
 none
 
+### Precedent
+
+none, because nothing in it is new
+
 ### API changes
 
 none. `show` of `cmod/UI` already carries what this needs.
