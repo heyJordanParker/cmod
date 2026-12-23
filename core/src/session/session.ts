@@ -342,6 +342,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly contextPercent?: number
   readonly model: string
   readonly parent?: SessionId
+  readonly openedBy?: string
   readonly isHeadless: boolean
   readonly metadata: Metadata
   readonly cwd: string

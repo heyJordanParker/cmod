@@ -4,8 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A session says which Agent call started it: `session.openedBy`, `cmod sessions list --json`, and `cmod/Sessions.session` give the `callId`, and leave it out for every other session.
+
 ### Fixed
 
+- `beforeToolCall`, `beforePrompt`, and `beforeOffer` name the agent a session runs in its own calls, prompts, and offered tools, as they already did for a subagent's.
 - A session lists the roles of its agent when its recorded `project` is another repository than the folder it runs in. cmod finds the agent file from the session's `cwd` first, as it does when it starts the session.
 - A person's post reaches an agent of its thread. A message is now `queued`, `sent`, `starting`, `held`, or `taken`, and only the session's own word that it is in the conversation ends it, as in Amazon SQS. `cmod serve` asks each session about the messages it holds every 30 seconds, so a lost report, a restart of `cmod serve`, or a killed session costs seconds and never the message, and it enters once. A post stored while the mail database was locked or before `cmod serve` stopped is queued afterwards. A session that does not start stops no other: the agent's own session is tried, and a message nobody has for 5 minutes files a Board task. A person's post can no longer be refused or discarded by a mod. The first start marks each message an older cmod handed to a session and heard nothing about as `withdrawn`, and sends none of them a second time.
 - `cmod sessions read mail` shows these states, where it showed `queued`, `delivered`, and `failed`.

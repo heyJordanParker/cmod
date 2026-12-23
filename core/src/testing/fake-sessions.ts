@@ -158,8 +158,8 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
   const metadataOf = ({ data: { id, harness, parent, forkedFrom, isHeadless, metadata } }: Kept): ToldMetadata => ({ session: id, harness, ...(parent === undefined ? {} : { parent }), ...(forkedFrom === undefined ? {} : { forkedFrom }), isHeadless, metadata })
 
   const place = (): Place => {
-    const { session, context, contextOpenedAt, turn, tasks, taskTurns, openCalls } = currentSession().conversation.state
-    return { session, context, contextOpenedAt, ...(turn === undefined ? {} : { turn }), tasks, taskTurns, ...(openCalls === undefined ? {} : { openCalls }) }
+    const { session, agentType, context, contextOpenedAt, turn, tasks, taskTurns, openCalls } = currentSession().conversation.state
+    return { session, agentType, context, contextOpenedAt, ...(turn === undefined ? {} : { turn }), tasks, taskTurns, ...(openCalls === undefined ? {} : { openCalls }) }
   }
 
   const wantsBefore = (mod: string, event: string) => (watches.get(mod)?.get(current) ?? []).includes(event)

@@ -484,6 +484,22 @@ test('cmod serve starts a session again by itself after its program crashed, and
   expect(slept).not.toHaveProperty('process')
 })
 
+test('a session the Agent tool started is listed and read with the call that opened it, and one started with a parent alone with none', async () => {
+  const [opened, started] = ['7d8e9f00-0000-4000-8000-000000000021', '7d8e9f00-0000-4000-8000-000000000022']
+  const { home, endPrograms } = await programServedHome(opened)
+  const { client, stop } = await servedHome({}, home)
+
+  await client.request('cmod/Sessions.start', [{ id: opened, cwd: project(home), title: 'Explore the tree', parent: 'ended', openedBy: 'toolu_1' }])
+  await client.request('cmod/Sessions.start', [{ id: started, cwd: project(home), title: 'Build the tree', parent: 'ended' }])
+  const read = [await client.request('cmod/Sessions.session', [opened]), await client.request('cmod/Sessions.session', [started])] as readonly { readonly parent?: string; readonly openedBy?: string }[]
+  const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly { readonly id: string; readonly openedBy?: string }[]
+  stop()
+  await endPrograms()
+
+  expect(read.map((each) => [each.parent, each.openedBy])).toEqual([['ended', 'toolu_1'], ['ended', undefined]])
+  expect([opened, started].map((id) => listed.find((each) => each.id === id)?.openedBy)).toEqual(['toolu_1', undefined])
+})
+
 test('a session that crashed before its first prompt starts again as it was started, with its title and metadata', async () => {
   const id = '7d8e9f00-0000-4000-8000-000000000011'
   const { home, end, endPrograms } = await programServedHome(id)
