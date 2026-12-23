@@ -42,6 +42,8 @@ const launchOfRecord = (session: SessionId, { openedAt, harness, cwd, state, lis
   return { session, openedAt, harness, cwd: cwd ?? '', ...defined({ pid, terminal, isExitKept, listedAt, started: data }) }
 }
 
+const hasNothingToEnd = (record: SessionRecord) => record.openedAt === undefined && record.state?.process === undefined
+
 export function sessionRecords(database: Database, here: SessionDevice | undefined) {
   const records = new Map<SessionId, SessionRecord>(database.all().map(({ id, body }) => [id as SessionId, body as SessionRecord]))
   const stopHearing = database.onChange(({ document }) => {
@@ -70,6 +72,13 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
     return isHome(record) ? launchOfRecord(session, record) : undefined
   }
 
+  const processOf = (session: SessionId): RecordProcess | undefined => {
+    const record = recordOf(session)
+    return isHome(record) ? record.state?.process : undefined
+  }
+  const unowed = (record: SessionRecord): SessionRecord => (record.openedAt === undefined && record.state?.status === 'restarting' && record.state.process === undefined ? { ...record, state: stateAfter(record, { type: 'exit', at: Date.now(), isUnstarted: true }) } : record)
+  const deviceHere = here === undefined ? {} : { device: { id: here.id, name: here.name } }
+
   return {
     ranOn: (session: SessionId): SessionDevice | undefined => recordOf(session).device,
     ran(session: SessionId, device: SessionDevice): void {
@@ -85,6 +94,24 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
       return record.state ?? created
     },
     launchOf,
+    processOf,
+    unlaunched: (): readonly Launch[] => [...records].flatMap(([session, record]) => {
+      const pid = record.state?.process?.pid
+      return !isHome(record) || record.openedAt !== undefined || pid === undefined ? [] : [{ session, openedAt: new Date(record.state?.startedAt ?? 0).toISOString(), harness: record.harness ?? '', cwd: record.cwd ?? '', pid }]
+    }),
+    follow(session: SessionId, seen: RecordProcess & { readonly pid: number }, { harness, cwd }: { readonly harness: string; readonly cwd: string }): void {
+      change(session, (record) => {
+        const state = record.state ?? created
+        if (state.process?.pid === seen.pid) return { ...record, state: { ...state, process: { ...state.process, ...seen } } }
+        const at = Date.now()
+        const { process: _gone, end: _end, ...rest } = state
+        const opened = new Date(at).toISOString()
+        return { ...without(record, 'openedAt', 'listedAt', 'restartOwedAt'), ...deviceHere, harness, cwd, state: { ...rest, status: 'running', process: seen, startedAt: at }, ...(seen.terminal === undefined ? {} : { openedAt: opened, listedAt: opened }) }
+      })
+    },
+    endUnowed(): void {
+      for (const [session, record] of records) if (isHome(record) && record.restartOwedAt === undefined && unowed(record) !== record) change(session, unowed)
+    },
     launches: (): readonly Launch[] => [...records.keys()].flatMap((session) => launchOf(session) ?? []),
     claimLaunch(session: SessionId, { harness, cwd }: { readonly harness: string; readonly cwd: string }, isLive: (found: Launch) => boolean, data?: SessionData): boolean {
       let isClaimed = false
@@ -93,8 +120,8 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
         isClaimed = found === undefined || !isLive(found)
         if (!isClaimed) return record
         const at = Date.now()
-        const settled = record.openedAt === undefined ? record : { ...record, state: stateAfter(record, { type: 'exit', at }) }
-        return { ...without(settled, 'listedAt', 'restartOwedAt', 'data'), ...(here === undefined ? {} : { device: { id: here.id, name: here.name } }), harness, cwd, openedAt: new Date(at).toISOString(), state: stateAfter(settled, { type: 'start', at }), ...(data === undefined ? {} : { data }) }
+        const settled = hasNothingToEnd(record) ? record : { ...record, state: stateAfter(record, { type: 'exit', at }) }
+        return { ...without(settled, 'listedAt', 'restartOwedAt', 'data'), ...deviceHere, harness, cwd, openedAt: new Date(at).toISOString(), state: stateAfter(settled, { type: 'start', at }), ...(data === undefined ? {} : { data }) }
       })
       return isClaimed
     },
@@ -111,7 +138,7 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
       let state: RecordState | undefined
       change(session, (record) => {
         state = undefined
-        if (record.openedAt === undefined || (openedAt !== undefined && record.openedAt !== openedAt)) return record
+        if (hasNothingToEnd(record) || (openedAt !== undefined && record.openedAt !== openedAt)) return record
         const at = Date.now()
         state = stateAfter(record, { type: 'exit', at, ...exit })
         return { ...without(record, 'openedAt', 'listedAt', 'restartOwedAt'), state, ...(state.status === 'restarting' ? { restartOwedAt: new Date(at).toISOString() } : {}) }
@@ -119,7 +146,7 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
       return state
     },
     restartsOwed: (): readonly SessionId[] => [...records].flatMap(([session, record]) => (isHome(record) && record.restartOwedAt !== undefined && record.openedAt === undefined && record.state?.stop === undefined ? [session] : [])),
-    dropRestart: (session: SessionId): void => void change(session, (record) => (record.restartOwedAt === undefined ? record : without(record, 'restartOwedAt'))),
+    dropRestart: (session: SessionId): void => void change(session, (record) => (record.restartOwedAt === undefined ? record : unowed(without(record, 'restartOwedAt')))),
     moveLaunch(from: SessionId, to: SessionId): void {
       const moved = recordOf(from)
       change(to, (record) => ({ ...record, ...moved }))

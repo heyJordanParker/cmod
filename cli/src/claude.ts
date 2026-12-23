@@ -503,10 +503,6 @@ export async function backgroundAgents(): Promise<{ readonly id: string; readonl
   return (await listAgents('--all')).flatMap((entry) => (typeof entry['sessionId'] === 'string' ? [{ id: String(entry['id']), sessionId: entry['sessionId'], status: String(entry['status']) }] : []))
 }
 
-export async function activeSessions(): Promise<ReadonlySet<string>> {
-  return new Set((await listAgents()).flatMap((entry) => (typeof entry['sessionId'] === 'string' ? [entry['sessionId']] : [])))
-}
-
 export function pluginDirArguments(pluginDirs: readonly string[]): string[] {
   return pluginDirs.flatMap((dir) => ['--plugin-dir', dir])
 }

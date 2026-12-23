@@ -29,10 +29,10 @@ import { boardModsOf, boardPeerOf } from './board/peers.js'
 import { commitsIn } from './commits.js'
 import { dropClaim, keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
-import { activeSessions, type InstalledPlugin } from './claude.js'
+import type { InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
 import { registeredAdapters } from './adapters.js'
-import { herdrTerminals, killTerminal, outputOfTerminal, watchTerminals, exitOfTerminal, removeTerminal, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
+import { herdrTerminals, killTerminal, outputOfTerminal, watchTerminals, exitOfTerminal, removeTerminal, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids, coreTerminalsOfPids, sessionLabel } from './herdr.js'
 import { hasOldPane } from './old-panes.js'
 import { sharedPass, waitAtMost } from './passes.js'
 import { forgetEndedSessionFiles } from './session-files.js'
@@ -159,7 +159,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const resume = async (session: SessionId, project: string, input: unknown) => {
     const { text } = isObject(input) && typeof input['text'] === 'string' ? (input as { readonly text: string }) : { text: '' }
     if (text.trim() === '') throw new Error('send needs text.')
-    if ((await activeSessions()).has(session)) throw runsUnreached(session, 'send')
+    await refreshRunning()
+    if (runs(session)) throw runsUnreached(session, 'send')
     await index.indexSessions([session])
     const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'resume' })
     const owner = mail.parentOf(session)
@@ -238,11 +239,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
 
   const servedAt = new Date().toISOString()
   let launches: readonly Launch[] = []
-  const isLive = (launch: Launch, listed: readonly Running[]) => {
-    if (launch.pid === undefined) return launch.openedAt >= servedAt
-    if (launch.listedAt !== undefined) return listed.some((each) => each.pid === launch.pid && each.session === launch.session)
-    return isAlive(launch.pid) && !listed.some((each) => each.pid === launch.pid && each.session !== launch.session)
-  }
+  const lives = (session: SessionId, pid: number, listed: readonly Running[]) => isAlive(pid) && !listed.some((each) => each.pid === pid && each.session !== session)
+  const isLive = (launch: Launch, listed: readonly Running[]) => (launch.pid === undefined ? launch.openedAt >= servedAt : lives(launch.session, launch.pid, listed))
   const liveLaunch = (session: SessionId) => {
     const found = records.launchOf(session)
     return found !== undefined && isLive(found, running) ? found : undefined
@@ -251,7 +249,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const ownedBy = (entry: Running | undefined): boolean => entry !== undefined && launchOf(entry) !== undefined
 
   const launch = async (session: SessionId, place: { readonly harness: string; readonly cwd: string }, start: () => Promise<string | undefined>, started?: SessionData): Promise<boolean> => {
-    if (!records.claimLaunch(session, place, (found) => isLive(found, running), started)) return false
+    const held = records.processOf(session)?.pid
+    if ((held !== undefined && lives(session, held, running)) || !records.claimLaunch(session, place, (found) => isLive(found, running), started)) return false
     try {
       const terminal = await start()
       const pid = terminal === undefined ? undefined : await pidOfTerminal(terminal).catch((error: unknown) => (report('launched a session but read no process of its herdr-core terminal, so it waits for Claude Code to record one', error, 'warning'), undefined))
@@ -1139,7 +1138,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       return { ...each, pid: listed.pid, listedAt }
     })
     const live = launches.filter((each) => isLive(each, next))
-    const opened = live.flatMap((each) => (each.pid === undefined || listedByHarness.has(each.session) || next.some((entry) => entry.pid === each.pid) ? [] : [{ session: each.session, native: { harness: HarnessId.parse(each.harness), id: NativeId.parse(each.session) }, pid: each.pid, startedAt: each.openedAt, status: 'starting' as const, hasBackgroundWork: false, cwd: each.cwd, isHosted: false }]))
+    const opened = [...live, ...records.unlaunched().filter((each) => isLive(each, next))].flatMap((each) => (each.pid === undefined || listedByHarness.has(each.session) || next.some((entry) => entry.pid === each.pid) ? [] : [{ session: each.session, native: { harness: HarnessId.parse(each.harness), id: NativeId.parse(each.session) }, pid: each.pid, startedAt: each.openedAt, status: 'starting' as const, hasBackgroundWork: false, cwd: each.cwd, isHosted: false }]))
     running = [...next.map((each) => {
       const own = live.find((launch) => launch.pid === each.pid && launch.session === each.session)
       return own === undefined ? each : { ...each, startedAt: own.openedAt }
@@ -1170,9 +1169,37 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     for (const wake of readWaiters.splice(0)) wake()
   }
   const bootedAt = Date.now() - uptime() * 1000
+  const startsSeen = new Set<string>()
+  const hasEnded = async (session: SessionId, pid: number, openedAt: string): Promise<boolean> => {
+    if (!isAlive(pid)) return true
+    const recorded = records.processOf(session)?.procStart
+    if (recorded === undefined) return Date.parse(openedAt) < bootedAt
+    if (startsSeen.has(`${pid} ${recorded}`)) return false
+    if ((await startTime(pid)) !== recorded) return true
+    startsSeen.add(`${pid} ${recorded}`)
+    return false
+  }
   const hasGone = async (each: Launch): Promise<boolean> => {
     if (each.pid === undefined) return each.listedAt === undefined && each.terminal !== undefined && !(await terminalIsLive(each.terminal))
-    return Date.parse(each.openedAt) < bootedAt || !isAlive(each.pid)
+    return hasEnded(each.session, each.pid, each.openedAt)
+  }
+  const followListed = async (heard: readonly Running[]) => {
+    const moved = new Map<SessionId, Running>()
+    for (const each of heard) {
+      const held = records.processOf(each.session)
+      const isStarting = held?.pid === undefined && records.launchOf(each.session) !== undefined
+      const isRecorded = held?.pid === each.pid ? held.procStart !== undefined : held?.pid !== undefined && lives(each.session, held.pid, heard)
+      if (!each.isHosted && !isStarting && !isRecorded && !moved.has(each.session)) moved.set(each.session, each)
+    }
+    if (moved.size === 0) return
+    const terminals = await coreTerminalsOfPids([...moved.values()].map((each) => each.pid)).catch((error: unknown) => (report('recorded sessions with no herdr-core terminal', error, 'warning'), undefined))
+    for (const [session, each] of moved) {
+      const terminal = terminals?.get(each.pid)
+      const own = terminal?.labels?.[sessionLabel] === session ? { terminal: terminal.address, isExitKept: true as const } : {}
+      const before = records.processOf(session)
+      records.follow(session, { pid: each.pid, procStart: await startTime(each.pid), ...own }, { harness: each.native.harness, cwd: each.cwd })
+      if (before?.isExitKept === true && before.terminal !== undefined && before.pid !== undefined && !isAlive(before.pid)) await removeTerminal(before.terminal).catch((error: unknown) => report('kept the ended terminal of a session', error, 'warning'))
+    }
   }
   const exitOf = async (each: Launch): Promise<ProgramExit | undefined> => {
     if (each.terminal === undefined || each.isExitKept !== true) return { isClosedByPerson: true }
@@ -1194,6 +1221,11 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       if (!isUnstarted && reason === 'lost') report(`leaves session ${each.session} ended, because its program crashed ${maxCrashStarts} times in ${crashWindowMs / 60_000} minutes`, new Error(`its last exit code was ${exit.code ?? 'not kept'}`))
       routing.changed({ session: each.session, part: 'running' })
     }
+    for (const each of records.unlaunched()) {
+      if (each.pid === undefined || !(await hasEnded(each.session, each.pid, each.openedAt))) continue
+      records.endLaunch(each.session, { isClosedByPerson: true })
+      routing.changed({ session: each.session, part: 'running' })
+    }
   }
   const restartOwed = sharedPass(async () => {
     for (const session of records.restartsOwed()) {
@@ -1209,7 +1241,6 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   })
   let listFailure: { readonly at: string; readonly message: string } | undefined
   const refreshRunning = sharedPass(async () => {
-    await endGoneLaunches()
     const local = await localHarnesses()
     const { names } = await harnessProviders()
     let hasFailed = served().some((name) => !names.has(name))
@@ -1220,6 +1251,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       return []
     })))
     const heard = runningOf(listed.flat())
+    await followListed(heard)
+    await endGoneLaunches()
     readRunning(keptWhenListFailed(heard, running, hasFailed), heard)
     if (!isBaseline) void restartOwed()
   })
@@ -1270,6 +1303,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         for (const each of replaced) each.remove()
         await refreshRunning()
         if (local.length >= served().length) {
+          records.endUnowed()
           isBaseline = false
           started()
         }

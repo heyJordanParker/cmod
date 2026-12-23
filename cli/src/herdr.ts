@@ -114,7 +114,7 @@ export async function parentTerminalPids(pid: number): Promise<readonly number[]
   return [found?.foreground?.pid, found?.pid].flatMap((each) => (typeof each === 'number' ? [each] : []))
 }
 
-async function coreTerminalsOfPids(pids: readonly number[]): Promise<ReadonlyMap<number, CoreTerminal>> {
+export async function coreTerminalsOfPids(pids: readonly number[]): Promise<ReadonlyMap<number, CoreTerminal>> {
   if (pids.length === 0 || installed('hc') === undefined) return new Map()
   const { terminals } = await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})
   const parents = terminals.some(isSupervised) ? await parentPids() : new Map<number, number>()

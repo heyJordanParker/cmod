@@ -20,4 +20,4 @@ cmod's sessions and their harnesses copy Docker Engine and its OCI runtimes: htt
 - Deviation: `end --message` prints a line in the session's terminal once its process ends <- the person sees why a session ended there
 - Deviation: a session another session's process started, through any command, becomes that session's task, found through its process's parents and then its herdr-core terminal's parent, where a container has no parent <- an agent's sessions list under the agent that started them
 - Deviation: the active transcript starts at the last compaction's kept messages, where a rotated log starts empty <- Claude Code resumes from the active file alone
-- Deviation: a session keeps one process. An older copy of the same id branches away, where a container never runs twice <- Claude Code 2.1.332 can run one id in two processes
+- Deviation: a person can start a second process of a session with Claude Code's own `claude --resume`, where a container never runs twice <- cmod learns of such a process only once it runs

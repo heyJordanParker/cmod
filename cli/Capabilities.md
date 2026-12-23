@@ -23,6 +23,7 @@
 - A person can start a session from another one's conversation.
 - A person can send a session a message.
 - A person can stop a session's turn, end the session, restart it, and delete it.
+- A person can restart a session and still have one of it.
 - A person can move a session to another computer.
 - A person can change a session's title, model, effort, agent, color, and tags.
 - A person can shorten a session's conversation.

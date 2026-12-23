@@ -646,18 +646,19 @@ test.concurrent("cmod sessions end stops a session in a herdr-core terminal with
     },
   })
   asked.stop = () => plugins[0]?.request('$/stop', {}) ?? Promise.resolve()
-  const started = { [process.pid]: await procStartOf(process.pid), [servePid]: await procStartOf(servePid) }
+  const herdr = Bun.spawn(['/bin/sleep', '300'])
+  const started = { [herdr.pid]: await procStartOf(herdr.pid), [servePid]: await procStartOf(servePid) }
   const record = (session: string, pid: number, status: string, extra: Readonly<Record<string, unknown>> = {}) => JSON.stringify({ pid, sessionId: session, cwd: home, procStart: started[pid], kind: 'interactive', status, statusUpdatedAt: Date.parse('2026-12-03T00:00:00.000Z'), ...extra })
   await writeFiles(home, {
     'bin/hc': `#!/bin/sh
 [ "$1" = connect ] || exit 2
 read -r line
 case "$line" in
-  *terminal.list*) echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t4","pid":${process.pid}}]}}' ;;
-  *terminal.kill*) echo "$line" >> "$HOME/hc-calls"; rm "$HOME/.claude/sessions/1.json"; echo '{"jsonrpc":"2.0","id":1,"result":{"address":"t4","state":"exited"}}' ;;
+  *terminal.list*) echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t4","pid":${herdr.pid}}]}}' ;;
+  *terminal.kill*) echo "$line" >> "$HOME/hc-calls"; kill -9 ${herdr.pid}; rm "$HOME/.claude/sessions/1.json"; echo '{"jsonrpc":"2.0","id":1,"result":{"address":"t4","state":"exited"}}' ;;
 esac
 `,
-    '.claude/sessions/1.json': record('herdr', process.pid, 'idle'),
+    '.claude/sessions/1.json': record('herdr', herdr.pid, 'idle'),
     '.claude/sessions/2.json': record('plain', servePid, 'idle'),
     ...Object.fromEntries(['herdr', 'plain'].map((session) => [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${session}.jsonl`, `${JSON.stringify({ type: 'user', uuid: `${session}-u1`, sessionId: session, timestamp: '2026-12-03T00:00:00.000Z', cwd: home, origin: { kind: 'human' }, message: { role: 'user', content: 'Serve the docs' } })}\n`])),
   })

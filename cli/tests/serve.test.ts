@@ -40,7 +40,7 @@ const transcript = (session: string, folder: string) =>
 const backgroundClaude = `#!/bin/sh
 case "$1" in
   --bg) printf '%s\\n' "$@" >> "$HOME/bg-args"; echo 'backgrounded · ended00' ;;
-  agents) if [ "$3" = "--all" ]; then echo '[{"pid":4242,"id":"ended00","cwd":"/work","kind":"background","sessionId":"ended","name":"Fix","status":"running","state":"working"}]'; elif [ -f "$HOME/hc-args" ]; then echo '[{"pid":4243,"cwd":"/work","kind":"interactive","sessionId":"alive","name":"Alive","status":"idle"},{"pid":4242,"cwd":"/work","kind":"background","sessionId":"ended","name":"Fix","status":"running"}]'; else echo '[{"pid":4243,"cwd":"/work","kind":"interactive","sessionId":"alive","name":"Alive","status":"idle"}]'; fi ;;
+  agents) echo '[{"pid":4242,"id":"ended00","cwd":"/work","kind":"background","sessionId":"ended","name":"Fix","status":"running","state":"working"}]' ;;
   *) exit 1 ;;
 esac
 `
@@ -751,19 +751,6 @@ esac
   expect({ refused, isRunning, opened: existsSync(join(home, 'hc-args')) }).toEqual({ refused: 'No session stuck runs in a herdr-core terminal on this computer.', isRunning: true, opened: false })
 })
 
-test.concurrent('cmod serve starts no copy of a session Claude Code still runs, even while no record or cmod plugin says it runs, and keeps the message queued here, so no other device answers for the session', async () => {
-  const { home, folder, act, waitForOutput, stopped } = await servedHome()
-  await writeFiles(home, { [`${folder}/alive.jsonl`]: transcript('alive', project(home)) })
-
-  const queued = await act('send', 'alive', { type: 'prompt', text: 'Did this reach you?' })
-  await waitForOutput('Session alive runs')
-  const { stderr } = await stopped()
-
-  expect(queued).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
-  expect(stderr).toContain('Session alive runs, but no cmod plugin in it reaches cmod serve, so it takes no send, and cmod starts no copy of it. Run /reload-plugins in it.')
-  expect(existsSync(join(home, 'bg-args'))).toBe(false)
-})
-
 test.concurrent('two messages that reach an ended session at once wake it once, and the later one stays queued for the woken session', async () => {
   const { home, client, act, mailChanges, stop } = await servedHome()
   const nextMailChange = await mailChanges('ended')
@@ -1007,7 +994,7 @@ test.concurrent("a session's record in the sessions database keeps the agent an 
   const listed = await client.request<{ readonly agentType?: string }>('cmod/Sessions.session', ['older'])
   await stopped()
 
-  expect([record?.body, listed.agentType]).toEqual([{ agentType: 'reviewer' }, 'reviewer'])
+  expect([record?.body, listed.agentType]).toMatchObject([{ agentType: 'reviewer' }, 'reviewer'])
 })
 
 test.concurrent('two messages sent long ago still wait in the mail after a cmod serve start, and nothing reaches the Log', async () => {
@@ -2173,4 +2160,139 @@ test.concurrent('a post, a mail, and a label sent just before cmod serve exits a
 
   expect(JSON.parse(thread.stdout)).toMatchObject({ message: { text: 'Kept post', labels: { stage: 'todo' } } })
   expect(kept).toMatchObject([{ id: mail.id, text: 'Kept mail' }])
+})
+
+const sleeper = () => Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' })
+
+const listingOf = async (home: string, pid: number, session: string) => JSON.stringify({ pid, sessionId: session, cwd: project(home), procStart: await procStartOf(pid), kind: 'interactive', status: 'idle' })
+
+const runningAs = async (served: Awaited<ReturnType<typeof servedHome>>, session: string) => {
+  const found = await served.client.request<{ readonly isRunning: boolean; readonly process?: { readonly pid: number } } | undefined>('cmod/Sessions.session', [session]).catch((error: unknown) => (error instanceof RpcError && error.code === rpcCodes.notHeld ? undefined : Promise.reject(error)))
+  return found?.isRunning === true ? found.process?.pid : undefined
+}
+
+const starts = (home: string) => (existsSync(join(home, 'hc-args')) ? readFileSync(join(home, 'hc-args'), 'utf8').split('\n').filter((line) => line === '--resume').length : 0)
+
+const openAndPost = async (served: Awaited<ReturnType<typeof servedHome>>, session: string) => {
+  await served.act('open', session)
+  await served.act('send', session, { type: 'prompt', text: 'Are you there' })
+}
+
+test.concurrent('a session whose process lives runs while Claude Code does not list it, as during /restart, so an open and a post start nothing, and one starts once its process ends', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const agent = sleeper()
+  await writeFiles(home, { '.claude/sessions/7.json': await listingOf(home, agent.pid, 'gap'), [`${projectFolder(home)}/gap.jsonl`]: transcript('gap', project(home)) })
+  const first = await servedHome({}, home)
+  const listed = await runningAs(first, 'gap')
+
+  await rm(join(home, '.claude/sessions/7.json'))
+  const unlisted = await runningAs(first, 'gap')
+  await openAndPost(first, 'gap')
+  await first.stopped()
+  const second = await servedHome({}, home)
+  const afterServe = await runningAs(second, 'gap')
+  await openAndPost(second, 'gap')
+  const startedWhileAlive = starts(home)
+
+  agent.kill('SIGKILL')
+  await agent.exited
+  const afterEnd = await runningAs(second, 'gap')
+  const nextMailChange = await second.mailChanges('gap')
+  await second.act('send', 'gap', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  second.stop()
+
+  expect({ listed, unlisted, afterServe, startedWhileAlive, afterEnd, started: starts(home) }).toEqual({ listed: agent.pid, unlisted: agent.pid, afterServe: agent.pid, startedWhileAlive: 0, afterEnd: undefined, started: 1 })
+})
+
+test.concurrent('a session cmod started runs while its process lives and Claude Code does not list it', async () => {
+  const { home, endPrograms } = await programServedHome()
+  const served = await servedHome({}, home)
+  await served.act('open', 'ended')
+  const listed = await runningAs(served, 'ended')
+
+  await rm(join(home, '.claude/sessions/4.json'))
+  await openAndPost(served, 'ended')
+  const unlisted = await runningAs(served, 'ended')
+  const started = programPids(home).length
+  served.stop()
+  await endPrograms()
+
+  expect({ unlisted, started }).toEqual({ unlisted: listed, started: 1 })
+})
+
+test.concurrent('a session whose process Claude Code lists under another session, as after /clear, has ended', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const agent = sleeper()
+  await writeFiles(home, { '.claude/sessions/7.json': await listingOf(home, agent.pid, 'gap') })
+  const served = await servedHome({}, home)
+  const before = await runningAs(served, 'gap')
+
+  await writeFiles(home, { '.claude/sessions/7.json': await listingOf(home, agent.pid, 'cleared') })
+  const after = [await runningAs(served, 'gap'), await runningAs(served, 'cleared')]
+  served.stop()
+  agent.kill('SIGKILL')
+
+  expect({ before, after }).toEqual({ before: agent.pid, after: [undefined, agent.pid] })
+})
+
+const keptRecords = <Result>(home: string, use: (records: ReturnType<typeof sessionRecords>) => Result): Result => {
+  const store = openStore(join(home, '.local/share/cmod/cmod.sqlite'))
+  const result = use(sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined))
+  store.close()
+  return result
+}
+
+test.concurrent('cmod serve puts the living process into a record that says restarting with none or names an ended one, starts nothing, and starts the session again once its terminal crashes', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const [stuck, named] = [sleeper(), sleeper()]
+  const terminal = (address: string, pid: number, session: string) => ({ address, pid, labels: { 'cmod.session': session } })
+  await writeFiles(home, {
+    '.claude/sessions/7.json': await listingOf(home, stuck.pid, 'gap'),
+    '.claude/sessions/8.json': await listingOf(home, named.pid, 'named'),
+    [`${projectFolder(home)}/gap.jsonl`]: transcript('gap', project(home)),
+    'hc-terminals.json': JSON.stringify({ jsonrpc: '2.0', id: 1, result: { terminals: [terminal('t1', stuck.pid, 'gap'), terminal('t2', named.pid, 'named')] } }),
+  })
+  keptRecords(home, (records) => {
+    records.merge(SessionId.parse('gap'), { harness: claudeCodeHarness, cwd: project(home), state: { status: 'restarting', crashStarts: [] } })
+    records.merge(SessionId.parse('named'), { harness: claudeCodeHarness, cwd: project(home), openedAt: new Date().toISOString(), state: { status: 'running', process: { pid: 2 ** 30 }, crashStarts: [] } })
+  })
+  const served = await servedHome({}, home)
+  const listed = [await runningAs(served, 'gap'), await runningAs(served, 'named')]
+  const startedWhileAlive = starts(home)
+
+  await writeFiles(home, { 'hc-finished-t1': ',"reason":"exited","exit_code":null,"signal":9', 'hc-run-effect': runningProgram('gap') })
+  stuck.kill('SIGKILL')
+  await stuck.exited
+  await served.waitForOutput('open of session gap: open ')
+  await served.stopped()
+  named.kill('SIGKILL')
+  await capture(['/bin/kill', '-9', ...programPids(home).map(String)])
+  const states = keptRecords(home, (records) => ['gap', 'named'].map((session) => records.stateOf(SessionId.parse(session))?.process?.terminal))
+
+  expect({ listed, startedWhileAlive, started: starts(home), states }).toEqual({ listed: [stuck.pid, named.pid], startedWhileAlive: 0, started: 1, states: ['t9', 't2'] })
+})
+
+test.concurrent('a session started in a plain terminal and quit while cmod serve was down reads exited, and records that owe no start start nothing', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const agent = sleeper()
+  await writeFiles(home, { '.claude/sessions/7.json': await listingOf(home, agent.pid, 'gap') })
+  const unowed = Array.from({ length: 100 }, (_, each) => SessionId.parse(`unowed-${each}`))
+  keptRecords(home, (records) => {
+    for (const session of unowed) records.merge(session, { harness: claudeCodeHarness, cwd: project(home), state: { status: 'restarting', crashStarts: [] } })
+  })
+  const first = await servedHome({}, home)
+  await runningAs(first, 'gap')
+  await first.stopped()
+
+  agent.kill('SIGKILL')
+  await agent.exited
+  await rm(join(home, '.claude/sessions/7.json'))
+  const second = await servedHome({}, home)
+  const running = await runningAs(second, 'gap')
+  await second.stopped()
+  const states = keptRecords(home, (records) => [SessionId.parse('gap'), ...unowed].map((session) => records.stateOf(session)?.status))
+
+  expect({ running, states: [...new Set(states)], started: starts(home) }).toEqual({ running: undefined, states: ['exited'], started: 0 })
 })

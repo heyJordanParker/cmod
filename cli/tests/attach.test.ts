@@ -27,13 +27,13 @@ const transcriptPath = (home: string) => `.claude/projects/${join(home, 'work').
 
 const servings = new Map<string, ReturnType<typeof startCmod>>()
 
-async function runningInTerminal() {
+async function runningInTerminal(pid = process.pid) {
   const home = await temporaryHome()
   await writeFiles(home, {
     'work/.keep': '',
     [transcriptPath(home)]: `${transcriptOf(home)}\n`,
-    '.claude/sessions/1.json': recordOf(home, 'owned', process.pid),
-    'hc-terminals.json': terminalsOf('t7', process.pid),
+    '.claude/sessions/1.json': recordOf(home, 'owned', pid),
+    'hc-terminals.json': terminalsOf('t7', pid),
     '.local/share/cmod/processes.json': JSON.stringify({ owned: { openedAt: new Date(Date.now() - 10_000).toISOString() } }),
   })
   expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
@@ -56,9 +56,10 @@ async function fakeRunningInTerminal() {
 }
 
 async function releasedInTerminal() {
-  const home = await runningInTerminal()
+  const running = Bun.spawn(['/bin/sleep', '300'])
+  const home = await runningInTerminal(running.pid)
   await writeFiles(home, {
-    'hc-attach-effect-t7': 'rm "$HOME/.claude/sessions/1.json"; touch "$HOME/hc-finished-t7"',
+    'hc-attach-effect-t7': `kill -9 ${running.pid}; rm "$HOME/.claude/sessions/1.json"; touch "$HOME/hc-finished-t7"`,
     'hc-run-effect': `printf '%s' '${recordOf(home, 'owned', process.ppid)}' > "$HOME/.claude/sessions/777.json"; cp "$HOME/hc-terminals-t9.json" "$HOME/hc-terminals.json"`,
     'hc-terminals-t9.json': terminalsOf('t9', process.ppid),
   })
