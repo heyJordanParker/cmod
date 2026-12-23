@@ -24,7 +24,7 @@ import type { Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
 import { resolve } from '../vendor.js'
 
-export type Place = Pick<ConversationState, 'session' | 'agentType' | 'context' | 'contextOpenedAt' | 'turn' | 'tasks' | 'taskTurns' | 'openCalls'>
+export type Place = Pick<ConversationState, 'session' | 'context' | 'contextOpenedAt' | 'turn' | 'tasks' | 'taskTurns' | 'openCalls'> & { readonly agentType: string | undefined }
 
 export type Decide = (event: BeforeEvent, change: SessionChange) => Promise<Partial<Answers> | undefined>
 

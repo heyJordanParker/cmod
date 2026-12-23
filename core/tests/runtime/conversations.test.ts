@@ -107,6 +107,25 @@ test('a note a mod sends through the cmod plugin, to the session or to one of it
   expect(tested.calls.filter((call) => call.call === 'session.send').map((call) => call.args[0])).toContainEqual({ to: { agentId: 'a1' }, text: '<demo_mod>\nTests pass.\n</demo_mod>' })
 })
 
+test.each(['explorer', undefined])("a mod asked before the session's own prompt, tool call, and offered tool is told the agent a session run by %s runs", async (agentType) => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const told: Record<string, string | undefined> = {}
+  tested.fakes.cmod.call = async (input) => {
+    const { event, change } = input.input as { readonly event: string; readonly change?: { readonly message?: { readonly agentType?: string }; readonly offer?: { readonly agentType?: string } } }
+    if (input.method === conversationMethods.before) told[event] = (change?.message ?? change?.offer)?.agentType
+    return undefined
+  }
+  tested.fakes.session.info = async () => ({ transcriptPath: '/test/transcripts/test-session.jsonl', ...(agentType === undefined ? {} : { agentType }) })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', ...(agentType === undefined ? {} : { agent_type: agentType }) })
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'prompt' }, { event: 'toolCall' }, { event: 'offer' }] }, caller: 'demo' } as never)
+
+  await claudeCodeOf(tested).fire('prompt.submit', { text: 'Look around', origin: { kind: 'composer' }, wait: false })
+  await claudeCodeOf(tested).fire('tool.call', { tool: 'Read', tool_use_id: 'toolu_1', file_path: 'a.ts' } as never)
+  await claudeCodeOf(tested).fire('tool.offer', { tool: 'Read' } as never)
+
+  expect(told).toStrictEqual({ prompt: agentType, toolCall: agentType, offer: agentType })
+})
+
 test("the cmod plugin asks a mod in this session before a prompt enters, and the mod's refusal drops it", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const asked: unknown[] = []

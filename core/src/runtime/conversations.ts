@@ -995,8 +995,8 @@ export function serveConversations({
   const changeGoal = (task: SubagentId | undefined, text: string) => dispatch(task === undefined ? conversation.changeGoal(text) : [{ type: GoalChange, goal: { text, task } }])
 
   const place = (): Place => {
-    const { context, contextOpenedAt, turn, tasks, taskTurns, openCalls } = conversation.state
-    return { session, context, contextOpenedAt, ...(turn === undefined ? {} : { turn }), tasks, taskTurns, ...(openCalls === undefined ? {} : { openCalls }) }
+    const { agentType, context, contextOpenedAt, turn, tasks, taskTurns, openCalls } = conversation.state
+    return { session, agentType, context, contextOpenedAt, ...(turn === undefined ? {} : { turn }), tasks, taskTurns, ...(openCalls === undefined ? {} : { openCalls }) }
   }
 
   type Decider = { readonly mod: string; readonly list: readonly Listened[] }

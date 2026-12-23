@@ -25,6 +25,7 @@ export type SessionData = {
   readonly harness: HarnessId
   readonly parent?: SessionId
   readonly startedBy?: SessionId
+  readonly openedBy?: string
   readonly isHeadless: boolean
   readonly metadata: Metadata
   readonly startedAt: string
@@ -147,7 +148,7 @@ export function startedColor(env: unknown): string | undefined {
   return typeof color === 'string' && color !== '' ? color : undefined
 }
 
-export type MessagePlace = Pick<ConversationState, 'session' | 'agentType' | 'context' | 'turn' | 'tasks' | 'taskTurns' | 'openCalls'>
+export type MessagePlace = Pick<ConversationState, 'session' | 'context' | 'turn' | 'tasks' | 'taskTurns' | 'openCalls'> & { readonly agentType?: string | undefined }
 
 export function placedMessage(where: MessagePlace, unplaced: Unplaced, task: SubagentId | undefined, isInTurn = true, agentType = task === undefined ? where.agentType : where.tasks[task]?.agentType): Message {
   const turn = isInTurn ? (task === undefined ? where.turn : where.taskTurns[task]) : undefined
