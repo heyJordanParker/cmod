@@ -2,8 +2,7 @@
 
 ## Problem
 
-An agent that wants to do one thing with a session or a post finds several calls that nearly do it, some in cmod and some in anyhost, and has to check first where
-the session is. The Board reaches another computer in four different ways. Source: #th_t2pzmc4hizny-47iapj.
+An agent that wants to do one thing with a session or a post finds several calls that nearly do it, in cmod and anyhost, and has to check where the session is. The Board reaches another computer in four different ways. Source: #th_t2pzmc4hizny-47iapj.
 
 > Our INTERFACES should expose simple actions & primitives. Not 300 f*cking versions that let agents f*cking guess or do 300 checks. I.e. a "MOVE" action should
 > just MOVE the f*cking session. HOW we move the session is internal.
@@ -65,13 +64,13 @@ None changes here. The list, whole, is "The Board" in `cli/Capabilities.md`. The
 ### Precedent
 
 - **What you call:** Vercel Board, as today. A name of it that does one thing stays, and each word that starts something keeps the word that ends it: `follow` and `unfollow`,
-  `snooze` and `unsnooze`, `pause` and `resume`. The names that go are in calls.md, each with the call that does its work. Its `inbox add` and `remove` are `save` and `unsave` here, as today.
+  `snooze` and `unsnooze`, `pause` and `resume`. The names that go are in calls.md. Its `inbox add` and `remove` are `save` and `unsave` here, as today.
 - **How it is stored and copied:** CouchDB, as today. Each computer has the whole database, and asks another for its changes since the last one it saw. A Board change is a
   new document and never an edit, so two computers never disagree on one.
 
 ### API changes
 
-The whole list, and what each old name becomes, is in [calls.md](calls.md). 50 calls, 3 of them for the accounts, for 55 today.
+The whole list is in [calls.md](calls.md). 50 calls, 3 of them for the accounts, for 55 today.
 
 **How a post travels:**
 
@@ -133,7 +132,7 @@ The line above a session's title names its computer. When a change or a message 
   Fix the checkout                     you renamed it while the Mac Studio is off
 ```
 
-Pinning a session also keeps it from being put to sleep.
+A pinned session is never put to sleep. `open --here` on a computer that is off, the tab in Herdr, is drawn in [calls.md](calls.md#a-tab-whose-computer-is-off).
 
 ## Architecture
 
