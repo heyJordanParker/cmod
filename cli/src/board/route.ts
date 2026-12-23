@@ -161,7 +161,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   // The last time each session came to rest: a turn of it ended while no mail waited for it. A session that never did since this cmod serve started rests at its start.
   const startedAt = now()
   const rested = new Map<string, number>()
-  const isMailWaiting = (session: string) => (sessions.heldPostsOf?.(session) ?? []).some((post) => (sessions.mailsOf?.(post) ?? []).some((mail) => mail.session === session && (mail.state === 'held' || mail.state === 'starting')))
+  const isMailWaiting = (session: string) => (sessions.heldPostsOf?.(session) ?? []).some((post) => (sessions.mailsOf?.(post) ?? []).some((mail) => mail.session === session && (mail.state === 'queued' || mail.state === 'sent' || mail.state === 'held' || mail.state === 'starting')))
   const turnSince = (session: string) => {
     const turn = sessions.turnOf?.(session)
     return turn === undefined ? undefined : { isOpen: turn.isOpen, hasMail: isMailWaiting(session), restedAt: rested.get(session) ?? startedAt }

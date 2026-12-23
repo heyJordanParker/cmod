@@ -2302,7 +2302,7 @@ function openMail(path: string, tasksFolder: string, records: SessionRecords): {
         ).map(keptTaskOf),
       queued: async (session) => db.query<MailRow, [string]>('select * from queue where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
       postMails: (post: string) => db.query<{ session: string; state: string; stateAt: string | null }, [string]>('select session, state, stateAt from queue where post = ?').all(post).flatMap((row) => (row.stateAt === null ? [] : [{ session: row.session, state: row.state, at: row.stateAt }])),
-      heldPosts: (session: string, since: string) => db.query<{ post: string }, [string, string]>("select distinct post from queue where session = ? and post is not null and state in ('held', 'starting', 'taken') and stateAt > ?").all(session, since).map((row) => row.post),
+      heldPosts: (session: string, since: string) => db.query<{ post: string }, [string, string]>("select distinct post from queue where session = ? and post is not null and state in ('queued', 'sent', 'held', 'starting', 'taken') and stateAt > ?").all(session, since).map((row) => row.post),
       queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from queue where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),
       stated: async (id, { state, at, handedTo, tries, nextAt, alarmedAt, askedAt, heardAt, beforeMail, turnAt }) =>
         void db
