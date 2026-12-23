@@ -153,5 +153,8 @@ can see it  =  an app reports this session
 
 ## Done when
 
-- On Jordan's Mac, over 75 s, each session at rest redraws a mod's lines at most twice.
-- The processor time of the same sessions is posted before and after, side by side, whatever it shows.
+All of it before the release, on Jordan's Mac, with sessions the builder starts in a test HOME on the new build and on 33.13.0, side by
+side:
+
+- Over 75 s, each session at rest redraws a mod's lines at most twice.
+- The processor time of the sessions on both builds is posted, whatever it shows.

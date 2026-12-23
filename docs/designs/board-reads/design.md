@@ -12,13 +12,20 @@ A profile of 60 seconds on 33.13.0 took 11,538 samples:
 
 | What ran | Samples | Share |
 | --- | --- | --- |
-| One thread, `thread` of `cmod/Board` | 2,747 | 24% |
-| of it, finding the thread's label changes | 1,940 | 17% |
-| The lists of threads, `threads` of `cmod/Board` | 1,034 | 9% |
-| of it, finding the unread posts of each thread | 429 | 4% |
+| One thread, `thread` of `cmod/Board` | 2,747 | 23.8% |
+| of it, finding the thread's label changes | 1,899 | 16.5% |
+| of it, working out the titles of the threads its posts name | 528 | 4.6% |
+| of it, the rest | 320 | 2.8% |
+| The lists of threads, `threads` of `cmod/Board` | 1,034 | 9.0% |
+| of it, finding what is unread, and whether the reader takes part | 514 | 4.5% |
+| of it, working out the titles of the threads the posts name | 210 | 1.8% |
+| of it, the rest | 310 | 2.7% |
 
 - **One thread reads the whole Board.** `labelChangesOf` in `cli/src/board/engine.ts` goes through every entry the Board ever took, to
   find the label changes of one thread. So a short thread takes 7 to 16 ms, and it grows with every post anywhere.
+- **Each named thread gets its title worked out again.** A post that names a thread shows its title, and `titlesIn` in
+  `cli/src/board/views.ts` reads that thread's whole first post for it, once per mention. A name with an old id also searches every post
+  of the Board. So the thread with 572 replies takes 57 ms, and the one with 205 takes 25 ms.
 - **The unread threads read every post.** `threads` builds every thread with every reply first. Then it checks each post of each thread
   against what the reader read. It takes 36 to 96 ms to name 30 threads.
 - **The web app asks for both.** It reads the unread threads, then each of them that changed, one by one. In the profile one burst of
@@ -56,7 +63,7 @@ none
 
 1. **One Precedent?** IMAP, for what was read in a thread.
 2. **Does it hold for the Module?** Yes, since the read marks were built on it.
-3. **From first principles:** a read should cost what it returns. Both facts it looks for change only when an entry of that thread, or a
+3. **From first principles:** a read should cost what it returns. The facts it looks for change only when an entry of that thread, or a
    mark of that reader, is written.
 4. **Does today's Architecture support it?** Yes. Every entry of the Board passes `foldEntry`, and every mark passes `fold` in
    `cli/src/board/inbox.ts`: at the start, on a write, and as another computer's entries arrive.
@@ -64,9 +71,10 @@ none
 | State | Store | Its one writer | Set | Ended |
 | --- | --- | --- | --- | --- |
 | The label changes of a post | the `Log`, in memory | `foldEntry` | the post, and each change of its labels | with the `Log` |
+| The title of a thread, and the short id that names it | the `Log`, in memory | `foldEntry` | the thread's first post, and each edit or delete of it | with the `Log` |
 | The unread posts of a thread for a reader, and whether the reader takes part | the reader, in memory | the first ask for that thread | from the marks and the thread | an entry of the thread, a mark or a follow of it, and for every thread when a reader begins or two names of an actor become one |
 
-- **Nothing is stored on disk.** A restart works both out from the entries, as it does the threads today. So there is no data to
+- **Nothing is stored on disk.** A restart works all of it out from the entries, as it does the threads today. So there is no data to
   convert, and an older cmod on another computer sees no difference.
 - **`threads` looks at the unread filter first,** and builds the replies of a thread only when it passes. It turns only the page it
   returns into an answer, as today.
@@ -78,11 +86,14 @@ none
 - The same again after each kind of change: a post, an edit, a delete, a label, a read mark, an unread mark, a follow, an unfollow, a
   move, and entries that arrive from another computer.
 - `threads` with `unread` right after a post by someone else holds that thread, and right after a mark it does not.
+- A post that names a thread shows its new title right after that thread's first post is edited, and none after it is deleted.
 - The label changes of a thread read in the same order as before, also when another computer's entries arrive late.
 
 ## Done when
 
-- On a copy of the Board of Jordan's Mac, measured in one run before and after: a thread with 2 replies in under 1 ms, and the unread
-  threads in under 10 ms, each the median of 100 reads.
-- On his Mac after the release, a profile of 60 seconds shows `thread` and `threads` of `cmod/Board` under 5% of the samples together.
+All of it before the release, on a copy of the Board of Jordan's Mac, old and new in one run, each time the median of 100 reads:
+
+- A thread with 2 replies answers in under 1 ms, and the unread threads in under 10 ms.
+- The longest thread, with 572 replies, answers in under a third of its old time. What is left is sending its 1.3 MB.
+- The reads of the profile, replayed in the same order and number against `cmod serve`, take under a fifth of their old processor time.
 - The memory of `cmod serve` with that Board grows by less than 20 MB.
