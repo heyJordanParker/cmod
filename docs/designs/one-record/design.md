@@ -2,7 +2,7 @@
 
 ## Problem
 
-Jordan talks to agents through cmod all day. Sessions run twice, read as working when they are done, and lose or repeat messages. The Board refuses an agent its own task, because it knows that agent by another id. About 90 of the 273 fixes of the last 7 days were for a session's start, its end, or a message to it. At least ten were for ids.
+Jordan talks to agents through cmod all day. Sessions run twice, read as working when they are done, and lose or repeat messages. The Board refuses an agent its own task, because it knows that agent by another id. About 90 of the 273 fixes of the last 7 days were for a session's start, its end, or a message to it.
 
 > your architecture is buggy & allows for 3000 fucking edge caes. You need to fix the root fucking cause. Figure out what that is & propose a coherent rewrite on the board.
 > <cite>Jordan, 12-23, in cmod's session</cite>
@@ -19,8 +19,6 @@ Each new way was built beside the old one, and the old one stayed. So a fact sta
 - **Who an agent is** stands in 5,554 agent ids and 7,838 session ids. 20,854 records of the Board name their author by a session.
 - **Which thread** has two names for 1,190 of the Board's 2,908 threads.
 
-The traces are in #th_pia56zvvioob-4ladpj and #th_o4ed3dkfjykc-4rgipj.
-
 ## cmod core, `core`
 
 ### Capabilities
@@ -29,7 +27,7 @@ The traces are in #th_pia56zvvioob-4ladpj and #th_o4ed3dkfjykc-4rgipj.
 + - A person's message enters its session once, also when the session restarts, crashes, or ends.
 ```
 
-It stands in `cli/Capabilities.md` as not built, and Jordan approved it on 12-23. Every other line stays. The other one he approved with it, a session that stays open in its
+Jordan approved it on 12-23, and `cli/Capabilities.md` holds it as not built. No other line changes. The other one he approved with it, a session that stays open in its
 tab, was built apart in #th_k7mb65gunmtl and shipped in 33.20.0. Two cases stay outside the promise, in [states.md](states.md#what-the-promise-does-not-cover).
 
 ### Precedent
@@ -86,16 +84,16 @@ none. What Jordan sees becomes true: one session, its real state, and each messa
 
 ## Architecture
 
-1. **One Precedent?** systemd for sessions and messages, Vercel Board for the Board.
+1. **One Precedent?** Yes, one for each system, as above.
 2. **Does each hold once this ships?** Yes. The deviations are in Decision 0001's thread: messages are on disk, and the conversation settles one that was read in a crash.
 3. **From first principles:** five facts, each stored once: a session's process, its messages, its agent, an agent's main session, and a thread's id.
-4. **Does today's Architecture support it?** Half. The record of a session and its function `next` exist. The older places beside them go.
+4. **Does today's Architecture support it?** Half. A session's record and `next` exist. The places beside them go.
 5. **One call for each action?** Yes, the ones of today.
 
 ```text
 cmod.sqlite                                                       copied to every computer?
 ├── sessions   one for each session: process, state, agent,       no, its computer answers for it
-│              what it does, release, settings
+│              what it does, release, settings, moves
 ├── agents     one for each agent: main session, computer,        yes
 │              moves, handle, forkedFrom, createdAt, was
 ├── messages   one for each message of a session here             no
@@ -109,9 +107,10 @@ start is refused. A restart needs no plugin that answers: `cmod serve` ends the 
 **An agent** is who a post is for. It has one record, one main session, and any number of branches that work beside the main one on purpose.
 
 - **A session names its agent** in its own record. It is a branch when the agent's `main` is another session. Nothing stores that a second time.
-- **`main` is one field of one record,** so two sessions can't both be it. It changes when the person clears the conversation, and when the main session moves. `moves` counts the
-  moves, and after a computer was off the higher count holds.
-- **What is true of the agent stands in its record.** What is true of one session, such as its process, its model, or what it does, stands in the session's.
+- **`main` is one field of one record,** so two sessions can't both be it. It changes when the person clears the conversation. When the main session moves, the
+  agent's `computer` changes and its `moves` rises, and after a computer was off the higher count holds. The agent's inbox is on that computer.
+- **A session counts its own moves** in its own record. Of two copies of one session, the lower count ends. A branch that moves changes nothing in the agent's record.
+- **What is true of one session,** such as its process or its model, stands in the session's record.
 - **A post to an agent goes to its main session,** which starts for it when it has ended. When that session is deleted, the agent is gone, and its branches are reached by their own
   ids.
 
@@ -126,8 +125,6 @@ message found in both, after a crash between the two, is the one in `messages`. 
 
 **An id.** One function, `resolve`, turns what was typed into an agent or a thread where a call comes in. Inside, ids are compared as they are. The rewrite in
 [migration.md](migration.md) runs once.
-
-**Deleted,** each in the step that replaces it, in [steps.md](steps.md).
 
 **A check keeps it so.** `cmod`'s lint fails when code outside `session-records.ts` and `resolve` reads one of the replaced places, or maps one id to another.
 
@@ -151,6 +148,7 @@ message found in both, after a crash between the two, is the one in `messages`. 
 
 ## Revisions
 
-1. The rewrite Jordan approved as a direction, with the ids he ordered.
-2. The same, with the measured cost of the rewrite of the ids.
-3. An agent has a record of its own, both state tables are written out, and the records match [what you can call](../what-you-can-call/design.md).
+1. The rewrite, with the ids.
+2. The measured cost of the rewrite of the ids.
+3. An agent's own record, both state tables, and records that match [what you can call](../what-you-can-call/design.md).
+4. An agent is where its main session is, and each session counts its own moves. An end waits for the turn, as today.
