@@ -2815,7 +2815,7 @@ test('a tagged question makes its task wait, refuses a claim, and lists it as bl
   await board.reply(lead, task.id, '@[person] which scope? #question')
   const waiting = (await board.thread(null, task.id)).message.task
   const claim = await board.tasksClaim(worker, task.id).then(() => 'claimed', (error: { readonly data?: { readonly code?: string } }) => error.data?.code)
-  const listed = (await board.tasksList(null, { blockedBy: 'jordan' })).tasks.map((each) => each.id)
+  const listed = (await board.tasksList(null, { blockedBy: 'person' })).tasks.map((each) => each.id)
   await clock.advance(1_000)
 
   await board.reply(null, task.id, 'under @cmodjs')
@@ -2824,7 +2824,7 @@ test('a tagged question makes its task wait, refuses a claim, and lists it as bl
   expect(claim).toBe('task_waiting')
   expect(listed).toEqual([task.id])
   expect((await board.thread(null, task.id)).message.task).toMatchObject({ state: 'ready', blockedBy: [] })
-  expect((await board.tasksList(null, { blockedBy: 'jordan' })).tasks).toEqual([])
+  expect((await board.tasksList(null, { blockedBy: 'person' })).tasks).toEqual([])
 })
 
 test('a block on the person opens its question at the newest proposal, lifting the block closes it, and completing the thread closes it and clears the item', async () => {
