@@ -27,12 +27,13 @@ cmod sessions
 - update --resting                 settled, snoozed, and archived say it, and cmod reads it from them
 - harnesses                        cmod device list names them for each device
 - export, import, index, visit     no commands. The move, the backup, and the apps call them
-- cmod task start, cmod task stop  cmod sessions start, cmod sessions stop
+- cmod task start                 cmod sessions start
+- cmod task stop                  cmod sessions end
 - anyhost's list, tell, new, open, move, fork, sleep, restart, delete
 ```
 
 `stop` stops the running turn, and the session goes on. `end` ends the session once its running turn ends, or now between turns, whoever has it open. `release` says that
-its work is done, and it stays while a pane shows it or it holds text the person has not sent, by #th_k7mb65gunmtl. So an agent that is done calls `release`, and never `end`.
+its work is done, and it stays while a pane shows it or it holds text the person has not sent, by #th_k7mb65gunmtl. So an agent that is done calls `release`, and never `end`. `cmod task stop` ends its session today, so `end` replaces it, and `stop` before it cuts a turn that still runs.
 
 ### A session whose device is off
 
