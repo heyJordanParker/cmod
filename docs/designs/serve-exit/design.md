@@ -98,8 +98,10 @@ none
 - A Board read and a post, each held open by the test while `cmod serve` exits, are both answered. Each is cut on `main`.
 - **An update, on each of the three computers, before the release.** The builder makes two builds of the finished commit, the second with a higher
   version. The first runs under the computer's own launchd or systemd, with its own service name and its own home, so no session of that computer
-  notices. That home holds a copy of the computer's Board, mail, and history, and 200 connections that keep coming back. The second build is then
-  installed there 20 times in a row, with a Board read every 100 ms.
+  notices. 200 connections keep coming back to it. The second build is then installed there 20 times in a row, with a Board read every 100 ms.
+- **That home holds only data the test wrote,** as much of it as Jordan's Mac holds now: 183,000 Board documents and 230 MB of mail, all of it
+  delivered. It holds no schedule, no session, and no other computer. A copy of a real Board or mail is never opened, because a `cmod serve` runs the
+  schedules it finds and delivers the mail that waits.
 - The programs `cmod serve` started end with it, as today.
 
 ## Done when
@@ -117,3 +119,4 @@ release's agent watches the update on Jordan's Mac, and ends the old process by 
 1. `cmod serve` ends its process after its closing steps, or after 5 s.
 2. A command that is refused waits for the next `cmod serve`, as a session does.
 3. It is proven before the release, by updates between two builds that hold it. A call `cmod serve` had taken is answered before it exits.
+4. The proof runs on data the test writes, never on a copy of a real Board or mail.
