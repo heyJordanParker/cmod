@@ -34,8 +34,9 @@ Chrome's timers of a hidden tab. It wakes them once a minute, all at the same mo
 No signature changes. The page of `mod.every` gains this:
 
 ```diff
-+ In a session at rest, an `every` of 60,000 ms or more runs on the session's beat, once a minute, and the mod's lines redraw once its runs have
-+ settled, or after 5 seconds. It never waits longer than `ms` between two runs.
++ A session at rest has one beat a minute. An `every` of 60,000 ms or more runs on the last beat before it is due, so an hourly one still runs once
++ an hour. The mod's lines then redraw once those runs have settled, or after 5 seconds. For a line that is at most a minute old at rest, read its data
++ in an `every` of 60,000 ms and return the promise of the read. A shorter `every` keeps its own time, so its number can be up to `ms` older.
 ```
 
 The session page loses a claim that is not true:
@@ -55,7 +56,9 @@ none
 
 ## UX changes
 
-- A line at rest is at most about a minute old, as the accepted design promised.
+- A line whose mod reads once a minute, and gets its answer within 5 seconds, is at most about a minute old at rest. One read every 45 seconds can
+  be 105 seconds old, and one whose read takes longer than 5 seconds can be 125 seconds old. No mod of ours has such a line.
+- A line that rarely changes shows its change on the next beat, up to a minute later. On `main` its first change after a quiet minute shows at once.
 - A person who only types into a session keeps its lines at the resting pace until he sends, presses, or scrolls. That is how `main` works today.
   Claude Code can tell a mod of each edit, but it then holds the letter until the mod answers. So cmod does not ask, because typing comes first.
 
@@ -93,6 +96,7 @@ No run redrew more than once a minute.
 - In a hidden session at rest for 10 minutes, with a mod that reads once a minute, sets four values per read, and has a second line that changes each
   minute: no number on the screen is older than 65 s.
 - A press on that session: its lines are redrawn within 100 ms.
+- An hourly `every` in a session that rests for 3 hours: it runs 3 times.
 - A read that never answers: the redraw goes 5 seconds after the beat.
 
 ## Done when
@@ -102,3 +106,5 @@ Every check above passes, and it is on `main` before the release that brings `is
 ## Revisions
 
 1. First version.
+2. The page of `mod.every` says how to get a line at most a minute old, and that an hourly timer stays hourly. The UX changes name the lines that can
+   be older, and the later first change.
