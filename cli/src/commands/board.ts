@@ -59,7 +59,7 @@ Tasks:
   tasks complete <id> [<result>]
   tasks fail <id> <reason>
   tasks block <id> --by <what>...   blocks it until each one ends, then its assignee hears it is ready:
-                                    jordan or an agent    they post in the thread
+                                    jordan or an agent    they post in the thread (an agent by its id, short id, or name)
                                     #<thread>             that task is completed, failed, canceled, or deleted
                                     #<post>               someone answers that post, or its thread ends
   tasks block <id> --by-check <command> [--every 10m] [--folder <path>]

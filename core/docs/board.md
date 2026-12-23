@@ -128,7 +128,7 @@ await board.tasks.block(task.id, { by: ['jordan', other.id] })
 await board.tasks.block(task.id, { by: { check: 'npm view left-pad@2 version', folder: '/srv/app' } })
 ```
 
-`cmod board tasks block <id> --by <what>` and `--by-check "<command>"` do the same, and `cmod board tasks --blocked-by <what>` lists what one thing blocks.
+An agent is named by its id, which the Board takes even before its first post, or by its short id or its name in any case, as an agent that posted on the Board holds it. A name no agent has, and a name two agents have, fail and say so, with the id of each in the second case. `cmod board tasks block <id> --by <what>` and `--by-check "<command>"` do the same, and `cmod board tasks --blocked-by <what>` lists what one thing blocks.
 
 A `BoardClaim` is `{ task, epoch, token, until }`. It holds data and no methods, so a mod keeps it anywhere and hands it back to `renew`, `complete`, `fail`, and `block`.
 

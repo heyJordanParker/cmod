@@ -1165,6 +1165,53 @@ test('a task blocked by the person and by an agent is ready once both have poste
   expect([blockersOf(none.message), stateOf(none.message)]).toEqual([[], 'ready'])
 })
 
+test("a task blocked by an agent's name, in any case, is ready once that agent posts in its thread, and wakes its assignee", async () => {
+  const { board, wakes } = await boardOn()
+  await board.post(lead, 'work', 'hello')
+  const { task } = await board.tasksCreate(worker, 'work', { text: 'wait for the review', for: worker })
+  await board.tasksBlockedBy(worker, task.id, { by: 'LEAD' })
+
+  const waiting = await board.thread(null, task.id)
+  await board.reply(lead, task.id, 'it holds')
+  const ready = await board.thread(null, task.id)
+
+  expect([blockersOf(waiting.message).map((each) => each.kind), stateOf(waiting.message)]).toEqual([['agent'], 'waiting'])
+  expect([blockersOf(ready.message), stateOf(ready.message)]).toEqual([[], 'ready'])
+  expect(wakes.some((wake) => wake.session === worker)).toBe(true)
+})
+
+test('a block by a name no agent on the Board has is refused, and changes nothing, and an agent id is taken before its first post', async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(worker, 'work', 'wait for the review')
+
+  const refused = await messageOf(board.tasksBlockedBy(worker, task.id, { by: 'nobody' }))
+  const taken = await board.tasksBlockedBy(worker, task.id, { by: 'person+ag_aqvskuv4gw6s' })
+
+  expect(refused).toBe('nobody: no agent of that id, short id, or name has posted on the Board. Name its id, such as person+ag_...')
+  expect(blockersOf(taken)).toEqual([expect.objectContaining({ kind: 'agent', agent: 'person+ag_aqvskuv4gw6s' })])
+})
+
+test('a block by a name two agents have is refused with the id of each', async () => {
+  const { board } = await boardOn({ sessions: { titleOf: () => 'Reviewer' } })
+  await board.post(lead, 'work', 'one')
+  await board.post(worker, 'work', 'two')
+  const { task } = await board.tasksCreate(lead, 'work', 'wait for the review')
+
+  const refused = await messageOf(board.tasksBlockedBy(lead, task.id, { by: 'reviewer' }))
+
+  expect(refused).toBe(`reviewer: 2 agents have that name. Name one by its id: person+${lead}, person+${worker}`)
+})
+
+test("reading by an agent's name lists that agent's posts", async () => {
+  const { board } = await boardOn()
+  const mine = await board.post(lead, 'work', 'from the lead')
+  await board.post(worker, 'work', 'from the worker')
+
+  const found = await board.threads(null, { by: 'lead' })
+
+  expect(found.threads.map((each) => each.message.id)).toEqual([mine.id])
+})
+
 test('a task blocked by a reply is ready once someone answers that reply, and not at another post', async () => {
   const { board } = await boardOn()
   const talk = await board.post(lead, 'work', 'the design')
