@@ -51,7 +51,7 @@ its work is done, and it stays while a pane shows it or it holds text the person
 - **Enter sends** as `cmod sessions send` does. The message stands over the line as `◷ Is the run green?`, and the box is empty again. Ctrl+C closes the tab, and the
   message still waits.
 - **Move here** is a button, for the mouse and the keyboard. It opens the move window of anyhost with this computer chosen, by
-  `cmod sessions move <session> --to <this computer>` once he confirms, and the tab then becomes the live session here.
+  `cmod sessions move <session> <this computer>` once he confirms, and the tab then becomes the live session here.
 - **The computer comes back:** the tab becomes the live session, by itself. The session gets the waiting messages in the order he sent them, so he sees them there and it
   answers. A session that sleeps is opened first.
 - **He is typing at that moment:** the tab stays, and the line says `Jordans-Mac-Studio is on. Enter sends this and opens the session.` An emptied box opens it too.
