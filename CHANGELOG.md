@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A session lists the roles of its agent when its recorded `project` is another repository than the folder it runs in. cmod finds the agent file from the session's `cwd` first, as it does when it starts the session.
+
 ## [33.13.0] - 2026-12-22
 
 ### Added

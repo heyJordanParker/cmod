@@ -64,6 +64,27 @@ test("a session's record carries its agent type's roles and their settings, and 
   expect([builder?.roles?.map((role) => role.name), builder?.roleSettings, plain?.roles?.map((role) => role.name), plain?.roleSettings]).toEqual([['engineer'], { anyhost: { backup: { keep: '7d' } } }, ['default'], { anyhost: { backup: { keep: '30d' } } }])
 })
 
+test("a session whose recorded project is another repository lists the roles of the agent in the folder it runs in", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'app/.git/HEAD': 'ref: refs/heads/main\n',
+    'elsewhere/.git/HEAD': 'ref: refs/heads/main\n',
+    'app/cli/.keep': '',
+    'app/.agents/roles/engineer.md': '---\ndescription: Writes code\n---\nYou write code.\n',
+    'app/.agents/agents/builder/AGENT.md': '---\ndescription: Builds\nroles: [engineer]\n---\n',
+  })
+  process.env['HOME'] = home
+  const app = join(home, 'app')
+
+  const [moved, inSubfolder, noCwd] = withRoles([
+    { id: SessionId.parse('m'), agentType: 'builder', project: join(home, 'elsewhere'), cwd: app },
+    { id: SessionId.parse('s'), agentType: 'builder', project: app, cwd: join(app, 'cli') },
+    { id: SessionId.parse('n'), agentType: 'builder', project: app, cwd: '' },
+  ])
+
+  expect([moved, inSubfolder, noCwd].map((session) => session?.roles?.map((role) => role.name))).toEqual([['engineer'], ['engineer'], ['engineer']])
+})
+
 test("a session started on an agent defined in the call launches with that agent's instructions, though no list holds it", async () => {
   const home = await temporaryHome()
   await writeFiles(home, roleFiles)
