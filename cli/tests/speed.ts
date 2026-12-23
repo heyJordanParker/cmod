@@ -32,7 +32,7 @@ const reporting = (tree: Tree) => {
 
 const baseTree = async (): Promise<Tree> => {
   const sha = await run(['git', 'rev-parse', base], repository)
-  const folder = join(tmpdir(), 'cmod-speed', sha.slice(0, 12))
+  const folder = join(repository, '..', '.cmod-speed', sha.slice(0, 12))
   if (!existsSync(folder)) {
     await run(['git', 'worktree', 'add', '--detach', folder, sha], repository)
     for (const part of ['.', 'core', 'cli']) await run([process.execPath, 'install', '--frozen-lockfile'], join(folder, part))
@@ -57,11 +57,14 @@ const testsOf = async (report: string): Promise<Map<string, Test>> => {
 const measured = async (tree: Tree, argv: string[]): Promise<Run> => {
   rmSync(tree.report, { force: true })
   const at = performance.now()
-  const child = Bun.spawn(argv, { cwd: tree.cli, env: process.env, stdout: 'ignore', stderr: 'ignore' })
+  const child = Bun.spawn(argv, { cwd: tree.cli, env: process.env, stdout: 'ignore', stderr: 'pipe' })
+  const output = await new Response(child.stderr).text()
   await child.exited
   const wallMs = performance.now() - at
   const cpuMs = Number(child.resourceUsage()?.cpuTime.total ?? 0) / 1000
-  return { wallMs, cpuMs, tests: existsSync(tree.report) ? await testsOf(tree.report) : new Map() }
+  const tests = existsSync(tree.report) ? await testsOf(tree.report) : new Map<string, Test>()
+  if (tests.size === 0) process.stderr.write(`${argv.join(' ')} in ${tree.cli} ran no test, exit ${child.exitCode}: ${output.slice(-800)}\n`)
+  return { wallMs, cpuMs, tests }
 }
 
 const median = (numbers: readonly number[]) => [...numbers].sort((a, b) => a - b)[Math.floor(numbers.length / 2)] ?? 0
