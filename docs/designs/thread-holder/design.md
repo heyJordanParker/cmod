@@ -59,7 +59,8 @@ none
   sessions take one free thread at once, one wins and the other reads again.
 - **A task's claim** says which agent works on a task. It says nothing about which session of that agent writes, and it stays as it is.
 - #th_dm5sug4qrl7c ships first, on today's listener. A branch with no listener of its own is decided by the main session, so nothing changes for it before total recall does.
-- The wait for the main session, and its "is starting" answer, have no user once #th_ykpwrg2lpvt2 is out. They are deleted then, in a thread of their own.
+- The 10 s wait for the main session, and its "is starting" answer, stay only for a listener of the main session. No call reaches them once #th_ykpwrg2lpvt2 is out, and
+  they are deleted then, in a thread of their own. A branch's own listener never uses them.
 
 ## UX changes
 
@@ -76,10 +77,16 @@ none
 
 - **The change is in `boardListenersOf`** in `core/src/runtime/interfaces.ts`. It answers the listeners of `instanceOf(session)`, which for a branch is the main session. It
   will answer the calling session's own first, when one of them hears the call.
-- **What a branch waits for:** at its start it copies the matchers of the main session's listeners, and waits for each that hears its call. A matcher that names the main
-  session's id hears no call of a branch, so a branch of a mod that registers this way waits for nobody.
-- **A branch's first call** can come before its mod has registered. It then waits for its own registration, for the same 10 s at most, as it waits for the main session's today.
-  So no first write goes past the rule.
+- **What a branch waits for** is kept once, in the list it copies from the main session's listeners at its start. A listener that names the main session's id is copied
+  with the branch's id, because the branch runs the same mods and each registers there for its own session. So the Board knows from the first moment that this listener
+  is coming, and a call before it waits. A listener that names no session is copied as today.
+- **A listener on that list decides or the call stops,** as today. One that answers too late, or fails, refuses the call with its own reason. So no write passes the rule.
+- **The wait for a branch's own listener ends on a fact, not after 10 s.** VS Code does the same: a command waits until its extension has started. It ends when:
+  - the mod registers, which decides the call
+  - the mod fails to start in that branch. Its library tells cmod serve so, and the call is refused with that reason, as "totalrecall did not start in this session: <why>"
+  - the agent's own command ends, or the branch does
+- **A call to cmod serve has a 30 s deadline.** `cmod board` asks again when it passes during this wait, with the same key, so a post is written once and the agent sees one
+  command that took longer. `retriedAfterDeadline` in `cli/src/board/retry.ts` does it once today.
 
 ## Verification
 
@@ -87,7 +94,10 @@ Tests in `core/tests/runtime/board.test.ts`, red first:
 
 - An agent with a main session that answers nothing, and 4 branches that each register for themselves: each reads its inbox and posts, and no call is refused as starting.
 - A branch with no listener of its own is still decided by the main session.
-- A branch's call that comes before its mod registers is decided by it, and not let through.
+- A branch's call that comes 40 s, on the test's clock, before its mod registers waits, and is then decided by it. A post made that way is on the Board once.
+- A branch whose own listener answers too late is refused, and the write does not happen.
+- A branch whose mod fails to start is refused with that mod's reason, at once.
+- Two branches write in one thread before either has registered: one writes, and the other is refused by the mod's rule.
 - Two sessions `put` the same new document at once: one holds it, and the other gets `ConflictError`.
 
 With real Claude Code in a test home: a mod that registers for its own session, one agent with 5 sessions started at once, and the main one stopped with SIGSTOP. Each branch
@@ -101,3 +111,4 @@ The checks pass, and it is on `main`.
 
 - 1 to 3, on `main`: `board.hold` kept the holder of a thread and total recall's rule in the Board.
 - 4: the call is decided in the session that makes it. `board.hold` and the rule are out.
+- 5: a branch's list of listeners names its own from the start, and its wait ends on a fact, never with "is starting".
