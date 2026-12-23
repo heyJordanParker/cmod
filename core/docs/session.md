@@ -464,7 +464,7 @@ sessions.current.beforeOffer({ kind: 'tool', name: /^(Edit|Write)$/ }, () => ({ 
 sessions.current.waitUntil(afterDelay(10 * 60_000, () => sessions.current.end()))
 ```
 
-`sessions.current.isActive` says whether a person is looking at the session now, as VS Code's `window.state.active` does for a window, and `sessions.current.onActiveChange(listener)` hears each change. A session is active while a person can see it and, in the last 30 seconds, it came on the screen, a turn ran, or a key, message, or press came. A session that is not active redraws the mod's lines at most once a minute, and draws at once when it becomes active, so a mod holds the reads it makes only to draw them.
+`sessions.current.isActive` says whether a person is looking at the session now, as VS Code's `window.state.active` does for a window, and `sessions.current.onActiveChange(listener)` hears each change. A session is active while a person can see it and, in the last 30 seconds, it came on the screen, a turn ran, or a message, press, or scroll came. A typed key does not count. A session that is not active has one beat a minute, which starts as it comes to rest: the mod's `every` timers of a minute or more run then ([mod.every](mod.md#mod-every-and-mod-after)), and its lines redraw once they have settled. It draws at once when it becomes active, so a mod holds the reads it makes only to draw them.
 
 ```ts
 sessions.current.onActiveChange((isActive) => (isActive ? refreshUsage() : undefined))

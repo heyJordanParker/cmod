@@ -6,7 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
-- `sessions.current.isActive` and `sessions.current.onActiveChange(listener)` say whether a person is looking at the session now. A session that is not active redraws a mod's lines at most once a minute, and draws at once when it becomes active. An open view, a toast, a question, and a press keep full pace. A mod gets this with its next release.
+- `sessions.current.isActive` and `sessions.current.onActiveChange(listener)` say whether a person is looking at the session now. A session that is not active has one beat a minute, which starts as it comes to rest: a mod's `every` of a minute or more runs on it, and the mod's lines redraw once after it, so a line that reads once a minute is at most about a minute old. It draws at once when it becomes active. An open view, a toast, a question, and a press keep full pace. A mod gets this with its next release.
 - `cmod sessions read mail --json` shows where a message's time went: `askedAt`, `heardAt`, each `beforeMail` listener's `ms`, `turnAt`, and `deliveredAt`.
 
 ### Changed

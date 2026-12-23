@@ -371,7 +371,7 @@ test("a mod that tells a widget changed draws it again once the mod's own call r
 
 test("while the session is at rest, a mod's change draws its widget once when the minute is over, and at once when the session becomes active", async () => {
   const timers: { fire: () => void }[] = []
-  const rest = createRedraw({ ui: { invalidate: () => undefined }, clock: { after: (_ms: number, fire: () => void) => (timers.push({ fire }), { cancel: () => undefined }) } } as never)
+  const rest = createRedraw({ ui: { invalidate: () => undefined }, clock: { now: async () => 0, after: () => ({ cancel: () => undefined }), every: (_ms: number, fire: () => void) => (timers.push({ fire }), { cancel: () => undefined }) } } as never)
   const partsDrawn: (readonly string[])[] = []
   const { fake, widgets, tell } = servedLayout(layout({ belowPrompt: [{ left: ['demo/branch'], right: [] }] }), async ({ components }) => void partsDrawn.push(components), rest)
   let branch = 'main'
@@ -384,6 +384,7 @@ test("while the session is at rest, a mod's change draws its widget once when th
   const firstDraws = draws
   const firstParts = partsDrawn.length
   rest.tell({ isActive: false, isOpen: false })
+  await fake.settle()
 
   for (const each of ['a', 'b', 'c']) {
     branch = each
