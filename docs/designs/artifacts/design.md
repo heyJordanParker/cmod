@@ -47,6 +47,7 @@ Two differences. It stays on his own computers, because it has to open in his ap
 + artifacts.get(id).delete(): Promise<void>
 + artifacts.list(): Promise<Artifact[]>
 + artifacts.onPublish(listener)                      hears each new version
++ artifacts.get(id).picture({ width: number; scale: number }): Promise<File>   its newest version as a PNG
 + artifactsIn(markdown: string): ArtifactId[]        the artifacts a post or a reply places
 + artifactPage(html: string): string                 the page as a client loads it
 + type ArtifactMessage = { type: 'artifact.reply'; text: string } | { type: 'artifact.size'; height: number }
@@ -138,7 +139,7 @@ ends with the last. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a lo
 - **The browser** takes 110 MB and 5% of a core for one page that changes once a second, 248 MB and 11% for five, and 419 MB and 18% for ten, at the full sharpness of
   his screen.
 - **Herdr's own thread view** draws such a picture between two paragraphs (#th_2roeywfyxxxm-4lhapj). Drawn over the one before it, a new picture never shows an empty box.
-  Pictures once a second were not steady there, so it takes one for each version and is not live.
+  Pictures once a second were not steady there, so it asks `picture` once for each version. The program with the browser, cmod-claude-code's, answers it.
 - **Typing:** the slowest 5% of keys take 8 to 9 ms with a page that changes once a second, as with none. At 5 a second they take 113 to 145 ms. So a session sends its terminal
   one full picture a second for all its pages together, only when a page changed, and one at once after a press.
 - **Five terminals at once,** each with a page that changes once a second: a typical key takes 2 to 3 ms, as with no page (#th_ezclck6pcsng-4k27pj).
