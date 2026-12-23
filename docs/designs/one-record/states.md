@@ -1,0 +1,49 @@
+# The states of a session and of a message
+
+[design.md](design.md) says where they are kept. No row waits for a time limit. The one clock is the count of crashes, as in systemd's `StartLimitBurst`.
+
+## A session
+
+`next()` in `core/src/session/record.ts` holds this table.
+
+| | created | restarting | running | exited |
+| --- | --- | --- | --- | --- |
+| means | its start is written down | a start is owed, or its old process still has to end | its process lives | its process ended, and none is owed |
+| **a start or a message comes** | joins that start | joins that start | a second start is refused, and a message waits for the next step. When an end was asked, it restarts instead | restarting, with no crashes counted |
+| **its process began** | running | running. While the old process lives, no change | no change. The first process stays the one of the record | running |
+| **an end or a release is asked** | noted, and ends it once its process is gone | the same | the same. A release waits while a pane shows it or it holds unsent text | no change |
+| **a restart is asked** | no change | no change | restarting, and `cmod serve` ends the process | restarting |
+| **its process ended, as asked** | exited | exited | exited | no change |
+| **its process ended by the person,** exit code 0 or a closed pane | restarting | restarting, and the next process starts | exited | no change |
+| **its process crashed** | restarting. The third crash in 5 minutes: exited, as lost | the same, or the next process starts when the old one ended | the same as created | no change |
+| **its process is gone, and nobody saw how** | the same as a crash | the same as a crash | restarting, with no crash counted | no change |
+| **its program could not start** | exited, as lost, with the reason | the same | does not happen | no change |
+
+What it does stands beside the state, and only while it runs: `ready`, `working`, or `waiting` for the person.
+
+**Not heard from** is in no row. A session that is silent, or missing from Claude Code's list, keeps its state.
+
+## A message
+
+| | waiting | entered |
+| --- | --- | --- |
+| means | it is stored, and the conversation doesn't hold it | the conversation holds it, under its id |
+| **the session takes its next step, or is ready** | the oldest one is written into the conversation: entered | no change |
+| **the session's process ends, at any moment** | the conversation is read first. It holds it: entered. It doesn't: waiting, and the next start gets it | no change |
+| **the session has exited** | the session starts for it | no change |
+| **the session can't start** | it waits. One post names the reason, for all that wait | no change |
+| **a mod sends it to another session of the agent** | waiting, for that session | does not happen |
+| **a mod drops it, its sender takes it back, or the session is deleted** | gone, and its sender is told | no change |
+| **the same message is sent again,** with the same key | no change | no change |
+
+There is no state between the two, so a message can't be stuck in one.
+
+**What the person types in the session** is theirs and passes no table. A prompt from the web app's box waits in Claude Code while the session works, and is entered once the
+conversation holds it.
+
+## What the promise does not cover
+
+- **The person resumes a session in a second terminal.** Claude Code starts that process, and cmod can't refuse it. Both run. The record keeps the first while it lives, and only
+  that one gets messages. Once it ends, the second becomes the one of the record.
+- **A session is moved off a computer that is off.** Until that computer is back and has caught up, its old copy can run too, when somebody opens it there. A message that waited
+  on it can then be in both. Once it has caught up, it ends its copy.
