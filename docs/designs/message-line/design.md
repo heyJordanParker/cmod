@@ -51,8 +51,9 @@ none
 - `mailLineOf` in `core/src/records.ts` writes the line today, and `isShown` calls the same function, so the two can't differ.
 - The session's state in `<store>/mail` keeps the ids of messages sent into a session as the person, which enter as plain text with no
   id. It stays for those alone. Every other message has its id in the conversation's file, so no second record is added.
-- `messagesOf` in `core/src/session/context/turn/message/message.ts` reads the rows of that file today, the row of a post inside a turn
-  included. The search uses it.
+- `rowOfLine` in `core/src/session/context/turn/message/message.ts` reads one line of that file into a row today, and the search uses it. The
+  search does not use `messagesOf` in the same file. That function leaves out the line on purpose, so a message reads back once, and gives
+  the note and a post inside a turn the same form.
 
 ## UX changes
 
@@ -68,6 +69,8 @@ restarts from, so it is the one record of what entered. A row that is only in me
 | A running session at rest gets it | `user`, with the words Claude Code adds and the line | The line equals one whole line of the row |
 | A session starts with it | `user`, with the tagged text | The tag's id and the body |
 | It arrives inside a turn | `hook_additional_context`, with the tagged text | The tag's id and the body |
+| It waits in Claude Code's own prompt queue | `queued_command`, with the line | The line equals one whole line of the row |
+| It is a note for the agent that starts no turn | `plugin_note`, with the mod's text | The row's `uuid`, or its text after a restart |
 | It is sent as the person | `user`, with the plain text | The text after the kept anchor, as now |
 
 1. **Handing a message over marks nothing.** `tool.call` gives the text to Claude Code, and the message stays `held`.
@@ -82,7 +85,10 @@ restarts from, so it is the one record of what entered. A row that is only in me
   the last compaction, so a post that entered before one would enter twice.
 - **The whole line, not a part of it.** `Message 28` with no subject is the start of `Message 280 from …`, so a search for the text
   inside the row finds the wrong one.
-- **Other rows with the id do not count:** the note alone, because no turn has run for it, and a tool's result or an answer that quotes it.
+- **The row's kind decides, before its text.** Only `user`, `hook_additional_context`, and `queued_command` rows are searched for a message
+  that a turn answers. Over the last 6 MB of 40 real conversations, this found the line in 215 `user` rows and the tag in 39 more, the tag in
+  all 183 `hook_additional_context` rows, and nothing in 364 `plugin_note` rows, 129 `user` rows of tool results, and 113 answers.
+- **Other rows with the id do not count:** the note beside a line, because no turn has run for it, and a tool's result or an answer that quotes it.
   A session killed between the note and the line gets the message again, so its conversation can hold the note twice, with one turn.
 
 ## Verification
@@ -108,3 +114,4 @@ entered.
 
 1. A message is found by its line.
 2. A message is taken when its row is in the conversation's file, so a post inside a turn survives a kill at each step.
+3. The search reads the file's rows with `rowOfLine`, because `messagesOf` leaves out the line and shows the note as a message.
