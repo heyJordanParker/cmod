@@ -80,9 +80,8 @@ none. A person types every name, short id, and old id they type today.
 - **Whether a session runs** belongs to its record. Claude Code's list and herdr-core only report to it.
 - **Which session answers for an agent** belongs to the agent's record, in one field, `main`. Which branch gets a conversation stays total recall's own document, as in
   [thread-holder](../thread-holder/design.md): cmod gives a message to the main session, and total recall may send it on to a branch.
-- **Copying between devices** belongs to [what you can call](../what-you-can-call/design.md): cmod copies once its second step ships, and anyhost until then. This design
-  only marks a database as copied, which works with either.
-- **A message for a session of another device** is the document that design describes. This one builds it.
+- **Copying between devices** belongs to [what you can call](../what-you-can-call/design.md). This design says which device gets which document.
+- **Which device a session is on** belongs to its document in `places`. The agent's record, the session's record, and the backup hold no device and no count of moves.
 - **His marks,** pinned, settled, and the others, are his documents there. cmod's second copy of a pin and of `resting` goes.
 
 ## UX changes
@@ -93,28 +92,30 @@ none. What Jordan sees becomes true: one session, its real state, and each messa
 
 1. **One Precedent?** Yes, one for each system, as above.
 2. **Does each hold once this ships?** Yes. The deviations are in Decision 0001's thread: messages are on disk, and the conversation settles one that was read in a crash.
-3. **From first principles:** five facts, each stored once: a session's process, its messages, its agent, an agent's main session, and a thread's id.
+3. **From first principles:** six facts, each stored once: a session's process, its device, its messages, its agent, an agent's main session, and a thread's id.
 4. **Does today's Architecture support it?** Half. A session's record and `next` exist. The places beside them go.
 5. **One call for each action?** Yes, the ones of today.
 
 ```text
 cmod.sqlite                                                       copied to every device?
 ├── sessions   one for each session: process, state, agent,       no, its device answers for it
-│              what it does, release, settings, moves
-├── agents     one for each agent: main session, device,        yes
-│              moves, handle, forkedFrom, createdAt, was
-├── mail       one for each message of a session here             no
-├── changes    a message for a session of another device        yes, until that one has it
+│              what it does, release, settings
+├── places     one for each session: the device it is on          yes
+├── agents     one for each agent: main session, handle,          yes
+│              forkedFrom, createdAt, was
+├── mail       one for each message, and each change of a         to its sender's and its
+│              session that is off                                receiver's device
 └── board      actors as ag_…, threads as th_…                    yes
 ```
 
 ```ts
 // Records hold primitives. The Store writes each one's id, and rebuilds the primitive on a read.
-type AgentRecord   = { main: Session; device: Device; moves: number; handle: string
+type Place         = { session: Session; device: Device }
+type AgentRecord   = { main: Session; handle: string
                        forkedFrom?: Agent; createdAt: Date; was: readonly string[] }
 type SessionRecord = { agent: Agent; state: 'created' | 'running' | 'restarting' | 'exited'
-                       process?: SessionProcess; doing?: 'ready' | 'working' | 'waiting'; moves: number }
-type Mail          = { to: Session; from: Actor; text: string; sentAt: Date; state: 'waiting' | 'entered' }
+                       process?: SessionProcess; doing?: 'ready' | 'working' | 'waiting' }
+type Mail          = { to: Session; device: Device; from: Actor; text: string; sentAt: Date; state: 'waiting' | 'entered' }
 ```
 
 **A session.** `next()` stays the only code that changes its state, by the table in [states.md](states.md#a-session). A start is written before the process begins, so a second
@@ -123,9 +124,8 @@ start is refused. A restart needs no plugin that answers: `cmod serve` ends the 
 **An agent** is who a post is for. It has one record, one main session, and any number of branches that work beside the main one on purpose.
 
 - **A session names its agent** in its own record. It is a branch when the agent's `main` is another session. Nothing stores that a second time.
-- **`main` is one field of one record,** so two sessions can't both be it. It changes when the person clears the conversation. When the main session moves, the
-  agent's `device` changes and its `moves` rises, and after a device was off the higher count holds. The agent's inbox is on that device.
-- **A session counts its own moves** in its own record. Of two copies of one session, the lower count ends. A branch that moves changes nothing in the agent's record.
+- **`main` is one field of one record,** so two sessions can't both be it. It changes when the person clears the conversation. The agent is on the device of its main session, and so is its inbox.
+- **Only a move writes a session's `places` document,** for a main session and a branch alike. Two devices that changed it apart end with the same one, by the Store's rule: most edits, then the highest hash. A copy that runs on another device than its document names ends. The document is apart from the session's record, because a new title there is an edit too, and would win against a move.
 - **What is true of one session,** such as its process or its model, stands in the session's record.
 - **A post to an agent goes to its main session,** which starts for it when it has ended. When that session is deleted, the agent is gone, and its branches are reached by their own
   ids.
@@ -138,8 +138,9 @@ writes it into the conversation. After a crash `cmod serve` reads the conversati
 
 **A move** takes the session's record and its waiting mail along, by the row in [states.md](states.md#a-session). The backup holds both with the conversation, so a move off a device that is off has them too.
 
-**A message for another device** stands in `changes` until the device the session lives on has stored it in its `mail` under the same id. Then it deletes the document. A
-message found in both, after a crash between the two, is the one in `mail`. A device that was off takes nothing before it has caught up with the others.
+**A message for another device** is the same document in `mail`. The database's filter, which the Store has, sends it to its sender's and its receiver's device and to no other, also after that device was off. The receiver marks it as entered, and the sender sees that. A third device that wants a session's mail asks the device that has it, as for a conversation. The Store looks at the filter only when a document changes, so a move writes the new device into each waiting message. A change to a session that is off, such as a new title, is a document of `mail` too.
+
+**What the person types in the web app's box** is a message in `mail` from the person. Claude Code's queue may hold a copy of it while the session works, and the conversation shows it as the person's own prompt. It is `entered` only once the conversation holds it. When the session ends before that, the next start gets it.
 
 **An id.** One function, `resolve`, turns what was typed into an agent or a thread where a call comes in. Inside, ids are compared as they are. The rewrite in
 [migration.md](migration.md) runs once.
@@ -154,8 +155,10 @@ changes first, and Jordan sees that before anything is built. Before the version
 ## Verification
 
 - Every row of the tables in [states.md](states.md), for a session and for a message, as one test each.
-- An agent with 1,256 branches: one is main, a post reaches that one, and a clear and a move change it. Two devices that changed it apart agree on the higher count.
+- An agent with 1,256 branches: one is main, a post reaches that one, and a clear and a move change it. Two devices that changed it apart agree on one.
 - Two `cmod serve` with a link: a message sent while the other is off enters once after it is back, also when either is killed between the two stores.
+- A prompt from the web app's box while the session works, and a kill before the conversation holds it: the next start gets it once.
+- A session gets a new title on a device that was cut off while it moved elsewhere: the move holds.
 - A move with three messages waiting, also with a kill after each part of it: one copy runs, each message enters once, and a move that fails leaves the session open where it was.
 - A move off a device that is off: no message is lost. Only one that entered after the last backup may enter again. Once that device is back, one copy runs.
 - In real Claude Code, in a test home: five reloads with a message inside each gap, a kill at each step of a start, a restart with a dead plugin. One process holds the session each time.
@@ -178,3 +181,4 @@ changes first, and Jordan sees that before anything is built. Before the version
 5. One build in one thread, and no steps. What it finishes of the plan of 12-20, and where it departs from it. Mail keeps the name that plan gave it. A move is a row of the states, and carries the record and the waiting mail.
 6. The word is Device, as Jordan decided on 12-20.
 7. A move ends the old copy last, and the case of a device that is off is named as what the promise does not cover.
+8. Which device a session is on is one document, and what waits for it is in `mail` alone, also what the person types in the web app. The counts of moves and the `changes` database are gone.

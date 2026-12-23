@@ -27,7 +27,7 @@ what was asked noted in its record. After a restart it goes on with its work.
 
 **The old copy goes last.** Its process ends only once the new device says that it stored everything. A handover that fails before that drops the note, and the session, still open, takes prompts and mail again. After it, nothing starts the session on the old device, and a message that arrives there goes on to the new one under its own id. The new device starts the session once the old one says that its process ended.
 
-**Off a device that is off,** the new one takes the record and the waiting mail from the backup, which is up to 15 minutes old. The old device reads the session's higher count when it is back, ends its copy, and passes on each waiting message the new one lacks.
+**Off a device that is off,** the new one takes the record and the waiting mail from the backup, which is up to 15 minutes old. The old device gets the session's `places` document when it is back, ends its copy, and passes on each waiting message the new one lacks.
 
 **Not heard from** is in no row. A session that is silent, or missing from Claude Code's list, keeps its state.
 
@@ -46,8 +46,7 @@ what was asked noted in its record. After a restart it goes on with its work.
 
 There is no state between the two, so a message can't be stuck in one.
 
-**What the person types in the session** is theirs and passes no table. A prompt from the web app's box waits in Claude Code while the session works, and is entered once the
-conversation holds it.
+**What the person types in Claude Code's own box** is a prompt of that program, and never was a message. **What the person types in the web app's box** is a message, and passes this table. Claude Code may hold a copy of it while the session works. It stays `waiting` until the conversation holds it.
 
 ## What the promise does not cover
 
