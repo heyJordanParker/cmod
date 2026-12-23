@@ -4,10 +4,75 @@ import { mkdir, readFile, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
 import { captured, cmod, cmodOnPath, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
+import { runChecks } from '../src/commands/check.js'
+import type { Plugin } from '../src/plugin.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
+
+test('cmod check ends each writing step before any reading step starts, starts the reading steps together, and prints each step once it is done', async () => {
+  const events: string[] = []
+  const lines: string[] = []
+  let started = 0
+  const bothStarted = Promise.withResolvers<void>()
+  const reading = (heading: string) => ({ heading, run: async () => (events.push(`start ${heading}`), (started += 1) === 2 && bothStarted.resolve(), await bothStarted.promise, events.push(`end ${heading}`), { status: 'pass' as const, text: `${heading} done` }) })
+  const writing = (heading: string) => ({ heading, writes: true as const, run: async () => (events.push(`start ${heading}`), await Promise.resolve(), events.push(`end ${heading}`), { status: 'pass' as const, text: `${heading} done` }) })
+  const progress = { step: (heading: string) => void lines.push(heading), update: () => {}, log: () => {}, succeed: (text: string) => void lines.push(`✔ ${text}`), skip: () => {}, fail: () => {}, note: () => {} }
+
+  const counts = await runChecks({ root: '/demo' } as Plugin, progress, [reading('layout'), writing('version'), reading('release'), writing('types')], async () => {})
+
+  expect(events).toEqual(['start version', 'end version', 'start types', 'end types', 'start layout', 'start release', 'end layout', 'end release'])
+  expect(lines).toEqual(['version', '✔ version done', 'types', '✔ types done', 'layout', '✔ layout done', 'release', '✔ release done'])
+  expect(counts).toEqual({ pass: 4, fail: 0, skip: 0 })
+})
+
+test("cmod check passes a validator that answers after Claude Code's limit stops it once, and fails one that never answers as not finished, never as a refusal", async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  const unfinished = (tries: number) => `#!/bin/sh\ncase "$*" in\n  "plugin validate "*)\n    n=$(cat "$HOME/validates" 2>/dev/null || echo 0); echo $((n+1)) > "$HOME/validates"\n    if [ "$n" -lt ${tries} ]; then echo "file: Not validated: couldn't finish within the time or memory limit"; exit 1; fi ;;\nesac\nexec "$HOME/bin/claude-real" "$@"\n`
+  await writeFiles(home, { 'bin/claude-real': claudeAnswering(cmodPluginListed), '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })
+  await writeFiles(root, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }), 'package.json': JSON.stringify({ name: 'demo', files: ['src'] }), 'src/count.ts': 'export const count = 1\n' })
+
+  await writeFiles(home, { 'bin/claude': unfinished(3) })
+  const slow = await cmod(home, 'check', root)
+  await writeFiles(home, { 'bin/claude': unfinished(1000), validates: '0\n' })
+  const never = await cmod(home, 'check', root)
+
+  expect(slow.stdout).toContain('✔ Built the release as cmod publish builds it, and claude plugin validate --strict passed on it\n')
+  expect(slow.stdout).toContain('✔ Claude Code loads the checkout as cmod link and claude --plugin-dir load it\n')
+  expect(slow.exitCode).toBe(0)
+  expect(never.stdout).toContain('✘ claude plugin validate did not finish in 10 tries')
+  expect(never.stdout).not.toContain('refuses to load')
+  expect(never.exitCode).toBe(1)
+})
+
+test("cmod check writes Claude Code's types in a fresh clone before the steps that read them, and gives every test file the mod's preload", async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  const writeTypes = 'mkdir -p "$4/.claude-plugin/types" && echo "{}" > "$4/.claude-plugin/types/tsconfig.json"'
+  await writeFiles(home, {
+    'bin/claude': claudeAnswering(cmodPluginListed, writeTypes),
+    '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n',
+    '.local/share/cmod/tools/tsc/7.0.2/node_modules/.bin/tsc': 'process.exit(0)\n',
+  })
+  await writeFiles(root, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
+    'package.json': JSON.stringify({ name: 'demo' }),
+    'tsconfig.json': '{}\n',
+    'bunfig.toml': '[test]\npreload = ["./setup.ts"]\n',
+    'setup.ts': "(globalThis as { preloaded?: boolean }).preloaded = true\n",
+    'one.test.ts': "import { expect, test } from 'bun:test'\ntest('one', () => expect((globalThis as { preloaded?: boolean }).preloaded).toBe(true))\n",
+    'two.test.ts': "import { expect, test } from 'bun:test'\ntest('two', () => expect((globalThis as { preloaded?: boolean }).preloaded).toBe(true))\n",
+  })
+
+  const result = await cmod(home, 'check', root)
+  const calls = (await readFile(join(home, 'claude-calls'), 'utf8')).split('\n')
+
+  expect(result.stdout).toContain('✔ bun test passed: 2 pass, 0 fail\n')
+  expect(calls.findIndex((call) => call.endsWith('-p ok'))).toBeLessThan(calls.findIndex((call) => call.startsWith('plugin validate')))
+  expect(calls.findIndex((call) => call.endsWith('-p ok'))).toBeGreaterThanOrEqual(0)
+})
 
 test('cmod check refuses an install command that names no script', async () => {
   const home = await temporaryHome()
