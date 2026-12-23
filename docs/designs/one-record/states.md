@@ -11,7 +11,7 @@
 | means | its start is written down | a start is owed, or its old process still has to end | its process lives | its process ended, and none is owed |
 | **a start or a message comes** | joins that start | joins that start | a second start is refused, and a message waits for the next step. When an end was asked, it restarts instead | restarting, with no crashes counted |
 | **its process began** | running | running. While the old process lives, no change | no change. The first process stays the one of the record | running |
-| **an end or a release is asked** | noted, and ends it once its process is gone | the same | the same. A release waits while a pane shows it or it holds unsent text | no change |
+| **an end or a release is asked** | noted, and ends it once its process is gone | the same | the same. A release waits while a pane shows it, it holds unsent text, it works, something runs in its background, or a message waits for it. It stays asked through each of these, also after a message that came later | no change |
 | **a restart is asked** | no change | no change | restarting, and `cmod serve` ends the process | restarting |
 | **a move is asked** | noted, and its first turn ends first | the same | noted. When its turn ends it takes no prompt and no mail, and the new device stores its last rows, its record, and its waiting mail. Then its process ends here, and the new device starts it | its record and waiting mail go, and it stays exited there |
 | **its process ended, as asked** | exited | exited | exited | no change |

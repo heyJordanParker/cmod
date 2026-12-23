@@ -186,3 +186,4 @@ changes first, and Jordan sees that before anything is built. Before the version
 7. A move ends the old copy last, and the case of a device that is off is named as what the promise does not cover.
 8. Which device a session is on is one document, and what waits for it is in `mail` alone, also what the person types in the web app. The counts of moves and the `changes` database are gone.
 9. A start writes where a session is too, and the way of a message to its session has a limit, from the proof in #th_ylti3fvsxxnh.
+10. A release stays asked until the session ends, and looks at its background work and its waiting messages, as total recall needs. It looks at this session alone.
