@@ -19,7 +19,7 @@ none. A person never had one from it.
 
 ### Precedent
 
-Bun's and SQLite's releases. The suite runs once for a commit, and its own time is the number people look at.
+Bun's releases. The suite runs once for a commit, and its own time is the number people look at.
 
 ### API changes
 
@@ -32,7 +32,7 @@ none
 
 ## Overlaps
 
-- #th_2r6vo7qjjm62 brings the whole suite under 90 s. The Test run of each push prints that time, so a slower suite shows there, on the commit that made it slower.
+- #th_2r6vo7qjjm62 brings the whole suite under 90 s. The Test run of each push prints that time. It shows a large slowdown, and not one of a few percent.
 - #th_xgqydsaojyaz holds how fast the app itself is, on Jordan's Mac.
 
 ## UX changes
