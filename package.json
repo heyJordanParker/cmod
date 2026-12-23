@@ -1,5 +1,6 @@
 {
   "name": "cmod",
+  "version": "33.19.0",
   "private": true,
   "type": "module",
   "cmod": {

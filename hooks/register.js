@@ -290,6 +290,9 @@ function parseRecord(text, path) {
   const program = value["program"];
   if (program !== null && typeof program !== "string")
     throw new Error(`${path} has a "program" that is neither a command name nor null. ${fix}`);
+  const harness = value["harness"] ?? null;
+  if (harness !== null && typeof harness !== "string")
+    throw new Error(`${path} has a "harness" that is neither a harness's name nor null. ${fix}`);
   const keys = value["keys"] ?? {};
   if (!isObject(keys) || Object.values(keys).some((command) => typeof command !== "string"))
     throw new Error(`${path} has "keys" that are not key bindings. ${fix}`);
@@ -310,6 +313,7 @@ function parseRecord(text, path) {
     scriptsSha256: value["scriptsSha256"],
     uninstall,
     program,
+    harness,
     keys,
     permissions,
     grantedOnUpdate,
@@ -329,6 +333,11 @@ function readSteps(pkg) {
   const program = steps["program"];
   if (program !== undefined && (typeof program !== "string" || !pluginName.test(program)))
     throw new Error(`package.json "cmod.program" must be the program's command, such as "hello".`);
+  const harness = steps["harness"];
+  if (harness !== undefined && (typeof harness !== "string" || !pluginName.test(harness)))
+    throw new Error(`package.json "cmod.harness" must be the name of the harness the mod's program adapts, such as "claude-code".`);
+  if (harness !== undefined && program === undefined)
+    throw new Error(`package.json "cmod.harness" names the harness the mod's program adapts, so it goes with "cmod.program".`);
   const approve = steps["approve"];
   if (approve !== undefined && approve !== true)
     throw new Error(`package.json "cmod.approve" is ${JSON.stringify(approve)}. Write "approve": true, or leave it out.`);
@@ -337,6 +346,7 @@ function readSteps(pkg) {
     ...readCommand(steps, "install"),
     ...readCommand(steps, "uninstall"),
     ...program === undefined ? {} : { program },
+    ...harness === undefined ? {} : { harness },
     ...readHotkeys(steps["hotkeys"]),
     ...readAgentSettings(steps["agentSettings"]),
     ...approve === true || permissions.includes("approve") ? { approve: true } : {},
@@ -595,7 +605,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.18.0";
+var coreVersion = "33.19.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5816,6 +5826,7 @@ var syncedMethod = "$/synced";
 var sessionsInterface = "cmod/Sessions";
 var harnessInterface = "cmod/Harness";
 var harnessSessionInterface = "cmod/HarnessSession";
+var longHarnessCalls = new Set(["changePlugin", "link", "unlink", "test", "types"]);
 var devicesInterface = "cmod/Devices";
 var styleInterface = "cmod/Style";
 var uiInterface = "cmod/UI";
@@ -9761,7 +9772,8 @@ async function readPlugin(claude) {
   const { name, root } = claude.plugin;
   const read = (path) => claude.fs.read(path).catch(ifMissing(undefined));
   const [manifest, packageJson, store] = await Promise.all([readJson(read, `${root}/.claude-plugin/plugin.json`), readJson(read, `${root}/package.json`), cmodStore(claude)]);
-  const version = isObject(manifest) && typeof manifest["version"] === "string" ? manifest["version"] : undefined;
+  const own = isObject(packageJson) && typeof packageJson["version"] === "string" ? packageJson["version"] : undefined;
+  const version = own ?? (isObject(manifest) && typeof manifest["version"] === "string" ? manifest["version"] : undefined);
   const steps = readSteps(packageJson) ?? {};
   if (name === cmodPluginName) {
     const installed = await newestCmodVersion(claude);
@@ -14056,7 +14068,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-80I6Qr/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-hBFmla/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14491,7 +14503,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-80I6Qr/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-hBFmla/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14681,7 +14693,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-80I6Qr/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-hBFmla/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15030,7 +15042,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-80I6Qr/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-hBFmla/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15725,7 +15737,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-80I6Qr/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-hBFmla/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

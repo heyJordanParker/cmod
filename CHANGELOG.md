@@ -4,6 +4,23 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.19.0] - 2026-12-23
+
+### Added
+
+- A mod's `package.json` `"cmod"` key can name the harness its program adapts, `"harness": "claude-code"` beside `"program"`. `cmod setup` records it, and `cmod serve` runs that program from the mod's setup until its removal, so a mod that is set up while `cmod serve` runs starts at once. With no mod that names a harness, `cmod serve` runs `cmod-claude-code` as before.
+- A harness provider's types hold what an adapter builds on: `linkRules` takes the names of the mods and answers `{ linked, placed, removed, watched }`, `releaseFiles` answers the files of a release, `messages` takes the session, and `carries`, `sessionVariable`, `places`, `Handover`, and `SessionFacts.effort` exist. `core/docs/session.md` says each.
+
+### Changed
+
+- `cmod check` runs the steps that only read, the release, the checkout, the type check, the lint, and both test runs, side by side, after the steps that write files. `bun test` runs the test files four at a time, so each file gets the mod's preload. A `claude plugin validate` that Claude Code stops at its own time or memory limit runs again, up to 10 times, and fails as not finished, never as Claude Code refusing the mod. Claude Code gets 10 minutes to write the types, where it got 1.
+- A mod's version is the `version` of its `package.json`, and the one in `.claude-plugin/plugin.json` only when `package.json` has none. `cmod check` writes the plugin's version into `package.json` once, and fails when the two differ, so `cmod publish` refuses a mod whose `package.json` has no version until `cmod check` writes it. `cmod new` writes both.
+
+### Fixed
+
+- `cmod board tasks block <thread> --by <agent>`, `unblock`, `assign`, `create --for`, `tasks --blocked-by`, and `read --by` take an agent's id, short id, or name in any case, as an agent that posted on the Board holds it, so a block on an agent by its name ends once that agent posts. A name no agent has, or two agents have, is refused and says which.
+- A call to a harness provider ends after 30 s, and a call to `changePlugin`, `link`, `unlink`, `test`, or `types` after 600 s, where it waited without end.
+
 ## [33.18.0] - 2026-12-23
 
 ### Added
