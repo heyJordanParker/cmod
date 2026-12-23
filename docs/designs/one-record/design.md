@@ -156,7 +156,8 @@ changes first, and Jordan sees that before anything is built. Before the version
 - Every row of the tables in [states.md](states.md), for a session and for a message, as one test each.
 - An agent with 1,256 branches: one is main, a post reaches that one, and a clear and a move change it. Two devices that changed it apart agree on the higher count.
 - Two `cmod serve` with a link: a message sent while the other is off enters once after it is back, also when either is killed between the two stores.
-- A move with three messages waiting, also with a kill after each part of it and off a device that is off: one copy runs, and each message enters once.
+- A move with three messages waiting, also with a kill after each part of it: one copy runs, each message enters once, and a move that fails leaves the session open where it was.
+- A move off a device that is off: no message is lost. Only one that entered after the last backup may enter again. Once that device is back, one copy runs.
 - In real Claude Code, in a test home: five reloads with a message inside each gap, a kill at each step of a start, a restart with a dead plugin. One process holds the session each time.
 - The messages and session ends of 12-23, replayed from a copy: none is lost, stuck, or entered twice, and the 15 late ones without a cause get one.
 - A copy of this Mac's Board, rewritten: no record holds a session as an actor or an old thread id. Every old name of its 1,190 threads opens the same thread. A second run changes nothing. Two devices that rewrite apart end with equal records.
@@ -176,3 +177,4 @@ changes first, and Jordan sees that before anything is built. Before the version
 4. An agent is where its main session is, and each session counts its own moves. An end waits for the turn, as today.
 5. One build in one thread, and no steps. What it finishes of the plan of 12-20, and where it departs from it. Mail keeps the name that plan gave it. A move is a row of the states, and carries the record and the waiting mail.
 6. The word is Device, as Jordan decided on 12-20.
+7. A move ends the old copy last, and the case of a device that is off is named as what the promise does not cover.
