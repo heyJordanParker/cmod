@@ -21,6 +21,10 @@ Which of the open things kept it is unknown. The next one a change leaves open w
 128 waiting connections there. Jarvis measured that the next one gets `ECONNREFUSED`. Every open session connects again in that time, so the
 queue is full in seconds, and 33.14.0 took about 10 s on Jordan's Mac from its start until it took the socket.
 
+**A command whose call is open at the exit is cut.** The closing steps of `serve` run `sessions.close()`, which closes the mail and the records,
+and then `server.stop(true)`, which drops each open connection. Nothing waits for a call it already took. Jarvis dropped a small Bun server that
+way, and its caller got `ECONNRESET`.
+
 - A session waits through this. `nextLink` in `core/src/runtime/rpc.ts` holds a call until the next connection, up to `callDeadline`, and
   `reconnect` tries again meanwhile.
 - A `cmod` command does not. `reachServe` in `cli/src/script.ts` asks once, and ends the command at the first `ECONNREFUSED`. That is what every
@@ -37,12 +41,15 @@ none. "A person can install, update, and remove any Claude Code plugin" holds fo
 VS Code, which `cli/Module.md` names. When its extension host ends, `terminate` in `extHostExtensionService.ts` gives the extensions at most 5
 seconds to finish, and then ends the process, whatever is still open.
 
-For a command that waits: the sessions of cmod itself, whose calls already wait for the next connection, as gRPC's wait-for-ready calls do.
+For the calls around the exit: gRPC. Its `GracefulStop` takes no new call and answers the ones it took, and its wait-for-ready calls wait for the
+next server. The sessions of cmod itself already wait that way.
 
 ### API changes
 
 A `cmod` command that finds `serve.sock` and is refused waits for `cmod serve` up to `callDeadline`, and then fails as it does today. It failed at
 once. With no `serve.sock` it still fails at once, because then no service holds the socket.
+
+A call `cmod serve` had taken when it decided to exit is answered. It was cut.
 
 ### Depends on
 
@@ -68,6 +75,11 @@ none
 
 - **From the moment `ending` aborts, the closing steps get at most 5 s.** The process then ends with `process.exit`, whether they finished or not.
 - **When they finish sooner, it ends at once.**
+- **The first closing step answers the calls it took.** From `ending` on, `cmod serve` takes no new call. It answers the ones it took, and only then
+  closes the mail, the records, and the connections. A held `poll` is no call: it ends empty at once.
+- **A call it did not take is sent again** to the next `cmod serve` by the caller, a command as well as a session, because nothing of it was done.
+- **A call still running after the 5 s is cut,** and the command says its connection closed, as today. It is not sent again, because it may have been
+  done.
 - **When the 5 s pass, it logs which step had not finished,** so a slow step gets a name.
 - **`reachServe` waits when the socket is there and refuses,** through `waitForServe`, until `callDeadline` passes. So a full queue makes a command
   wait, and it fails only when `cmod serve` stays away for 30 s.
@@ -83,18 +95,25 @@ none
 - A test with a socket whose queue is full, that nobody answers for 10 s: a Board read, a post, and `cmod sessions list` each wait and then answer.
   Each fails on `main` with `ECONNREFUSED`.
 - With no `serve.sock`, a command fails at once and names the fix, as today.
-- On Mac Studio, in a test home with 200 connections that keep coming back: 20 restarts of the service in a row, with a Board read every 100 ms, and
-  no read refused. Jordan's Mac is measured once, at the update itself, because each restart there stops his sessions for seconds.
+- A Board read and a post, each held open by the test while `cmod serve` exits, are both answered. Each is cut on `main`.
+- **An update, on each of the three computers, before the release.** The builder makes two builds of the finished commit, the second with a higher
+  version. The first runs under the computer's own launchd or systemd, with its own service name and its own home, so no session of that computer
+  notices. That home holds a copy of the computer's Board, mail, and history, and 200 connections that keep coming back. The second build is then
+  installed there 20 times in a row, with a Board read every 100 ms.
 - The programs `cmod serve` started end with it, as today.
 
 ## Done when
 
-On each of the three computers, at an update of cmod with a Board read every 100 ms:
+In the 20 updates on each of the three computers, from one build that holds this change to the next, with a Board read every 100 ms:
 
-- no read is refused, and the longest waits less than 20 s
+- no read is refused or cut, and the longest waits less than 20 s
 - the old process ends at most 5 s after its `exits, because` line
+
+That runs before the release, so the release can ship this thread. At the update that brings it, the old process still runs the old code. So that
+release's agent watches the update on Jordan's Mac, and ends the old process by hand if it stays.
 
 ## Revisions
 
 1. `cmod serve` ends its process after its closing steps, or after 5 s.
 2. A command that is refused waits for the next `cmod serve`, as a session does.
+3. It is proven before the release, by updates between two builds that hold it. A call `cmod serve` had taken is answered before it exits.
