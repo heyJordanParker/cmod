@@ -73,6 +73,7 @@ none. A post to a session that restarts enters it once it is up, in place of sta
 | What | Where | Who writes it | After `cmod serve` is killed |
 | --- | --- | --- | --- |
 | The process that runs a session: its id and its start time | `state.process` of the session's record, in `cmod.sqlite` | `cmod serve`, at a launch, and when Claude Code lists a session whose record names no living process | It is still there, so a restart that is under way still reads as running |
+| That the process ended | the same record, `exited` or `restarting` | `cmod serve`, which looks at the recorded process of every record, whoever started it | The next one looks at every recorded process at its start |
 | What the session does now | `running`, in memory | `cmod serve`, from Claude Code's list | Read again |
 | A post that waits | the `queue` table of `mail.sqlite` | `cmod serve` | It is still there |
 
@@ -83,8 +84,16 @@ none. A post to a session that restarts enters it once it is up, in place of sta
   nothing starts again.
 - **That repairs the three sessions.** At the first list after the update, 71835 goes into the record of `php#` and 17973 into that of `cmod`. `project-manager`
   names the copy, 84850, until it ends, and then 4141.
-- **Who opened it stays apart.** `openedAt` says that cmod opened the process and may release it when it idles. The three sessions lost that, so cmod does not
-  release them until they are opened again.
+- **A repaired session is cmod's own again.** herdr-core labels the terminal of each session cmod starts with `cmod.session`, and the terminals of 71835, 17973, and
+  84850 carry it today. So when a listed process runs in a terminal with its own session's label, the record also gets the terminal and `openedAt`. Those
+  sessions start again after a crash and are released when idle, as every session cmod started.
+- **A process that ends is written for every record.** `endGoneLaunches` looks at each record with a process, where today it looks only at those with `openedAt`:
+  - One in a terminal of cmod ends as today: herdr-core has its exit code, and a crash starts it again.
+  - One that Jordan started in his own terminal ends as `exited`. Nobody knows its exit code, and cmod did not start it, so cmod never starts it again by itself. A
+    message or an open does.
+- **`restarting` with no process always means that a start is owed.** 113 more records on this Mac say it, and no start is owed: `dropRestart` takes `restartOwedAt`
+  away and leaves the status. It will write `exited` with the reason `lost`. The first `cmod serve` of this version does the same once for each record that says
+  `restarting` with no process and no `restartOwedAt`, unless Claude Code lists the session. So the accepted record of #th_d6ejx74gt74p starts none of them.
 - **A post waits in the `queue` table.** Its route answers `wait` for a running session, and `cmod serve` delivers it when the session registers, which is the
   first thing it does once it is up. That path exists and serves every busy session today.
 - **`resume` asks this rule in place of `activeSessions`.** That deletes a run of `claude agents` before each resume, and `activeSessions` with it.
@@ -100,14 +109,17 @@ With a real process in a test home:
 - The same, with `cmod serve` killed and started again while the file is gone.
 - The process ends while its file is gone: the post then starts the session once.
 - The process is listed under another session, as after `/clear`: the first session reads as ended.
-- A record that says `restarting` with no process, and one that names a copy, each end with the living process in it, and nothing starts.
+- A record that says `restarting` with no process, and one that names a copy, each end with the living process in it, and nothing starts. That process is then
+  killed, and the session starts again once.
+- A session started in a plain terminal is quit, and `cmod serve` is killed and started. Its record says `exited`, and nothing starts.
+- 100 records that say `restarting` with no process and no owed start: `cmod serve` starts none, and each says `exited`.
 
 With real Claude Code, in a test home whose `cmod serve` is the build of this change: a session reloads five times, with a post sent inside each gap. One process
 holds the session each time, and each post enters it once.
 
 ## Done when
 
-The tests pass, and the five reloads in the test home start no second process. After the release that ships it, its thread checks that no session on Jordan's
+The tests pass, on a copy of this Mac's records none says `restarting` without an owed start, and the five reloads in the test home start no second process. After the release that ships it, its thread checks that no session on Jordan's
 computers has two Claude Code processes.
 
 ## Revisions
@@ -115,3 +127,5 @@ computers has two Claude Code processes.
 1. A session runs while its process lives, whether or not Claude Code lists it.
 2. The process is kept in the session's record, for every session, so it outlives `cmod serve` and repairs the three records. The Precedent is Docker Engine, as
    for every session.
+3. The end of every recorded process is written too. A repaired session is cmod's own again, by the label of its terminal. The 113 records that say `restarting` with no
+   start owed are ended.
