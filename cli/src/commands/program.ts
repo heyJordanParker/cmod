@@ -81,8 +81,11 @@ is not loaded, prints held, and exits 0, so every session applies the same servi
 and none removes one that starts slowly. The session then follows the instance
 file. The service's own holder judges the program: a run that exits before it
 printed its address or provided an interface, or within 10 seconds of its start,
-is a failed start, which it records in instances/<mod>/<program>.starts, and a
-run that ends ready clears. At the 5th failed start in a row, the holder writes a
+with a code other than 0, is a failed start, which it records in
+instances/<mod>/<program>.starts, and any other run clears. After a failed start
+the holder exits only once 10 seconds have passed since that start, so a program
+that fails at each start starts once in 10 seconds, and any other one runs again
+at once. At the 5th failed start in a row, the holder writes a
 failure to the Log and removes the service as cmod remove does, keeping the log,
 and cmod list shows it stopped with the reason until a session applies it
 again. When the computer does not take the service,
@@ -242,12 +245,22 @@ export async function run(argv: string[]): Promise<number> {
     while (!ending.signal.aborted) {
       const lock = await takeLock(lockPath, AbortSignal.abort())
       if (lock !== undefined) {
+        const isService = development === undefined && (await serviceNames(mod)).includes(basename(executable))
+        const run = { isReady: false }
+        const startedAtMs = Date.now()
+        let code = 1
         try {
-          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { ports, provides: values.provides, session: development, socket, tells, asksServe: !isServeItself, startTimeoutMs: startTimeout === undefined ? undefined : startTimeout * 1000 }, ending.signal)
+          code = await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { ports, provides: values.provides, session: development, socket, tells, asksServe: !isServeItself, startTimeoutMs: startTimeout === undefined ? undefined : startTimeout * 1000, isService, run }, ending.signal)
         } finally {
           await lock[Symbol.asyncDispose]()
           await tells({ mod, program: basename(executable) })
+          if (isService && !(run.isReady && code === 0))
+            await after(Math.max(startedAtMs + failedRunMs - Date.now(), 0), undefined, { signal: ending.signal }).catch((error: unknown) => {
+              if (!ending.signal.aborted) throw error
+              code = 0
+            })
         }
+        return code
       }
       if (isNoWait) {
         await touchHolders(lockPath)
@@ -280,7 +293,7 @@ export async function run(argv: string[]): Promise<number> {
   }
 }
 
-async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { ports, provides, session, socket, tells, asksServe, startTimeoutMs }: { readonly ports: Ports | undefined; readonly provides: readonly string[]; readonly session: string | undefined; readonly socket: string | undefined; readonly tells: (change: ProgramsChange) => Promise<void>; readonly asksServe: boolean; readonly startTimeoutMs: number | undefined }, ending: AbortSignal): Promise<number> {
+async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { ports, provides, session, socket, tells, asksServe, startTimeoutMs, isService, run }: { readonly ports: Ports | undefined; readonly provides: readonly string[]; readonly session: string | undefined; readonly socket: string | undefined; readonly tells: (change: ProgramsChange) => Promise<void>; readonly asksServe: boolean; readonly startTimeoutMs: number | undefined; readonly isService: boolean; readonly run: { isReady: boolean } }, ending: AbortSignal): Promise<number> {
   const change: ProgramsChange = { mod, program: basename(executable) }
   const left = (await readJson(file)) as ProgramInstance | undefined
   if (left !== undefined) {
@@ -296,10 +309,8 @@ async function hold(mod: string, file: string, log: string, executable: string, 
   const inherited = socket === undefined ? [] : await heldSockets(mod, basename(executable), socket)
   const tailnet = ports !== undefined ? await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })) : undefined
   const linked = session === undefined ? join(programsFolder(), executable) : developmentProgramPath(storeFolder(process.env), session, basename(executable))
-  const isService = session === undefined && (await serviceNames(mod)).includes(basename(executable))
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID' && key !== 'CMOD_SERVICE')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...(ports === undefined ? {} : { CMOD_PORT: String(ports.target) }), ...(session === undefined ? {} : { CMOD_SESSION: session }), ...(isService ? { CMOD_SERVICE: '1' } : {}), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)), ...(inherited.length === 0 ? {} : passingSockets(inherited)) }
   const startedAtMs = Date.now()
-  const run = { isReady: false }
   const child = spawn([existsSync(linked) ? linked : executable, ...args], { env, stdout: 'pipe', stderr: 'inherit', ...(inherited.length === 0 ? {} : { sockets: inherited.map(({ fd }) => fd) }) })
   const stopping = () => {
     child.kill('SIGTERM')
@@ -365,7 +376,7 @@ async function hold(mod: string, file: string, log: string, executable: string, 
     const code = await child.exited
     asking.abort()
     await provided
-    if (isService && !ending.aborted) await judgeRun(mod, file, log, executable, !run.isReady || Date.now() - startedAtMs < failedRunMs)
+    if (isService && !ending.aborted) await judgeRun(mod, file, log, executable, !run.isReady || (code !== 0 && Date.now() - startedAtMs < failedRunMs))
     return ending.aborted ? 0 : code
   } catch (error) {
     stopping()
@@ -426,7 +437,8 @@ async function judgeRun(mod: string, file: string, log: string, executable: stri
   const program = basename(executable)
   const reason = `it failed to start ${failedStartsMax} times in a row`
   await writeProgramLog(mod, program, { mod, id: `service:${program}`, level: 'error', message: `The ${program} service of ${mod} failed to start ${failedStartsMax} times in a row, so cmod removed it`, details: `${tilde(log)} shows why.`, at: new Date(now).toISOString() })
-  spawnDetached(join(programsFolder(), 'cmod'), ['program', mod, '--remove-service', '--reason', reason, '--', executable], { detached: true, stdio: 'ignore' }).unref()
+  const [command, ...args] = [...(process.platform === 'linux' ? ['systemd-run', '--user', '--scope', '--quiet', '--'] : []), join(programsFolder(), 'cmod'), 'program', mod, '--remove-service', '--reason', reason, '--', executable]
+  spawnDetached(command, args, { detached: true, stdio: 'ignore' }).unref()
 }
 
 async function socketsOf(mod: string, program: string, socket: string | undefined): Promise<SocketAddress[]> {
