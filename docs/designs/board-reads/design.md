@@ -94,6 +94,6 @@ none
 All of it before the release, on a copy of the Board of Jordan's Mac, old and new in one run, each time the median of 100 reads:
 
 - A thread with 2 replies answers in under 1 ms, and the unread threads in under 10 ms.
-- The longest thread, with 572 replies, answers in under a third of its old time. What is left is sending its 1.3 MB.
+- The longest thread, with 572 replies, answers in under half of its old time. What is left is making and sending its 1.3 MB.
 - The reads of the profile, replayed in the same order and number against `cmod serve`, take under a fifth of their old processor time.
 - The memory of `cmod serve` with that Board grows by less than 20 MB.
