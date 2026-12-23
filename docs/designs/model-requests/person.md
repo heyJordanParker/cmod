@@ -1,6 +1,6 @@
 # What a person with recall gets
 
-[design.md](design.md) says how. Nothing here changes for a session that never had recall on.
+[design.md](design.md) says how. Nothing here changes for a session that never had recall on. On the day it ships it works in Claude Code. OpenCode follows once its adapter is built, in #th_kgrroi56rtff.
 
 ## Claude Code changes a sentence
 
@@ -14,6 +14,23 @@
 **This half moves to cmod-claude-code:** until its adapter knows the new sentence, recall sorts that part worse, or stands aside for that request. One release of the adapter then fixes it for every mod.
 
 **One sentence can still fool the adapter.** The request for a compaction has no tags around it. When Claude Code rewords it, it looks like something the person typed. In a session with recall, the chat's view answers a compaction before Claude Code asks the model, so this request goes out only when that failed. A test in cmod-claude-code sends a real compaction with each new version of Claude Code, and fails when the adapter calls it a turn.
+
+## How often it went wrong
+
+I found no case where a reworded sentence cost anybody something. What did go wrong, eight times from 12-12 to 12-23, is that total recall lost or misread a part whose form it did not handle:
+
+| When | What an agent or the chat lost |
+| --- | --- |
+| 12-12 | a compaction wrote the whole view into the chat as the person's words, nine times |
+| 12-13 | a changed effort was dropped, and the request failed |
+| 12-16 | after a restart, every later turn had no CLAUDE.md |
+| 12-22 | the text of a loaded Skill opened a new turn |
+| 12-23 | the lists of Skills, agents, and tools were gone from every later turn |
+| 12-23 | a corrected rule went back to its old text |
+| 12-23 | a message that arrived during a tool call was not in the chat |
+| 12-23 | a web search got the whole chat, and was logged as the person's words |
+
+Each was fixed in total recall. With this design a part of an unknown form stays in the request whole and the Log names it, so such a loss shows on the first day. How many of the eight it would have prevented was not tested.
 
 ## A turn waits longer
 
@@ -36,5 +53,5 @@ A step took 28 s in the middle, with its tools. So the wait is about 0.3% of a t
 Recall needs one more program than today: Claude Code's adapter, beside total recall and `cmod serve`.
 
 - **An update of the adapter:** `cmod serve` starts it again after 1 second. The session's next step waits for that, and the turn goes on with its memory. It is not the 10 seconds that systemd waits for total recall. On devbox this happened 16 times in 8 days.
-- **The adapter stays away:** as today when total recall stays away. One step waits, up to 25 seconds. Then the session works on without its memory, and gets it back when the adapter is back.
+- **The adapter stays away:** as Jordan decides for total recall in #th_wiwu4i4e445m. With the answer recommended there, one step waits, up to 25 seconds. Then the session works on without its memory, and gets it back when the adapter is back.
 - **The adapter is too old:** the session works without its memory at once. total recall moves only after the new adapter runs on all three computers, so an update cannot cause it.
