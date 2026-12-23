@@ -528,7 +528,7 @@ test('a session whose program crashed while cmod serve was down starts again onc
   const { home, end, endPrograms } = await programServedHome()
   const first = await servedHome({}, home)
   await first.act('open', 'ended')
-  first.stop()
+  await first.stopped()
 
   await end(',"reason":"exited","exit_code":1,"signal":null')
   const second = await servedHome({}, home)
