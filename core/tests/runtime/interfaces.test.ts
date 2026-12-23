@@ -4192,9 +4192,12 @@ test("a thread's posts reach a restarted session in order, and none passes one t
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', false) : undefined) } })
   const answer = (input: unknown, action: string) => (action === 'askMail' ? { sent: true } : action === 'askMails' ? (input as { readonly asks: unknown[] }).asks.map(() => ({ sent: true })) : null)
   const registered = { session: 'worker', project: '/work/app', cwd: '/work/app', acceptsMail: true, asksMail: true, tellsTook: true, tellsHeld: true }
-  let heardBatch = () => {}
+  let heardBatch = () => undefined as void
   const batched = new Promise<void>((resolve) => (heardBatch = resolve))
-  const old = heldBy(fetch, 'worker', (input, action) => (action === 'askMails' && heardBatch(), action === 'askHeld' ? { 1: 'held' } : answer(input, action)))
+  const old = heldBy(fetch, 'worker', (input, action) => {
+    if (action === 'askMails') heardBatch()
+    return action === 'askHeld' ? { 1: 'held' } : answer(input, action)
+  })
   await old.plugin.request('$/registerSession', { ...registered, pid: 1 })
   const { app, send } = appOn(fetch)
   await send('worker', { type: 'prompt', text: 'One', post: 'th_a-1' })
@@ -4203,7 +4206,7 @@ test("a thread's posts reach a restarted session in order, and none passes one t
   await send('worker', { type: 'prompt', text: 'Three', post: 'th_a-3' })
   await batched
   await old.plugin.close()
-  let handed = (_action: string) => {}
+  let handed: (action: string) => void = () => undefined
   const first = new Promise<string>((resolve) => (handed = resolve))
   const restarted = heldBy(fetch, 'worker', (input, action) => {
     if (action === 'send' || action === 'askMails') handed(action)
