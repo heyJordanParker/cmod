@@ -104,6 +104,7 @@ none. cmod draws nothing. Each client draws in a design of its own: #th_xzfvrvsc
 ## Overlaps
 
 - An artifact's versions are stored as Board attachments are, by `docs/designs/board-files/design.md`.
+- A version is read like everything else of a session: from this device, then from the one that made it, then from the backup. So the line `Mac Studio is off` stands only for a page that the backup doesn't have yet.
 
 ## UX changes
 
