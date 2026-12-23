@@ -25,8 +25,7 @@ This is cmod's part. How computers connect, a move, and the backup are anyhost's
 
 ### Capabilities
 
-None changes. The list, whole, is "Sessions" in `cli/Capabilities.md`: find, search, read, start, start from another's conversation, send, stop, end, restart, delete, move, change,
-shorten, keep on screen, read why it ended and who started it, its cost, and for an agent wait, follow, use a tool or a screen, and script.
+None changes. The list, whole, is "Sessions" in `cli/Capabilities.md`.
 
 ### Precedent
 
@@ -41,14 +40,15 @@ the machine that runs it. One noun, one verb for each action.
 
 ### API changes
 
-The whole list, what each old name becomes, and how long each call takes, is in [calls.md](calls.md).
+The whole list, what each old name becomes, and each call's time: [calls.md](calls.md).
 
 **A change waits for its computer in one place.** It is a document in the database that every computer has, one for each session and each thing changed, with the time
 he changed it. So:
 
 - Every computer lays it over what it knows of the session.
 - Two changes of the same thing are two writes of one document, and the later time holds. Each message is a document of its own, so none replaces another.
-- The computer the session lives on applies it, then deletes the document. After a move off a dead computer, that is the new one at once.
+- The computer the session lives on applies it, then deletes the document. After a move off a dead computer, that is the new one at once. A message is applied once it stands in
+  that computer's `messages` under the same id, as [one-record](../one-record/design.md) says, which builds this part.
 - His marks, such as pinned and settled, need no computer. They are his documents, and hold at once.
 
 ### Depends on
@@ -104,6 +104,7 @@ flowchart LR
 | the inbox of an agent | 121,000 | stays where the agent runs, and moves with its last session there | nobody else reads it. Its session on another computer reads it by rule 1 |
 | a change that waits for a computer | 0 | on every computer, until applied | he reads it on each |
 | a session's own record | 2,659 | stays with the session | its computer answers for it |
+| an agent's record, new in [one-record](../one-record/design.md) | 5,557 | on every computer | each has to know which agent an id names, and where its main session is |
 
 cmod's copier carries these, but for an agent's inbox and a session's own record, as documents of one database. anyhost's copier goes only when that runs, in the order below.
 
@@ -111,15 +112,15 @@ cmod's copier carries these, but for an agent's inbox and a session's own record
 
 anyhost, for the link. With cmod alone, the Board is this computer's.
 
-**After a move off a computer that is off,** the agent's inbox comes from the backup, which holds it with the shared data. The inbox counts its own moves, one count for
-each agent. A computer that comes back compares that count before it wakes the agent, so one post wakes one agent.
+**After a move off a computer that is off,** the agent's inbox comes from the backup, which holds it with the shared data. The agent's record counts its
+moves. A computer that comes back compares that count before it wakes the agent, so one post wakes one agent.
 
 ## Overlaps
 
 - anyhost's `cmod/Sessions`, `cmod/Board`, `cmod/Move`, `cmod/Archive`, and `cmod/Repository` go. It gives cmod a link to each computer, and a way to read and write the
   backup.
 - `docs/designs/thread-level/design.md` brings `inbox level` for a thread. This design only takes away the older names beside it.
-- #th_yzljcxl2pn22 and #th_zh3qtvxugmeo fix how a message enters a session. They stay, because each computer still gives its agents their messages.
+- [one-record](../one-record/design.md) fixes how a message enters a session.
 - #th_k7mb65gunmtl makes `release` wait while a person has the session open, and #th_vdjcpkiucpzj uses that. So `release` stays beside `end`.
 
 ## UX changes
