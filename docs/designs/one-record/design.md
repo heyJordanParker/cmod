@@ -105,6 +105,7 @@ cmod.sqlite                                                       copied to ever
 │              forkedFrom, createdAt, was
 ├── mail       one for each message, and each change of a         to its sender's and its
 │              session that is off                                receiver's device
+├── lists      the last list each other device gave              no, and only this device reads it
 └── board      actors as ag_…, threads as th_…                    yes
 ```
 
@@ -114,7 +115,8 @@ type Place         = { session: Session; device: Device }
 type AgentRecord   = { main: Session; handle: string
                        forkedFrom?: Agent; createdAt: Date; was: readonly string[] }
 type SessionRecord = { agent: Agent; state: 'created' | 'running' | 'restarting' | 'exited'
-                       process?: SessionProcess; doing?: 'ready' | 'working' | 'waiting' }
+                       process?: SessionProcess; doing?: 'ready' | 'working' | 'waiting'
+                       title: string; lastWords: string; folder: string; activeAt: Date }
 type Mail          = { to: Session; device: Device; from: Actor; text: string; sentAt: Date; state: 'waiting' | 'entered' }
 ```
 
@@ -133,7 +135,17 @@ start is refused. A restart needs no plugin that answers: `cmod serve` ends the 
 **What it does.** The plugin sends `ready`, `working`, or `waiting` with a number of two parts: which load of the plugin it is, which `cmod serve` counts, and a count in that
 load. The record keeps the highest, so a late report never puts an older state back.
 
-**The way to the session is short.** Runs in real Claude Code read each of 100 messages exactly once this way, also through 10 kills. But a message took 0.6 s in the middle from `cmod serve` to the session, and at most 1.9 s, so 29 steps of the session passed before it read 100 messages, where today it is 15 for 80. `cmod serve` sends each message on the connection the session already holds, and a check holds that time under 0.1 s.
+**Nothing is read before a message is written into the conversation.** The first proof read each of 100 messages exactly once, also through 10 kills, but a message took 0.6 s in the middle to get in. Times inside that hand-over, over 20 messages with a small model on a full Mac, name the cause: before each one, the session read its file of held messages and the end of its conversation, to see whether it had it already. Each read waits its turn in Claude Code. The record of a message makes them needless, so the plugin writes the message at once, and only a start after a crash reads the conversation.
+
+```text
+from cmod serve to written, in the middle / at most      two runs side by side, same load
+with the reads, as in the first proof                    666 ms / 1,747 ms
+without them                                              10 ms /   145 ms
+```
+
+`cmod serve` sends the message on the connection the session holds, in the same call that lets the mods change it. A check holds the middle of 100 messages under 0.1 s.
+
+**The list shows a device that is off, also after a restart here.** `cmod serve` keeps the rows of each other device in memory today, and a restart loses them. It will write them to `lists` as they change, one document for each session with what a row shows: title, last words, folder, agent, what it did, and when. A start reads them, so the list is whole at once, and a row of a device that is off says so. Nothing else reads `lists`: a call about a session still asks its device, then the backup. When the device answers, its list replaces the rows. A row whose session `places` puts on another device is dropped. CouchDB keeps such documents apart too, as `_local`, and never copies them on. A device this one never heard, such as a lost Mac on a new one, is listed from the backup, by anyhost's design.
 
 **A message** is `waiting` or `entered`, by the table in [states.md](states.md#a-message). The session takes its oldest one with its next step, or at once when it is ready, and
 writes it into the conversation. After a crash `cmod serve` reads the conversation before it gives anything again.
@@ -166,6 +178,7 @@ changes first, and Jordan sees that before anything is built. Before the version
 - A move off a device that is off: no message is lost. Only one that entered after the last backup may enter again. Once that device is back, one copy runs.
 - In real Claude Code, in a test home: five reloads with a message inside each gap, a kill at each step of a start, a restart with a dead plugin. One process holds the session each time.
 - The messages and session ends of 12-23, replayed from a copy: none is lost, stuck, or entered twice, and the 15 late ones without a cause get one.
+- With one device off, `cmod serve` restarts on another: the list shows the same sessions as before, each with its title, last words, and folder, and says that the device is off. A session that moved off it meanwhile shows once.
 - A copy of this Mac's Board, rewritten: no record holds a session as an actor or an old thread id. Every old name of its 1,190 threads opens the same thread. A second run changes nothing. Two devices that rewrite apart end with equal records.
 - The ten faults of the ids, as tests that type each kind of name.
 
@@ -187,3 +200,4 @@ changes first, and Jordan sees that before anything is built. Before the version
 8. Which device a session is on is one document, and what waits for it is in `mail` alone, also what the person types in the web app. The counts of moves and the `changes` database are gone.
 9. A start writes where a session is too, and the way of a message to its session has a limit, from the proof in #th_ylti3fvsxxnh.
 10. A release stays asked until the session ends, and looks at its background work and its waiting messages, as total recall needs. It looks at this session alone.
+11. Nothing is read before a message is written, which was the 0.6 s of the first proof. `cmod serve` keeps the last list of each other device on disk, so a restart shows a device that is off. A session's record holds what its row shows.
