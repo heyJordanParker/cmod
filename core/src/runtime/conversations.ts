@@ -436,6 +436,7 @@ export function serveConversations({
     const failure = e.reason === 'refusal' ? (e.refusal.explanation ?? e.refusal.category ?? 'Claude refused to answer.') : failedWith
     endedTurn = { reason, at: new Date().toISOString(), ...(reason === 'failed' && failure !== undefined ? { failure } : {}), ...(reason === 'answered' && repliedWith !== undefined ? { reply: repliedWith } : {}) }
     turnMoved(false)
+    if (reason !== 'failed' || endedTurn.failure !== undefined) dispatch(conversation.endTurn(endedTurn.at, { reason, ...(endedTurn.failure === undefined ? {} : { failure: endedTurn.failure }) }))
     if (engineTurns.has('')) endTurn({ reason: 'stopped' })({}, true)
     const unseen = handed.splice(0).filter(({ mail: id }) => id !== undefined && !mail.isSeen(id))
     for (const message of [...unseen, ...intoTurn.splice(0)]) void promptWith(message)

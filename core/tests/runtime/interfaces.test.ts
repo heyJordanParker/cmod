@@ -8260,3 +8260,16 @@ test('a session that reports a message entered says its stretches with it, so a 
   await app.close()
   await worker.plugin.close()
 })
+
+test('turns read from outside close a turn the running session ended, also when its transcript says nothing about that end', async () => {
+  const stopped = { context: 1, openedAt: '2026-12-23T10:00:00.000Z', prompt: { text: 'Plan the parser' } }
+  const running = { context: 1, openedAt: '2026-12-23T10:05:00.000Z', prompt: { text: 'Go on' } }
+  const { fetch } = servedComputer({}, {}, { computer: { ...noSessions, read: () => [stopped, running] } })
+  const connect = () => connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const plugin = connect()
+  await plugin.request('$/registerSession', { session: 'worker', project: '/work/app', cwd: '/work/app' })
+
+  await plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'stopped', at: '2026-12-23T10:01:00.000Z' } })
+
+  expect(await connect().request<unknown>(methodName(sessionsInterface, 'read'), ['worker', 'turns', {}])).toEqual([{ ...stopped, closedAt: '2026-12-23T10:01:00.000Z', reason: 'stopped' }, running])
+})

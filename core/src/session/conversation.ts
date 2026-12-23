@@ -1,6 +1,6 @@
 import { ContextEnd, ContextStart, type Context } from './context/context.js'
 import { deviceOf, type Device } from './context/turn/device.js'
-import { isQueuedPeer, Message, messagesOf, tagOf, textOf, type Row, type Unplaced } from './context/turn/message/message.js'
+import { isInterruption, isQueuedPeer, Message, messagesOf, tagOf, textOf, type Row, type Unplaced } from './context/turn/message/message.js'
 import { Note } from './context/turn/message/note.js'
 import { Prompt } from './context/turn/message/prompt.js'
 import { ToolCall } from './context/turn/message/tool-call.js'
@@ -276,6 +276,7 @@ export function createConversation(start: ConversationState): Conversation {
     if (task === undefined && row.entrypoint !== undefined) isHeadless = headlessEntrypoint.test(row.entrypoint)
     if (task === undefined && row.type === 'system') metadata = sessionMetadataOf(textOf(row.content)) ?? metadata
     if (task === undefined && row.type === 'system' && row.name === 'turn_duration') return [...changes, ...endTurn(row.at)]
+    if (task === undefined && row.type === 'user' && isInterruption(textOf(row.content))) return [...changes, ...endTurn(row.at, { reason: 'stopped' })]
     if (row.type === 'system' && row.name === 'compact_boundary') {
       summaryDue.add(task)
       return [...changes, ...(task === undefined ? [...endContext(row.at), ...startContext(row.at)] : compactTask(task, row.at))]

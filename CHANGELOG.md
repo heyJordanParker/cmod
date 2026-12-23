@@ -14,6 +14,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A turn you stop with Esc or `cmod sessions stop` ends: a mod's `onTurnEnd` hears it as `stopped`, and `turns()` gives it a `closedAt`, where it stayed open until the next prompt. So a message to a stopped session starts a turn.
 - A mod's `release()`, `open()`, and `move()` of its own session work, where each failed with `Cannot destructure property 'name'`. So a session that releases itself once it is done now closes.
 - A session that restarts or reloads stays one session: a message sent to it then enters it once it is up, where `cmod serve` started a second Claude Code process of it.
 - An update of cmod no longer leaves a computer without its Board and its sessions: `cmod serve` ends at once after it says it exits, and after 5 s at most, whatever it still holds open. It first answers the calls it took.

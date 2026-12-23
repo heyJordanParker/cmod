@@ -758,6 +758,43 @@ test("a turn ends at Stop with Claude's answer, stays open while a mod refuses t
   ])
 })
 
+test('a turn the person stops ends once as stopped, with or without a Stop hook, and a failed turn keeps its failure', async () => {
+  const ended: unknown[] = []
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  tested.fakes.cmod.call = async (input) => {
+    const { change } = (input.input ?? {}) as { readonly change?: { readonly type: string; readonly turn?: unknown } }
+    if (input.method === conversationMethods.changed && change?.type === 'turnEnd') ended.push(change.turn)
+    return undefined
+  }
+  const started = async (turnId: string, text: string) => {
+    const appended = { uuid: turnId, door: 'user', origin: { kind: 'composer' }, message: { type: 'user', content: [{ type: 'text', text }] } }
+    await code.fire('session.append', appended as never, appended as never)
+    await code.fire('turn.start', { text, turnId } as never)
+  }
+  await code.fire('SessionStart', { source: 'startup' })
+  await code.fire('cmod.call', { to: 'cmod', method: conversationMethods.subscribe, input: { session: 'test-session', subscriptions: [{ event: 'turnEnd' }] }, caller: 'other' } as never)
+  const stopped = new AbortController()
+  stopped.abort()
+
+  await started('turn-1', 'Plan the parser')
+  await code.fire('turn.complete', { turnId: 'turn-1', reason: 'aborted', isAborted: true } as never)
+  await started('turn-2', 'Deploy it')
+  await code.fire('Stop', { stop_hook_active: false, last_assistant_message: 'Deployed.' } as never, undefined, stopped.signal)
+  await code.fire('turn.complete', { turnId: 'turn-2', reason: 'aborted', isAborted: true } as never)
+  await started('turn-3', 'Run the suite')
+  await code.fire('turn.complete', { turnId: 'turn-3', reason: 'error', isAborted: false } as never)
+  await code.fire('StopFailure', { error: 'server_error', error_details: 'API Error: 500' } as never)
+  await tested.settle()
+
+  expect(ended).toMatchObject([
+    { prompt: { text: 'Plan the parser' }, reason: 'stopped' },
+    { prompt: { text: 'Deploy it' }, reason: 'stopped' },
+    { prompt: { text: 'Run the suite' }, reason: 'failed', failure: 'API Error: 500' },
+  ])
+  expect(ended).toHaveLength(3)
+})
+
 test('a message typed during a turn neither ends that turn nor starts one until Claude Code adds it to the conversation', async () => {
   const changes: { readonly type: string; readonly turn?: { readonly prompt?: { readonly text?: string }; readonly reason?: string } }[] = []
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))

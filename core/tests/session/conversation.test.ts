@@ -204,12 +204,15 @@ test('a slash command a plugin ran adds no prompt, so mods never hear it as one'
   expect(conversation.add(typed('<command-name>/reload-plugins</command-name>', { kind: 'plugin', name: 'cmod' })).filter((change) => change.type === Message)).toEqual([])
 })
 
-test('the row Claude Code writes when the person stops a turn adds no prompt', () => {
-  const conversation = createConversation(emptyConversation(s1))
+test('the row Claude Code writes when the person stops a turn adds no prompt, and ends that turn as stopped', () => {
+  for (const row of ['[Request interrupted by user]', '[Request interrupted by user for tool use]']) {
+    const conversation = createConversation(emptyConversation(s1))
+    conversation.add(typed('Run the suite'))
 
-  const stopped = [conversation.add(typed('[Request interrupted by user]')), conversation.add(typed('[Request interrupted by user for tool use]'))].flat()
+    const stopped = conversation.add(typed(row))
 
-  expect(stopped.filter((change) => change.type === Message)).toEqual([])
+    expect(stopped).toMatchObject([{ type: TurnEnd, turn: { reason: 'stopped', closedAt: expect.any(String) } }])
+  }
 })
 
 test('a task opened by an Agent call keeps its own messages and ends at the call result', () => {
