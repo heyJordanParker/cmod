@@ -142,7 +142,8 @@ function agentSession(home: string, index: number) {
       watchers.add(watcher)
       watcher()
     })
-  return { session, mention: `@[person+${session}]`, markers, start, connect, restart, entered }
+  const working = (status: 'busy' | 'idle') => client?.request('$/status', { session, status })
+  return { session, mention: `@[person+${session}]`, markers, start, connect, restart, entered, working }
 }
 
 const statesOf = async (client: RpcClient, session: string) => ((await client.request('cmod/Sessions.read', [session, 'mail', {}])) as readonly { readonly state: string }[]).map((each) => each.state)
@@ -275,6 +276,38 @@ test('one post to three agents reaches the other two while the first still runs 
   await Promise.all([agents[1].entered(1), agents[2].entered(1)])
 
   expect(agents.map((agent) => agent.markers())).toEqual([[], [1], [1]])
+})
+
+const statusesOf = async (client: RpcClient, thread: string) => ((await client.request('cmod/Board.thread', [null, thread])) as { readonly statuses: readonly { readonly actor: string; readonly status: string }[] }).statuses.map(({ actor, status }) => `${actor} ${status}`)
+
+// The first moment a thread shows what it should, polled as a client of the web app polls it.
+async function showsAt(client: RpcClient, thread: string, shown: readonly string[]): Promise<number> {
+  const started = Date.now()
+  while (JSON.stringify(await statusesOf(client, thread)) !== JSON.stringify(shown)) {
+    if (Date.now() - started > 10_000) throw new Error(`${thread} shows ${JSON.stringify(await statusesOf(client, thread))}, not ${JSON.stringify(shown)}`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  return Date.now() - started
+}
+
+test('a thread shows the agent from the moment its post is taken into a running turn, until the agent answers the post', async () => {
+  const home = await homeWith(1)
+  await serve(home)
+  const agent = agentSession(home, 0)
+  await agent.start()
+  const jordan = person(home)
+  const { agent: agentId } = (await jordan.client.request('cmod/Sessions.session', [agent.session])) as { readonly agent: string }
+  const thinking = [`person+${agentId} thinking`]
+  const thread = await jordan.post(`${agent.mention} marker-1`)
+  await agent.entered(1)
+  await agent.working('busy')
+
+  const shown = await showsAt(jordan.client, thread, thinking)
+  const stillShown = await statusesOf(jordan.client, thread)
+  await jordan.client.request('cmod/Board.reply', [agent.session, thread, { text: 'on it' }])
+  await showsAt(jordan.client, thread, [])
+
+  expect([shown < 1_000, stillShown]).toEqual([true, thinking])
 })
 
 test('a message stored twice under one key, as a second send from another computer is, enters once', async () => {
