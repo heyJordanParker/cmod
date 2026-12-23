@@ -184,7 +184,7 @@ test('a process another client opens while attach draws the session is attached 
 
 test('a restart that lists the new process before the old terminal ends leaves the pane attached to the new terminal', async () => {
   const home = await runningInTerminal()
-  await writeFiles(home, { 'hc-attach-effect-t7': 'until [ -e "$HOME/hc-go" ]; do :; done; rm "$HOME/.claude/sessions/1.json"; touch "$HOME/hc-finished-t7"' })
+  await writeFiles(home, { 'hc-attach-effect-t7': 'until [ -e "$HOME/hc-go" ]; do /bin/sleep 0.05; done; rm "$HOME/.claude/sessions/1.json"; touch "$HOME/hc-finished-t7"' })
   const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
   await waitFor(join(home, 'hc-attached'))
 
