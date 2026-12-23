@@ -8,6 +8,7 @@ import { ifMissing } from '../utils/paths.js'
 import type { ModSession } from '../harness.js'
 import type { StorePart } from './interfaces.js'
 import type { DrawnParts, EmptyReason } from './parts.js'
+import type { Redraw } from './redraw.js'
 import type { Router } from './router.js'
 import { styledAt, viewportColumns, type PartsUpdate, type WidgetDeclaration } from './ui.js'
 
@@ -123,6 +124,7 @@ export function serveWidgets({
   markdownIn,
   tellStore = () => undefined,
   redrawParts: redrawSubscribed,
+  rest,
 }: {
   readonly claude: ModSession
   readonly router: Router
@@ -133,6 +135,7 @@ export function serveWidgets({
   readonly markdownIn: (table: ElementTable, at: StyledAt) => ((props: MarkdownProps) => RenderElement) | undefined
   readonly tellStore?: (part: StorePart) => void
   readonly redrawParts?: (redrawn: PartsRedrawn) => Promise<void>
+  readonly rest?: Pick<Redraw, 'hold'>
 }): Widgets {
   const path = widgetsPath(store)
   const declared = new Map<string, readonly WidgetDeclaration[]>()
@@ -337,7 +340,9 @@ export function serveWidgets({
         turnedOff.delete(mod)
         if (isNewList) return place()
       }
-      void parts.refill(mod).then((drawn) => (drawn === 'everything' ? redraw() : drawn.length === 0 ? undefined : redrawParts({ components: drawn })), (error: unknown) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()))
+      const refill = () => void parts.refill(mod).then((drawn) => (drawn === 'everything' ? redraw() : drawn.length === 0 ? undefined : redrawParts({ components: drawn })), (error: unknown) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()))
+      if (rest === undefined) refill()
+      else rest.hold(`refill:${mod}`, refill)
     },
     widgets: placed,
     layout: () => layout,

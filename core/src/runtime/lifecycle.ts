@@ -34,6 +34,7 @@ import type { BeforeEvent } from '../session/session.js'
 import { matches } from '../utils/matcher.js'
 import { createState } from './state.js'
 import { createToaster, type Failure, type ShownToast, type Toaster } from './toaster.js'
+import { createRedraw, type Pace, type Redraw } from './redraw.js'
 import { toolCalls } from './tool-calls.js'
 import { createHotkeys } from './hotkeys.js'
 import { agentsInterface, boardInterface, createProviders, devicesInterface, filesInterface, sessionsInterface, telemetryInterface, type Registering, type SequencedChange } from './interfaces.js'
@@ -88,6 +89,7 @@ export type ServeCmodPlugin = (served: {
   readonly markdownDrawing?: UiArea<object>['markdownDrawing']
   readonly rowDrawing?: UiArea<object>['rowDrawing']
   readonly tellStylers: UiArea<object>['restyled']
+  readonly redraw: Redraw
   readonly replies?: Replies
   readonly redrawParts?: (redrawn: PartsRedrawn) => Promise<void>
 }) => CmodPlugin
@@ -96,6 +98,7 @@ type ModRuntime = {
   readonly claude: ModSession
   readonly router: Router
   readonly toaster: Toaster
+  readonly redraw: Redraw
   readonly dataFolder: string
   readonly store: string
   readonly permissionRoutes: () => PermissionRoutes | undefined
@@ -158,6 +161,8 @@ const settingsLoadMs = 500
 const shellTools: readonly string[] = ['Bash', 'PowerShell']
 
 const factsMs = 2000
+
+const paceOf = (shown: ShownParts): Pace => ({ isActive: shown.isActive !== false, isOpen: (shown.inApps?.length ?? 0) > 0 })
 
 async function roundsBarEnds(claude: ModSession): Promise<boolean> {
   const path = preferencesPath(await cmodStore(claude))
@@ -255,7 +260,7 @@ export function createLifecycle<State extends object, Declared extends Options =
   let router: Router = createRouter()
   let startingRouter: Router | undefined
   let phase: Phase = 'starting'
-  let runtime: Pick<ModRuntime, 'claude' | 'toaster' | 'drawnIn'> | undefined
+  let runtime: Pick<ModRuntime, 'claude' | 'toaster' | 'redraw' | 'drawnIn'> | undefined
   let programs: Programs | undefined
   let plugin: Plugin | undefined
   let activation: Promise<void> | undefined
@@ -706,10 +711,12 @@ export function createLifecycle<State extends object, Declared extends Options =
         (error: unknown) => toastFailure({ id: 'open-link', message: 'Could not open the link', error, isCritical: true }),
       )
     const drawnFacts = followDrawnIn(claudeCalls, definition.name)
+    const redraw = createRedraw(claudeCalls, (error) => claudeCalls.ui.warn('redraw', `${definition.name} could not redraw: ${messageOf(error)}`))
     const naming: ModSession = {
       ...claudeCalls,
       ui: {
         ...claudeCalls.ui,
+        invalidate: (event, loop) => (event === 'ui.render' ? redraw() : claudeCalls.ui.invalidate(event, loop)),
         warn: (id, text) => (runtime === undefined ? claudeCalls.ui.warn(id, text) : runtime.toaster.warn(id, text)),
         resolve: (e) => {
           drawnFacts.drawn()
@@ -728,7 +735,7 @@ export function createLifecycle<State extends object, Declared extends Options =
         },
       },
     }
-    runtime = { claude: programs.claude, toaster: createToaster(callingCmod, definition.name, () => plugin?.version), drawnIn: drawnFacts.facts }
+    runtime = { claude: programs.claude, toaster: createToaster({ ...callingCmod, ui: { ...callingCmod.ui, invalidate: redraw.now } }, definition.name, () => plugin?.version), redraw, drawnIn: drawnFacts.facts }
     readStarted = read
     drawCount = (await claudeCalls.clock.now()) * drawsPerMs
     await Promise.all([drawnFacts.read(), programs.refresh().then(() => begin().catch(report))])
@@ -747,7 +754,10 @@ export function createLifecycle<State extends object, Declared extends Options =
     if (imports !== undefined) bind(imports)
     const asked = e as EventInput<'cmod.call'> & { readonly caller?: string }
     if (event === 'cmod.call' && asked.to === definition.name && asked.caller === cmodPluginName) {
-      if (asked.method === partMethods.shown) installer.hear(asked.input as ShownParts)
+      if (asked.method === partMethods.shown) {
+        installer.hear(asked.input as ShownParts)
+        runtime?.redraw.tell(paceOf(asked.input as ShownParts))
+      }
       const answered = installer.answer(asked.method, asked.input)
       if (answered !== undefined) return (await answered.catch((error: unknown) => ({ deny: `${definition.name}: ${messageOf(error)}` }))) as EventAnswer<N>
       if (asked.method === partMethods.shown && phase !== 'active') return { value: null } as EventAnswer<N>
@@ -764,6 +774,7 @@ export function createLifecycle<State extends object, Declared extends Options =
     if (event === 'classic.UserPromptSubmit' || event === 'classic.SessionStart') await recover().catch((error: unknown) => claude().ui.warn('recover', `${definition.name} stays stopped: ${messageOf(error)}`))
     const tool = (e as { readonly tool?: unknown }).tool
     const isCallToThisMod = (event === 'cmod.call' && (e as EventInput<'cmod.call'>).to === definition.name) || (event === 'tool.call' && typeof tool === 'string' && tool.startsWith(`mcp__${definition.name}__`))
+    if (event === 'ui.press' || (isCallToThisMod && asked.method === partMethods.press)) runtime?.redraw.touch()
     if (event === 'cmod.call' && !isCallToThisMod) return next(e)
     const isListen = isCallToThisMod && event === 'cmod.call' && listenMethods.includes(asked.method)
     if (isListen && phase !== 'active') {
@@ -914,7 +925,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     held: (label, run) => heldFor(claude.ui, definition.name, label, run),
     sessionOf: (id) => client.sessions.get(id),
   })
-  const area = createUi<State>({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided(), drawnIn: runtime.drawnIn })
+  const area = createUi<State>({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided(), drawnIn: runtime.drawnIn, rest: runtime.redraw })
   leavePress = area.leavePress
   const files = createModFiles({ name: definition.name, served: () => provided.serveProvider(filesInterface) as InterfaceProvider<typeof filesInterface>, places, report })
   const askParent = async (): Promise<SessionId | undefined> => {
@@ -962,6 +973,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     hookOn: (hook, listener, failed) => hookOn(hook as Hook, listener as HookListener<Hook>, failed),
     routeOn: (event: RoutedEvent, hook: unknown, failed?: unknown) => router.add(event, hook as never, failed as never),
     permissionRoutes: runtime.permissionRoutes,
+    pace: runtime.redraw,
   })
   let followed: Parameters<typeof client.follow>[0] | undefined
   const watches = createWatches(() => provided.serveProvider(filesInterface) as unknown as FilesWatcher, report)
@@ -1303,7 +1315,7 @@ async function createMod<State extends object, Declared extends Options>(definit
       tellRefusedPress(to, error)
     })
   parts = drawnParts({ claude, report: reportPart, press: (to, input) => (servedParts === undefined ? pressElsewhere(to, input) : servedParts.press(to, input)) })
-  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, markdownDrawing: area.markdownDrawing, rowDrawing: area.rowDrawing, tellStylers: area.restyled })
+  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, markdownDrawing: area.markdownDrawing, rowDrawing: area.rowDrawing, tellStylers: area.restyled, redraw: runtime.redraw })
   const conversations = served?.conversations
   const widgets = served?.widgets
   servedParts = served?.parts

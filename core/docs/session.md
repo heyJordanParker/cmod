@@ -464,6 +464,12 @@ sessions.current.beforeOffer({ kind: 'tool', name: /^(Edit|Write)$/ }, () => ({ 
 sessions.current.waitUntil(afterDelay(10 * 60_000, () => sessions.current.end()))
 ```
 
+`sessions.current.isActive` says whether a person is looking at the session now, as VS Code's `window.state.active` does for a window, and `sessions.current.onActiveChange(listener)` hears each change. A session is active while a person can see it and, in the last 30 seconds, it came on the screen, a turn ran, or a key, message, or press came. A session that is not active redraws the mod's lines at most once a minute, and draws at once when it becomes active, so a mod holds the reads it makes only to draw them.
+
+```ts
+sessions.current.onActiveChange((isActive) => (isActive ? refreshUsage() : undefined))
+```
+
 When a mod's answers change mid-session, such as at a mode switch, `sessions.current.invalidateOffers(options?)` has Claude Code ask the main agent and each running subagent for its tool list again. With `{ breakPromptCache: true }`, each of those lists answers at once with the change, and Claude Code rewrites the agent's whole prompt cache and drops its earlier thinking. cmod adds `breakPromptCache` to every list answer of an agent until that agent's turn completes.
 
 ```ts

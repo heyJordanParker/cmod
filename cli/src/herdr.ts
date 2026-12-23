@@ -327,6 +327,7 @@ export function watchTerminals({ onWord, onFinished }: { readonly onWord: (sessi
 export const pressTerminal = async (terminal: string, keys: string): Promise<void> => void (await herdrCore('terminal.keys', { terminal, keys: keyNamesOf(keys) }))
 
 export const herdrTerminals = (pidOf: (session: string) => number | undefined): SessionTerminals => ({
+  isIn: async (session) => (await terminalOfPid(pidOf(session))) !== undefined,
   screen: async (session) => screenOfTerminal(await terminalOf(session, pidOf)),
   press: async (session, keys) => void (await herdrCore('terminal.keys', { terminal: await terminalOf(session, pidOf), keys: keyNamesOf(keys) })),
   async show(session, place) {
