@@ -13,7 +13,19 @@ On `main`, a post that the Board or another session sends to a real session is n
 
 The tests and the replay of #th_pq3kysbiql57 passed because their stand-in sessions put the tagged text into the `user` row.
 
-This corrects revision 12 of the post-delivery design, which says a post can be found by its id and not in which form.
+A post that arrives inside a turn has a second fault, on `main` too. `tool.call` in `core/src/runtime/conversations.ts` reports it taken, and
+only then hands it to Claude Code with the tool's result. Real Claude Code sessions, killed at each step, show what is left after a restart:
+
+| Killed when | In the conversation after the restart |
+| --- | --- |
+| the text was handed to Claude Code | no |
+| `session.append` answered for its row | no, because Claude Code writes the row to its file about 100 ms later |
+| the row was in the conversation's file | yes |
+
+So a post reported at either of the first two steps is lost, and its row says `taken`. The fact that it entered is kept in memory alone, so
+a session that restarts before `cmod serve` heard the report answers `not here` and gets the post twice.
+
+This corrects revision 12 of the post-delivery design, which says a post can be found by its id and not in which form or when.
 
 ## The runtime, `core/src/runtime`
 
@@ -38,7 +50,9 @@ none
 
 - `mailLineOf` in `core/src/records.ts` writes the line today, and `isShown` calls the same function, so the two can't differ.
 - The session's state in `<store>/mail` keeps the ids of messages sent into a session as the person, which enter as plain text with no
-  id. It stays for those alone. Every other message has its id in the conversation, so no second record is added.
+  id. It stays for those alone. Every other message has its id in the conversation's file, so no second record is added.
+- `messagesOf` in `core/src/session/context/turn/message/message.ts` reads the rows of that file today, the row of a post inside a turn
+  included. The search uses it.
 
 ## UX changes
 
@@ -46,19 +60,30 @@ none
 
 ## Architecture
 
-A message is in the conversation when a `user` row holds its line, whole, as one line of that row.
+**A message is taken when its row is in the conversation's file.** That file, `transcriptPath` of `$.session.info()`, is what a session
+restarts from, so it is the one record of what entered. A row that is only in memory is not taken yet.
 
-| How the message enters | What the `user` row holds | How it is found |
+| How the message enters | The row in the file | How it is found |
 | --- | --- | --- |
-| A running session gets it | The words Claude Code adds, and the line | The line equals one line of the row |
-| A session starts with it | The tagged text | The tag's id and the body, as now |
-| It arrives inside a turn | No row, because it stands beside a tool's result | `mail.mark` marks it as it enters, as now |
-| It is sent as the person | The plain text | The text after the kept anchor, as now |
+| A running session at rest gets it | `user`, with the words Claude Code adds and the line | The line equals one whole line of the row |
+| A session starts with it | `user`, with the tagged text | The tag's id and the body |
+| It arrives inside a turn | `hook_additional_context`, with the tagged text | The tag's id and the body |
+| It is sent as the person | `user`, with the plain text | The text after the kept anchor, as now |
 
+1. **Handing a message over marks nothing.** `tool.call` gives the text to Claude Code, and the message stays `held`.
+2. **The row marks it.** Claude Code raises `session.append` for each row, by the door `hook-context` for a post inside a turn. The session
+   then waits until the file holds that row's `uuid`, and reports the message taken. That is about 100 ms.
+3. **A handed text that got no row enters as a prompt.** When the turn completes and no row came, as after a stopped turn, the session
+   enters the message as it does for one that found no tool call. `main` loses it there.
+4. **An id this process does not know is looked up in the file,** before the session enters it and before it answers `not here`. It reads the
+   file from its end back to the time the message was sent, because no row of it is older. A new message reads the last part alone.
+
+- **The file, not `$.session.messages()`.** Its plain form leaves out the row of a post inside a turn. Its `api` form has it, and only since
+  the last compaction, so a post that entered before one would enter twice.
 - **The whole line, not a part of it.** `Message 28` with no subject is the start of `Message 280 from …`, so a search for the text
   inside the row finds the wrong one.
-- **The note alone does not count.** No turn has run for it. A session killed between the two parts gets the message again, so its
-  conversation can hold the note twice, and the message has one turn.
+- **Other rows with the id do not count:** the note alone, because no turn has run for it, and a tool's result or an answer that quotes it.
+  A session killed between the note and the line gets the message again, so its conversation can hold the note twice, with one turn.
 
 ## Verification
 
@@ -68,8 +93,18 @@ A message is in the conversation when a `user` row holds its line, whole, as one
   and a message of another session, each to a session at rest, to one inside a command, and to one that starts for it. Each row becomes
   `taken`, and the next post of its thread enters.
 - A real session killed after the note and before the line. After its restart the message has one turn.
+- A real session killed at each step of a post inside a command: after `cmod serve` sent it, after the text was handed over, after
+  `session.append` answered, after the row is in the file, and after the report. After its restart the post is in the conversation once.
+- The same with `cmod serve` down for the report, and once more with a compaction between the post and the restart.
+- A turn stopped after the text was handed over and before its row. The post enters once.
+- A session at rest killed after its line was submitted and before the file holds it. The post enters once.
 
 ## Done when
 
 The kill run and the replay of #th_pq3kysbiql57 pass with real sessions, before the release, and no row is left `held` after its message
 entered.
+
+## Revisions
+
+1. A message is found by its line.
+2. A message is taken when its row is in the conversation's file, so a post inside a turn survives a kill at each step.
