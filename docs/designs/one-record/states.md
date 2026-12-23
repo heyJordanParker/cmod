@@ -36,7 +36,9 @@ what was asked noted in its record. After a restart it goes on with its work.
 | | waiting | entered |
 | --- | --- | --- |
 | means | it is stored, and the conversation doesn't hold it | the conversation holds it, under its id |
-| **the session takes its next step, or is ready** | the oldest one is written into the conversation: entered | no change |
+| **the session takes its next step, or is ready** | the oldest one is handed to Claude Code, which puts it into its next request. It stays waiting | no change |
+| **the conversation's file holds it,** as a row that was sent | entered | no change |
+| **the turn ends, and Claude Code still holds it back** | the next turn starts for it at once | no change |
 | **the session's process ends, at any moment** | the conversation is read first. It holds it: entered. It doesn't: waiting, and the next start gets it | no change |
 | **the session has exited** | the session starts for it | no change |
 | **the session can't start** | it waits. One post names the reason, for all that wait | no change |
@@ -45,6 +47,8 @@ what was asked noted in its record. After a restart it goes on with its work.
 | **the same message is sent again,** with the same key | no change | no change |
 
 There is no state between the two, so a message can't be stuck in one.
+
+**Only the file's own row counts.** Claude Code takes a message and then either sends it, and stores a row under the message's id, or holds it back, and stores that it did. Two runs show why nothing earlier will do. A message handed over during a session's last answer was never sent, though a step was reported after it, so no turn read it. And a session killed right after its request went out kept no trace of the message in its file.
 
 **What the person types in Claude Code's own box** is a prompt of that program, and never was a message. **What the person types in the web app's box** is a message, and passes this table. Claude Code may hold a copy of it while the session works. It stays `waiting` until the conversation holds it.
 
