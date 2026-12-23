@@ -57,10 +57,10 @@ return modelRequests.write(request)
 
 **What holds for every harness:**
 
-1. **An unchanged request comes back with the same bytes.** Each part keeps the words around it in `native`, so nothing is written anew.
+1. **An unchanged request comes back with the same bytes,** as `JSON.stringify` writes its body. Each part and each message keeps the words around it in `native`, so nothing is written anew. A mod can drop a part, or move it to another message, and each tag still closes.
 2. **The same parts always give the same bytes,** so the model's cache holds.
 3. **A part that the adapter does not know** comes through whole, with the source `unknown`. The Log names it once for each version of the harness.
-4. **A new part has no `native`.** The adapter writes it as the harness writes one of that source. A mod's part of the system prompt goes where the harness takes such parts, whatever its place in the list.
+4. **A new part has no `native`.** The adapter writes it as the harness writes one of that source. In the first system message it goes where the harness takes a mod's part, whatever its place in the list. Everywhere else it stays where the mod put it.
 5. **Nothing is kept between two calls.** So either can run again, and `cmod serve` can restart between them.
 
 ### Depends on
