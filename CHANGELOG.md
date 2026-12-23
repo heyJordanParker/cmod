@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.20.0] - 2026-12-23
+
+### Fixed
+
+- A released session stays open while a pane shows it, in any tab, or while it holds text you have not sent. It ends once you close its last pane, and a prompt keeps it. It no longer closes while you read it. A release that waits outlives a restart of `cmod serve`.
+
 ## [33.19.0] - 2026-12-23
 
 ### Added
