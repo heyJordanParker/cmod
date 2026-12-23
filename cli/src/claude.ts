@@ -30,7 +30,11 @@ export const cmodPluginEntry = {
   source: { source: 'url', url: 'https://github.com/heyJordanParker/cmod.git', ref: 'release' },
 }
 
-const claudeApiMs = 60_000
+const claudeApiMs = 600_000
+
+const unfinished = /couldn't finish within the time or memory limit/
+
+const validateTries = 10
 
 let startedBy: string | undefined
 
@@ -426,18 +430,29 @@ async function failsOnlyForItsName(manifest: string): Promise<boolean> {
   return findings.length > 0 && findings.every((finding) => isObject(finding) && typeof finding['path'] === 'string' && namePath.test(finding['path']) && typeof finding['message'] === 'string' && anthropicNameWarning.test(finding['message']))
 }
 
+export class ValidatorUnfinished extends Error {}
+
+// Claude Code stops a validate at its own time or memory limit, which a loaded computer reaches, and answers that it did not finish, not that it refuses the mod.
+async function validated(argv: string[]): Promise<Captured> {
+  for (let tried = 1; ; tried += 1) {
+    const result = await capture(argv)
+    if (result.exitCode === 0 || !unfinished.test(result.stdout + result.stderr)) return result
+    if (tried === validateTries) throw new ValidatorUnfinished(`claude plugin validate did not finish in ${tried} tries, because Claude Code stops it at its own time or memory limit, which a loaded computer reaches.`)
+  }
+}
+
 export async function validatePlugin(root: string): Promise<string | undefined> {
   const marketplace = join(root, '.claude-plugin', 'marketplace.json')
   const failures: string[] = []
   for (const manifest of [join(root, '.claude-plugin', 'plugin.json'), ...(existsSync(marketplace) ? [marketplace] : [])]) {
-    const { exitCode, stdout, stderr } = await capture([claudeCode(), 'plugin', 'validate', manifest, '--strict'])
+    const { exitCode, stdout, stderr } = await validated([claudeCode(), 'plugin', 'validate', manifest, '--strict'])
     if (exitCode !== 0 && !(await failsOnlyForItsName(manifest))) failures.push(`claude plugin validate ${manifest} --strict exited ${exitCode}:\n${[stdout.trimEnd(), stderr.trimEnd()].filter((text) => text !== '').join('\n')}`)
   }
   return failures.length === 0 ? undefined : failures.join('\n\n')
 }
 
 export async function loadRefusal(root: string): Promise<string | undefined> {
-  const { exitCode, stdout, stderr } = await capture([claudeCode(), 'plugin', 'validate', root])
+  const { exitCode, stdout, stderr } = await validated([claudeCode(), 'plugin', 'validate', root])
   if (exitCode === 0) return undefined
   const lines = stdout.split('\n')
   const block = lines.slice(lines.findIndex((line) => /^✘ Found \d+ errors?:/.test(line)) + 2)

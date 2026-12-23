@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Changed
 
+- `cmod check` writes its files first, one step after another, then runs every step that only reads, the release, the checkout, the type check, the lint, and both test runs, side by side, and prints each step in its order once it is done. `bun test` runs the test files four at a time, so each file gets the mod's preload. A `claude plugin validate` that Claude Code stops at its own time or memory limit runs again, up to 10 times, and fails as not finished, never as Claude Code refusing the mod. Claude Code gets 10 minutes to write the types, where it got 1.
 - A message that has reached no session of its agent files its thread for the Board after 1 hour, where it filed one after 5 minutes.
 - A mod's version is the `version` of its `package.json`, and the one in `.claude-plugin/plugin.json` only when `package.json` has none. `cmod check` writes the plugin's version into `package.json` once, and fails when the two differ, so `cmod publish` refuses a mod whose `package.json` has no version until `cmod check` writes it. `cmod new` writes both.
 

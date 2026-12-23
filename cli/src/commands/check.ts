@@ -8,7 +8,7 @@ import { isAtLeast, isObject, scriptPaths, scriptsSha256 } from '@cmodjs/core/sr
 import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { formatOf, readMetadata, sidecarSuffix } from '@cmodjs/core/src/utils/metadata.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { addClaudeApi, listPlugins, loadRefusal, loadsIn, testPlugin, validatePlugin, type InstalledPlugin } from '../claude.js'
+import { addClaudeApi, listPlugins, loadRefusal, loadsIn, testPlugin, validatePlugin, ValidatorUnfinished, type InstalledPlugin } from '../claude.js'
 import { listFiles, readJson, readText, writeAtomically, type WriteText } from '../files.js'
 import { cmodFloor, cmodRangeOf, installPackages, raisedCmodRange, readDeclared, readPlugin, writeCmodFloor, writeHotkeys, writeUserConfig, writeVersion, type Declared, type Plugin } from '../plugin.js'
 import { bunArgv, capture, run as runCommand } from '../process.js'
@@ -40,26 +40,29 @@ its name. Each failure names its fix.`
 
 type Result = { status: 'pass' | 'skip'; text: string } | { status: 'fail'; text: string; fix: string }
 
-type Check = { heading: string; run(plugin: Plugin, write: WriteText): Promise<Result> }
+// A check that writes a file another check reads sets writes, so it ends before any other check starts.
+type Check = { heading: string; writes?: true; run(plugin: Plugin, write: WriteText): Promise<Result> }
 
 const typescript = { name: 'typescript', version: '7.0.2', program: 'tsc' }
 const oxlint = { name: 'oxlint', version: '1.86.0', program: 'oxlint' }
 const skippedFolders = new Set(['node_modules', '.git', 'target', '.target'])
 const componentNames = ['skills', 'commands', 'agents', 'hooks', 'monitors', 'output-styles', 'themes', 'workflows', 'bin', 'settings.json', '.mcp.json', '.lsp.json', 'SKILL.md']
 
-const packagesCheck: Check = { heading: 'Installing packages', run: checkPackages }
+const packagesCheck: Check = { heading: 'Installing packages', writes: true, run: checkPackages }
+
+const typesCheck: Check = { heading: "Writing Claude Code's types", writes: true, run: checkTypes }
 
 const releaseCheck: Check = { heading: 'Building and validating the release', run: checkRelease }
 
 export const publishChecks: readonly Check[] = [
   { heading: 'Checking the layout', run: checkLayout },
-  { heading: 'Checking the version', run: checkVersion },
+  { heading: 'Checking the version', writes: true, run: checkVersion },
   { heading: 'Checking the steps', run: checkSteps },
   { heading: 'Checking the machines', run: checkMachines },
   { heading: 'Checking the permission check hooks', run: checkPermissionCheck },
   { heading: 'Reading the metadata', run: checkMetadata },
-  { heading: 'Writing the options and hotkeys', run: checkOptions },
-  { heading: 'Pinning the cmod plugin', run: checkCmodFloor },
+  { heading: 'Writing the options and hotkeys', writes: true, run: checkOptions },
+  { heading: 'Pinning the cmod plugin', writes: true, run: checkCmodFloor },
   { heading: 'Checking imports', run: checkImports },
   { heading: 'Looking for prebuilt binaries', run: checkBinaries },
 ]
@@ -67,6 +70,7 @@ export const publishChecks: readonly Check[] = [
 const checks: Check[] = [
   packagesCheck,
   ...publishChecks,
+  typesCheck,
   releaseCheck,
   { heading: 'Loading the checkout', run: checkCheckoutLoads },
   { heading: "Compiling against Claude Code's API", run: checkCompiles },
@@ -87,13 +91,21 @@ export async function run(argv: string[]): Promise<number> {
 
 export async function runChecks(plugin: Plugin, progress: Progress, chosen: readonly Check[], write: WriteText): Promise<Record<Result['status'], number>> {
   const counts = { pass: 0, fail: 0, skip: 0 }
-  for (const check of chosen) {
-    progress.step(check.heading)
-    const result = await check.run(plugin, write).catch((error: unknown): Result => (error instanceof UnwrittenFix ? { status: 'fail', text: `${relative(plugin.root, error.path)} differs from what cmod check writes`, fix: `Run cmod check, which writes it, commit ${relative(plugin.root, error.path)}, then run the command again.` } : { status: 'fail', text: `${check.heading} could not run`, fix: messageOf(error) }))
+  const attempt = (check: Check) => check.run(plugin, write).catch((error: unknown): Result => (error instanceof UnwrittenFix ? { status: 'fail', text: `${relative(plugin.root, error.path)} differs from what cmod check writes`, fix: `Run cmod check, which writes it, commit ${relative(plugin.root, error.path)}, then run the command again.` } : { status: 'fail', text: `${check.heading} could not run`, fix: messageOf(error) }))
+  const show = (result: Result) => {
     counts[result.status] += 1
     if (result.status === 'pass') progress.succeed(result.text)
     if (result.status === 'skip') progress.skip(result.text)
     if (result.status === 'fail') progress.fail(`${result.text}\n    fix: ${result.fix}`)
+  }
+  for (const check of chosen.filter((each) => each.writes === true)) {
+    progress.step(check.heading)
+    show(await attempt(check))
+  }
+  const reading = chosen.filter((each) => each.writes !== true).map((check) => ({ check, result: attempt(check) }))
+  for (const { check, result } of reading) {
+    progress.step(check.heading)
+    show(await result)
   }
   return counts
 }
@@ -363,9 +375,15 @@ async function checkBinaries(plugin: Plugin): Promise<Result> {
 }
 
 async function checkCheckoutLoads(plugin: Plugin): Promise<Result> {
-  const refusal = await loadRefusal(plugin.root)
+  const refusal = await loadRefusal(plugin.root).catch(unfinishedOr)
+  if (typeof refusal === 'object') return refusal
   if (refusal !== undefined) return { status: 'fail', text: `Claude Code refuses to load this checkout, which cmod link and claude --plugin-dir load as it is:\n${refusal.split('\n').map((line) => `      ${line}`).join('\n')}`, fix: 'Fix each reason it names, such as a hooks module that imports a package by name where the checkout needs a relative path, then run cmod check again.' }
   return { status: 'pass', text: 'Claude Code loads the checkout as cmod link and claude --plugin-dir load it' }
+}
+
+function unfinishedOr(error: unknown): Result {
+  if (error instanceof ValidatorUnfinished) return { status: 'fail', text: error.message, fix: 'Nothing in the mod is wrong that Claude Code reported. Run cmod check again once the computer is less busy.' }
+  throw error
 }
 
 async function checkRelease(plugin: Plugin): Promise<Result> {
@@ -373,7 +391,8 @@ async function checkRelease(plugin: Plugin): Promise<Result> {
   try {
     const release = await buildRelease(plugin, output).catch((error: unknown) => messageOf(error))
     if (typeof release === 'string') return { status: 'fail', text: release, fix: 'Fix each error, then run cmod check again.' }
-    const failure = await validatePlugin(release.tree)
+    const failure = await validatePlugin(release.tree).catch(unfinishedOr)
+    if (typeof failure === 'object') return failure
     if (failure !== undefined) return { status: 'fail', text: `The release cmod publish would build fails claude plugin validate --strict:\n${failure.split('\n').map((line) => `      ${line}`).join('\n')}`, fix: 'Fix each error and warning it names, then run cmod check again.' }
     return { status: 'pass', text: `Built the release as cmod publish builds it${release.bundle === undefined ? '' : `, with the hooks module and its packages bundled into hooks/${release.bundle}`}, and claude plugin validate --strict passed on it` }
   } finally {
@@ -381,13 +400,19 @@ async function checkRelease(plugin: Plugin): Promise<Result> {
   }
 }
 
-async function checkCompiles(plugin: Plugin): Promise<Result> {
-  if (!existsSync(join(plugin.root, 'tsconfig.json'))) return { status: 'skip', text: 'Compiling skipped: the mod has no tsconfig.json' }
+async function checkTypes(plugin: Plugin): Promise<Result> {
+  if (!existsSync(join(plugin.root, 'tsconfig.json'))) return { status: 'skip', text: 'The mod has no tsconfig.json, so it needs no Claude Code types' }
   try {
     await addClaudeApi(plugin)
   } catch (error) {
-    return { status: 'skip', text: `Compiling skipped: ${messageOf(error)}` }
+    return { status: 'skip', text: `Claude Code's types are not written, so compiling is skipped: ${messageOf(error)}` }
   }
+  return { status: 'pass', text: 'Claude Code wrote the types the mod compiles against' }
+}
+
+async function checkCompiles(plugin: Plugin): Promise<Result> {
+  if (!existsSync(join(plugin.root, 'tsconfig.json'))) return { status: 'skip', text: 'Compiling skipped: the mod has no tsconfig.json' }
+  if (!existsSync(join(plugin.root, '.claude-plugin', 'types', 'tsconfig.json'))) return { status: 'skip', text: "Compiling skipped: Claude Code's types are not written" }
   const tool = await fetchTool(typescript)
   if (typeof tool !== 'string') return tool
   const configs = ['tsconfig.json', 'tests/tsconfig.json'].filter((config) => existsSync(join(plugin.root, config)))
@@ -412,7 +437,7 @@ async function checkLint(plugin: Plugin): Promise<Result> {
 async function checkTests(plugin: Plugin): Promise<Result> {
   const tests = (await testFiles(plugin)).filter((test) => !test.isKitTest).map((test) => `./${relative(plugin.root, test.path)}`)
   if (tests.length === 0) return { status: 'skip', text: 'No *.test.ts files for bun test, so no tests ran' }
-  const bun = bunArgv('test', ...tests)
+  const bun = bunArgv('test', '--parallel=4', ...tests)
   const result = await capture(bun.argv, { cwd: plugin.root, env: bun.env })
   const summary = (result.stdout + result.stderr).trim().split('\n').filter((line) => /^\s*\d+ (pass|fail)/.test(line)).map((line) => line.trim()).join(', ')
   if (result.exitCode !== 0) return { status: 'fail', text: `bun test failed:\n${indent(result.stdout + result.stderr)}`, fix: 'Fix the failing tests, then run cmod check again.' }
