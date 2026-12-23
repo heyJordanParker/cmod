@@ -11,5 +11,7 @@
 - `cmod serve` restarts during each call, and each returns without an error. A reply that comes twice is in total recall's chat once.
 - The first request passes both middlewares, in their order, after each of these: a restart, a resume, a reload of the mods, a move to another computer, `/clear`, a branch, and a restart of the pool.
 - The transport takes the list 5 seconds late: the turn waits for it, and its first request passes the middleware.
+- Ten turns with a transport whose `use` throws, and ten with one that never answers: at most one of each ten waits.
+- A mod with an entry in the kept list is turned off: no turn waits for it.
 - total recall's cache tests give the same count of cached tokens as before.
 - A real session with recall on, after all releases: ten turns, a compaction, a branch, and recall turned off.
