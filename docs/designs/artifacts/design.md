@@ -136,14 +136,14 @@ screen is paused in both.
 - **Storage.** Each publish is one entry of about 400 bytes in the Board's database, which every computer has. The page stays a file on the computer that made it.
 - **Who may change one.** Any agent publishes to one. A publish built on an older version is refused and names the newest. Its author or Jordan deletes it.
 
-**What draws a page in a terminal:** one background browser on each computer, for all its terminals, as terminal-browser runs one. It is the agent-browser session named
-`artifacts`. Whichever terminal client needs a page first starts it, every client reaches it by that name, and it ends by itself once unused. So cmod runs no browser, and
-neither client needs the other. Tried with two programs that share nothing but the name: 1.3 s to start it with a page, then 0.08 to 0.18 s for a picture. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a load of 190 to 290:
+**What draws a page in a terminal:** a background browser of the client that shows it, and no client uses another's. The program of cmod-claude-code runs one for all Claude
+Code terminals of the computer. It opens each page in a tab of its own and keeps that tab's id, so a key goes to the page he works in. The browser ends when no page is left on
+a screen, and by no timer. If it dies, each page shows the loading indicator and opens again. cmod-herdr-ui starts one only to take the picture of a new version. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a load of 190 to 290:
 
 - **A press reaches the page's button** in 24 ms, and what it set stays.
 - **The browser** takes 110 MB and 5% of a core for one page, and 419 MB and 18% for ten.
 - **Herdr's own thread view** draws such a picture between two paragraphs (#th_2roeywfyxxxm-4lhapj). Drawn over the one before it, a new picture never shows an empty box.
-  Pictures once a second were not steady there, so it takes one from that browser for each version.
+  Pictures once a second were not steady there, so it takes one for each version.
 - **Typing:** the slowest 5% of keys take 8 to 9 ms with a page that changes once a second, as with none, also with five terminals (#th_ezclck6pcsng-4k27pj). At 5 a second they take 113 to 145 ms. So a session sends one full
   picture a second for all its pages, only when one changed, and one at once after a press.
 - **Each time here ends when the terminal has the picture.** How long Herdr's window then takes to paint it is not measured, because the trials opened no window.
