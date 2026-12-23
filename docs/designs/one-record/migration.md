@@ -1,6 +1,6 @@
 # The rewrite of the stored ids
 
-It comes with step 6 of [steps.md](steps.md), in two releases, and each part runs once on each computer.
+It is part of the one build in [design.md](design.md), and each part runs once on each computer. A small version comes first, and the version with the whole rewrite second.
 
 ## What changes
 

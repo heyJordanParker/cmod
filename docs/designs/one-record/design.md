@@ -10,6 +10,13 @@ Jordan talks to agents through cmod all day. Sessions run twice, read as working
 > WE LITERALLY IMPLEMENTED DCURABLE F*CKING IDS TO AVOID THE FUCKIGN ID PROBLEM???
 > <cite>Jordan, 12-23, #th_o4ed3dkfjykc-4r84pj</cite>
 
+### The plan it finishes
+
+Jordan approved [ten systems, each with one owner](../../plans/systems/README.md) on 12-20. Its Store holds every record of cmod in one file, `cmod.sqlite`, and its Sessions move there with their mail, and the old tables go. The Store and the Board were built so. Mail stayed in `mail.sqlite`, and so did half of each session's record. [Agent ids](../../agents/20261216-agent-ids/design.md), ordered on 12-16, were added as a second name beside the stored session ids. This design finishes both, and departs from the plan in two places:
+
+- **systemd takes Docker's place** for sessions and mail. Jordan approved it on 12-23.
+- **A session's record stays on its computer.** The plan copied it to each one. Jordan wrote since: "we also don't want to duplicate data in 300 places" (#th_t2pzmc4hizny-3m4jpj).
+
 ### Cause
 
 Each new way was built beside the old one, and the old one stayed. So a fact stands in several places, and code picks one of them:
@@ -40,8 +47,8 @@ none for a mod author. `sessions` and `board` keep every call and answer. Betwee
 
 ```diff
 - held, accept, and stated: cmod serve offers a message, and asks every 30 s whether it entered
-+ messages.next(session)              the session takes its oldest waiting message
-+ messages.entered(id, row)           the row of the conversation that holds it
++ mail.next(session)                  the session takes its oldest waiting message
++ mail.entered(id, row)               the row of the conversation that holds it
 - status with a time
 + status with a number that grows     an older number is dropped
 ```
@@ -75,7 +82,7 @@ none. A person types every name, short id, and old id they type today.
   [thread-holder](../thread-holder/design.md): cmod gives a message to the main session, and total recall may send it on to a branch.
 - **Copying between computers** belongs to [what you can call](../what-you-can-call/design.md): cmod copies once its second step ships, and anyhost until then. This design
   only marks a database as copied, which works with either.
-- **A message for a session of another computer** is the document that design describes. This one builds it, in step 3.
+- **A message for a session of another computer** is the document that design describes. This one builds it.
 - **His marks,** pinned, settled, and the others, are his documents there. cmod's second copy of a pin and of `resting` goes.
 
 ## UX changes
@@ -96,9 +103,18 @@ cmod.sqlite                                                       copied to ever
 │              what it does, release, settings, moves
 ├── agents     one for each agent: main session, computer,        yes
 │              moves, handle, forkedFrom, createdAt, was
-├── messages   one for each message of a session here             no
+├── mail       one for each message of a session here             no
 ├── changes    a message for a session of another computer        yes, until that one has it
 └── board      actors as ag_…, threads as th_…                    yes
+```
+
+```ts
+// Records hold primitives. The Store writes each one's id, and rebuilds the primitive on a read.
+type AgentRecord   = { main: Session; computer: Device; moves: number; handle: string
+                       forkedFrom?: Agent; createdAt: Date; was: readonly string[] }
+type SessionRecord = { agent: Agent; state: 'created' | 'running' | 'restarting' | 'exited'
+                       process?: SessionProcess; doing?: 'ready' | 'working' | 'waiting'; moves: number }
+type Mail          = { to: Session; from: Actor; text: string; sentAt: Date; state: 'waiting' | 'entered' }
 ```
 
 **A session.** `next()` stays the only code that changes its state, by the table in [states.md](states.md#a-session). A start is written before the process begins, so a second
@@ -120,13 +136,16 @@ load. The record keeps the highest, so a late report never puts an older state b
 **A message** is `waiting` or `entered`, by the table in [states.md](states.md#a-message). The session takes its oldest one with its next step, or at once when it is ready, and
 writes it into the conversation. After a crash `cmod serve` reads the conversation before it gives anything again.
 
-**A message for another computer** stands in `changes` until the computer the session lives on has stored it in its `messages` under the same id. Then it deletes the document. A
-message found in both, after a crash between the two, is the one in `messages`. A computer that was off takes nothing before it has caught up with the others.
+**A message for another computer** stands in `changes` until the computer the session lives on has stored it in its `mail` under the same id. Then it deletes the document. A
+message found in both, after a crash between the two, is the one in `mail`. A computer that was off takes nothing before it has caught up with the others.
 
 **An id.** One function, `resolve`, turns what was typed into an agent or a thread where a call comes in. Inside, ids are compared as they are. The rewrite in
 [migration.md](migration.md) runs once.
 
 **A check keeps it so.** `cmod`'s lint fails when code outside `session-records.ts` and `resolve` reads one of the replaced places, or maps one id to another.
+
+**One build, in one thread.** #th_pia56zvvioob holds all of it, one builder builds it, and it ships whole. The proof in #th_ylti3fvsxxnh comes before it and ships nothing. When it fails, the mail part of this design
+changes first, and Jordan sees that before anything is built. Before the version that holds it, one version gives each agent its record on every computer, as [migration.md](migration.md) says.
 
 **Cost.** `cmod serve` stops asking 30-second questions for each waiting message, and stops mapping ids over every Board answer. The Board's start folds 68,123 entries in 0.4 s, and that must not grow.
 
@@ -142,7 +161,7 @@ message found in both, after a crash between the two, is the one in `messages`. 
 
 ## Done when
 
-- The search for each deleted name in [steps.md](steps.md) finds nothing in `core/src` and `cli/src`.
+- The search for each name in [deleted.md](deleted.md) finds nothing in `core/src` and `cli/src`.
 - `cmod check` fails on a branch that reads Claude Code's list to decide whether a session runs.
 - One day after the release, on Jordan's three computers: no session has two processes, no message entered twice, and none waited behind one that had entered.
 
@@ -152,3 +171,4 @@ message found in both, after a crash between the two, is the one in `messages`. 
 2. The measured cost of the rewrite of the ids.
 3. An agent's own record, both state tables, and records that match [what you can call](../what-you-can-call/design.md).
 4. An agent is where its main session is, and each session counts its own moves. An end waits for the turn, as today.
+5. One build in one thread, and no steps. What it finishes of the plan of 12-20, and where it departs from it. Mail keeps the name that plan gave it.
