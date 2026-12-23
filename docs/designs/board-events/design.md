@@ -18,15 +18,20 @@ events in pages of 200.
 2. It builds the answer for each entry after the cursor.
 3. It returns the first 200 of them and drops the rest.
 
-On a copy of that Board with 52,806 events, in processor time:
+On a copy of that Board with 52,997 events, old and new in the same minutes, in processor time:
 
-| Poll | 33.13.0 | `main` | Trial of this design |
-| --- | --- | --- | --- |
-| nothing new since the cursor | 228 ms | 231 ms | 0 ms |
-| 20 new events in one channel | 201 ms | 266 ms | 11 ms |
-| a page of 200 from the oldest event | 2,524 ms | 589 ms | 16 ms |
+| Poll | `main` | Trial of this design |
+| --- | --- | --- |
+| nothing new since the cursor | 279 ms | 0.0 ms |
+| 20 new events | 261 ms | 12 ms |
+| a page of 200 from the oldest event | 433 ms | 20 ms |
+| the median page of the whole read | 445 ms | 21 ms |
+| the longest page of the whole read | 809 ms | 158 ms |
+| the whole read | 118 s | 6 s |
 
-`main` is faster on the page because it keeps the title of each thread, from #th_zk22bfb2ynfo.
+**The whole read also loses events today.** It gave 52,533 of the 52,997, and 70 of those twice. A page is sorted by time, and its cursor is a
+sequence. An entry of another computer arrives late, so it has an early time and a high sequence. When a page ends near it, the cursor
+skips what came between. So a program that reads the history in pages misses events today, and nothing says so.
 
 ## The Board, in `cmod serve`
 
@@ -40,7 +45,8 @@ CouchDB, which the store of the Board copies. `_changes?since=<sequence>` reads 
 
 ### API changes
 
-none. Each poll gives the same events, in the same order, with the same cursor.
+none in its shape. With `last`, a poll gives the same events in the same order as today. With `after`, it gives the same events in the order this
+computer received them, so an event that arrived late comes where it arrived and not where its time puts it.
 
 ### Depends on
 
@@ -60,30 +66,31 @@ none
 
 1. **One Precedent?** CouchDB's changes feed.
 2. **Does it hold for the Module?** Yes. Each entry has a sequence, and the cursor is one sequence per computer.
-3. **From first principles:** an event needs its own thread as it was at that moment, and no other. So the facts are the entries, and one index
-   finds the entries of a thread.
-4. **Does today's Architecture support it?** Yes. Every entry passes `foldEntry`, which keeps other facts of a thread the same way.
+3. **From first principles:** an event shows its message as it was at that moment. That takes the entries of its own thread up to there, and
+   every rename and deletion of a channel, because those change posts and belong to no thread.
+4. **Does today's Architecture support it?** Yes. The `Log` in memory holds every entry, and `foldEntry` folds any subset of them.
 
-| State | Store | Its one writer | Set | Ended |
-| --- | --- | --- | --- | --- |
-| The entries of each thread, in order | the `Log`, in memory, as references to its entries | `foldEntry` | each entry of the thread | with the `Log` |
+It keeps no new state. Each poll does this:
 
-- **A poll starts at its cursor,** found by a binary search, because a computer's entries are in the order of their sequence. When no entry
-  comes after it, the poll ends there.
-- **It folds only the threads that the entries it reads belong to,** each from its own first entry.
-- **It stops at 200 matching events.** It reads forward in steps until it has them, so a page never costs more for the events behind it.
-  With `last`, it reads backward from the end in the same way.
-- **It builds an answer only for the events it returns.**
-- **An event with no message, such as one of a channel, or one that the fold leaves out, stays in the answer as today.** The trial lost 219 of
-  the 52,806, because it took the entries of a thread only where the fold gave a message.
+- **It ends when the cursor holds the newest sequence.** That is one comparison.
+- **It takes the entries whose sequence is after the cursor,** by a look at each entry. The list is in the order of time and holds the entries
+  of three computers, so a search by sequence would skip some. The look at 52,997 entries costs 0.2 ms.
+- **With `after`, it orders them by sequence,** as CouchDB does. So a cursor stands for exactly what came before it. With `last`, it keeps the
+  order of time, because the reader asks for the newest.
+- **It starts with as many as the page holds,** and takes four times as many while a filter leaves the page short.
+- **It folds, in the order of the `Log`, the entries of only the threads those belong to, and every entry of a channel.** It stops at the last
+  one it needs.
+- **It builds an answer only for events that pass the filter.** An event with no message stays in the answer, as today.
 
 ## Verification
 
-- On copies of the Boards of all three computers, old and new code give the same events and cursors: every event from the first in pages of
-  200, `last` of 1, 100, 1,000, and 16,000, and a poll from 50 cursors across the Board. Each runs with no filter, with a channel, with a
-  thread, with a label, and with `all`.
-- The same for a thread that moved to another channel, a label that a filter names and that was taken off later, a deleted thread, and entries
-  of another computer that arrive late.
+- On copies of the Boards of all three computers, `last` of 1, 100, 1,000, and 16,000 gives the same answer in old and new code, with no filter,
+  with a channel, with a label, and with `all`.
+- On the same copies, the whole read in pages gives every event exactly once, and each one equals the event that old code gives for it.
+- The same two on a copy where a channel with later replies and labels was renamed, and another was deleted.
+- A poll from 50 cursors across the Board gives the first 200 events after each cursor that pass its filter, compared with a filter over the
+  whole list of old code.
+- A test with two computers: an entry that arrives late is given once to a reader whose page ends beside it. It fails on `main`.
 - `cmod board wait` and `cmod board tail` get each new post while another program reads all events.
 
 ## Done when
@@ -91,9 +98,11 @@ none
 All of it before the release, on a copy of the Board of Jordan's Mac, old and new in one run, in processor time, each the median of 20 calls:
 
 - A poll that finds nothing new takes under 1 ms, and one that finds 20 new events under 20 ms.
-- A page of 200 from the oldest event takes under 50 ms.
-- The memory of `cmod serve` with that Board grows by less than 10 MB.
+- The median page of the whole read takes under 40 ms, and the longest under 250 ms.
+- The whole read gives each event once, with none missing.
+- The memory of `cmod serve` with that Board does not grow.
 
 ## Revisions
 
 1. A poll reads from its cursor and stops at its page.
+2. It keeps no index and searches none, folds the entries of channels, reads in the order of arrival, and measures every page.
