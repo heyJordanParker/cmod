@@ -241,13 +241,7 @@ export async function serve(): Promise<number> {
   const served = { isApiOn: false }
   const writeApps = () => writeAtomically(serveAppsPath(store), `${JSON.stringify({ url: apps.url, token: apps.token, ...(api === undefined ? {} : { api }) } satisfies ServeApps, null, 2)}\n`, { mode: 0o600 })
   await writeApps()
-  let step = 'finished its last check'
-  ending.signal.addEventListener('abort', () => {
-    setTimeout(() => {
-      process.stderr.write(`cmod serve: ${new Date().toISOString()} ends, because ${closingMs / 1000} s after it said it exits it had not ${step}\n`)
-      process.exit()
-    }, closingMs)
-  })
+  let step = 'answered the calls it took'
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => ending.abort(`it got ${signal}`))
   const stopParentCheck = whenParentEnds(() => ending.abort('the process that started it ended'))
   const profile: { startedAt: string | undefined; timer?: Timer } = { startedAt: undefined }
@@ -305,10 +299,13 @@ export async function serve(): Promise<number> {
   process.stdout.write(`unix:${socket}\n`)
   try {
     if (!ending.signal.aborted) await new Promise<void>((resolve) => ending.signal.addEventListener('abort', () => resolve(), { once: true }))
-    await checking
+    await Promise.race([checking, Bun.sleep(closingMs)])
     process.stderr.write(`cmod serve: ${new Date().toISOString()} exits, because ${String(ending.signal.reason)}\n`)
   } finally {
-    step = 'answered the calls it took'
+    setTimeout(() => {
+      process.stderr.write(`cmod serve: ${new Date().toISOString()} ends, because ${closingMs / 1000} s after it said it exits it had not ${step}\n`)
+      process.exit()
+    }, closingMs)
     await sessions.routes.drain()
     const taken = passing?.stop(false)
     sessions.stopPrograms()

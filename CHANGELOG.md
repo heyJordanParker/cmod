@@ -27,6 +27,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - During an update, `cmod serve` answers the reads it was given before it ends, and a command whose connection it refused sends its request again, where the read failed.
 - A session or a command no longer waits 30 s for an answer after `cmod serve` restarted, where its request stayed unsent.
 - A session list made while `cmod serve` restarts gives the provider it asks again 10 s of its own, where it left that provider out.
+- A background check of `cmod serve` that runs long as it exits no longer uses up the 5 s it has to answer the reads it took.
 
 ## [33.15.0] - 2026-12-23
 

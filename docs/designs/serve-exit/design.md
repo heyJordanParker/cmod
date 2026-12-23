@@ -73,7 +73,8 @@ none
 3. **From first principles:** the process knows when its work is done, so it ends itself. Nothing else can tell a finished process from a busy one.
 4. **Does today's Architecture support it?** Yes. The decision to exit has one place, `ending` in `serve`.
 
-- **From the moment `ending` aborts, the closing steps get at most 5 s.** The process then ends with `process.exit`, whether they finished or not.
+- **From its `exits, because` line, the closing steps get at most 5 s.** `cmod serve` writes the line once its last check ended, or after 5 s
+  without it. The process then ends with `process.exit`, whether the steps finished or not.
 - **When they finish sooner, it ends at once.**
 - **The first closing step answers the calls it took.** From `ending` on, `cmod serve` takes no new call. It answers the ones it took, and only then
   closes the mail, the records, and the connections. A held `poll` is no call: it ends empty at once.

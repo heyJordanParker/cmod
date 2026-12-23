@@ -12,6 +12,7 @@ import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import { claudeCodeHarness, sessionMetadataOf, settingsRow } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
+import { methodName, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { scripts, version } from '../package.json'
 import { capture } from '../src/process.js'
 import { keepRunning } from '../src/serve.js'
@@ -2028,6 +2029,35 @@ test.concurrent('a closing step of cmod serve that never finishes is cut 5 s aft
 
   expect(exitCode).toBe(0)
   expect(withoutExitLine(stderr)).toMatch(/cmod serve: \S+ ends, because 5 s after it said it exits it had not stopped its server\n$/)
+})
+
+test.concurrent('a last check of cmod serve that never ends is dropped, so cmod serve still closes and is not cut', async () => {
+  const home = await temporaryHome()
+  const stall = join(home, 'stall')
+  const env = await preloaded(
+    home,
+    `const { existsSync, unlinkSync } = require('node:fs')
+const file = Bun.file.bind(Bun)
+Bun.file = ((path, options) => {
+  const opened = file(path, options)
+  if (!String(path).endsWith('/preferences.json') || !existsSync(${JSON.stringify(stall)})) return opened
+  unlinkSync(${JSON.stringify(stall)})
+  return Object.assign(opened, { text: () => new Promise(() => process.stdout.write('stalled\\n')) })
+}) as typeof Bun.file
+`,
+  )
+  const serving = startCmodWith(home, env, 'serve')
+  await serving.waitForOutput('unix:')
+  const client = connectRpc({ call: addressCall(bunFetch, `unix:${join(home, '.local/share/cmod/serve.sock')}`), handle: () => Promise.resolve(null), clock: bunClock(true) })
+  clients.push(client)
+  await writeFiles(home, { stall: '' })
+  await client.request(methodName(storeInterface, 'changed'), ['preferences'])
+  await serving.waitForOutput('stalled')
+
+  serving.child.kill('SIGTERM')
+  const { exitCode, stderr } = await serving.done
+
+  expect([exitCode, withoutExitLine(stderr)]).toEqual([0, ''])
 })
 
 test.concurrent('a Board read and a post held open while cmod serve exits are both answered', async () => {
