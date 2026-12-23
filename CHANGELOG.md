@@ -4,26 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
-### Added
-
-- `cmod/Log.add({ mod, id, level, message, details, at, version?, contact?, session? })` lets a program outside a session, such as Herdr's session pane, write a failure to the Log, and `cmod log <mod>` and Settings print it with the time it failed, its versions, and its contact. A failure a program adds again counts once.
-- A harness provider's types hold what cmod-claude-code builds on: `linkRules` takes the names of the mods and answers `{ linked, placed, removed, watched }`, `releaseFiles` answers the files of a release, `messages` takes the session, `carries`, `sessionVariable`, `places`, `Handover`, and `SessionFacts.effort` exist, and `core/docs/session.md` says each.
-- A mod's `package.json` `"cmod"` key can name the harness its program adapts, `"harness": "claude-code"` beside `"program"`. `cmod setup` records it, and `cmod serve` runs that program from the mod's setup until its removal, so a mod that is set up while `cmod serve` runs starts at once. With no mod that names a harness, `cmod serve` runs `cmod-claude-code` as before.
-
-### Changed
-
-- `cmod check` writes its files first, one step after another, then runs every step that only reads, the release, the checkout, the type check, the lint, and both test runs, side by side, and prints each step in its order once it is done. `bun test` runs the test files four at a time, so each file gets the mod's preload. A `claude plugin validate` that Claude Code stops at its own time or memory limit runs again, up to 10 times, and fails as not finished, never as Claude Code refusing the mod. Claude Code gets 10 minutes to write the types, where it got 1.
-- A message that has reached no session of its agent files its thread for the Board after 1 hour, where it filed one after 5 minutes.
-- A mod's version is the `version` of its `package.json`, and the one in `.claude-plugin/plugin.json` only when `package.json` has none. `cmod check` writes the plugin's version into `package.json` once, and fails when the two differ, so `cmod publish` refuses a mod whose `package.json` has no version until `cmod check` writes it. `cmod new` writes both.
-
 ### Removed
 
 - **Breaking:** a row of `sessions.list` and of `cmod sessions list --json` has no `branches` and no `instance`. A session an agent started names the session that started it in `parent`, and `sessions.get(id).instance` and the answer of `session(id)` still name the session an `asAgent` session joined.
 
 ### Fixed
 
-- `cmod board tasks block <thread> --by <agent>`, `unblock`, `assign`, `create --for`, `tasks --blocked-by`, and `read --by` take an agent's id, short id, or name in any case, as an agent that posted on the Board holds it, so a block on an agent by its name ends once that agent posts. A name no agent has, or two agents have, is refused and says which.
-- A call to a harness provider ends after 30 s, and a call to `changePlugin`, `link`, `unlink`, `test`, or `types` after 600 s, where it waited without end.
 - A session that restarts or reloads stays one session: a message sent to it then enters it once it is up, where `cmod serve` started a second Claude Code process of it.
 - An update of cmod no longer leaves a computer without its Board and its sessions: `cmod serve` ends at once after it says it exits, and after 5 s at most, whatever it still holds open. It first answers the calls it took.
 - A `cmod` command run while `cmod serve` starts again waits for it up to 30 s, where it failed with `ECONNREFUSED`.
@@ -31,6 +17,33 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A session or a command no longer waits 30 s for an answer after `cmod serve` restarted, where its request stayed unsent.
 - A session list made while `cmod serve` restarts gives the provider it asks again 10 s of its own, where it left that provider out.
 - A background check of `cmod serve` that runs long as it exits no longer uses up the 5 s it has to answer the reads it took.
+
+## [33.19.0] - 2026-12-23
+
+### Added
+
+- A mod's `package.json` `"cmod"` key can name the harness its program adapts, `"harness": "claude-code"` beside `"program"`. `cmod setup` records it, and `cmod serve` runs that program from the mod's setup until its removal, so a mod that is set up while `cmod serve` runs starts at once. With no mod that names a harness, `cmod serve` runs `cmod-claude-code` as before.
+- A harness provider's types hold what an adapter builds on: `linkRules` takes the names of the mods and answers `{ linked, placed, removed, watched }`, `releaseFiles` answers the files of a release, `messages` takes the session, and `carries`, `sessionVariable`, `places`, `Handover`, and `SessionFacts.effort` exist. `core/docs/session.md` says each.
+
+### Changed
+
+- `cmod check` runs the steps that only read, the release, the checkout, the type check, the lint, and both test runs, side by side, after the steps that write files. `bun test` runs the test files four at a time, so each file gets the mod's preload. A `claude plugin validate` that Claude Code stops at its own time or memory limit runs again, up to 10 times, and fails as not finished, never as Claude Code refusing the mod. Claude Code gets 10 minutes to write the types, where it got 1.
+- A mod's version is the `version` of its `package.json`, and the one in `.claude-plugin/plugin.json` only when `package.json` has none. `cmod check` writes the plugin's version into `package.json` once, and fails when the two differ, so `cmod publish` refuses a mod whose `package.json` has no version until `cmod check` writes it. `cmod new` writes both.
+
+### Fixed
+
+- `cmod board tasks block <thread> --by <agent>`, `unblock`, `assign`, `create --for`, `tasks --blocked-by`, and `read --by` take an agent's id, short id, or name in any case, as an agent that posted on the Board holds it, so a block on an agent by its name ends once that agent posts. A name no agent has, or two agents have, is refused and says which.
+- A call to a harness provider ends after 30 s, and a call to `changePlugin`, `link`, `unlink`, `test`, or `types` after 600 s, where it waited without end.
+
+## [33.18.0] - 2026-12-23
+
+### Added
+
+- A program outside a session, such as Herdr's session pane, writes a failure to the Log with `cmod/Log.add({ mod, id, level, message, details, at, version?, contact?, session? })`. `cmod log <mod>` and Settings show it with the time it failed, its versions, and its contact. A failure the program adds again counts once.
+
+### Changed
+
+- A message that has reached no session of its agent files a thread on the Board after 1 hour, where it filed one after 5 minutes.
 
 ## [33.17.0] - 2026-12-23
 
