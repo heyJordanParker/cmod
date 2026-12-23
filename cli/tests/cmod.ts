@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { existsSync, writeFileSync } from 'node:fs'
-import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { readSteps, scriptsSha256, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
@@ -240,8 +240,16 @@ export async function writeLinked(home: string, checkout: string): Promise<void>
 export async function writeFiles(root: string, files: Record<string, string>): Promise<void> {
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true })
-    await Bun.write(join(root, path), text)
-    if (path.endsWith('.sh') || path.startsWith('bin/')) await chmod(join(root, path), 0o755)
+    const isProgram = path.endsWith('.sh') || path.startsWith('bin/')
+    if (!isProgram) {
+      await Bun.write(join(root, path), text)
+      continue
+    }
+    // A program that still runs from the old file keeps it, so the new text goes in beside it and replaces it by rename, as an installer does. Writing over it fails with ETXTBSY.
+    const next = `${join(root, path)}.new`
+    await Bun.write(next, text)
+    await chmod(next, 0o755)
+    await rename(next, join(root, path))
   }
 }
 
