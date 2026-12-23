@@ -1825,7 +1825,7 @@ test("a session list shows one row per agent: sessions that joined it asAgent sh
   const computer: Computer = { ...noSessions, sessions: () => listed.flatMap((id) => kept.get(id) ?? []), session: (session) => kept.get(session), start: async (task) => ({ id: SessionId.parse(String(task.id)), title: 'Answer the mail', openedBy: '', openedAt: at(17) }) }
   const { serve, fetch } = servedComputer({}, {}, { computer })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
-  const list = async () => (await app.request<SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}])).map((row) => ({ id: row.id, isRunning: row.isRunning, lastAt: row.lastAt, branches: 'branches' in row }))
+  const list = async () => (await app.request<SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}])).map((row) => ({ id: row.id, isRunning: row.isRunning, lastAt: row.lastAt, hasInstance: 'instance' in row || 'branches' in row }))
   const read = (session: string) => app.request<SessionData>(methodName(sessionsInterface, 'session'), [session])
   for (const id of ['early', 'late']) await app.request(methodName(sessionsInterface, 'start'), [{ id, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
 
@@ -1838,14 +1838,14 @@ test("a session list shows one row per agent: sessions that joined it asAgent sh
   const instanceGone = await list()
 
   expect(whole).toEqual([
-    { id: SessionId.parse('parent'), isRunning: true, lastAt: at(18), branches: false },
-    { id: SessionId.parse('other'), isRunning: false, lastAt: at(9), branches: false },
+    { id: SessionId.parse('parent'), isRunning: true, lastAt: at(18), hasInstance: false },
+    { id: SessionId.parse('other'), isRunning: false, lastAt: at(9), hasInstance: false },
   ])
   expect([parent.isRunning, parent.lastAt, late.instance]).toEqual([false, at(10), SessionId.parse('parent')])
   expect(withoutInstance.map((row) => row.id)).toEqual([SessionId.parse('parent'), SessionId.parse('other')])
   expect(instanceGone).toEqual([
-    { id: SessionId.parse('late'), isRunning: true, lastAt: at(18), branches: false },
-    { id: SessionId.parse('other'), isRunning: false, lastAt: at(9), branches: false },
+    { id: SessionId.parse('late'), isRunning: true, lastAt: at(18), hasInstance: false },
+    { id: SessionId.parse('other'), isRunning: false, lastAt: at(9), hasInstance: false },
   ])
   await app.close()
   serve.close()
@@ -1869,10 +1869,13 @@ test("a session list that names a parent returns the sessions that joined its ag
   const children = await ids({ parent: 'parent' })
   const none = await ids({ parent: 'other' })
   const rows = await ids({})
+  const fields = (await app.request<SessionData[]>(methodName(sessionsInterface, 'sessions'), [{ parent: 'parent' }])).flatMap((row) => Object.keys(row)).filter((key) => key === 'branches' || key === 'instance')
 
   expect(children.toSorted()).toEqual([SessionId.parse('elsewhere'), SessionId.parse('ended'), SessionId.parse('running')])
   expect(none).toEqual([])
   expect(rows).toEqual([SessionId.parse('parent'), SessionId.parse('other')])
+  expect(fields).toEqual([])
+  expect((await app.request<SessionData>(methodName(sessionsInterface, 'session'), ['running'])).instance).toBe(SessionId.parse('parent'))
   await app.close()
   serve.close()
 })

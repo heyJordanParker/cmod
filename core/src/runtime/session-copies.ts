@@ -14,7 +14,6 @@ export const withStatus = (row: Row, status: Row): Row => ({ ...Object.fromEntri
 export function applyChange(rows: Map<string, SessionData>, change: unknown): string | undefined {
   if (!isObject(change) || typeof change['session'] !== 'string') return undefined
   const session = change['session']
-  if ([...rows.values()].some((row) => row.branches?.some((branch) => branch === session) === true)) return undefined
   if (change['part'] === 'deleted' || change['data'] === null) rows.delete(session)
   else if (isObject(change['data'])) rows.set(session, change['data'] as SessionData)
   else if (isObject(change['status']) && rows.has(session)) rows.set(session, withStatus(rows.get(session) as Row, change['status']) as SessionData)

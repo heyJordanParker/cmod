@@ -1568,9 +1568,12 @@ export function routeSessions({
 
   const withAgent = (data: SessionData, own: DeviceId): SessionData => {
     if (data.device !== undefined && data.device.id !== own) return data
-    const agent = computer.agentOf(data.id, data.forkedFrom)
-    const instance = computer.isBranch(data.id) ? computer.agentSessions(agent)[0] : undefined
-    return { ...data, agent, ...(instance === undefined ? {} : { instance }) }
+    return { ...data, agent: computer.agentOf(data.id, data.forkedFrom) }
+  }
+  const withInstance = (data: SessionData, own: DeviceId): SessionData => {
+    if (data.device !== undefined && data.device.id !== own) return data
+    const instance = computer.isBranch(data.id) ? computer.agentSessions(computer.agentOf(data.id, data.forkedFrom))[0] : undefined
+    return instance === undefined ? data : { ...data, instance }
   }
   const agentRows = async (rows: readonly SessionData[]): Promise<SessionData[]> => {
     const branchesOf = new Map<string, SessionData[]>()
@@ -1600,7 +1603,7 @@ export function routeSessions({
   const viewOf = async (data: SessionData, countsTasks = false): Promise<SessionData> => {
     const [own, parents, rows] = await Promise.all([device(), countsTasks ? waitingParents(data.id) : new Set<string>(), keptRows(data.id)])
     const queued = new Set(await computer.queuedSessions())
-    const view = await withTask(restoreOf(withStatus(withAgent(data, own.id), registrationOf(data.id)), rows, queued))
+    const view = await withTask(restoreOf(withStatus(withInstance(withAgent(data, own.id), own.id), registrationOf(data.id)), rows, queued))
     return parents.has(data.id) && view.process !== undefined ? { ...view, process: { ...view.process, hasBackgroundWork: true } } : view
   }
 

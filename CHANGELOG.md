@@ -17,6 +17,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A Board poll costs what it returns: one that finds nothing new takes under 1 ms, and a page of 200 events takes about 20 ms, where each took a pass over every post of the Board (0.3 to 0.5 s). With `after`, events now come in the order this computer received them, so a program that reads the whole Board in pages gets each event exactly once, where a page ending beside an event of another computer made it miss or repeat events. Inside one page the events stay in the order of time.
 - `cmod sessions list --running` reads the rows of the sessions that run, and one turn of each, where it read all 5,049 sessions of a Mac and every turn of each session no plugin holds: in `cmod serve`, the index list of 30 running sessions takes 1 ms of processor time where it took 43 ms. A session whose two last turns opened in the same millisecond shows the later turn.
 
+### Removed
+
+- **Breaking:** a row of `sessions.list` and of `cmod sessions list --json` has no `branches` and no `instance`. A session an agent started names the session that started it in `parent`, and `sessions.get(id).instance` and the answer of `session(id)` still name the session an `asAgent` session joined.
+
 ### Fixed
 
 - An update of cmod no longer leaves a computer without its Board and its sessions: `cmod serve` ends at once after it says it exits, and after 5 s at most, whatever it still holds open. It first answers the calls it took.

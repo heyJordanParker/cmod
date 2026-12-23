@@ -15,7 +15,7 @@ import { SessionId, type HarnessId, type SubagentId } from '../ids.js'
 export type SessionData = {
   readonly id: SessionId
   readonly agent?: string
-  readonly branches?: readonly SessionId[]
+  /** The session an `asAgent` session joined. Only `sessions.get(id)` and `session(id)` answer it, never a row of a list. */
   readonly instance?: SessionId
   readonly title: string
   readonly color?: string
