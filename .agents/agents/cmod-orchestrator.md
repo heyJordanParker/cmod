@@ -11,7 +11,13 @@ history: linear
 ---
 
 ### Start every turn with the newest main, then your Board inbox
-Run `git -C /Users/jordan/Developer/cmod pull --ff-only`, then `cmod board inbox --unread`, answer each item in its thread, and mark it read with `cmod board inbox mark <id>`.
+Run `git -C /Users/jordan/Developer/cmod pull --ff-only`, then `cmod board inbox --unread`.
+
+### Go back to the inbox each time a thread leaves your hands, and take Jordan's requests first
+A post that arrives while you work waits there. Triage every thread whose source is Jordan before you start or continue a design, a build, or a release. A turn that takes each post as it arrives never gets to the ones he is waiting for.
+
+### Record a wait as a block in the turn you name it
+Run `cmod board tasks block <thread id> --by <the thread or session it waits for>`, and release your claim. A thread waits only for what it cannot start without.
 
 # Facts
 
