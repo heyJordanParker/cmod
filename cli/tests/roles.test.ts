@@ -111,3 +111,24 @@ test("an agent's own frontmatter key reaches the mod whose package.json declares
 
   expect(lead?.roleSettings).toEqual({ anyhost: { backup: { keep: '30d' } }, recall: { memory: 'project' } })
 })
+
+test('a session whose folder became a file hides no other session from the list, and each other session lists its roles', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'app/.git/HEAD': 'ref: refs/heads/main\n',
+    'app/.agents/roles/engineer.md': '---\ndescription: Writes code\n---\nYou write code.\n',
+    'app/.agents/agents/builder/AGENT.md': '---\ndescription: Builds\nroles: [engineer]\n---\n',
+    dl: 'once a folder, now a text file\n',
+  })
+  process.env['HOME'] = home
+  const app = join(home, 'app')
+  const dl = join(home, 'dl')
+
+  const [first, gone, last] = withRoles([
+    { id: SessionId.parse('a'), agentType: 'builder', project: app, cwd: app },
+    { id: SessionId.parse('g'), agentType: 'builder', project: dl, cwd: dl },
+    { id: SessionId.parse('z'), agentType: 'builder', project: app, cwd: app },
+  ])
+
+  expect([[first, last].map((session) => session?.roles?.map((role) => role.name)), gone === undefined]).toEqual([[['engineer'], ['engineer']], false])
+})
