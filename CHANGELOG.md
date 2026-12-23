@@ -23,6 +23,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A session list made while `cmod serve` restarts gives the provider it asks again 10 s of its own, where it left that provider out.
 - A background check of `cmod serve` that runs long as it exits no longer uses up the 5 s it has to answer the reads it took.
 - A message that reaches a session from the Board reads as a sentence that names the thread, such as `Fix the build is ready for you`, `Fix the build is assigned to you`, `Fix the build now has stage=build`, or `task canceled: Fix the build`, where `task.ready`, `task.assigned`, and `labels.changed` showed as raw JSON. A link in that line reads as its text, and a title that is cut ends at a whole word and a `…`. `boardPostOf` and `subjectOf` come from `@cmodjs/core/src/records.js`.
+- `--for`, `--by`, `assign`, `block`, and `read --by` name an agent first when a typed name is the name or short id of an agent, where a name that the cmod program also posted under, such as `cmod`, reached the program and not the agent. A name that no agent has still reaches the poster that has its id.
 
 ## [33.20.1] - 2026-12-23
 
