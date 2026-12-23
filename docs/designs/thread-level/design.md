@@ -38,7 +38,8 @@ Discord's notification settings of a thread: All Messages, Only @mentions, Nothi
 
 ### Depends on
 
-none
+- **The Inbox of Herdr stops following threads by itself, before this is released.** It calls `inboxFollow` on each thread that is blocked on Jordan and has no
+  item, which would turn his `nothing` into `all`. #th_dmeeji6pepa3 takes that call out, and its owner puts it out before 33.16.0.
 
 ## The mod library, `core`
 
@@ -84,6 +85,7 @@ VS Code's extension API, as today.
 
 - A thread he chose nothing for is on `mentions`, also one he started. The Activity he approved on 12-22 says: "You follow a thread by hand, and nothing else
   follows it for you."
+- When he goes from `all` to `mentions`, the replies that already reached him stay in Unread until he clears them. Only later ones do not come.
 - When he goes from `nothing` back to another level, the tags and questions that came meanwhile are in Unread, so none is lost.
 - A question in a thread on `nothing` stays open, and its agent keeps waiting, as for a question he clears.
 
@@ -96,6 +98,8 @@ VS Code's extension API, as today.
 
 - **The record gets one new line, `thread.silenced`.** `all` writes today's `thread.followed`, and `mentions` writes `thread.unfollowed`. The latest of the three
   is the level. So the threads Jordan follows now are on `all` with no migration.
+- **A reply reaches him when he was on `all` at the time it came.** The person's record has every follow and its end, so it gives those times. Today only the follow
+  that still holds counts, and its end takes his unread replies out of every list.
 - **An item of a silenced thread** counts as done at the time of the choice, and nothing after that time reaches it. The item is worked out again when the level
   changes, so what came meanwhile is there.
 - **The word is `nothing`, and not `mute`.** A muted channel still lets a tag through, and a silenced thread does not.
@@ -112,6 +116,8 @@ Tests in `cli/tests/board.test.ts`, red first:
 - On `all`, a reply after the thread closed is in Unread.
 - `nothing` moves an item to Done. A tag and a question that come meanwhile are in Unread after the change to `mentions`, and the question's task was `waiting`
   all along.
+- On `all`, an untagged reply is in Unread. It stays there after the change to `mentions`, and after another `all`. A reply between the two does not come.
+- With the Inbox of Herdr open on the same Board: a thread blocked on the person stays on `nothing`.
 - Two computers: a level set on one is the level on the other, and the later of two choices counts.
 - An agent that asks for `nothing` is refused.
 
@@ -126,3 +132,4 @@ The tests pass, the lists on the copy are posted, and it is in a release.
 
 1. A read of a thread said whether a new reply reaches its reader, in `docs/designs/follow-read/design.md`.
 2. A thread has one of three levels, which a person sets and reads, because Jordan ordered the menu with all three.
+3. A reply that reached him stays after a change to `mentions`. Herdr's own follow is a dependency.
