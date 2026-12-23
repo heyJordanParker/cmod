@@ -310,6 +310,30 @@ test('a thread shows the agent from the moment its post is taken into a running 
   expect([shown < 1_000, stillShown]).toEqual([true, thinking])
 })
 
+test("a thread keeps showing the agent through its eyes reaction and a turn that ends while other mail waits for it, until it answers", async () => {
+  const home = await homeWith(1)
+  await serve(home)
+  const agent = agentSession(home, 0)
+  await agent.start(async (text, say) => (text.includes('marker-1') ? say() : never(text, say)))
+  const jordan = person(home)
+  const { agent: agentId } = (await jordan.client.request('cmod/Sessions.session', [agent.session])) as { readonly agent: string }
+  const thinking = [`person+${agentId} thinking`]
+  const thread = await jordan.post(`${agent.mention} marker-1`)
+  await agent.entered(1)
+  await agent.working('busy')
+  await showsAt(jordan.client, thread, thinking)
+  await jordan.post(`${agent.mention} marker-2`)
+
+  await jordan.client.request('cmod/Board.react', [agent.session, thread, 'eyes'])
+  const afterEyes = await statusesOf(jordan.client, thread)
+  await agent.working('idle')
+  const afterTurn = await statusesOf(jordan.client, thread)
+  await jordan.client.request('cmod/Board.reply', [agent.session, thread, { text: 'on it' }])
+  await showsAt(jordan.client, thread, [])
+
+  expect([afterEyes, afterTurn]).toEqual([thinking, thinking])
+})
+
 test('a message stored twice under one key, as a second send from another computer is, enters once', async () => {
   const home = await homeWith(1)
   await serve(home)
