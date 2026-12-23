@@ -58,7 +58,7 @@ type ModelUsage = { input: number; output: number; cacheRead: number; cacheCreat
 5. **A new part has no `native`.** It goes out as its text alone, as a block of its own where the mod put it. Only in the first system message does it go where the harness takes a mod's part.
 6. **A loaded tool stays where it was loaded** while the part that loaded it is in `prompt`, and its entry in `tools` goes out as it came. Once a mod drops that part, `isLoaded` decides.
 7. **An answer reads the same twice.** The text in a reply equals the text of it in the next request.
-8. **Nothing is kept between two calls.** So each call can be sent again, and a middleware can get one request twice, with the same `id`.
+8. **Nothing is kept between two calls.** So each call can be sent again, and a middleware can get one request, or one reply, twice with the same `id`.
 
 ## The source of a part
 
