@@ -4,6 +4,28 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.15.0] - 2026-12-23
+
+### Added
+
+- `sessions.current.isActive` and `sessions.current.onActiveChange(listener)` say whether a person is looking at the session now. A session that is not active has one beat a minute, which starts as it comes to rest: a mod's `every` of a minute or more runs on it, and the mod's lines redraw once after it, so a line that reads once a minute is at most about a minute old. It draws at once when it becomes active. An open view, a toast, a question, and a press keep full pace. A mod gets this with its next release.
+- `cmod sessions read mail --json` shows where a message's time went: `askedAt`, `heardAt`, each `beforeMail` listener's `ms`, `turnAt`, and `deliveredAt`.
+
+### Changed
+
+- `cmod serve` answers a Board thread read, and the unread threads, from what it keeps as the Board changes, where it went through every post of the Board for each. On a copy of the Board of one Mac, a thread with 2 replies takes 0.02 ms of processor time, not 5 ms, the unread threads 1.4 ms, not 30 ms, and a thread with 703 replies 2.4 ms, not 10 ms. Every answer is the same.
+- A Board poll costs what it returns: one that finds nothing new takes under 1 ms, and a page of 200 events takes about 20 ms, where each took a pass over every post of the Board (0.3 to 0.5 s). With `after`, events now come in the order this computer received them, so a program that reads the whole Board in pages gets each event exactly once, where a page ending beside an event of another computer made it miss or repeat events. Inside one page the events stay in the order of time.
+- `cmod sessions list --running` reads the rows of the sessions that run, and one turn of each, where it read all 5,049 sessions of a Mac and every turn of each session no plugin holds: in `cmod serve`, the index list of 30 running sessions takes 1 ms of processor time where it took 43 ms. A session whose two last turns opened in the same millisecond shows the later turn.
+
+### Fixed
+
+- A message a session got as one line, or inside a command, is marked `taken` once its row is in the conversation's file, so it no longer stays `held` or enters a second time after a restart.
+- A session says again that it has a message when `cmod serve` sends it that message once more, so a report lost while `cmod serve` was down no longer makes each later message of the thread wait 30 seconds.
+- A thread's posts enter a restarted session in order: none passes an earlier one the old process had.
+- A message that arrives while a turn stops enters after the ones that waited for that turn.
+- A person's post reaches an agent of its thread. A message is now `queued`, `sent`, `starting`, `held`, or `taken`, and only the session's own word that it is in the conversation ends it, as in Amazon SQS. `cmod serve` asks each session about the messages it holds every 30 seconds, so a lost report, a restart of `cmod serve`, or a killed session costs seconds and never the message, and it enters once. A post stored while the mail database was locked or before `cmod serve` stopped is queued afterwards. A session that does not start stops no other: the agent's own session is tried, and a message nobody has for 5 minutes files a Board task. A person's post can no longer be refused or discarded by a mod. The first start marks each message an older cmod handed to a session and heard nothing about as `withdrawn`, and sends none of them a second time.
+- `cmod sessions read mail` shows these states, where it showed `queued`, `delivered`, and `failed`.
+
 ## [33.14.0] - 2026-12-23
 
 ### Added
