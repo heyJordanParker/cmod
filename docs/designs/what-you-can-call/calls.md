@@ -80,20 +80,35 @@ cmod board files       upload  download
 - versions                         read --history
 - labels                           a list carries the names a post needs
 - poll, wait, onEvent              tail
+- schedule, schedule cancel        schedules create, schedules delete
+- upload, download                 files upload, files download
+- inbox restore-follows            nothing. It undid one cleanup, and that is done
 - --board <name>                   a test user, by #th_hanlkqile7al
 ```
 
 A mod also has two listeners that no agent sees: one that decides its agent's calls, and one that sees its own post before it is written.
 
-## Everything else, unchanged
+## Everything else
 
 ```text
-cmod computers   list                             add and remove are anyhost's: anyhost computers add, remove
+cmod computers   list                             your computers, this one marked
 cmod workspace   list  close                      the spaces, tabs, and splits of all your computers
 cmod terminal    screen  press  show              a session's terminal
 cmod ui          list  draw  press  open  close   what mods show in a session
+                 show  follow                     for an app that draws them
 cmod telemetry   sum  query                       what sessions cost and did
-cmod install, list, update, remove, and the other commands for mods
+                 commit                           for a git hook
+cmod roles                                        the roles and agents a session in a folder gets
+cmod log                                          each mod's failures and warnings
+cmod run <file>                                   a script that drives your sessions
+cmod install  list  update  remove  enable  disable  try             use mods
+     options  hotkeys  secrets  settings  data  rules                set them up
+     new  link  unlink  watch  check  publish  setup  teardown       build them
+cmod serve  program  download                     what cmod and its mods run themselves
+```
+
+```diff
+- cmod device                      cmod computers list
 ```
 
 anyhost keeps two commands of its own, `anyhost computers` and `anyhost backup`, because without anyhost there is no other computer and no backup.
