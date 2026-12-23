@@ -106,9 +106,12 @@ None from cmod alone. What Jordan approves here, and each client then builds:
 | while he reads | the page itself, live and whole, with no scroll bar of its own | the same |
 | the page moves, or a new version comes | it changes in place, with no notification | the same, once a second at most |
 | he presses it | the button works | the same, and the page shows it at once. What he set stays |
+| he types in a field of it | at once | each key shows in about 0.08 s |
+| he drags in it | smooth | about 15 steps a second in a softer picture, and sharp again 0.2 s after he lets go |
 | a button that answers | its text goes into the reply box, or into the session's message box in a conversation | its text goes into the prompt, or into Herdr's reply box |
 
-An animation is smooth in the web app. In a terminal it moves once a second, and several pages on the screen share that second. A page off the screen is paused in both.
+An animation is smooth in the web app. In a terminal it moves once a second, and several pages on the screen share that second. While he works in one page, the
+other pages of that session stand still. A page off the screen is paused in both.
 
 ## Architecture
 
@@ -131,10 +134,15 @@ ends with the last. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a lo
 - **A press reaches the page's button** in 24 ms, and what it set stays.
 - **The browser** takes 110 MB and 5% of a core for one page that changes once a second, 248 MB and 11% for five, and 419 MB and 18% for ten, at the full sharpness of
   his screen.
-- **Not measured, and measured before he reads this:** several terminals at once, and typing, a slider, or a drag inside a page, in #th_ezclck6pcsng. A page in Herdr's own
-  thread view, and how Herdr's window paints one, in #th_2roeywfyxxxm. Every run so far drew the page through Claude Code.
+- **Not measured, and measured before he reads this:** a page in Herdr's own thread view, and how Herdr's window paints one, in #th_2roeywfyxxxm. Every run so far drew the
+  page through Claude Code.
 - **Typing:** the slowest 5% of keys take 8 to 9 ms with a page that changes once a second, as with none. At 5 a second they take 113 to 145 ms. So a session sends its terminal
   one full picture a second for all its pages together, only when a page changed, and one at once after a press.
+- **Five terminals at once,** each with a page that changes once a second: a typical key takes 2 to 3 ms, as with no page (#th_ezclck6pcsng-4k27pj).
+- **While he works in a page** it gets up to 5 pictures a second, and he types in the page then and not in the prompt. At one a second a key in a field shows after 0.8 s, at
+  5 after 0.08 s. A drag gets no limit and half the sharpness, which is 15 pictures a second, and one sharp picture at its end.
+- **In a post of the web app** the same page draws live and whole between two paragraphs, and its button works (#th_xzfvrvsce4zv-4kbmpj). The page sets no zoom, and each
+  client sets its own sharpness.
 
 ## Verification
 
