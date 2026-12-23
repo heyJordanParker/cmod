@@ -16,7 +16,7 @@ async function committedMod(home: string, build: string, manifest: Record<string
   const root = join(home, 'cmod')
   await writeFiles(root, {
     '.claude-plugin/plugin.json': JSON.stringify({ name: 'cmod', version: '0.2.0' }),
-    'package.json': JSON.stringify({ name: 'cmod', cmod: { program: 'hello' } }),
+    'package.json': JSON.stringify({ name: 'cmod', version: '0.2.0', cmod: { program: 'hello' } }),
     'cli/package.json': JSON.stringify({ ...manifest, cmod: { build, output: 'dist' } }),
     'cli/src/main.ts': 'console.log("hello")\n',
     'CHANGELOG.md': releasedChangelog,
@@ -34,7 +34,7 @@ test('publish refuses a mod whose cli/ declares a program the root package.json 
   const root = join(home, 'hello-mod')
   await writeFiles(root, {
     '.claude-plugin/plugin.json': JSON.stringify({ name: 'hello-mod', version: '0.2.0' }),
-    'package.json': JSON.stringify({ name: 'hello-mod', cmod: { install: './setup/install.sh' } }),
+    'package.json': JSON.stringify({ name: 'hello-mod', version: '0.2.0', cmod: { install: './setup/install.sh' } }),
     'cli/package.json': JSON.stringify({ name: 'hello', cmod: { build: 'true', output: 'dist' } }),
   })
 
@@ -51,7 +51,7 @@ test('cmod publish refuses a file: dependency', async () => {
   const root = join(home, 'hello-mod')
   await writeFiles(root, {
     '.claude-plugin/plugin.json': JSON.stringify({ name: 'hello-mod', version: '0.2.0' }),
-    'package.json': JSON.stringify({ name: 'hello-mod', dependencies: { '@cmodjs/core': 'file:../cmod/core/cmodjs-core-0.1.1.tgz', shared: 'link:shared' } }),
+    'package.json': JSON.stringify({ name: 'hello-mod', version: '0.2.0', dependencies: { '@cmodjs/core': 'file:../cmod/core/cmodjs-core-0.1.1.tgz', shared: 'link:shared' } }),
   })
 
   const result = await cmod(home, 'publish', root, '--dry-run')
@@ -233,7 +233,7 @@ test('publish refuses a version the committed CHANGELOG.md has no section for, a
 
 test("a mod's marketplace lists the cmod plugin from cmod's release branch, so its cmod dependency follows each cmod release", async () => {
   const home = await temporaryHome()
-  const root = await committedHooksMod(home, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0' }), 'package.json': JSON.stringify({ name: 'demo' }) })
+  const root = await committedHooksMod(home, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0' }), 'package.json': JSON.stringify({ name: 'demo', version: '0.2.0' }) })
 
   const result = await cmod(home, 'publish', root, '--dry-run')
 
@@ -243,7 +243,7 @@ test("a mod's marketplace lists the cmod plugin from cmod's release branch, so i
   expect(listed[1]).toEqual({ name: 'cmod', description: 'Claude Mod Manager: runs the uninstall step of each mod Claude Code removes', source: { source: 'url', url: 'https://github.com/heyJordanParker/cmod.git', ref: 'release' } })
 })
 
-const dependsOnOther = { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0', dependencies: [{ name: 'other', version: '>=0.9.0' }] }), 'package.json': JSON.stringify({ name: 'demo' }) }
+const dependsOnOther = { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0', dependencies: [{ name: 'other', version: '>=0.9.0' }] }), 'package.json': JSON.stringify({ name: 'demo', version: '0.2.0' }) }
 
 const otherEntry = { name: 'other', description: 'Another mod', source: { source: 'url', url: 'https://github.com/owner/other.git', ref: 'release' } }
 
@@ -305,7 +305,7 @@ test('publish refuses a dependency installed nowhere here before it builds anyth
 
 const demoRequiring = (range: string) => ({
   '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0', dependencies: [{ name: 'cmod', version: range }] }),
-  'package.json': JSON.stringify({ name: 'demo' }),
+  'package.json': JSON.stringify({ name: 'demo', version: '0.2.0' }),
   'node_modules/@cmodjs/core/package.json': JSON.stringify({ name: '@cmodjs/core', version: '5.1.0' }),
   'node_modules/@cmodjs/core/records.js': "export const oldestCmodVersion = '5.0.0'\n",
 })
@@ -363,7 +363,7 @@ async function committedHooksMod(home: string, files: Record<string, string> = {
   const root = join(home, 'demo')
   await writeFiles(root, {
     '.claude-plugin/plugin.json': JSON.stringify({ name: 'cmod', version: '0.2.0' }),
-    'package.json': JSON.stringify({ name: 'cmod' }),
+    'package.json': JSON.stringify({ name: 'cmod', version: '0.2.0' }),
     'hooks/hooks.json': JSON.stringify({ description: 'demo hooks module', modules: ['./register.ts'] }),
     'hooks/register.ts': "import { greet } from '../src/greet.js'\n\nexport function register(on) {\n  on('session.start', greet)\n}\n",
     'src/greet.ts': "export async function greet($, e, next) {\n  await $.ui.toast('hello')\n  return next(e)\n}\n",
@@ -450,7 +450,7 @@ test('publish writes a control character in the bundle as a \\u escape, so a rea
 test('a "files" list in package.json limits the release to its paths, .claude-plugin/, package.json, tsconfig.json, the README, the license, and the changelog', async () => {
   const home = await temporaryHome()
   const root = await committedHooksMod(home, {
-    'package.json': JSON.stringify({ name: 'cmod', files: ['hooks', 'src'] }),
+    'package.json': JSON.stringify({ name: 'cmod', version: '0.2.0', files: ['hooks', 'src'] }),
     'tsconfig.json': JSON.stringify({ compilerOptions: { jsx: 'react', jsxFactory: 'h' } }),
     'README.md': '# Greeter\n',
     LICENSE: 'MIT\n',
@@ -470,7 +470,7 @@ test('a "files" list in package.json limits the release to its paths, .claude-pl
 test('a "files" list releases a path it names in cli/, and leaves out the rest of cli/', async () => {
   const home = await temporaryHome()
   const root = await committedHooksMod(home, {
-    'package.json': JSON.stringify({ name: 'cmod', files: ['hooks', 'src', 'cli/bin/launch'] }),
+    'package.json': JSON.stringify({ name: 'cmod', version: '0.2.0', files: ['hooks', 'src', 'cli/bin/launch'] }),
     'cli/bin/launch': '#!/bin/sh\necho launched\n',
     'cli/src/main.ts': 'console.log("the program")\n',
   })
@@ -486,7 +486,7 @@ test('a "files" list releases a path it names in cli/, and leaves out the rest o
 test('a "files" list that leaves out the install step still releases its folder, so the mod installs', async () => {
   const home = await temporaryHome()
   const root = await committedHooksMod(home, {
-    'package.json': JSON.stringify({ name: 'cmod', files: ['hooks', 'src'], cmod: { install: './setup/install.sh' } }),
+    'package.json': JSON.stringify({ name: 'cmod', version: '0.2.0', files: ['hooks', 'src'], cmod: { install: './setup/install.sh' } }),
     'setup/install.sh': '#!/bin/sh\necho installed\n',
   })
 
@@ -516,7 +516,7 @@ test('publish refuses a plugin.json whose userConfig differs from the options de
 
 test('publish refuses a "files" path that matches no file in the mod', async () => {
   const home = await temporaryHome()
-  const root = await committedHooksMod(home, { 'package.json': JSON.stringify({ name: 'cmod', files: ['hooks', 'skills'] }) })
+  const root = await committedHooksMod(home, { 'package.json': JSON.stringify({ name: 'cmod', version: '0.2.0', files: ['hooks', 'skills'] }) })
 
   const result = await cmod(home, 'publish', root, '--dry-run')
 
@@ -599,7 +599,7 @@ test('publish asks the build for every machine in CMOD_MACHINES, and refuses a r
 test('publish builds only the machines the "os" and "cpu" keys of package.json list', async () => {
   const home = await temporaryHome()
   const root = await committedMod(home, 'mkdir -p dist && echo "$CMOD_MACHINES" > "$HOME/machines" && for machine in $CMOD_MACHINES; do echo hello > dist/hello-$machine; done')
-  await writeFiles(root, { 'package.json': JSON.stringify({ name: 'cmod', os: ['darwin'], cpu: ['arm64'], cmod: { program: 'hello' } }) })
+  await writeFiles(root, { 'package.json': JSON.stringify({ name: 'cmod', version: '0.2.0', os: ['darwin'], cpu: ['arm64'], cmod: { program: 'hello' } }) })
   await spawned(['git', '-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qam', 'macOS on arm64']).exited
 
   const result = await cmod(home, 'publish', root, '--dry-run')
@@ -611,7 +611,7 @@ test('publish builds only the machines the "os" and "cpu" keys of package.json l
 
 test("a mod's marketplace lists what the cmod plugin depends on too, since Claude Code resolves cmod's dependencies in the mod's marketplace", async () => {
   const home = await temporaryHome()
-  const root = await committedHooksMod(home, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0' }), 'package.json': JSON.stringify({ name: 'demo' }) })
+  const root = await committedHooksMod(home, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0' }), 'package.json': JSON.stringify({ name: 'demo', version: '0.2.0' }) })
   await writeFiles(home, {
     'cache/cmod/.claude-plugin/plugin.json': JSON.stringify({ name: 'cmod', version: '25.2.2', dependencies: [{ name: 'cmod-claude-code', version: '>=1.0.0' }] }),
     'cache/harness/.claude-plugin/plugin.json': JSON.stringify({ name: 'cmod-claude-code', version: '1.0.0', description: 'Claude Code for cmod', repository: 'https://github.com/owner/cmod-claude-code' }),
