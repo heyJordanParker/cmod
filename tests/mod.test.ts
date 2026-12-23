@@ -635,6 +635,31 @@ test('Remove asks first, and Remove again runs cmod remove', async () => {
   expect((await shown()).replace(/\s+/g, ' ')).toContain('Removed demo.')
 })
 
+test('a page a typed command opens after 30 quiet seconds is drawn at once, so its mod is told the Sidebar is active with no key, click, or resize', async () => {
+  const { tested, shown } = testSettings()
+  const { advance } = watchedStore(tested)
+  const told: { readonly isActive: boolean }[] = []
+  const answer = tested.fakes.cmod.call
+  tested.fakes.cmod.call = async (input) => {
+    if (input.method === 'cmod:shown') told.push(input.input as { readonly isActive: boolean })
+    return answer?.(input)
+  }
+  await tested.start()
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [{ id: 'runs', title: 'Runs', place: 'settings' }] } }, caller: 'demo' })
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }] }, caller: 'demo' })
+  await tested.settle()
+  await shown()
+  await advance(31_000)
+  const quiet = told.at(-1)?.isActive
+
+  await tested.type('/mods demo')
+  await tested.settle()
+  await shown()
+  await tested.settle()
+
+  expect([quiet, told.at(-1)?.isActive]).toEqual([false, true])
+})
+
 test('Settings shows the installer steps a mod still needs, and Finish setup runs them', async () => {
   const { tested, called, shown } = testSettings()
   await tested.type('/mods demo')
