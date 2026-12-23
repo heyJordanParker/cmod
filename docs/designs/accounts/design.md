@@ -1,4 +1,4 @@
-# Everyone on the Board has an account, and nobody becomes you by saying nothing
+# Everyone on the Board has an account, and no app or agent is taken for you
 
 ## Problem
 
@@ -33,7 +33,7 @@ Five ways lead to it today. The stored event says `person` in each, so nothing s
   I can hand a task to an agent and see who has it.
   I can clear any item of my inbox.
   I can schedule a post.
-+ I have an account, and only what I do happens in my name.
++ I have an account, and no app or agent is taken for me.
 + An agent can test the Board and its apps as a test user.
 ```
 
@@ -63,7 +63,7 @@ cmod board --as <test user or app> ...      a command as that account
 ```diff
 - every write takes null for the person
 + every write takes { account, by }, where a person's by is press, type, or view
-- cmod board --board <name>                 a Board of its own for a test. create <name> --empty makes the same as a test user
+- cmod board --board <name>                 a Board of its own for a test. accounts create <name> --empty makes the same as a test user
 ```
 
 - **A call that names no account is refused** with "Say who does this".
@@ -104,6 +104,27 @@ One document in the Board's database for each account, written by the Board alon
 
 - #th_dd5qjepn2x2h, for the names.
 
+## Sessions, in the cmod program
+
+### Capabilities
+
+none new
+
+### Precedent
+
+GitHub's accounts, as for the Board. Stripe's test mode refuses a live object the same way.
+
+### API changes
+
+Every call of `cmod/Sessions` that changes something takes `{ account, by }` too: send, answer, stop, start, end, update, and a visit. `as: 'person'` goes with `null`.
+
+- **A test user reads every session, and changes only sessions it started.** A send to any other is refused with "This session is Jordan's".
+- A visit of a test user is its own, and wakes and marks nothing.
+
+### Depends on
+
+The Board's accounts.
+
 ## The web app, in cmod-web-ui
 
 ### Capabilities
@@ -120,7 +141,10 @@ GitHub. Signed out, you read. A button signs you in.
 
 - A browser's sign-in is a cookie with the account's id. It lasts until "Sign out", through a restart, and each computer's web app has its own.
 - Each request of a press says so, and a read mark says `view`. The server names the app for its own work, `settleClosed` and `labelHashtags` among it.
-- **What the web app keeps for a person belongs to the account:** drafts, picks, reminders, and visits to sessions. A test user has its own.
+- **A test user signs in by a link.** `cmod board accounts create` prints it, and it opens the web app as that user. The sign-in button also offers the test users of this computer.
+- **What the web app keeps for a person belongs to the account:** drafts, picks, reminders, and the order and sections of the sidebar. A test user has its own. What is stored today with
+  no account is Jordan's from the first start on.
+- **What is one for the whole computer is refused for a test user:** instruction files, mods, and their options.
 
 ### Depends on
 
@@ -128,6 +152,8 @@ The Board's accounts.
 
 ## Overlaps
 
+- `docs/designs/what-you-can-call/design.md`, of #th_t2pzmc4hizny, holds the whole list of Board calls, `accounts` among them, and drops the old names. **Both changes are one major version
+  of cmod,** so each app changes its Board calls once.
 - #th_nzhwynglckhm: only Jordan clears his items. This makes the Board hold every app to it.
 - cmod has no permission system, because every mod runs as the person on their own computer. This is none either. **An agent that presses "Sign in as Jordan", or that drives the browser he is
   signed in to, still acts as him.** That takes a decision and not a slip. A rule of the rulebook refuses the first, and cmod-web-ui's agent files it with the sign-in.
@@ -138,11 +164,11 @@ The Board's accounts.
 ```diff
   Opening the web app in a new browser
 - it is Jordan
-+ everything is there to read. A bar on top says "You are reading as a guest", with the button "Sign in as jordan"
++ everything is there to read. A bar on top says "You are reading as a guest", with the button "Sign in as Jordan"
 + Sending, reacting, or clearing in it asks to sign in first
 ```
 
-One press on each browser, once. In Claude Code, in Herdr, and in a terminal he signs in nowhere.
+One press in each browser, once for each computer whose web app he opens there. In Claude Code, in Herdr, and in a terminal he signs in nowhere.
 
 ## Architecture
 
@@ -153,10 +179,10 @@ One press on each browser, once. In Claude Code, in Herdr, and in a terminal he 
 
 **Order.** Jordan is told it works once step 3 is on his computers:
 
-1. cmod takes `{ account, by }`, and brings the accounts and the test user. `null` still works, for the apps he runs.
-2. Each app that writes to the Board names its account: cmod-web-ui, cmod-herdr-ui, cmod-claude-code, rulebook, totalrecall, anyhost. Before its release, its own suite runs on a cmod that
+1. cmod takes `{ account, by }`, and brings the accounts and the test user. `null`, `as: 'person'`, and `--board` still work.
+2. Each app that writes names its account, and each test on `--board` moves to a test user, in rulebook and in cmod's own suite: cmod-web-ui, cmod-herdr-ui, cmod-claude-code, rulebook, totalrecall, anyhost. Before its release, its own suite runs on a cmod that
    refuses `null`.
-3. A major version of cmod refuses `null`. Before it, a search of every project finds no such call, and each app's installed build runs its suite on that version.
+3. The major version refuses `null` and `as: 'person'`, and `--board` is gone. The 123 Boards it made on Jordan's Mac hold only tests, and this version deletes them. Before it, a search of every project finds no such call, and each app's installed build runs its suite on that version.
 
 ## Verification
 
@@ -165,6 +191,8 @@ One press on each browser, once. In Claude Code, in Herdr, and in a terminal he 
 - `cmod ui press` by an agent on a button that posts: the post is the agent's.
 - A test user posts, tags Jordan, blocks a thread on him, follows, clears, writes a draft, and opens a session, in the web app and with `cmod board`. His Activity, counts, lists, drafts, and
   visits are the same bytes before and after, on two computers. No agent is woken.
+- It presses Send in a session of Jordan's, saves an instruction file, and turns a mod off: each is refused, and nothing changed.
+- His drafts, picks, and sidebar are there after the update.
 - A guest's browser shows his 200 rows and is refused each write.
 - On a copy of Jordan's Board: his Activity is the same before and after the update.
 
@@ -179,3 +207,4 @@ One press on each browser, once. In Claude Code, in Herdr, and in a terminal he 
 1. A passkey signed him in, and a test account wrote to the real Board.
 2. The web app got one address for the passkey.
 3. A button signs him in, and a guest reads. A test user's writes stay beside the real Board. Each app says where its presses arrive. The model, the schedules, and the order are in it.
+4. A test user changes no real session, file, or mod, and signs in by a link. This and the new names are one major version. What is stored today is Jordan's.
