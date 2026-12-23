@@ -3,6 +3,7 @@
 [design.md](design.md) is done when these pass.
 
 - A saved request of Claude Code gives every source in [types.md](types.md), and `writeRequest` gives the same bytes. So does each of the last 200 requests that the pool saw.
+- The eight requests that total recall once misread pass through the adapter and then through total recall. Each has its test in total recall's `cli/tests/filter.test.ts`, and [person.md](person.md) lists them.
 - The example in the design changes a request of `fake`, and one of Claude Code, with the same code. Two mods change one request in their order.
 - A sentence of the harness is changed in a saved request: its part comes back `unknown` and whole. A turn whose start is not recognized has the purpose `unknown`.
 - A 500 KB request through the real `cmod serve` on devbox, with one middleware and without: the middle of 20 differs by less than 75 ms.
