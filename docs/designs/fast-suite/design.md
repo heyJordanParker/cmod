@@ -12,6 +12,13 @@ Where the time goes, from that run's log on #time:2026-12-23T16:07Z:
 - **91 of its 1,204 tests take over 5 s each, 980 s in all.** Many of them wait for one of cmod's own time limits to pass. A harness that never answers, for example, is
   given up after 10 s, and a test of that waits the 10 s.
 
+**On Jordan's Mac the program's tests took 612 s,** at a load of 77 to 182 (#th_2r6vo7qjjm62-4oaypj). All files together take 4,689 s in 8 processes, so there no order of the
+files helps. The ten slowest, each run alone, show where it goes (#th_2r6vo7qjjm62-4pbnpj):
+
+- 342 of their 365 s of processor time are in the cmod programs the tests start, 1,035 of them. The tests themselves take 23 s.
+- `serve.test.ts`, `task.test.ts`, and `history.test.ts` hold 207 s of it.
+- 778 of their 1,143 s pass with no processor at work: a limit of cmod, or the wait for a processor. Which of the two is not known.
+
 12 of the last 62 runs of `main` failed on a test that passes in other runs, and each one costs a whole run more: #th_zgozezdrdrxi.
 
 ## The cmod program, `cli`
@@ -23,7 +30,7 @@ none
 ### Precedent
 
 GitHub Actions' own matrix, for running parts of a suite at the same time. Go's `testing/synctest`, for a test that waits for a time limit: the test gives the program its clock,
-and no test sleeps through a real one.
+and no test sleeps through a real one. Go's own `cmd/go` tests, for the program run inside the test: its test binary runs `main` for each command, with no second build.
 
 ### API changes
 
@@ -46,21 +53,26 @@ none
 
 1. **One Precedent for each part?** Yes, as above.
 2. **Does cmod's own Precedent still hold?** Yes. Nothing a person uses changes.
-3. **From first principles:** a run is as long as its longest part. A part is as long as what it computes, and never as long as what it waits for.
+3. **From first principles:** a run is as long as its longest part, and on a full Mac as long as the sum of its work. So the starts go first, then the waits, then the order.
 4. **Does today's Architecture support it?** The waits are set in many places. They move to one.
-5. **One call for each action?** Yes. `startCmod(home, { timeScale: 10 })` starts a cmod whose limits pass ten times sooner.
+5. **One call for each action?** Yes. `cmod(home, ...args)` runs a command inside the test, and `startCmod(home, ...)` starts the real program.
 
+- **Only a test of a start, a stop, a crash, or an update starts the real program.** Every other one calls `runCommand(argv, { home, env, cwd, stdout, stderr })`, which
+  `cli/src/main.ts` calls too, so both run the same code. What a command reads from its process, its folders, its environment, and its output, it gets from that one argument.
+  `serveIn(home)` runs `cmod serve` in the test the same way, with a clock the test moves. The builder starts with the three files that hold 207 s, and measures after each.
+- **One test in each of those files** keeps the real program for the same command, so a fault of the built program still shows.
 - **`test.yml` runs four jobs at once:** the lint rules, core, and both checks; the program's tests in two jobs; and the plugin. The repository is public, so a job costs nothing.
   A last job named `test` fails when one of them did, so the release waits for one name as today.
 - **The longest file starts first.** Each run writes how long each file took, and the next one shares the files out by that. Bun keeps those times in `test-timings.json` already.
 - **`serve.test.ts` becomes three files** by what they test: a session's start and end, harnesses and their programs, and the service itself. No test changes.
-- **Every time limit of the program goes through one function,** `limit(ms)` in `cli/src/limits.ts`, which divides by `CMOD_TIME_SCALE`. A check in the lint rules refuses a timer
+- **For the tests that keep the real program, every time limit goes through one function,** `limit(ms)` in `cli/src/limits.ts`, which divides by `CMOD_TIME_SCALE`. A check in the lint rules refuses a timer
   set in another way. A test sets the scale only when the passing of a limit is what it tests. Every other test keeps the real limits, so a busy computer fails none of them.
 - **A test that waits for a change waits for that change.** `Bun.sleep` stays only where the test shows that nothing happens.
 
 ## Verification
 
 - The time of each job in the run of the last commit, before and after.
+- The starts of the program and the processor time of each changed file, before and after, by the probe of #th_2r6vo7qjjm62-4pbnpj.
 - `sessions read state names the agent a session was changed to`: its cause is named, since the program itself may answer wrong there. It is fixed where it is.
 - 20 runs in a row of the program's tests on GitHub, with no failure.
 - The count of tests is the same or higher.
@@ -74,3 +86,4 @@ none
 ## Revisions
 
 - 1
+- 2: the tests run cmod inside themselves, because the starts of the program are most of the work on the Mac.
