@@ -438,6 +438,12 @@ export const cmodPlugin = defineMod({
       if (isBuildCheckDue) void followBuildFailures()
     }
     sessions.current.onTurnEnd(stopWorking)
+    for (const event of ['turn.start', 'turn.step', 'turn.complete', 'prompt.submit', 'session.receive', 'ui.press', 'ui.scroll'] as const) {
+      router.add(event, async (e, next) => {
+        parts?.touch()
+        return next(e)
+      })
+    }
     router.add('turn.start', async (e, next) => {
       if ((e as typeof e & { readonly agentId?: string }).agentId === undefined) {
         isWorking = true

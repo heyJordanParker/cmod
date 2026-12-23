@@ -136,6 +136,34 @@ function callSummary(input) {
   const named = [input["command"], input["file_path"], input["path"], input["pattern"], input["url"], input["query"], questionOf(input), input["description"], input["prompt"]].find((value) => typeof value === "string");
   return firstLine(typeof named === "string" ? named : JSON.stringify(input)).slice(0, summaryChars);
 }
+function leadingJson(text) {
+  let depth = 0;
+  let isInString = false;
+  for (let at = 0;at < text.length; at += 1) {
+    const char = text[at];
+    if (isInString) {
+      if (char === "\\")
+        at += 1;
+      else if (char === '"')
+        isInString = false;
+    } else if (char === '"')
+      isInString = true;
+    else if (char === "{" || char === "[")
+      depth += 1;
+    else if ((char === "}" || char === "]") && --depth === 0)
+      return parsedJson(text.slice(0, at + 1));
+  }
+  return;
+}
+function parsedJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      return;
+    throw error;
+  }
+}
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -427,7 +455,7 @@ async function linkedCheckoutsOf(read, knownMarketplaces, links) {
   for (const [marketplace, folder] of linkedMarketplacesOf(knownMarketplaces, links)) {
     const path = `${folder}/.claude-plugin/marketplace.json`;
     const text = await read(path);
-    const manifest = text === undefined ? undefined : parsedJson(text, path);
+    const manifest = text === undefined ? undefined : parsedJson2(text, path);
     const plugins = isObject(manifest) && Array.isArray(manifest["plugins"]) ? manifest["plugins"] : [];
     for (const plugin of plugins)
       if (isObject(plugin) && typeof plugin["name"] === "string" && typeof plugin["source"] === "string")
@@ -435,7 +463,7 @@ async function linkedCheckoutsOf(read, knownMarketplaces, links) {
   }
   return checkouts;
 }
-function parsedJson(text, path) {
+function parsedJson2(text, path) {
   try {
     return JSON.parse(text);
   } catch (error) {
@@ -567,7 +595,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.14.0";
+var coreVersion = "33.15.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -747,6 +775,7 @@ function sessionMetadataFrom(value) {
 function isTextList(value) {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
+var mailIdsIn = (text) => [...text.matchAll(new RegExp(`<${mailTag} [^>]*?(?:(?<= )id="|--reply-to )(\\d+)"`, "g"))].map((match) => Number(match[1]));
 function mailLineOf(text) {
   const opening = new RegExp(`^<${mailTag} ([^>]*)>`).exec(text)?.[1];
   if (opening === undefined)
@@ -3352,6 +3381,7 @@ var Message = "message";
 var pluginNote = "plugin_note";
 var queuedCommand = "queued_command";
 var skillPrefix = "Base directory for this skill:";
+var rowTypes = ["user", "assistant", "attachment", "system"];
 var queuedPeerFraming = /^<cross-session-message [^>]*?\bfrom-name="([^"]*)"/;
 function isQueuedPeer(message) {
   return message.from.type === "session" && queuedPeerFraming.test(message.text);
@@ -3360,6 +3390,42 @@ var interruption = /^\[Request interrupted by user( for tool use)?\]$/;
 var memoryPath = /^Contents of (.+?)(?: \([^)\n]*\))?:\r?$/m;
 function instructionPathOf(text) {
   return memoryPath.exec(text)?.[1] ?? "";
+}
+function rowOfLine(row) {
+  const { uuid, timestamp, type } = row;
+  if (!MessageId.is(uuid) || typeof timestamp !== "string" || typeof type !== "string" || !rowTypes.includes(type))
+    return;
+  const message = isObject(row["message"]) ? row["message"] : {};
+  const attachment = isObject(row["attachment"]) ? row["attachment"] : {};
+  const name = type === "attachment" ? attachment["type"] : row["subtype"];
+  const content = type === "attachment" ? attachedContentOf(attachment) : type === "system" ? row["content"] : message["content"];
+  const path = attachment["path"] ?? attachment["filename"];
+  const origin = row["origin"] ?? (name === pluginNote && typeof attachment["plugin"] === "string" ? { kind: "plugin", name: attachment["plugin"] } : undefined);
+  return {
+    id: uuid,
+    at: timestamp,
+    type,
+    ...typeof name === "string" ? { name } : {},
+    isMeta: row["isMeta"] === true,
+    isSummary: row["isCompactSummary"] === true,
+    content: blocksOf(content),
+    ...origin === undefined ? {} : { origin },
+    ...typeof row["rowSource"] === "string" ? { source: row["rowSource"] } : {},
+    ...typeof row["cwd"] === "string" ? { cwd: row["cwd"] } : {},
+    ...typeof path === "string" ? { path } : {},
+    ...typeof message["model"] === "string" ? { model: message["model"] } : {},
+    ...typeof row["entrypoint"] === "string" ? { entrypoint: row["entrypoint"] } : {}
+  };
+}
+function attachedContentOf(attachment) {
+  if (attachment["type"] === "edited_text_file")
+    return attachment["snippet"];
+  if (attachment["type"] === queuedCommand)
+    return attachment["prompt"];
+  if (attachment["type"] === pluginNote && Array.isArray(attachment["content"]))
+    return attachment["content"].map((entry) => typeof entry === "string" ? { type: "text", text: entry } : entry);
+  const file = isObject(attachment["content"]) ? attachment["content"]["file"] : undefined;
+  return attachment["type"] === "file" && isObject(file) ? file["content"] : attachment["content"];
 }
 function rowOfAppend(append, at, cwd) {
   const { message, origin } = append;
@@ -3379,6 +3445,18 @@ function rowOfAppend(append, at, cwd) {
     ...path === undefined ? {} : { path },
     ...model === undefined ? {} : { model }
   };
+}
+function saidIn(row) {
+  if (row.type === "user")
+    return row.isSummary ? [] : [textOf(row.content)];
+  if (row.type !== "attachment")
+    return [];
+  if (row.name === queuedCommand)
+    return [textOf(row.content)];
+  return row.name === "hook_additional_context" ? row.content.map((entry) => typeof entry === "string" ? entry : textOf([entry])) : [];
+}
+function isNoteRow(row) {
+  return row.name === pluginNote;
 }
 var noFiles = { read: [], changed: [] };
 function messagesOf(row, isInTask) {
@@ -3563,6 +3641,11 @@ function textOf(content) {
 }
 function tagOf(text, tag) {
   return new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(text)?.[1]?.trim();
+}
+function blocksOf(content) {
+  if (Array.isArray(content))
+    return content;
+  return typeof content === "string" && content !== "" ? [{ type: "text", text: content }] : [];
 }
 function promptText(text) {
   if (text.startsWith("<local-command-") || text.startsWith("<bash-stdout") || text.startsWith("<bash-stderr"))
@@ -4392,7 +4475,7 @@ function pickedColor(args) {
   const picked = args.trim().toLowerCase();
   return resetColors.includes(picked) ? undefined : picked;
 }
-var acts = ["send", "startTask", "fork", "clone", "startBackgroundTask", "callTool", "usage", "surfaces", "commands", "abort", "end", "visit", "delete", "compact", "reload", "restart", "rename", "forkSession", "update", "open", "release", "move", "draft", "hooks", "askMail", "askMails", "askSend", "tellMail"];
+var acts = ["send", "startTask", "fork", "clone", "startBackgroundTask", "callTool", "usage", "surfaces", "commands", "abort", "end", "visit", "delete", "compact", "reload", "restart", "rename", "forkSession", "update", "open", "release", "move", "draft", "hooks", "askMail", "askMails", "askSend", "askHeld", "tellMail"];
 var isAct = (action) => acts.includes(action);
 async function commandsOf2(claude) {
   return (await claude.command.list()).map(({ name, description, source, plugin }) => ({ name, description, source, ...plugin === undefined ? {} : { plugin } }));
@@ -4480,7 +4563,7 @@ function isInScope(scope, session, change, isUnder) {
 function withoutPermissionCheck(name, hearer) {
   return `${name}: ${hearer} hears Claude Code's permission check, so hooks/register.ts must call registerPermissionCheck(addHook) after registerMod.`;
 }
-function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes }) {
+function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes, pace }) {
   const call = async (method, input) => await claude.cmod.call({ to: cmodPluginName, method, input });
   const listening = new Map;
   const deciding = new Map;
@@ -5068,6 +5151,9 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     async invalidateOffers(options = {}) {
       await call(conversationMethods.invalidateOffers, { breakPromptCache: options.breakPromptCache === true });
     },
+    onActiveChange: (listener) => pace?.onActiveChange(listener, (error) => report("session:onActiveChange", "The onActiveChange listener failed", error)) ?? { remove: () => {
+      return;
+    } },
     waitUntil(promise) {
       const id = globalThis.crypto.randomUUID();
       const hold = (isHeld) => call(conversationMethods.hold, { id, isHeld }).catch((error) => report(`session:hold`, isHeld ? "Cannot hold its session awake" : "Cannot let its session go", error));
@@ -5076,6 +5162,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       promise.then(letGo, letGo);
     }
   });
+  Object.defineProperty(currentSession, "isActive", { get: () => pace?.isActive ?? true, enumerable: true });
   const failedBefore = (session, event, change, error) => {
     const asked = decidersOf(session, event).filter((entry) => isInScope(entry.scope, session, change, isUnderIn(parents.get(session))) && (entry.matcher === undefined || matches(payloadOf(change), entry.matcher)));
     return asked.map((entry) => refusalOf(entry.options, beforeAnswerKeys[event], error)).find((answer) => answer !== undefined);
@@ -6871,11 +6958,12 @@ function merged(updates) {
   const changed = [...new Set(updates.flatMap((update) => update.changed ?? []))];
   const resources = [...new Set(updates.flatMap((update) => update.resources ?? []))];
   const isStart = updates.some((update) => update.isStart === true);
-  return { ...parts === undefined ? {} : { parts }, ...isRedrawn ? { redraw: true } : {}, ...changed.length === 0 ? {} : { changed }, ...resources.length === 0 ? {} : { resources }, ...requests.length === 0 ? {} : { requests }, ...isStart ? { isStart } : {} };
+  const isPaced = isRedrawn && updates.every((update) => update.redraw !== true || update.isPaced === true);
+  return { ...parts === undefined ? {} : { parts }, ...isRedrawn ? { redraw: true } : {}, ...isPaced ? { isPaced: true } : {}, ...changed.length === 0 ? {} : { changed }, ...resources.length === 0 ? {} : { resources }, ...requests.length === 0 ? {} : { requests }, ...isStart ? { isStart } : {} };
 }
 var keptDrawInputs = 200;
 var tellGapMs = 100;
-function createUi({ name, claude, router, report, announce, mod, borrowed, nextDraw, provided, drawnIn }) {
+function createUi({ name, claude, router, report, announce, mod, borrowed, nextDraw, provided, drawnIn, rest }) {
   const panes = new Map;
   const paneLogs = new Map;
   const openPanes = new Set;
@@ -7639,7 +7727,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     },
     changed(key) {
       if (widgets.size > 0 || parts.size > 0)
-        send({ redraw: true });
+        rest.hold("parts:redraw", (wasHeld) => void send({ redraw: true, ...wasHeld ? { isPaced: true } : {} }));
       const isDrawnFrom = key === undefined ? openPanes.size > 0 || styles.size > 0 : openPanes.size > 0 && paneReads.has(key) || styles.size > 0 && styleReads.has(key);
       if (isDrawnFrom)
         claude.ui.invalidate("ui.render");
@@ -8315,6 +8403,135 @@ function clockTime(at) {
   return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
 }
 
+// node_modules/@cmodjs/core/runtime/redraw.js
+var restMs = 60000;
+var touchMs = 30000;
+var settleMs = 5000;
+function createRedraw(claude, failed = () => {
+  return;
+}) {
+  let isActive = true;
+  let isOpen = false;
+  let isTouched = false;
+  const held = new Map;
+  const repeats = new Set;
+  let beating;
+  let touching;
+  const listeners = new Set;
+  const failures = new Map;
+  const isFull = () => isActive || isOpen || isTouched;
+  const flush = () => {
+    const actions = [...held.values()];
+    held.clear();
+    for (const action of actions)
+      Promise.resolve(action(true)).catch(failed);
+  };
+  const runOf = (repeat) => {
+    claude.clock.now().then((at) => repeat.lastAt = at);
+    return Promise.resolve(repeat.run()).catch(failed);
+  };
+  const own = (repeat, firstMs) => {
+    repeat.own?.cancel();
+    repeat.own = claude.clock.after(firstMs, () => {
+      runOf(repeat);
+      repeat.own = claude.clock.every(repeat.ms, () => void runOf(repeat));
+    });
+  };
+  const beat = async () => {
+    const at = await claude.clock.now();
+    const due = [...repeats].filter((repeat) => repeat.lastAt + repeat.ms < at + restMs);
+    for (const repeat of due)
+      repeat.lastAt = at;
+    const runs = Promise.allSettled(due.map((repeat) => Promise.resolve(repeat.run()).catch(failed)));
+    let waiting;
+    await Promise.race([runs, new Promise((resolve) => waiting = claude.clock.after(settleMs, resolve))]);
+    waiting?.cancel();
+    flush();
+  };
+  const settled = (wasFull) => {
+    if (isFull()) {
+      beating?.cancel();
+      beating = undefined;
+      flush();
+      if (!wasFull)
+        claude.clock.now().then((at) => repeats.forEach((repeat) => own(repeat, Math.max(0, repeat.lastAt + repeat.ms - at))));
+    } else if (wasFull) {
+      for (const repeat of repeats)
+        repeat.own?.cancel();
+      beating = claude.clock.every(restMs, () => void beat());
+      beat();
+    }
+  };
+  const hold = (key, action) => {
+    if (isFull())
+      return void Promise.resolve(action(false)).catch(failed);
+    held.set(key, action);
+  };
+  const every = (ms, run) => {
+    const repeat = { ms, run, lastAt: 0 };
+    repeats.add(repeat);
+    claude.clock.now().then((at) => repeat.lastAt ||= at);
+    if (isFull())
+      own(repeat, ms);
+    return {
+      cancel() {
+        repeat.own?.cancel();
+        repeats.delete(repeat);
+      }
+    };
+  };
+  const invalidate = () => claude.ui.invalidate("ui.render");
+  const now = () => {
+    held.delete("ui.render");
+    invalidate();
+  };
+  const redraw = () => hold("ui.render", invalidate);
+  const methods = {
+    now,
+    hold,
+    every,
+    isResting: () => !isFull(),
+    touch() {
+      const wasFull = isFull();
+      isTouched = true;
+      touching?.cancel();
+      touching = claude.clock.after(touchMs, () => {
+        const wasFull = isFull();
+        isTouched = false;
+        settled(wasFull);
+      });
+      settled(wasFull);
+    },
+    tell(pace) {
+      const wasFull = isFull();
+      const before = isActive;
+      isActive = pace.isActive;
+      isOpen = pace.isOpen;
+      settled(wasFull);
+      if (before === isActive)
+        return;
+      for (const listener of listeners) {
+        try {
+          Promise.resolve(listener(isActive)).catch(failures.get(listener));
+        } catch (error) {
+          failures.get(listener)?.(error);
+        }
+      }
+    },
+    onActiveChange(listener, failed) {
+      listeners.add(listener);
+      failures.set(listener, failed);
+      return {
+        remove() {
+          listeners.delete(listener);
+          failures.delete(listener);
+        }
+      };
+    }
+  };
+  return Object.defineProperty(Object.assign(redraw, methods), "isActive", { get: () => isActive, enumerable: true });
+}
+
 // node_modules/@cmodjs/core/runtime/hotkeys.js
 async function readCombos(claude, configRoot) {
   if (configRoot === undefined)
@@ -8485,7 +8702,7 @@ function widgetsOf(input) {
 }
 function serveWidgets({ claude, router, store, report, turnClosedBy, parts, markdownIn, tellStore = () => {
   return;
-}, redrawParts: redrawSubscribed }) {
+}, redrawParts: redrawSubscribed, rest }) {
   const path = widgetsPath(store);
   const declared = new Map;
   let stored = layoutOf({});
@@ -8655,7 +8872,7 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
     return next(e);
   });
   return {
-    update(mod, { parts: listing, redraw: isRedrawn, changed }) {
+    update(mod, { parts: listing, redraw: isRedrawn, changed, isPaced }) {
       if (listing === undefined && isRedrawn !== true && changed === undefined)
         return;
       parts.forget(mod, listing === undefined ? changed : undefined);
@@ -8667,7 +8884,11 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
         if (isNewList)
           return place();
       }
-      parts.refill(mod).then((drawn) => drawn === "everything" ? redraw() : drawn.length === 0 ? undefined : redrawParts({ components: drawn }), (error) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()));
+      const refill = () => void parts.refill(mod).then((drawn) => drawn === "everything" ? redraw() : drawn.length === 0 ? undefined : redrawParts({ components: drawn }), (error) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()));
+      if (rest === undefined || isPaced === true)
+        refill();
+      else
+        rest.hold(`refill:${mod}`, refill);
     },
     widgets: placed,
     layout: () => layout,
@@ -8825,6 +9046,7 @@ function drawnParts({ claude, report, press }) {
   };
 }
 var askedWaitMs = 1000;
+var activeMs = 30000;
 var keptUiDraws = 2;
 var settingsView = "settings";
 function providedBy(listing) {
@@ -8853,6 +9075,8 @@ function partsOf(mod, listing) {
 }
 function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, tellUi, tellProviders = () => {
   return;
+}, tellPace = () => {
+  return;
 }, markdownDrawing, rowDrawing }) {
   const declared = new Map;
   const provided = new Map;
@@ -8861,10 +9085,32 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
   let inApps = new Map;
   let isHosted = false;
   let isShown = false;
+  let canSee = true;
+  let isTouched = true;
+  let isActive = true;
+  let resting;
   const tellShown = (mod) => {
-    const shown = { ...shownBy.get(mod) ?? { open: [], shown: null, isFocused: false }, inApps: inApps.get(mod) ?? [] };
+    const shown = { ...shownBy.get(mod) ?? { open: [], shown: null, isFocused: false }, inApps: inApps.get(mod) ?? [], isActive };
     claude.cmod.call({ to: mod, method: partMethods.shown, input: plain(shown) }).catch((error) => claude.ui.warn(`pages:shown:${mod}`, `cmod: ${mod} did not hear which of its views and pages show: ${messageOf(error)}`));
   };
+  const settleActive = () => {
+    const was = isActive;
+    isActive = canSee && isTouched;
+    tellPace({ isActive, isOpen: [...inApps.values()].some((ids) => ids.length > 0) });
+    if (was !== isActive)
+      for (const mod of declared.keys())
+        tellShown(mod);
+  };
+  const touch = () => {
+    isTouched = true;
+    resting?.cancel();
+    resting = claude.clock.after(activeMs, () => {
+      isTouched = false;
+      settleActive();
+    });
+    settleActive();
+  };
+  touch();
   const asking = new Map;
   const pressing = new Set;
   let waiting = [];
@@ -8914,6 +9160,8 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
       tellUi("Change", { part });
     if (before === undefined || changedParts.length > 0)
       declaredChanged(mod);
+    if (before === undefined && !isActive)
+      tellShown(mod);
   };
   const ask = (mod) => {
     const pending = asking.get(mod) ?? claude.cmod.call({ to: mod, method: partMethods.list, input: null }).then((listing) => declare(mod, listing), (error) => {
@@ -8973,7 +9221,7 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
     tellUi("Open", { mod, id, isAsked: true });
     return true;
   };
-  const update = (mod, { parts: listing, redraw, changed, resources, requests, isAsked, isStart }) => {
+  const update = (mod, { parts: listing, redraw, changed, isPaced, resources, requests, isAsked, isStart }) => {
     if (isStart === true)
       started(mod);
     for (const uri of resources ?? [])
@@ -8985,7 +9233,7 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
     const isWhole = redraw === true && changed === undefined;
     const redrawn = [...new Set([...changed ?? [], ...(requests ?? []).flatMap((request) => ("open" in request) ? [request.open] : [])])];
     if (listing !== undefined || isWhole || redrawn.length > 0)
-      widgets.update(mod, { ...listing === undefined ? {} : { parts: listing }, ...isWhole ? { redraw: true } : {}, ...redrawn.length === 0 ? {} : { changed: redrawn } });
+      widgets.update(mod, { ...listing === undefined ? {} : { parts: listing }, ...isWhole ? { redraw: true } : {}, ...isPaced === true ? { isPaced: true } : {}, ...redrawn.length === 0 ? {} : { changed: redrawn } });
     for (const id of isWhole ? idsOf(mod) : changed ?? [])
       tellUi("Redraw", { mod, id });
     if (requests === undefined || requests.length === 0)
@@ -9005,6 +9253,7 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
     return applyTo(mod, [request]);
   };
   const press = (mod, input) => {
+    touch();
     const pending = claude.cmod.call({ to: mod, method: partMethods.press, input }).then((answer) => void update(mod, isObject(answer) ? answer : {}), (error) => {
       parts.forget(mod);
       claude.ui.invalidate("ui.render");
@@ -9181,14 +9430,21 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
       await requested(part.mod, { close: part.id });
       return null;
     },
-    shown(_session, listed, hosted, visible) {
+    shown(_session, listed, hosted, visible, canSeeIt) {
       isHosted = hosted === true;
       isShown = visible === true;
+      const wasSeen = canSee;
+      canSee = canSeeIt !== false;
+      if (canSee && !wasSeen)
+        touch();
+      else
+        settleActive();
       const next = new Map;
       for (const { mod, id } of listed)
         next.set(mod, [...next.get(mod) ?? [], id]);
       const changed = [...new Set([...inApps.keys(), ...next.keys()])].filter((mod) => JSON.stringify(inApps.get(mod) ?? []) !== JSON.stringify(next.get(mod) ?? []));
       inApps = next;
+      settleActive();
       for (const mod of changed)
         tellShown(mod);
       return null;
@@ -9203,6 +9459,7 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
     update,
     isHosted: () => isHosted,
     isShown: () => isShown,
+    touch,
     revealed,
     tell(mod, shown) {
       shownBy.set(mod, shown);
@@ -9464,6 +9721,7 @@ var stallMs = 60000;
 var settingsLoadMs = 500;
 var shellTools = ["Bash", "PowerShell"];
 var factsMs = 2000;
+var paceOf = (shown) => ({ isActive: shown.isActive !== false, isOpen: (shown.inApps?.length ?? 0) > 0 });
 async function roundsBarEnds(claude) {
   const path = preferencesPath(await cmodStore(claude));
   const text = await claude.fs.read(path).catch(ifMissing(undefined));
@@ -9988,10 +10246,12 @@ function createLifecycle(definition, permissionRoutes = () => {
   const startWith = async (claudeCalls, read) => {
     const open = (href, press) => void openLink(claudeCalls, href, press.surface).then((done) => done === "copied" && runtime?.toaster.toast.success("Copied the link", { description: "Paste it in your browser." }), (error) => toastFailure({ id: "open-link", message: "Could not open the link", error, isCritical: true }));
     const drawnFacts = followDrawnIn(claudeCalls, definition.name);
+    const redraw = createRedraw(claudeCalls, (error) => claudeCalls.ui.warn("redraw", `${definition.name} could not redraw: ${messageOf(error)}`));
     const naming = {
       ...claudeCalls,
       ui: {
         ...claudeCalls.ui,
+        invalidate: (event, loop) => event === "ui.render" ? redraw() : claudeCalls.ui.invalidate(event, loop),
         warn: (id, text) => runtime === undefined ? claudeCalls.ui.warn(id, text) : runtime.toaster.warn(id, text),
         resolve: (e) => {
           drawnFacts.drawn();
@@ -10011,7 +10271,7 @@ function createLifecycle(definition, permissionRoutes = () => {
         }
       }
     };
-    runtime = { claude: programs.claude, toaster: createToaster(callingCmod, definition.name, () => plugin?.version), drawnIn: drawnFacts.facts };
+    runtime = { claude: programs.claude, toaster: createToaster({ ...callingCmod, ui: { ...callingCmod.ui, invalidate: redraw.now } }, definition.name, () => plugin?.version), redraw, drawnIn: drawnFacts.facts };
     readStarted = read;
     drawCount = await claudeCalls.clock.now() * drawsPerMs;
     await Promise.all([drawnFacts.read(), programs.refresh().then(() => begin().catch(report))]);
@@ -10027,8 +10287,10 @@ function createLifecycle(definition, permissionRoutes = () => {
       bind(imports);
     const asked = e;
     if (event === "cmod.call" && asked.to === definition.name && asked.caller === cmodPluginName) {
-      if (asked.method === partMethods.shown)
+      if (asked.method === partMethods.shown) {
         installer.hear(asked.input);
+        runtime?.redraw.tell(paceOf(asked.input));
+      }
       const answered = installer.answer(asked.method, asked.input);
       if (answered !== undefined)
         return await answered.catch((error) => ({ deny: `${definition.name}: ${messageOf(error)}` }));
@@ -10049,6 +10311,8 @@ function createLifecycle(definition, permissionRoutes = () => {
       await recover().catch((error) => claude().ui.warn("recover", `${definition.name} stays stopped: ${messageOf(error)}`));
     const tool = e.tool;
     const isCallToThisMod = event === "cmod.call" && e.to === definition.name || event === "tool.call" && typeof tool === "string" && tool.startsWith(`mcp__${definition.name}__`);
+    if (event === "ui.press" || isCallToThisMod && asked.method === partMethods.press)
+      runtime?.redraw.touch();
     if (event === "cmod.call" && !isCallToThisMod)
       return next(e);
     const isListen = isCallToThisMod && event === "cmod.call" && listenMethods.includes(asked.method);
@@ -10217,7 +10481,7 @@ async function createMod(definition, runtime) {
     held: (label, run) => heldFor(claude.ui, definition.name, label, run),
     sessionOf: (id) => client.sessions.get(id)
   });
-  const area = createUi({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided(), drawnIn: runtime.drawnIn });
+  const area = createUi({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided(), drawnIn: runtime.drawnIn, rest: runtime.redraw });
   leavePress = area.leavePress;
   const files = createModFiles({ name: definition.name, served: () => provided.serveProvider(filesInterface), places, report });
   const askParent = async () => {
@@ -10263,7 +10527,8 @@ async function createMod(definition, runtime) {
     hearChanges: (session, provider, heard) => provided.serveProvider(sessionsInterface, provider).onChange({ session }, heard),
     hookOn: (hook, listener, failed) => hookOn(hook, listener, failed),
     routeOn: (event, hook, failed) => router.add(event, hook, failed),
-    permissionRoutes: runtime.permissionRoutes
+    permissionRoutes: runtime.permissionRoutes,
+    pace: runtime.redraw
   });
   let followed;
   const watches = createWatches(() => provided.serveProvider(filesInterface), report);
@@ -10448,7 +10713,7 @@ async function createMod(definition, runtime) {
       }
       isFiring = true;
       isStallTold = false;
-      Promise.resolve().then(async () => {
+      return Promise.resolve().then(async () => {
         firedAt = await claude.clock.now();
         bind(imports);
         return listener();
@@ -10457,7 +10722,7 @@ async function createMod(definition, runtime) {
       });
     };
     const checked = checkedMs(definition.name, `mod.${subject}`, ms);
-    const started = repeats ? claude.clock.every(checked, fire) : claude.clock.after(checked, fire);
+    const started = !repeats ? claude.clock.after(checked, fire) : checked >= restMs ? runtime.redraw.every(checked, fire) : claude.clock.every(checked, fire);
     return {
       get isRunning() {
         return isRunning;
@@ -10613,7 +10878,7 @@ async function createMod(definition, runtime) {
     tellRefusedPress(to, error);
   });
   parts = drawnParts({ claude, report: reportPart, press: (to, input) => servedParts === undefined ? pressElsewhere(to, input) : servedParts.press(to, input) });
-  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, markdownDrawing: area.markdownDrawing, rowDrawing: area.rowDrawing, tellStylers: area.restyled });
+  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, markdownDrawing: area.markdownDrawing, rowDrawing: area.rowDrawing, tellStylers: area.restyled, redraw: runtime.redraw });
   const conversations = served?.conversations;
   const widgets = served?.widgets;
   servedParts = served?.parts;
@@ -10962,26 +11227,267 @@ function bytesOf2(hex) {
   return Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
 }
 
+// node_modules/@cmodjs/core/runtime/held-mail.js
+var takenKept = 1000;
+var chunkBytes = 262144;
+var unsentBytes = 4194304;
+var fileTries = 100;
+var fileRetryMs = 50;
+var stampSkewMs = 60000;
+var parsed = (line) => {
+  const row = parsedJson(line);
+  return isObject(row) ? rowOfLine(row) : undefined;
+};
+var bodyOf = (labelled) => labelled.slice(labelled.indexOf(">") + 1).replace(new RegExp(`</${mailTag}>[^]*$`), "").trim();
+function heldMail(claude, folder, processId, tookInto) {
+  let session = "";
+  let loading = Promise.resolve();
+  const waiting = new Map;
+  const expected = new Map;
+  const stored = new Map;
+  const storedTaken = new Set;
+  const taken = new Set;
+  const seen = new Set;
+  let writing = Promise.resolve();
+  const save = () => {
+    const at = `${folder}/${session}.json`;
+    const kept = { held: Object.fromEntries(stored), taken: [...storedTaken] };
+    const next = writing.then(() => claude.fs.write(at, JSON.stringify(kept)));
+    writing = next.catch((error) => claude.ui.warn("mail:held", `cmod: could not record which messages this session holds: ${messageOf(error)}`));
+    return writing;
+  };
+  const load = async (id) => {
+    const read = JSON.parse(await claude.fs.read(`${folder}/${id}.json`).catch(ifMissing("{}")));
+    const pid = await processId();
+    if (!isObject(read) || session !== id)
+      return;
+    for (const [mail, held] of Object.entries(isObject(read["held"]) ? read["held"] : {})) {
+      stored.set(Number(mail), held);
+      if (pid !== undefined && held.pid === pid)
+        waiting.set(Number(mail), held);
+    }
+    for (const mail of Array.isArray(read["taken"]) ? read["taken"] : []) {
+      storedTaken.add(mail);
+      taken.add(mail);
+    }
+  };
+  const isPlain = (mail, text) => !mailIdsIn(text).includes(mail);
+  const fileTail = async (path, since, most, found) => {
+    const decoder = new TextDecoder;
+    let end = (await claude.fs.stat(path).catch(ifMissing(undefined)))?.size ?? 0;
+    const floor = since === undefined ? Math.max(0, end - unsentBytes) : 0;
+    let carry = new Uint8Array;
+    while (end > floor) {
+      const start = Math.max(floor, end - chunkBytes);
+      const chunk = Uint8Array.from(atob((await claude.fs.read(path, { as: "bytes", offset: start, length: end - start })).base64), (char) => char.charCodeAt(0));
+      const bytes = new Uint8Array(chunk.length + carry.length);
+      bytes.set(chunk);
+      bytes.set(carry, chunk.length);
+      end = start;
+      const first = start === 0 ? 0 : bytes.indexOf(10) + 1;
+      if (start > 0 && first === 0) {
+        carry = bytes;
+        continue;
+      }
+      carry = bytes.slice(0, first);
+      for (const line of decoder.decode(bytes.subarray(first)).split(`
+`).reverse()) {
+        const row = parsed(line);
+        if (row === undefined)
+          continue;
+        if (since !== undefined && (row.type === "user" || row.type === "assistant") && Date.parse(row.at) < since)
+          return true;
+        if (found.push(row) === most)
+          return true;
+      }
+    }
+    return false;
+  };
+  const movedFiles = async (transcript) => {
+    const folder = transcript.replace(/\.jsonl$/, "");
+    const kept = leadingJson(await claude.fs.read(`${folder}/summarized.json`).catch(ifMissing("")));
+    if (!isObject(kept))
+      return [];
+    const segments = Array.isArray(kept["segments"]) ? kept["segments"] : [{ file: "summarized.jsonl" }];
+    return segments.flatMap((segment) => isObject(segment) && typeof segment["file"] === "string" ? [`${folder}/${segment["file"]}`] : []).reverse();
+  };
+  const fileRows = async (since, most) => {
+    const found = [];
+    const transcript = (await claude.session.info()).transcriptPath;
+    if (await fileTail(transcript, since, most, found) || since === undefined)
+      return found;
+    for (const moved of await movedFiles(transcript))
+      if (await fileTail(moved, since, most, found))
+        break;
+    return found;
+  };
+  const readRows = async (held, most = Number.POSITIVE_INFINITY) => {
+    const times = held.map(({ sentAt }) => sentAt === undefined ? undefined : Date.parse(sentAt));
+    const since = times.every((time) => time !== undefined) ? Math.min(...times) - stampSkewMs : undefined;
+    try {
+      return await fileRows(since, most);
+    } catch (error) {
+      claude.ui.warn("mail:held", `cmod: could not read the conversation to see which messages entered it: ${messageOf(error)}`);
+      return [];
+    }
+  };
+  const holds = (row, mail, { text, type }) => {
+    if (type === Note && isNoteRow(row))
+      return textOf(row.content).includes(text);
+    if (isPlain(mail, text))
+      return saidIn(row).includes(text);
+    const line = mailLineOf(text);
+    const body = bodyOf(text);
+    return saidIn(row).some((said) => line !== undefined && said.split(`
+`).includes(line) || mailIdsIn(said).includes(mail) && said.includes(body));
+  };
+  const isIn = (read, mail, held) => {
+    const anchored = held.after === undefined ? -1 : read.findIndex((row) => row.id === held.after);
+    return (anchored < 0 ? read : read.slice(0, anchored)).some((row) => holds(row, mail, held));
+  };
+  const forgetOldest = (ids) => {
+    for (const oldest of ids) {
+      if (ids.size <= takenKept)
+        break;
+      ids.delete(oldest);
+    }
+  };
+  const mark = async (ids) => {
+    let isRecorded = false;
+    for (const id of ids) {
+      waiting.delete(id);
+      expected.delete(id);
+      taken.add(id);
+      if (!stored.delete(id))
+        continue;
+      storedTaken.add(id);
+      isRecorded = true;
+    }
+    forgetOldest(taken);
+    forgetOldest(storedTaken);
+    if (isRecorded)
+      await save();
+    if (ids.length > 0)
+      tookInto(session, ids);
+  };
+  const anchor = async () => (await readRows([{}], 1))[0]?.id;
+  const keep = async (mail, text, sent) => {
+    if (!isPlain(mail, text))
+      return void waiting.set(mail, { ...sent, text });
+    const [after, pid] = await Promise.all([anchor(), processId()]);
+    const held = { ...sent, text, ...after === undefined ? {} : { after }, ...pid === undefined ? {} : { pid } };
+    waiting.set(mail, held);
+    stored.set(mail, held);
+    await save();
+  };
+  const drop = async (mail) => {
+    waiting.delete(mail);
+    if (stored.delete(mail))
+      await save();
+  };
+  const written = async (ids, uuid, tries = 0) => {
+    const held = ids.flatMap((id) => waiting.get(id) ?? expected.get(id) ?? []);
+    if (held.length === 0)
+      return;
+    if ((await readRows(held)).some((row) => row.id === uuid))
+      return mark(ids);
+    if (tries < fileTries)
+      claude.clock.after(fileRetryMs, () => void written(ids, uuid, tries + 1).catch((error) => claude.ui.warn("mail:held", `cmod: could not see whether a message entered the conversation: ${messageOf(error)}`)));
+  };
+  return {
+    start(id) {
+      if (session === id)
+        return loading;
+      session = id;
+      waiting.clear();
+      expected.clear();
+      stored.clear();
+      storedTaken.clear();
+      taken.clear();
+      seen.clear();
+      loading = load(id).catch((error) => claude.ui.warn("mail:held", `cmod: could not read which messages this session holds: ${messageOf(error)}`));
+      return loading;
+    },
+    answeredAgain(mail) {
+      if (taken.has(mail))
+        tookInto(session, [mail]);
+      return taken.has(mail) || waiting.has(mail);
+    },
+    isSeen: (mail) => taken.has(mail) || seen.has(mail),
+    mark,
+    written,
+    async appended(row) {
+      const ids = [...waiting, ...expected].filter(([mail, held]) => holds(row, mail, held)).map(([mail]) => mail);
+      for (const id of ids)
+        seen.add(id);
+      forgetOldest(seen);
+      if (ids.length > 0)
+        await written(ids, row.id);
+    },
+    async enter(mail, text, deliver, sent = {}) {
+      await loading;
+      if (taken.has(mail))
+        return tookInto(session, [mail]);
+      if (waiting.has(mail))
+        return;
+      const before = stored.get(mail) ?? (isPlain(mail, text) ? undefined : { ...sent, text });
+      if (before !== undefined && isIn(await readRows([before]), mail, before))
+        return mark([mail]);
+      await keep(mail, text, sent);
+      try {
+        await deliver();
+      } catch (error) {
+        await drop(mail);
+        throw error;
+      }
+    },
+    async arrive(text) {
+      await loading;
+      const ids = mailIdsIn(text);
+      if (ids.length > 0 && ids.every((id) => taken.has(id) || waiting.has(id)))
+        return false;
+      const sentAt = new Date(await claude.clock.now()).toISOString();
+      for (const id of ids)
+        await keep(id, text, { sentAt });
+      return true;
+    },
+    async check() {
+      const open = [...waiting, ...expected];
+      if (open.length === 0)
+        return;
+      const read = await readRows(open.map(([, held]) => held));
+      const shown = open.filter(([mail, held]) => isIn(read, mail, held)).map(([mail]) => mail);
+      if (shown.length > 0)
+        await mark(shown);
+    },
+    async answer(mails) {
+      await loading;
+      const answers = {};
+      const asked = mails.map(({ id, isStarting, ...sent }) => ({ id, isStarting, held: stored.get(id) ?? sent }));
+      const open = asked.filter(({ id }) => !taken.has(id));
+      const read = open.length === 0 ? [] : await readRows(open.map(({ held }) => held));
+      for (const { id, isStarting, held } of asked) {
+        if (taken.has(id))
+          answers[id] = "taken";
+        else if (isIn(read, id, held)) {
+          await mark([id]);
+          answers[id] = "taken";
+        } else {
+          if (isStarting === true)
+            expected.set(id, held);
+          answers[id] = waiting.has(id) ? "held" : "not here";
+        }
+      }
+      return answers;
+    }
+  };
+}
+
 // node_modules/@cmodjs/core/runtime/conversations.js
 var relayKinds = new Set(["act", "goal", "taskEnd"]);
 var isRelay = (value) => isObject(value) && relayKinds.has(value["kind"]);
 var bufferedTaskRows = 200;
 var describeWaitMs = 4000;
-var enteredMailKept = 1000;
-function keptIds(kept) {
-  const ids = new Set;
-  return {
-    has: (id) => ids.has(id),
-    add(id) {
-      ids.add(id);
-      for (const oldest of ids) {
-        if (ids.size <= kept)
-          break;
-        ids.delete(oldest);
-      }
-    }
-  };
-}
 var interactiveShells = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"];
 var questionTool = "AskUserQuestion";
 var permissionPrompt = "permission prompt";
@@ -11042,6 +11548,7 @@ function createReplies(after, cancelled) {
     }
   };
 }
+var keptTimes = 1000;
 var keptClosings = 200;
 var keptMessages = 200;
 var noneKept = { subscribed: {}, watched: {}, provided: [] };
@@ -11049,6 +11556,11 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   const folder = dataFolder(store, cmodPluginName);
   const goals = `${folder}/goals`;
   const listeners = `${folder}/listeners`;
+  const mailTimes = new Map;
+  const mail = heldMail(claude, `${folder}/mail`, () => processId(), (at, ids) => {
+    const times = ids.flatMap((id) => mailTimes.has(id) ? [[id, mailTimes.get(id)]] : []);
+    local.client.notify(sessionActs.took, { session: at, ids, ...times.length === 0 ? {} : { times: Object.fromEntries(times) } });
+  });
   const replies = given ?? createReplies((ms, run) => claude.clock.after(ms, run), (mod, replyTo) => void claude.cmod.call({ to: mod, method: conversationMethods.cancel, input: { replyTo } }).catch((error) => {
     if (!isNotInstalled(mod, error) && !isNoMethod(mod, conversationMethods.cancel, error))
       report(`cancel:${mod}`, `Could not cancel a listener of ${mod}`, error);
@@ -11123,6 +11635,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   let permissionMode;
   const openCalls = new Map;
   const intoTurn = [];
+  const handed = [];
   const undelivered = (error) => report("send", "Could not deliver a message to this session", error);
   let enteringPrompts = 0;
   const whileEntering = async (entered) => {
@@ -11286,6 +11799,8 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   router.add("turn.step", async (e, next) => {
     if (e.agentId === undefined && session !== "")
       local.client.notify(sessionActs.answering, { session, unsent: intoTurn.map(({ text }) => text) });
+    if (e.agentId === undefined)
+      mail.check().catch((error) => report("mail", "Could not check which messages entered the conversation", error));
     return next(e);
   });
   router.add("session.end", async (e, next) => {
@@ -11303,7 +11818,8 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     turnMoved(false);
     if (engineTurns.has(""))
       endTurn({ reason: "stopped" })({}, true);
-    for (const message of intoTurn.splice(0))
+    const unseen = handed.splice(0).filter(({ mail: id }) => id !== undefined && !mail.isSeen(id));
+    for (const message of [...unseen, ...intoTurn.splice(0)])
       promptWith(message);
     return completed;
   });
@@ -11320,6 +11836,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       if (result.deny !== undefined || intoTurn.length === 0)
         return result;
       const taken = intoTurn.splice(0);
+      handed.push(...taken);
       return { ...result, context: [...result.context ?? [], ...taken.map(({ text }) => text)] };
     } finally {
       openCalls.delete(e.tool_use_id);
@@ -11462,7 +11979,6 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const background = saved.flatMap(({ id, status, isBackground }) => status === undefined || isBackground !== true ? [] : [{ id, status: endedHere.get(id) ?? status }]);
     return tasksWithAgents(merged(saved, kept, (task) => task.id), [...running, ...background]);
   };
-  const enteredMail = keptIds(enteredMailKept);
   const answeringMail = new Map;
   const handle = async (method, params, signal) => {
     const answered = await held.handler(method, params, signal);
@@ -11482,17 +11998,16 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       return null;
     }
     if (method === sessionActs.act) {
-      const { action, input, caller, task, mail } = params;
+      const { action, input, caller, task, mail: id, sentAt } = params;
       if (!isAct(action))
         throw new RpcError(rpcCodes.methodNotFound, (await unknownTo(`"${action}" action`)).message);
-      if (mail !== undefined && enteredMail.has(mail))
-        return null;
       if (action === "update" && caller === undefined && isObject(input) && input["metadata"] !== undefined)
         throw new RpcError(rpcCodes.invalidParams, "update takes the calling mod as its caller, the name of the metadata entry it sets.");
-      const done = await perform(caller ?? cmodPluginName, action, input, task);
-      if (mail !== undefined)
-        enteredMail.add(mail);
-      return done;
+      if (id === undefined)
+        return perform(caller ?? cmodPluginName, action, input, task);
+      const { text = "", type } = isObject(input) ? input : {};
+      await whileEntering(() => mail.enter(id, text, () => perform(caller ?? cmodPluginName, action, input, task, id), { ...sentAt === undefined ? {} : { sentAt }, ...type === undefined ? {} : { type } }));
+      return null;
     }
     if (method === sessionActs.ui) {
       const { method: called, args } = params;
@@ -11596,7 +12111,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const isHeadless = !await claude.session.isInteractive();
     const { forkedFrom } = startedMetadata((await claude.settings.read())["env"], isHeadless);
     const forked = lineage.replaces === undefined && lineage.forkedFrom === undefined && forkedFrom !== undefined && forkedFrom !== id ? { forkedFrom } : {};
-    await client.request(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, tellsTook: true, ...lineage, ...forked, ...isHeadless ? { isHeadless } : {}, ...pid === undefined ? {} : { pid } });
+    await client.request(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, tellsTook: true, tellsHeld: true, ...lineage, ...forked, ...isHeadless ? { isHeadless } : {}, ...pid === undefined ? {} : { pid } });
     readRepository(await claude.session.cwd());
   };
   let serveChanges;
@@ -11908,8 +12423,17 @@ ${target}`;
     const refusing = deciders(event).find((decider) => refuses(decider, event, changed));
     return refusing === undefined ? undefined : { refuse: `${refusing.mod}: ${error.message}` };
   };
-  const decide = (cancel, process) => {
-    return (event, change) => foldBefore(event, change, deciders(event).map((decider) => async (latest) => cancel?.aborted === true ? undefined : askHere(decider, event, latest, cancel, process)), (error) => {
+  const decide = (cancel, process, timed) => {
+    return (event, change) => foldBefore(event, change, deciders(event).map((decider) => async (latest) => {
+      if (cancel?.aborted === true)
+        return;
+      const from = performance.now();
+      try {
+        return await askHere(decider, event, latest, cancel, process);
+      } finally {
+        timed?.(decider.mod, Math.round(performance.now() - from));
+      }
+    }), (error) => {
       if (cancel?.aborted !== true && !isInstalling(error))
         report(`before:${event}`, `Passed the ${event} on without a mod's answer`, error);
     });
@@ -11953,6 +12477,7 @@ ${target}`;
       return;
     const previous = session;
     session = id;
+    mail.start(id);
     lineage = { ...previous === "" ? {} : source === "clear" ? { replaces: previous } : source === "fork" ? { forkedFrom: previous } : {}, ...agentType === undefined ? {} : { agentType } };
     live = [];
     liveIds.clear();
@@ -12152,6 +12677,7 @@ ${target}`;
   };
   router.add("classic.SessionStart", async (e, next) => {
     start(SessionId.parse(e.session_id), e.source, e.agent_type);
+    await mail.start(session);
     return next(e);
   });
   (async () => {
@@ -12173,7 +12699,10 @@ ${target}`;
     if (kept.deny !== undefined || session === "" || e.door === "queue")
       return kept;
     const cwd = e.message.type === "assistant" ? await claude.session.cwd() : "";
-    take(rowOfAppend({ uuid: kept.uuid, door: e.door, origin: e.origin, message: kept.message }, new Date().toISOString(), cwd), agentOf(e.agentId)).catch((error) => report("append", "Missed a message", error));
+    const row = rowOfAppend({ uuid: kept.uuid, door: e.door, origin: e.origin, message: kept.message }, new Date().toISOString(), cwd);
+    if (e.door !== "note" && e.agentId === undefined)
+      mail.appended(row).catch((error) => report("mail", "Could not check which messages entered the conversation", error));
+    take(row, agentOf(e.agentId)).catch((error) => report("append", "Missed a message", error));
     return kept;
   };
   router.add("session.append", recordAppend, (e, _error, next) => recordAppend(e, next));
@@ -12205,8 +12734,8 @@ ${target}`;
   };
   router.add("agent.spawn", recordSpawn, (e, _error, next) => recordSpawn(e, next));
   router.add("prompt.submit", async (e, next) => {
-    if (e.origin.kind === "peer" && session !== "")
-      local.client.notify(sessionActs.took, { session, text: e.text });
+    if (e.origin.kind === "peer" && session !== "" && !await mail.arrive(e.text))
+      return { drop: "cmod already gave this session the message." };
     return whileEntering(() => next(e));
   });
   router.add("session.receive", async (e, next) => {
@@ -12270,12 +12799,16 @@ ${target}`;
       unanswered: Object.fromEntries(asked.flatMap(([name, times]) => times instanceof Error ? [[name, times.message]] : []))
     };
   };
-  const perform = async (caller, action, input, task) => {
+  const perform = async (caller, action, input, task, id) => {
     await starting;
     if (action === "abort")
       return abortTurn(input, task);
-    if (task !== undefined)
-      return performInTask(caller, action, input, task);
+    if (task !== undefined) {
+      const done = await performInTask(caller, action, input, task);
+      if (id !== undefined)
+        await mail.mark([id]);
+      return done;
+    }
     if (action === "usage")
       return usageOf(claude);
     if (action === "hooks")
@@ -12336,31 +12869,40 @@ ${target}`;
         const appended = await claude.session.append({ message: { type: "user", content: [{ type: "text", text: modNote(caller, text) }] } });
         if ("deny" in appended && typeof appended.deny === "string")
           throw new Error(`Claude Code refused the note: ${appended.deny}`);
+        if (id !== undefined)
+          mail.written([id], appended.uuid).catch((error) => report("mail", "Could not check which messages entered the conversation", error));
         return null;
       }
       const entering = { type, text, ...as === Person ? { as } : {} };
       const typed = as === Person ? await commandIn(text) : undefined;
-      if (typed !== undefined)
+      if (typed !== undefined) {
         whileEntering(() => claude.command.run(typed)).catch(undelivered);
-      else if (as === Person)
+        if (id !== undefined)
+          await mail.mark([id]);
+      } else if (as === Person)
         promptWith(entering);
-      else if (engineTurns.has(""))
-        intoTurn.push(entering);
+      else if (engineTurns.has("") || intoTurn.length > 0)
+        intoTurn.push({ ...entering, ...id === undefined ? {} : { mail: id } });
       else
         whileEntering(() => isReady.then(async () => modsStarted(await mailDeciders())).then(() => promptWith(entering), undelivered));
       return null;
     }
     if (action === "askMail" || action === "askMails") {
-      const answerAsk = async ({ mail, process, send }) => {
-        if (send !== undefined && enteredMail.has(mail.id))
-          return { sent: true };
-        const answer = await askMail(mail, process);
+      const heardAt = new Date().toISOString();
+      const answerAsk = async ({ mail: asked, process, send }) => {
+        if (send !== undefined && mail.answeredAgain(asked.id))
+          return { sent: true, times: mailTimes.get(asked.id) };
+        const beforeMail = [];
+        const answer = await askMail(asked, process, (mod, ms) => beforeMail.push({ mod, ms }));
+        const times = mailTimes.get(asked.id) ?? { heardAt, beforeMail, turnAt: new Date().toISOString() };
+        mailTimes.set(asked.id, times);
+        if (mailTimes.size > keptTimes)
+          mailTimes.delete(mailTimes.keys().next().value);
         if (send === undefined || answer !== null && Object.keys(answer).length > 0)
-          return answer;
-        if (!enteredMail.has(mail.id))
-          await perform(caller, "send", send, task);
-        enteredMail.add(mail.id);
-        return { sent: true };
+          return { ...answer, times };
+        const { text, type } = send;
+        await whileEntering(() => mail.enter(asked.id, text, () => perform(caller, "send", send, task, asked.id), { sentAt: asked.sentAt, type }));
+        return { sent: true, times };
       };
       const answerOnce = (ask) => {
         const known = answeringMail.get(ask.mail.id);
@@ -12377,6 +12919,8 @@ ${target}`;
         answers.push(await answerOnce(ask));
       return answers;
     }
+    if (action === "askHeld")
+      return mail.answer(input.mails);
     if (action === "askSend")
       return askSend(input.mail);
     if (action === "tellMail") {
@@ -12455,8 +12999,8 @@ ${target}`;
       throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`);
     return answer;
   };
-  const askMail = async (mail, process) => {
-    const answer = await wants(Mail) ? await decide(undefined, process)(Mail, { type: Mail, mail }) : undefined;
+  const askMail = async (mail, process, timed) => {
+    const answer = await wants(Mail) ? await decide(undefined, process, timed)(Mail, { type: Mail, mail }) : undefined;
     return answer === undefined ? null : picked(answer, ["text", "type", "session", "refuse", "discard"]);
   };
   const askSend = async (mail) => {
@@ -12792,10 +13336,10 @@ ${message.id}`;
 }
 
 // node_modules/@cmodjs/core/runtime/serve-cmod-plugin.js
-var serveCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, markdownDrawing, rowDrawing, tellStylers, replies, redrawParts }) => {
+var serveCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, redraw, markdownIn, markdownDrawing, rowDrawing, tellStylers, replies, redrawParts }) => {
   const conversations = serveConversations({ claude, router, store, project, report, clear, sessionCode: (name) => served.providers(name), ...replies === undefined ? {} : { replies } });
-  const widgets = serveWidgets({ claude, router, store, report, turnClosedBy: (rowId) => conversations.turnClosedBy(rowId), parts, markdownIn, tellStore: (part) => conversations.tellStore(part), ...redrawParts === undefined ? {} : { redrawParts } });
-  const served = serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, ...markdownDrawing === undefined ? {} : { markdownDrawing }, ...rowDrawing === undefined ? {} : { rowDrawing }, tellUi: (event, payload) => conversations.tellUi(event, payload), tellProviders: (names) => conversations.tellProviders(names) });
+  const widgets = serveWidgets({ claude, rest: redraw, router, store, report, turnClosedBy: (rowId) => conversations.turnClosedBy(rowId), parts, markdownIn, tellStore: (part) => conversations.tellStore(part), ...redrawParts === undefined ? {} : { redrawParts } });
+  const served = serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellPace: redraw.tell, tellStylers, ...markdownDrawing === undefined ? {} : { markdownDrawing }, ...rowDrawing === undefined ? {} : { rowDrawing }, tellUi: (event, payload) => conversations.tellUi(event, payload), tellProviders: (names) => conversations.tellProviders(names) });
   conversations.serveUi(served.ui);
   conversations.onTurnClosed((turn) => served.turnClosed(turn));
   return { conversations, widgets, parts: served };
@@ -12862,7 +13406,7 @@ function claudeCodeOf($, isInteractive) {
       hookEnv: () => $.process.hookEnv()
     },
     fs: {
-      read: (path) => $.fs.read(path),
+      read: (path, range) => range === undefined ? $.fs.read(path) : $.fs.read(path, range),
       write: (path, text) => $.fs.write(path, text),
       rename: (from, to) => $.fs.rename(from, to),
       list: (path) => $.fs.list(path),
@@ -13512,7 +14056,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Czbgl4/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-WQc38a/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13947,7 +14491,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Czbgl4/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-WQc38a/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14137,7 +14681,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Czbgl4/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-WQc38a/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14486,7 +15030,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Czbgl4/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-WQc38a/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -14863,6 +15407,12 @@ var cmodPlugin = defineMod({
         followBuildFailures();
     };
     sessions.current.onTurnEnd(stopWorking);
+    for (const event of ["turn.start", "turn.step", "turn.complete", "prompt.submit", "session.receive", "ui.press", "ui.scroll"]) {
+      router.add(event, async (e, next) => {
+        parts?.touch();
+        return next(e);
+      });
+    }
     router.add("turn.start", async (e, next) => {
       if (e.agentId === undefined) {
         isWorking = true;
@@ -15175,7 +15725,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-Czbgl4/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-WQc38a/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
