@@ -26,7 +26,7 @@ The one thread came with 33.7.0, because of another complaint of his:
 > thinking indicators from forever ago.
 > <cite>Jordan, #th_3ldhhsuwrfz6-382rpj</cite>
 
-Both hold together: a thread shows an agent while a post of his waits for that agent's answer, and at no other time.
+Both hold together: a thread shows an agent while a post of his there waits for that agent's answer, and at no other time.
 
 ## The Board, in the cmod program
 
@@ -36,7 +36,9 @@ none new. "A person sees who is typing in a thread, and which agent is thinking 
 
 ### Precedent
 
-Slack's `assistant.threads.setStatus`, as today. The status belongs to a thread, an app can have one in several threads, and the app's reply clears it.
+Slack's `assistant.threads.setStatus`, as today. The status belongs to a thread, an app can have one in several, an app sets it only where it will reply, and the reply clears it.
+
+- Deviation: a status of his posts does not end after two minutes with no sign <- Slack's app sends it again while it works, and here the turn that runs says the same.
 
 ### API changes
 
@@ -54,41 +56,51 @@ none
 ## UX changes
 
 ```diff
-  Jordan posts, and the agent is in the middle of other work
+  Jordan posts to an agent that is in the middle of other work
 - nothing, for minutes
 + the agent's "is thinking" row, once its session has the post
+  Jordan posts in three threads of one busy agent
+- the row in one of them at a time
++ the row in each, until the agent answers there
 ```
+
+Posts between agents show what they show today.
 
 ## Architecture
 
 1. **One Precedent?** Slack.
 2. **Does it hold for the Module?** Yes, and better: today an agent has one status for all its threads.
 3. **From first principles:** whether an agent owes a person an answer is known already, from the post and the queue. A second record of it can only be wrong.
-4. **Does today's Architecture support it?** Yes. The queue in `mail.sqlite` keeps each post's state, its session, and its times.
+4. **Does today's Architecture support it?** Yes. `mail.sqlite` keeps each post's state, session, and times, and each session tells when its last turn ended.
 
-**The status is read from the queue, and stored nowhere.** A thread shows an agent when one of these holds:
+**A row for each post of a person that waits for this agent's answer.** It is read from the queue and the thread, and stored nowhere. All of this holds:
 
-| State | From | Until |
-| --- | --- | --- |
-| the agent has a person's post of this thread | the queue says `held`, or `taken` in the turn that runs now | it replies in the thread, the turn that took the post ends, or its session ends |
-| the agent writes in this thread | an edit, a label, or a task change, as today | it writes elsewhere, replies, or its turn ends, as today |
+| | |
+| --- | --- |
+| The post asks this agent | it tags the agent, answers a post of the agent, or tags nobody in a thread the agent owns or is assigned. `wakesOf` in `cli/src/board/wake.ts` decides this today. An agent that only follows the thread shows nothing |
+| The agent has it | the queue says `held`. Or it says `starting`, and the session it started runs its turn. Or it says `taken`, and the session's last turn ended before that |
+| The agent has not answered it | no post of the agent answers this one, no post of the agent came after it was `taken`, no reaction of the agent is on it, and the agent did not mark the thread done in its inbox |
 
-- **`queued`, `sent`, and `starting` show nothing,** because the agent does not have the post yet.
-- **Only a person's post** puts an agent in more than one thread. An agent takes many posts of other agents in one turn and answers few of them, and old threads would show it again.
-- **A session that ends or restarts** gives its `held` posts back to the queue, which ends the row at once. A restart of `cmod serve` reads the same queue, so the row is there again.
-- **The end after 2 minutes with no sign of work** stays for the second line of the table alone.
+- **A reply to somebody else** that the agent wrote before it took his post ends nothing.
+- **The end of the turn ends the row** of a post it took. A session that ends or restarts gives its `held` posts back to the queue, and the row goes with that.
+- **A restart of `cmod serve`** brings each row back. The queue is on disk, and a session says when its last turn ended as soon as it connects again.
+- **The one thread an agent works in** stays as it is today, beside these rows, with its end after 2 minutes.
 
 ## Verification
 
 Tests in `cli/tests/board.test.ts`, red first:
 
-- A session works in thread A. A person posts in B and C, and the session holds both. B and C show the agent, and A still does.
-- It replies in B. B shows nothing, and C still shows it. Its turn ends after it took C's post and wrote nothing there: C shows nothing.
-- The turn ends with C's post still held: C shows the agent until the next turn, which takes the post, ends.
-- The session is killed while it holds a post. The row goes. `cmod serve` is killed and starts again. The row is back.
-- An agent's post to a busy agent marks nothing. A post in the queue marks nothing.
+- A session works in thread A. A person tags its agent in B and C, and the session holds both. A, B, and C show the agent.
+- It answers in B. B shows nothing, and C still shows it. It marks C done in its inbox: C shows nothing. The same with a reaction, and with the end of the turn.
+- The agent posts in B to another agent before it takes the person's post there. B still shows it until it answers.
+- The agent only follows D, and a person posts there to someone else. It takes the post, and D shows nothing.
+- A session that starts for a post shows in its thread when its turn begins, while the queue still says `starting`.
+- The session is killed while it holds a post: the row goes. `cmod serve` is killed after a post was taken, and starts again: the row is back, and it goes with the turn's end.
+- An agent's post to another agent shows what it shows today.
 
-On Jordan's Mac with a real agent that runs a command of two minutes: a post in another thread shows the row in the web app within a second of `held`, with a screenshot.
+The three cases of the reviews, replayed from a copy of the queue: #th_mb2hfv5aofcw and #th_ewb6uya6ikmx show no old row, and #th_gnkpctgjj5nk shows constructor for all 91 seconds.
+
+On Jordan's Mac, a real agent runs a command of two minutes: a post in another thread shows the row in the web app within a second of `held`, with a screenshot.
 
 ## Done when
 
@@ -98,3 +110,4 @@ The checks pass, and it is in a release.
 
 1. The status started when the queue marked a post delivered, in #th_umfec624rkwa-36ixpj.
 2. It is read from the queue, from the moment the agent has the post, for each thread of a person that waits.
+3. Only a post that asks the agent shows it, and only an answer to that post ends it. An agent that starts for a post shows with its turn.
