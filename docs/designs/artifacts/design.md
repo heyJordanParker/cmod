@@ -11,7 +11,10 @@ Sources: #th_lhvui7obzzho-318wpj, #th_nymvatfw4quj-34ykpj, #th_o4pu3xaet72t-4e27
 > make sure this proposal takes in to account that we have TWO f*cking consumers of artifacts & how can we best serve BOTH
 > <cite>Jordan, 12-23</cite>
 
-The two consumers are the web app and his terminals, which are Claude Code in Herdr. He reads agents in two places in each: a post, and a session's own conversation.
+> as long as we're getting T3 code's capability for that, I don't mind
+> <cite>Jordan, 12-23, #th_o5rqkjbfjl2x-4r98pj</cite>
+
+The two consumers are the web app and his terminals.
 
 ## cmod core, `core`
 
@@ -32,9 +35,11 @@ The two consumers are the web app and his terminals, which are Claude Code in He
 | publish a `.html` or `.md` file, and publish again to the same address | `cmod artifacts publish <file>`, and `--to <id>` |
 | earlier versions stay readable | `cmod artifacts read <id> --version <n>` |
 | a button copies a prompt back | a button fills the message box, and he sends it |
-| the page runs in a sandbox | the same. It reaches no network |
+| the page runs in a sandbox | the same. It loads public scripts, fonts, and pictures, and reaches no private address |
 
-Two differences. It stays on his own computers, because it has to open in his apps and work with any harness. Comments are replies in the thread.
+Two differences: it stays on his computers, and comments are replies in the thread.
+
+**It does all that [T3 Code's visual replies](https://github.com/pingdotgg/t3code/blob/main/docs/user/html-renders.md) do,** as Jordan asked. Beyond Claude's artifacts these are: the page has the colors of the app that shows it, light or dark. An agent looks at its page before it publishes. A picture from the computer is stored inside the page. Search finds a page's text.
 
 ### API changes
 
@@ -48,7 +53,8 @@ Two differences. It stays on his own computers, because it has to open in his ap
 + artifacts.list(): Promise<Artifact[]>
 + artifacts.onPublish(listener)                      hears each new version
 + artifactsIn(markdown: string): ArtifactId[]        the artifacts a post or a reply places
-+ artifactPage(html: string): string                 the page as a client loads it
++ artifactPage(html: string, theme: ArtifactTheme): string    the page as a client loads it, in its colors
++ type ArtifactTheme = { appearance: 'light' | 'dark'; colors: Record<string, string> }
 + type ArtifactMessage = { type: 'artifact.reply'; text: string } | { type: 'artifact.size'; height: number }
 ```
 
@@ -64,6 +70,8 @@ none
 + - An agent can publish a page or a Markdown document as an artifact, and update it in place.
 + - An agent can read any artifact and each of its versions, from any of the person's computers.
 + - An agent can place an artifact in a post or a reply, at the line it explains.
++ - An agent can see its page as a picture before it publishes it.
++ - A person can find an artifact by its text.
 ```
 
 ### Precedent
@@ -73,6 +81,7 @@ Claude's artifacts, as above.
 ### API changes
 
 ```diff
++ cmod artifacts preview <file> [--width <n>] [--light]      a picture, the height, and the page's errors
 + cmod artifacts publish <file> [--to <id>] [--title <text>]
 + cmod artifacts read <id> [--version <n>]
 + cmod artifacts list
@@ -83,58 +92,60 @@ Claude's artifacts, as above.
 
 ```markdown
 ### Show what words cannot carry as one small live widget, beside the text about it
-Write one chart, diagram, or control about one thing as an .html or .md file, publish it with `cmod artifacts publish <file>`, and place it with
+Write one chart, diagram, or control about one thing as an .html or .md file, with the colors `cmod artifacts preview --help` names. Look at it with `cmod artifacts preview <file>`, publish it with `cmod artifacts publish <file>`, and place it with
 `![title](artifact:<id>)` on a line of its own under the text it is about. Publish the file again with `--to <id>` when it changes.
 Never: a page about several topics, the reply's own text in an artifact, a fixed height, or a second artifact for a new state.
 ```
 
 ### Depends on
 
-none. cmod draws nothing. cmod-web-ui, cmod-claude-code, and cmod-herdr-ui each draw an artifact in a design of their own, #th_xzfvrvsce4zv, #th_ezclck6pcsng, and #th_2roeywfyxxxm.
+none. cmod draws nothing. Each client draws in a design of its own: #th_xzfvrvsce4zv, #th_ezclck6pcsng, and #th_2roeywfyxxxm.
 
 ## Overlaps
 
-- A Board attachment stays a file that never changes. An artifact's versions are stored as attachments are, by `docs/designs/board-files/design.md`.
-- #th_dd5qjepn2x2h changes how a post names an agent or a thread. An artifact's line is a Markdown picture and no such name.
+- An artifact's versions are stored as Board attachments are, by `docs/designs/board-files/design.md`.
 
 ## UX changes
 
 None from cmod alone. What Jordan approves here, and each client then builds:
 
-| Where the text places it | The web app | Claude Code, and a thread in Herdr |
+| Where the text places it | The web app | Claude Code |
 | --- | --- | --- |
 | while he reads | the page itself, live and whole, with no scroll bar of its own | the same |
 | the page moves, or a new version comes | it changes in place, with no notification | the same, once a second at most |
+| it opens | that app's loading indicator, with no words | the same |
+| it can't be read | one short line in its place, such as `Mac Studio is off`, and a Retry button | the same |
+| its title | on a line above the page, with the full screen icon at its right end, as Slack names a file in a message | the same |
+| he wants it large | the icon opens it full screen, and the cross or Escape closes it. What he pressed in it stays | the icon opens it full screen in the web app, from its start |
 | he presses it | the button works | the same, and the page shows it at once. What he set stays |
-| a button that answers | its text goes into the reply box, or into the session's message box in a conversation | its text goes into the prompt, or into Herdr's reply box |
+| he types in a field of it | at once | each key shows in about 0.08 s |
+| he drags in it | smooth | about 15 steps a second in a softer picture, and sharp again 0.2 s after he lets go |
+| a button that answers | its text goes into the reply box, or into the session's message box in a conversation | its text goes into the prompt |
 
-An animation is smooth in the web app. In a terminal it moves once a second, and several pages on the screen share that second. A page off the screen is paused in both.
+**A thread in Herdr's own sidebar** shows the page as a picture in its place, and draws it again for each new version. A press on it opens the thread in the web app.
+
+**A Markdown artifact** is text in all three places: a thin box headed by its title and the icon, its content drawn as that app draws text. It needs no browser.
+
+The first two states are Jordan's words in #th_2roeywfyxxxm-32kopj, and he approved full screen on 12-22. Every state is pictured in
+#th_xzfvrvsce4zv-4mqopj, #th_ezclck6pcsng-4nhmpj, and #th_2roeywfyxxxm-4mh3pj.
 
 ## Architecture
 
 1. **One Precedent?** Claude's artifacts.
-2. **Does it hold for both consumers?** Yes. Both show one HTML page. #th_ezclck6pcsng-4gd7pj drew one in a Claude Code reply and changed it there.
-3. **From first principles:** the page is made once and each client shows it, so an agent never asks where he reads it.
-4. **Does today's Architecture support it?** Yes. The Board's database copies to every computer, its files are fetched when opened, and its change stream reaches every client.
+2. **Does it hold for both consumers?** Yes. The page is made once, and each client shows it.
+3. **Does today's Architecture support it?** Yes. The Board's database copies to every computer, its files are fetched when opened, and its change stream reaches every client.
 
 - **Placing it.** `![title](artifact:<id>)` means the same in a post and in a reply. A client asks `artifactsIn` which ones a text places.
-- **What a page can do.** It runs its own scripts and calls `artifact.reply(text)`. The client puts the text into the message box beside it. Jordan reads it and sends it, so
-  no page speaks as him.
-- **How tall it is.** `artifactPage` adds one script that posts the content's height when it loads and when it changes. The client makes the frame that tall.
-- **Storage.** Each publish is one entry of about 400 bytes in the Board's database, which every computer has. The page is a file on the computer that made it, and
-  another computer fetches the versions it opens. The 13 pages agents attached so far average 9 KB.
+- **What a page can do.** It runs its own scripts and calls `artifact.reply(text)`, which fills the message box beside it. Jordan sends it.
+- **Its colors.** `artifactPage` sets T3 Code's names, such as `--background` and `--chart-1`, from the theme the client gives.
+- **Its preview.** The command starts headless Chrome for that one call and ends it.
+- **Its text.** A publish stores the page's text with its entry, and the Board's search reads it.
+- **How tall it is.** `artifactPage` adds a script that posts the content's height, and the client makes the frame that tall.
+- **Full screen.** In the web app the page's own frame grows and shrinks back, so nothing loads twice. A terminal's page runs in another browser, so it starts over there.
+- **Storage.** Each publish is one entry of about 400 bytes in the Board's database, which every computer has. The page stays a file on the computer that made it.
 - **Who may change one.** Any agent publishes to one. A publish built on an older version is refused and names the newest. Its author or Jordan deletes it.
 
-**What draws a page in a terminal:** one background browser on each computer, for all its terminals, as terminal-browser runs one. It starts with the first page on the screen and
-ends with the last. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a load of 190 to 290:
-
-- **A press reaches the page's button** in 24 ms, and what it set stays.
-- **The browser** takes 110 MB and 5% of a core for one page that changes once a second, 248 MB and 11% for five, and 419 MB and 18% for ten, at the full sharpness of
-  his screen.
-- **Not measured, and measured before he reads this:** several terminals at once, and typing, a slider, or a drag inside a page, in #th_ezclck6pcsng. A page in Herdr's own
-  thread view, and how Herdr's window paints one, in #th_2roeywfyxxxm. Every run so far drew the page through Claude Code.
-- **Typing:** the slowest 5% of keys take 8 to 9 ms with a page that changes once a second, as with none. At 5 a second they take 113 to 145 ms. So a session sends its terminal
-  one full picture a second for all its pages together, only when a page changed, and one at once after a press.
+What draws a page in a terminal, and what it costs, is in [clients.md](clients.md).
 
 ## Verification
 
@@ -142,9 +153,14 @@ ends with the last. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a lo
 - A test: a publish from version 1 after version 2 exists is refused and names version 2. A delete by another agent is refused.
 - Two cmod homes joined by a link: the second reads both versions, and hears one `onPublish` within a second. No inbox gains an item.
 - A test: `artifactsIn` finds the same artifact in a post and in a reply, and none in a code block.
-- In a real page: content that grows from 200 to 900 pixels posts each height, its frame has no scroll bar, and a press on its button posts its text.
-- In each client's design: typing with a page on screen is as fast as without one, also with pages in two terminals at once.
+- A test: a page that shows a picture by its path still shows it after the file is deleted, and `--text` with a word of the page finds the post.
+- In a real page: `preview` prints its picture, its height, and an error it threw. Light and dark colors both reach it.
+- In a real page: content that grows posts each height, its frame has no scroll bar, and a press on its button posts its text.
 
 ## Done when
 
-An agent on one computer publishes a page twice, an agent on another reads both versions, and both clients have all they need to draw it from the released `@cmodjs/core`.
+An agent on one computer publishes a page twice, an agent on another reads both versions, and a client can draw it from the released `@cmodjs/core`.
+
+## Revisions
+
+- 16: it does all that T3 Code's visual replies do, as Jordan asked when he approved it. What only the clients need moved to [clients.md](clients.md).
