@@ -19,11 +19,11 @@ cmod already writes a session's metadata as a row of its conversation, and reads
 | | The kept list | The list in use |
 | --- | --- | --- |
 | **the session restarts or resumes, or its mods reload** | read from the conversation, in its order | unchanged |
-| **the session moves to another computer** | comes with the conversation | unchanged with the same pool. With another pool it is empty, and the session brings it before its next turn |
+| **the session moves to another device** | comes with the conversation | unchanged with the same pool. With another pool it is empty, and the session brings it before its next turn |
 | **`/clear`** | goes on in the new conversation | the session brings it before the new conversation's first turn |
 | **a branch or a fork starts** | starts as a copy of its source's | the same |
 | **whoever carries the requests restarts** | unchanged | read from its disk |
-| **`cmod serve` or the adapter restarts** | unchanged | unchanged, and the request waits for it |
+| **the adapter restarts** | unchanged | unchanged, and nothing waits |
 | **a mod is turned off or uninstalled** | keeps its entry, so its place is there when it comes back | goes without it, as `mods.isLoaded` says that mod is not loaded |
 
 **The order** is the order of the first `add` of each. A second `add` of the same interface replaces its metadata and keeps its place, so a mod calls `add` at each start.

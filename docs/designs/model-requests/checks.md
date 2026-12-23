@@ -6,11 +6,11 @@
 - The eight requests that total recall once misread pass through the adapter and then through total recall. Each has its test in total recall's `cli/tests/filter.test.ts`, and [person.md](person.md) lists them.
 - The example in the design changes a request of `fake`, and one of Claude Code, with the same code. Two mods change one request in their order.
 - A sentence of the harness is changed in a saved request: its part comes back `unknown` and whole. A turn whose start is not recognized has the purpose `unknown`.
-- A 500 KB request through the real `cmod serve` on devbox, with one middleware and without: the middle of 20 differs by less than 75 ms.
-- The adapter restarts 20 times on devbox while a session works: each request goes out with its memory, and none waits over 5 seconds.
-- The adapter stays away: one request waits 25 seconds, the next ones do not wait, and once it is back the middleware runs again.
+- 20 saved requests of 500 KB or more through total recall on devbox, before and after: the middle differs by less than 5 ms, and no request makes a trip that it does not make today.
+- The adapter restarts and updates while a session works: each request goes out with its memory, and the first one after the update is read by the new parser.
+- total recall's program stays away: one request waits 25 seconds, the next ones do not wait, and once it is back the middleware runs again.
 - `cmod serve` restarts during each call, and each returns without an error. A reply that comes twice is in total recall's chat once.
-- The first request passes both middlewares, in their order, after each of these: a restart, a resume, a reload of the mods, a move to another computer, `/clear`, a branch, and a restart of the pool.
+- The first request passes both middlewares, in their order, after each of these: a restart, a resume, a reload of the mods, a move to another device, `/clear`, a branch, and a restart of the pool.
 - The transport takes the list 5 seconds late: the turn waits for it, and its first request passes the middleware.
 - Ten turns with a transport whose `use` throws, and ten with one that never answers: at most one of each ten waits.
 - A mod with an entry in the kept list is turned off: no turn waits for it.

@@ -19,7 +19,7 @@
 
 I found no case where a reworded sentence cost anybody something. What did go wrong, eight times from 12-12 to 12-23, is that total recall lost or misread a part whose form it did not handle:
 
-| When | What an agent or the chat lost | With named parts |
+| When | What an agent or the chat lost | With typed parts |
 | --- | --- | --- |
 | 12-13 | a changed effort was dropped, and the request failed | does not happen |
 | 12-16 | after a restart, every later turn had no CLAUDE.md | does not happen |
@@ -42,26 +42,19 @@ I ran OpenCode 2.6.7 with a small plugin against a stand-in for the model, two t
 
 These are the hooks `context`, `compaction`, and `http.response` of its plugin API. So its adapter can carry the requests itself, without oneclaude. total recall itself has not run there, because the adapter does not exist yet.
 
-## A turn waits longer
+## A turn takes as long as today
 
-Each step makes two more trips to the adapter. I measured such trips through `cmod serve`, 20 of each size, on devbox, where the pool runs: 37 ms in the middle for 602 KB, and 63 ms for 1178 KB. So a step waits up to 75 ms longer. `cmod serve` calls the adapter itself, so the real number is lower than this one, which went through it twice.
+A request makes the same trips as today. What is new is the parsing, inside total recall's program: reading a request of 605 KB and writing it back took 1.0 ms in the middle of 40, and at most 2.3 ms for 19 of
+20. total recall's own patterns, which read the same text today, go.
 
-I counted the requests of 527 turns of the 24 busiest main sessions, from the last hours of 12-23:
-
-| A turn | Its requests | It waits longer by |
+| A turn, of the 527 I counted | Its requests | The parsing in all |
 | --- | --- | --- |
-| in the middle | 3 | 0.2 s |
-| 9 of 10 are shorter than | 17 | 1.3 s |
-| the longest | 89 | 6.7 s |
-
-A step took 28 s in the middle, with its tools. So the wait is about 0.3% of a turn.
+| in the middle | 3 | 3 ms |
+| 9 of 10 are shorter than | 17 | 17 ms |
+| the longest | 89 | 0.09 s |
 
 **With recall off, nothing waits.** A session that never had recall sends nothing through cmod. When a person turns recall off, total recall removes its middleware. Its two tools stay in the list until the session restarts, because Claude Code cannot take a tool back, and they answer that recall is off. Today such a session still sends each request to total recall, to have the tools taken out.
 
 ## A program stops
 
-Recall needs one more program than today: Claude Code's adapter, beside total recall and `cmod serve`.
-
-- **An update of the adapter:** `cmod serve` starts it again after 1 second. The session's next step waits for that, and the turn goes on with its memory. It is not the 10 seconds that systemd waits for total recall. On devbox this happened 16 times in 8 days.
-- **The adapter stays away:** as Jordan decides for total recall in #th_wiwu4i4e445m. With the answer recommended there, one step waits, up to 25 seconds. Then the session works on without its memory, and gets it back when the adapter is back.
-- **The adapter is too old:** the session works without its memory at once. total recall moves only after the new adapter runs on all three computers, so an update cannot cause it.
+Recall needs the programs of today, and no new one. The adapter can restart or update while a session works, because its parser is a file that total recall's program has loaded.

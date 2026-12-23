@@ -34,7 +34,7 @@ Only the harness knows which words it wrote around what. Its adapter in cmod-cla
 | `providerOptions`, for the provider alone | `native`, for the adapter alone |
 
 - Deviation: a part names its `source` <- a harness puts files, lists, mail, and the person's words into one message, and a mod has to tell them apart.
-- Deviation: a middleware is an interface of the mod's program, and a session names it <- the request passes on a computer where the session often does not run.
+- Deviation: a middleware runs in the mod's program, and a session names it <- the request passes on a device where the session often does not run.
 - Deviation: a middleware that fails is left out, where the AI SDK fails the call <- a session goes on when a mod stops, as Jordan's sessions do today.
 
 It goes into `core/Module.md` as a deviation from VS Code, which has no such API for an extension.
@@ -48,14 +48,15 @@ It goes into `core/Module.md` as a deviation from VS Code, which has no such API
 + sessions.current.middleware.onChange(listener)
 ```
 
-```diff title="A middleware, an interface that a mod's program provides"
-+ request(request, metadata): ModelRequest    the changed request
-+ reply?(reply, metadata): void               the finished reply. It can come twice, with the same id
+```diff title="@cmodjs/core/rpc.js, in a mod's program"
++ middleware(interface, { request, reply })
++   request(request, metadata): ModelRequest    the changed request
++   reply?(reply, metadata): void               the finished reply. It can come twice, with the same id
 ```
 
 ```ts title="A mod that adds one line before each turn"
 // in its program
-provide('brief/Middleware', {
+middleware('brief/Middleware', {
   request: (request) => {
     if (request.purpose !== 'turn') return request
     const line = { type: 'text', text: 'Answer in one line.', source: { type: 'note', mod: 'brief' } }
@@ -66,6 +67,9 @@ provide('brief/Middleware', {
 // in the session
 await sessions.current.middleware.add({ interface: 'brief/Middleware' })
 ```
+
+**`middleware` parses in the mod's own program.** It gets the harness's raw request, as a filter does today, calls the harness's parser as a function, runs the mod's code, and writes the request back. So a
+request makes the trips of today and none more.
 
 The types, and what holds for every harness, stand in [types.md](types.md). Where a session keeps its list, and what a turn does until it is in use, stands in [list.md](list.md).
 
@@ -91,30 +95,31 @@ Docker Engine for the adapters, as in `cli/src/harness/Precedent.md`. Nothing de
 ### API changes
 
 ```diff title="cmod/Harness, which an adapter provides"
++ requests: string     the path of its parser on this device
+```
+
+```diff title="The parser, a module of the adapter with no state and no import"
 + readRequest(sent): ModelRequest | null     null when its harness did not write it
 + writeRequest(request): SentRequest
 + readReply(reply): ModelReply
 ```
 
 ```diff title="cmod/ModelTransport, which whoever carries a session's requests provides in that session"
-+ use(middleware): void      sends the session's requests through cmod/ModelRequests, or stops when the list is empty. Throws when the carrier cannot take it
++ use(middleware): void      sends the session's requests to each middleware in order, or stops when the list is empty. Throws when the carrier cannot take it
 + state(): the list in use   what the carrier confirmed since the start, with each metadata, and Change
 ```
 
-```diff title="cmod/ModelRequests, which cmod serve provides on each computer"
-+ request({ request }, { middleware })     read, each middleware, write. Answers headers, body, and cacheKey
-+ response({ response }, { middleware })   read, each middleware
-```
+**`middleware` reads the parser's path once,** and again when the adapter's `Change` names a new one. An update of the adapter has a folder of its own, so the new path loads beside the old one, and no program
+restarts. A request in progress is written by the parser that read it.
 
-Its two methods have the form that oneclaude already calls for a filter. So oneclaude's mod provides the transport with its own `addFilter`. Its pool changes in one place: it reads `cacheKey` from the answer, so no other program knows oneclaude's header. An adapter whose harness lets it change a request can provide the transport itself, with no pool.
+**The carrier calls a middleware as it calls a filter today.** oneclaude's mod provides the transport with its own `addFilter`, and passes the session's harness beside the mod's metadata. Its pool changes in one
+place: it reads `cacheKey` from the answer. An adapter whose harness lets it change a request can provide the transport itself, with no pool.
 
-**When a program is away,** `cmod serve` waits for it, up to 25 seconds for the whole request. Then it leaves the middleware out, and the next requests wait no more until the program is back. An adapter that is away leaves every middleware out. One of an older version, without these methods, is not waited for. The Log names each.
+**When a mod's program is away,** the carrier waits for it, up to 25 seconds. Then the request goes out without that middleware, and the next ones wait no more until it is back. That limit follows Jordan's answer
+in #th_wiwu4i4e445m. **An adapter that restarts stops nothing,** because its parser is a file. Without an adapter, or with one of an older version, the middleware is left out, and the Log says so. It names each
+unknown part too, once for each version of the harness.
 
-**That limit follows Jordan's answer in #th_wiwu4i4e445m.** He is asked there what a session does when its memory stays away. This design has the recommended answer, to work on without it. With the other one, to wait until it is back, the 25 seconds go, for a program and for the adapter.
-
-**`cmod serve` lists `cmod/ModelRequests` before it takes connections,** so a request never finds a computer without it. The one beside the pool is updated before total recall moves.
-
-The `fake` harness gets the three methods and a transport, with a form of its own, so a test proves that a mod reads no Claude Code.
+The `fake` harness gets a parser and a transport, with a form of its own, so a test proves that a mod reads no Claude Code.
 
 ### Depends on
 
@@ -130,41 +135,36 @@ The `fake` harness gets the three methods and a transport, with a form of its ow
 
 | Project | What it does | Waits for |
 | --- | --- | --- |
-| cmod-claude-code | The three methods for Claude Code. total recall's patterns move there, with its saved cases as tests. | cmod's release |
-| oneclaude | Its mod provides `cmod/ModelTransport`, and its pool reads `cacheKey`. It sends a reply again when `cmod serve` stopped before it answered. | cmod's release |
-| total recall | Its filter becomes a middleware that works on the parts, and its patterns go. | both releases, on all three computers |
+| cmod-claude-code | The parser for Claude Code, in `src/requests.ts` of its plugin folder. total recall's patterns move there, with its saved cases as tests. | cmod's release |
+| oneclaude | Its mod provides `cmod/ModelTransport`, and its pool reads `cacheKey`. | cmod's release |
+| total recall | Its filter becomes a middleware that works on the parts, and its patterns go. | both releases, on all three devices |
 
 Recall keeps working in between, because total recall changes last, and in one release.
 
 ## UX changes
 
-What a person with recall on gets is in [person.md](person.md): when Claude Code changes a sentence, how long a turn waits, and what a stopped program does.
+What a person with recall on gets is in [person.md](person.md): when Claude Code changes a sentence, what a turn costs, and what a stopped program does.
 
 ## Architecture
 
 1. **One Precedent?** The AI SDK for requests. The adapters stay Docker's.
 2. **Does it still hold?** Yes. The three deviations are named above.
 3. **From first principles:** the harness alone knows its words, so its adapter alone reads and writes them. cmod calls the mods, so a mod knows neither the harness nor the pool.
-4. **Does today's Architecture support it?** Yes. `cmod/Harness` has a provider for each harness, on each computer that runs the pool.
+4. **Does today's Architecture support it?** Yes. `cmod/Harness` has a provider for each harness, on each device that runs the pool.
 5. **One call for each action?** Yes: add a middleware, and cmod calls it.
 
 ```mermaid
 sequenceDiagram
   participant P as the pool
-  participant S as cmod serve
-  participant A as the harness's adapter
-  participant T as total recall
-  P->>S: a request
-  S->>A: readRequest
-  A-->>S: its parts
-  S->>T: request
-  T-->>S: other parts
-  S->>A: writeRequest
-  A-->>S: the request
-  S-->>P: the request
+  participant T as total recall's program
+  P->>T: a request, as today
+  Note over T: Claude Code's parser reads it<br/>total recall changes its parts<br/>the parser writes it back
+  T-->>P: the request
 ```
 
-**Refused:** a library that total recall imports, one for each harness. It saves the two trips to the adapter, but each mod then ships every harness, and an update of Claude Code needs a release of each mod.
+**Refused:** the parser in the adapter's own program, behind `cmod serve`. Each request then makes two more trips of about 37 ms for 600 KB, and Jordan refused slower turns.
+
+**Refused:** a parser that each mod ships. Every mod would then hold every harness, and an update of Claude Code would need a release of each. Loaded from the installed adapter, there is one copy, and one update.
 
 ## Verification
 
