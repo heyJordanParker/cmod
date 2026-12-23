@@ -24,13 +24,13 @@ export async function readPlugin(path: string): Promise<Plugin> {
   const manifest = await readJson(manifestPath)
   if (manifest === undefined) throw new Error(`${root} is not a plugin: ${manifestPath} is missing.`)
   if (!isObject(manifest) || typeof manifest['name'] !== 'string') throw new Error(`${manifestPath} has no "name".`)
-  if (typeof manifest['version'] !== 'string') throw new Error(`${manifestPath} has no "version". Add one, such as "version": "0.1.0".`)
-
   const packageJson = await readJson(`${root}/package.json`)
+  const version = isObject(packageJson) && typeof packageJson['version'] === 'string' ? packageJson['version'] : manifest['version']
+  if (typeof version !== 'string') throw new Error(`${root}/package.json has no "version", and ${manifestPath} has none either. Add one to package.json, such as "version": "0.1.0".`)
   return {
     root,
     name: manifest['name'],
-    version: manifest['version'],
+    version,
     description: typeof manifest['description'] === 'string' ? manifest['description'] : undefined,
     repository: typeof manifest['repository'] === 'string' ? manifest['repository'] : undefined,
     steps: stepsIn(root, packageJson),
@@ -101,6 +101,16 @@ export async function writeHotkeys(root: string, hotkeys: Record<string, unknown
   if (JSON.stringify(steps['hotkeys'] ?? {}) === JSON.stringify(hotkeys)) return false
   const next = applyEdits(text, modify(text, ['cmod', 'hotkeys'], Object.keys(hotkeys).length === 0 ? undefined : hotkeys, { formattingOptions: indentation(text) }))
   await write(path, next)
+  return true
+}
+
+export async function writeVersion(root: string, version: string, write: WriteText): Promise<boolean> {
+  const path = `${root}/package.json`
+  const text = await readText(path)
+  if (text === undefined) return false
+  const current = parse(text) as Record<string, unknown> | undefined
+  if (current?.['version'] === version) return false
+  await write(path, applyEdits(text, modify(text, ['version'], version, { formattingOptions: indentation(text) })))
   return true
 }
 

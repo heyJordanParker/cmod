@@ -82,7 +82,7 @@ A provider answers each session it lists with `device: { id, name }`, the comput
 
 ### Harnesses
 
-A harness is the program a session runs in, such as Claude Code or Codex. Each harness on a computer has one `cmod/Harness` provider ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)), and the harness's mod provides `cmod/HarnessSession` in each session it runs, as pi splits its `SessionManager`, which creates, forks, and lists sessions, from the `AgentSession` of each running one: `cmod serve` starts the installed `cmod-claude-code` program for Claude Code, and a mod's program provides it for any other harness. `cmod serve` starts every session through it, a `sessions.start`, a fork, and the wake of an ended session for its mail alike, and indexes and lists a harness's sessions from the `Change` it tells.
+A harness is the program a session runs in, such as Claude Code or Codex. Each harness on a computer has one `cmod/Harness` provider ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)), and the harness's mod provides `cmod/HarnessSession` in each session it runs, as pi splits its `SessionManager`, which creates, forks, and lists sessions, from the `AgentSession` of each running one: `cmod serve` runs the `program` of each mod whose `package.json` names a harness with `cmod.harness` ([install-steps.md](install-steps.md)), and the installed `cmod-claude-code` program for Claude Code while no mod does. `cmod serve` starts every session through it, a `sessions.start`, a fork, and the wake of an ended session for its mail alike, and indexes and lists a harness's sessions from the `Change` it tells.
 
 ```ts
 type Harness = {
@@ -95,6 +95,9 @@ type Harness = {
   importSession(from: { paths: string[]; cwd?: string; native?: string; title?: string }): { native: string }
   readExports(exports: string[], part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state', options?: { task?: string; turn?: string; after?: string; around?: string; surrounding?: number; context?: number; last?: number; all?: true }): unknown
   list(): HarnessRunning[]
+  sessions(): HeldSession[]
+  changes(native: string, options: { after: string | null }): ChangePage
+  messages(places: string[]): (Message | null)[]
   plugins(folder?: Folder): Plugin[]
   changePlugin(change: PluginChange): Plugin | null
   configurePlugin(plugin: Plugin, options: Record<string, string | null>): null
@@ -119,6 +122,9 @@ type HarnessSession = {
 }
 type Request = { model: string; kind: 'turn' | 'subagent' | 'compaction' | 'other'; input: number; output: number; cacheRead: number; cacheCreation: number; costUsd: number | null; durationMs: number | null }
 type HarnessRunning = { native: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; hasBackgroundWork: boolean; waitingFor?: { dialog: string }; cwd: string; title?: string; isHosted: boolean }
+type HeldSession = { native: string; revision: string }
+type ChangePage = { changes: { change: SessionChange; place: string | null; request?: Request }[]; session: SessionFacts; cursor: string; isRestart: boolean; isLast: boolean }
+type SessionFacts = { title: string | null; model: string | null; color: string | null; agentType: string | null; cwd: string | null; forkedFrom: string | null }
 type LaunchIntent = { kind: 'start' | 'resume'; native: string; cwd: string; prompt?: string; title?: string; model?: string; effort?: string; agentType?: string; agent?: { name: string; description: string; color: Color | null; tools: Tool[] | null; settings: AgentSettings }; instructions?: string; permissions?: { deny: string[]; ask: string[] }; telemetry?: { endpoint: string }; parent?: string; forkedFrom?: string; metadata?: JsonValue; color?: string; options?: Record<string, string>; isBackground?: boolean; trial?: { settingsFrom: Folder } }
 type LaunchSpec = { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
 type PluginSource = { type: 'github'; repository: string } | { type: 'folder'; folder: Folder }
@@ -137,6 +143,9 @@ type LinkedRules = { mod: string; folder: Folder; rules: { name: string; isGloba
 - `launch` answers the command that starts or resumes the session the intent names, and `cmod serve` runs it: in a herdr-core terminal, under the starting session's terminal when it runs in one, or, with `isDetached`, as a program that exits once its session runs and prints that session's id as its last line. `isBackground` asks for a detached command, on a computer without herdr-core.
 - `model`, `effort`, and `agentType` reach every harness. `options` holds every other field of the task, which the harness takes or refuses by name. Claude Code takes `compactAt`.
 - `fork` writes a copy of the session's conversation, whole or through the message `at` names, under the id `native` names or a new one, and answers the copy's id, which `cmod serve` then launches with `kind: 'resume'`. A start with an `id` and a `fork` passes that id as `native`.
+- `sessions` answers every session the harness holds, running or ended, each with a `revision` that changes when its conversation does, as `docker ps --all` lists stopped containers too.
+- `changes` answers what happened in one session after the `cursor` of an earlier page, or from its start with `after: null`: each message, each start and end of a turn, a context, and a subagent, each goal, and each usage. A model reply's change carries its `request`. `place` is the harness's own name of a message, null for any other change. `isLast` is false while more pages follow, and `isRestart` is true when the page starts the session again, because the harness no longer reads on from that cursor. `session` is what the conversation says of itself so far.
+- `messages` reads single messages again by the `place` that `changes` gave each, null for one the harness no longer has.
 - `list` answers every process the harness runs now, as `docker ps` does, with the harness's own words already turned into `status`. `cmod serve` keeps that list in memory and reads it again after each `Change`, so no client reads a harness's files. `isHosted` is true for a process the harness hosts itself, such as a Claude Code background session, which `cmod serve` ends only through the harness's `end`, never by signal.
 - `end` ends the session's process and answers whether one ended.
 - `trial` asks for the command of a throwaway session, as `cmod try` starts one. The harness keeps the login and the model settings of `settingsFrom`, and leaves its own files as they were once the session ends.

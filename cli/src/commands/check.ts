@@ -10,7 +10,7 @@ import { formatOf, readMetadata, sidecarSuffix } from '@cmodjs/core/src/utils/me
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { addClaudeApi, listPlugins, loadRefusal, loadsIn, testPlugin, validatePlugin, type InstalledPlugin } from '../claude.js'
 import { listFiles, readJson, readText, writeAtomically, type WriteText } from '../files.js'
-import { cmodFloor, cmodRangeOf, installPackages, raisedCmodRange, readDeclared, readPlugin, writeCmodFloor, writeHotkeys, writeUserConfig, type Declared, type Plugin } from '../plugin.js'
+import { cmodFloor, cmodRangeOf, installPackages, raisedCmodRange, readDeclared, readPlugin, writeCmodFloor, writeHotkeys, writeUserConfig, writeVersion, type Declared, type Plugin } from '../plugin.js'
 import { bunArgv, capture, run as runCommand } from '../process.js'
 import { declaredMachines, machineWords, unsupportedSystems } from '../program.js'
 import { interruptProgress, startProgress, type Progress } from '../progress.js'
@@ -53,6 +53,7 @@ const releaseCheck: Check = { heading: 'Building and validating the release', ru
 
 export const publishChecks: readonly Check[] = [
   { heading: 'Checking the layout', run: checkLayout },
+  { heading: 'Checking the version', run: checkVersion },
   { heading: 'Checking the steps', run: checkSteps },
   { heading: 'Checking the machines', run: checkMachines },
   { heading: 'Checking the permission check hooks', run: checkPermissionCheck },
@@ -128,6 +129,15 @@ async function checkLayout(plugin: Plugin): Promise<Result> {
   if (problems.length > 0) return { status: 'fail', text: `The layout has ${problems.length === 1 ? 'a problem' : `${problems.length} problems`}`, fix: problems.join('\n    fix: ') }
   const parts = (await readdir(plugin.root)).filter((entry) => componentNames.includes(entry))
   return { status: 'pass', text: `The layout fits a mod. Claude Code loads these root entries as parts of ${plugin.name}: ${parts.join(', ') || 'none'}` }
+}
+
+async function checkVersion(plugin: Plugin, write: WriteText): Promise<Result> {
+  if (plugin.packageJson === undefined) return { status: 'skip', text: 'No package.json, so the version is the one in plugin.json' }
+  const manifest = await readJson(join(plugin.root, '.claude-plugin', 'plugin.json'))
+  const listed = isObject(manifest) && typeof manifest['version'] === 'string' ? manifest['version'] : undefined
+  if (listed !== undefined && listed !== plugin.version) return { status: 'fail', text: `package.json is at ${plugin.version}, and plugin.json is at ${listed}`, fix: `Set "version" in .claude-plugin/plugin.json to ${plugin.version}, or raise it in package.json.` }
+  const isWritten = await writeVersion(plugin.root, plugin.version, write)
+  return { status: 'pass', text: `${isWritten ? 'Wrote' : 'package.json holds'} the version ${plugin.version}` }
 }
 
 async function checkSteps(plugin: Plugin): Promise<Result> {

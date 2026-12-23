@@ -2245,6 +2245,11 @@ test('readSteps reads "approve": true, and a 4.x mod\'s "approve" permission, as
   expect(() => readSteps({ cmod: { approve: 'yes' } })).toThrow('package.json "cmod.approve" is "yes". Write "approve": true, or leave it out.')
 })
 
+test('readSteps reads the harness a mod\'s program adapts, and refuses one with no program', () => {
+  expect(readSteps({ cmod: { program: 'cmod-codex', harness: 'codex' } })).toEqual({ program: 'cmod-codex', harness: 'codex' })
+  expect(() => readSteps({ cmod: { harness: 'codex' } })).toThrow('package.json "cmod.harness" names the harness the mod\'s program adapts, so it goes with "cmod.program".')
+})
+
 test("readSteps turns a 4.x mod's package.json \"cmod\" permissions into one item each, which cmod setup approves", () => {
   const steps = readSteps({ cmod: { permissions: { network: ['api.github.com', '/var/run/docker.sock'], run: ['gh'], files: ['~/.zshrc'], prompt: true, tools: true, config: ['cleanupPeriodDays', 'env.ANTHROPIC_BASE_URL'], conversation: true } } })
 
@@ -2260,6 +2265,18 @@ test("readSteps names the fix for each 4.x permission it cannot read", () => {
   expect(read({ files: ['notes.md'] })).toThrow('lists "notes.md" under "files". Write a path that starts with ~/ or /, such as "~/.zshrc".')
   expect(read({ config: true })).toThrow('sets "config" to true. Write a list, such as "config": ["cleanupPeriodDays"].')
   expect(read({ config: ['env.'] })).toThrow('lists "env." under "config". Write a Claude Code setting\'s name, or a key path inside one, such as "cleanupPeriodDays" or "env.ANTHROPIC_BASE_URL".')
+})
+
+test('readPlugin reads the version of package.json before the version of plugin.json', async () => {
+  const versionOf = async (files: Record<string, string>) => {
+    const fake = fakeClaude({ name: 'demo', root })
+    Object.assign(fake.fakes.fs, fakeFiles(files))
+    return (await readPlugin(fake.claude)).version
+  }
+  const manifest = { [`${root}/.claude-plugin/plugin.json`]: '{ "name": "demo", "version": "0.2.0" }' }
+
+  expect(await versionOf({ ...manifest, [`${root}/package.json`]: '{ "version": "0.3.0" }' })).toBe('0.3.0')
+  expect(await versionOf({ ...manifest, [`${root}/package.json`]: '{}' })).toBe('0.2.0')
 })
 
 test('readPlugin reads the install step, the version, and whether the record matches the scripts', async () => {

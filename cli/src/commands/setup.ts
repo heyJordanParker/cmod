@@ -197,7 +197,7 @@ async function checkSetup(plugin: Plugin): Promise<SetupState> {
   const record = await readRecord(readText, store, plugin.name)
   const modifiedMs = record === undefined ? undefined : await programModifiedMs(async (path) => (await stat(path).catch(ifMissing(undefined)))?.mtimeMs, store, record)
   const isProgramLinked = record?.program == null || (await readLink(join(programsFolder(), record.program))) === (await programOf(plugin, record.program))
-  const isCurrent = record !== undefined && record.root === plugin.root && record.version === plugin.version && record.scriptsSha256 === sha256 && !isProgramNewer(record, modifiedMs) && isProgramLinked
+  const isCurrent = record !== undefined && record.root === plugin.root && record.version === plugin.version && record.scriptsSha256 === sha256 && record.harness === (plugin.steps.harness ?? null) && !isProgramNewer(record, modifiedMs) && isProgramLinked
   const approved = await approvals(plugin.name)
   return { sha256, isCurrent, approving: items.filter((item) => !approved.includes(item)), updates: await updatesToTurnOnFor(marketplaceOf(plugin.root, plugin.name)) }
 }
@@ -223,7 +223,7 @@ async function runSetup(plugin: Plugin, emit: (event: RunnerEvent) => void): Pro
 }
 
 async function setUpMod(plugin: Plugin, state: SetupState, hold: SignalHold, emit: (event: RunnerEvent) => void): Promise<number> {
-  const { install, uninstall, program } = plugin.steps
+  const { install, uninstall, program, harness } = plugin.steps
   const store = storeFolder(process.env)
   const previous = await readRecord(readText, store, plugin.name)
   const previousProgram = program === undefined ? undefined : await readLink(join(programsFolder(), program))
@@ -276,6 +276,7 @@ async function setUpMod(plugin: Plugin, state: SetupState, hold: SignalHold, emi
       scriptsSha256: state.sha256,
       uninstall: hasUninstall ? join(folder, 'uninstall.sh') : null,
       program: program ?? null,
+      harness: harness ?? null,
       keys: bound,
       permissions: plugin.steps.permissions ?? [],
       grantedOnUpdate: [],

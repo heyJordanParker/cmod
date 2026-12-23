@@ -20,6 +20,7 @@ Each key is optional.
 - `install` is one shell command that sets the mod up.
 - `uninstall` is one shell command that undoes it.
 - `program` is the name of a program cmod downloads from the mod's GitHub release, and Claude Code then runs by its name. [Ship a program](#ship-a-program) explains it.
+- `harness` names the harness that `program` adapts, such as `claude-code`. `cmod serve` then runs `<program> serve`, which provides `cmod/Harness` ([session.md](session.md#harnesses)), from the mod's setup until its removal. It goes with `program`.
 - `hotkeys` is the hotkeys `defineMod` declares, which `cmod check` writes here so cmod binds them at install without loading the mod. [Hotkeys](#hotkeys) explains it.
 
 cmod refuses a `cmod` key that breaks these rules, with the fix in the message:
@@ -30,7 +31,7 @@ cmod refuses a `cmod` key that breaks these rules, with the fix in the message:
 - A symbolic link in a script folder points at a file.
 - `program` is a command name: letters, digits, `.`, `_`, and `-`, starting with a letter or digit.
 - Each hotkey has a title and an optional default combo, as `defineMod` takes them ([mod.md](mod.md#hotkeys)).
-- `.claude-plugin/plugin.json` has a `version`.
+- `package.json` has a `version`, which cmod reads before the one in `.claude-plugin/plugin.json`. `cmod check` writes the plugin's version into `package.json` once, and refuses two versions that differ.
 
 ## When the steps run
 
@@ -110,7 +111,7 @@ The step gets these environment variables:
 | `CMOD_PLUGIN_ROOT` | The mod's folder |
 | `CMOD_DATA` | The mod's data folder, which cmod creates first. It is the folder `mod.dataFolder` names. It holds what the mod cannot build again. |
 | `CMOD_CACHE` | The mod's cache folder, which cmod creates first. It is the folder `mod.cacheFolder` names. It holds what the mod can build or download again, such as a program `cmod download` fetches. |
-| `CMOD_VERSION` | The mod's version from `plugin.json` |
+| `CMOD_VERSION` | The mod's version from `package.json`, or from `plugin.json` when it has none |
 | `PATH` | The person's `PATH`, with the cmod program's own folder first, so the step can run `cmod download`, then cmod's programs folder |
 
 - A line `progress <done> <total> <label>` on standard output moves the progress bar.

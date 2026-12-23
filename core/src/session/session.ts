@@ -17,6 +17,8 @@ import type { Skill } from './context/turn/message/skill.js'
 import type { ToolCall } from './context/turn/message/tool-call.js'
 import type { ToolResult } from './context/turn/message/tool-result.js'
 import type { Turn, TurnEnd, TurnStart } from './context/turn/turn.js'
+import type { SessionChange } from './conversation.js'
+import type { Request } from '../telemetry.js'
 import type { Subagent, SubagentEnd, SubagentStart } from './subagent.js'
 import type { BoardThread, Role, RolePermissions } from '../mod.js'
 import type { JsonValue, Metadata, SessionUpdate } from '../records.js'
@@ -288,6 +290,27 @@ export type LaunchSpec = { readonly program: string; readonly args: readonly str
 export type Model = { readonly name: string }
 
 export type HarnessChange = { readonly harness: HarnessId; readonly native: NativeId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' | 'running'; readonly paths?: readonly string[] }
+
+export type HeldSession = { readonly native: NativeId; readonly revision: string }
+
+export type SessionFacts = {
+  readonly title: string | null
+  readonly model: string | null
+  readonly color: string | null
+  readonly agentType: string | null
+  readonly cwd: string | null
+  readonly forkedFrom: NativeId | null
+}
+
+export type PlacedChange = { readonly change: SessionChange; readonly place: string | null; readonly request?: Request }
+
+export type ChangePage = {
+  readonly changes: readonly PlacedChange[]
+  readonly session: SessionFacts
+  readonly cursor: string
+  readonly isRestart: boolean
+  readonly isLast: boolean
+}
 
 export type HarnessRunning = {
   readonly native: HarnessRef
