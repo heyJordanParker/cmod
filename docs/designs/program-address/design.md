@@ -27,6 +27,8 @@ a remote one gets a forwarded address that serves many requests.
 ### API changes
 
 `ready({ device })` keeps its arguments and its answer. The address it resolves for another computer will hold through a restart of `cmod serve`.
+`core/docs/jobs.md` drops two promises: that the address ends with `cmod serve`, and that only the mod that owns the program gets it. A call of another
+mod is still refused, but the address itself is no secret from the person's own programs.
 
 ### Depends on
 
@@ -78,3 +80,4 @@ half, not to zero.
 
 1. `ready({ device })` answers for this computer inside the session.
 2. The calls name devbox, not the Mac, as Jarvis counted. The address of another computer holds through restarts, and a session asks for it once.
+3. `core/docs/jobs.md` promises no secret address, as Jarvis pointed out in his acceptance.
