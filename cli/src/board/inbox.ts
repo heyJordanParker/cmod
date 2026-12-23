@@ -832,6 +832,8 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       return { paused: reader.pause !== null && Date.parse(reader.pause.until) > now() ? reader.pause.until : null, levels: Object.fromEntries(reader.levels), threads: Object.fromEntries([...threads, ...[...reader.silenced.keys()].map((thread) => [thread, 'nothing'] as const)]) }
     },
 
+    doneAt: (actor: string, thread: string): string | undefined => readerOf(actor).done.get(thread),
+
     async done(actor: string, id: string): Promise<{ ok: true }> {
       const reader = readerOf(actor)
       const item = reader.actor === person ? listedOf(id) : itemOf(reader, id).item

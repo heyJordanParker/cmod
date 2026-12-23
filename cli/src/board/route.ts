@@ -12,17 +12,18 @@ import { boardDatabase, deviceOfKey, type Streamed } from './stream.js'
 import { attachmentShape, createLocalBoard, type LocalBoard } from './engine.js'
 export type { BoardRepository } from './pictures.js'
 import type { BoardRepository } from './pictures.js'
-import { byOf, sessionOfActor } from './identity.js'
+import { byOf, isActor, person, sessionOfActor } from './identity.js'
 import { createInbox, type Inbox, type Arrival } from './inbox.js'
 import { isModChannel, isThreadId, type Holder } from './ids.js'
 import { changesOf, labelsOf, type LabelChange } from './labels.js'
-import { isChannelEntry, hasReplied, rootOf, type BoardEntry, type ThreadEntry, type Log } from './record.js'
+import { isChannelEntry, hasReplied, rootOf, type BoardEntry, type Message, type ThreadEntry, type Log } from './record.js'
 import { createChecks } from './blockers.js'
 import { createScheduler, runInShell, type Ran, type Scheduler, type Stored } from './schedules.js'
 import { createAliases } from './aliases.js'
 import { canonicalActorOf } from './canon.js'
-import { boardActor, cursorText, eventView, isCursor, messageView, parseCursor, refuse, type Author } from './views.js'
+import { boardActor, cursorText, eventView, isCursor, mentionsOf, messageView, parseCursor, refuse, type Author } from './views.js'
 import { createStatuses } from './status.js'
+import { waitingOf } from './waiting.js'
 import { wakesOf, type Wake } from './wake.js'
 import { deviceRestMs, deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
 import type { ReaderEntry } from './inbox.js'
@@ -42,6 +43,9 @@ export type BoardSessions = {
   readonly actingAs?: (session: string) => string
   readonly runs?: (session: string) => Promise<boolean>
   readonly projects?: () => Promise<readonly string[]>
+  readonly mailsOf?: (post: string) => readonly { readonly session: string; readonly state: string; readonly at: string }[]
+  readonly turnOf?: (session: string) => { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined
+  readonly heldPostsOf?: (session: string) => readonly string[]
 }
 
 export type BoardOptions = {
@@ -66,7 +70,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly posterOf: (post: string) => string | undefined; readonly channelOf: (post: string) => string | undefined; readonly fileTask: (as: string, channel: string, input: { readonly text: string; readonly labels: Readonly<Record<string, string>> }) => Promise<unknown>; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly refreshed: (session: string) => void; readonly close: () => Promise<void> }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly posterOf: (post: string) => string | undefined; readonly channelOf: (post: string) => string | undefined; readonly fileTask: (as: string, channel: string, input: { readonly text: string; readonly labels: Readonly<Record<string, string>> }) => Promise<unknown>; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly mailChanged: (post: string) => void; readonly turnChanged: (session: string) => void; readonly refreshed: (session: string) => void; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -136,12 +140,43 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now)
   const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session))
   const taken = new Map<string, readonly { readonly post: string; readonly text: string }[]>()
+  const mentionedIn = (message: Message, known: readonly string[]) =>
+    new Set(
+      [...mentionsOf(message.text)]
+        .flatMap((named) =>
+          named.startsWith(person)
+            ? [canon(named)]
+            : known.filter((actor) => {
+                try {
+                  return authorOf(actor).handle.toLowerCase() === named
+                } catch (error) {
+                  report(error)
+                  return false
+                }
+              }),
+        )
+        .filter(isActor),
+    )
   const statuses = createStatuses({
     now,
     after,
+    waiting: (thread) => {
+      const log = engineLog(thread)
+      const root = log === undefined ? undefined : rootOf(log, thread)
+      if (log === undefined || root === undefined || sessions.mailsOf === undefined || sessions.turnOf === undefined) return []
+      const { mailsOf, turnOf } = sessions
+      return waitingOf(log, root, { mailsOf: (post) => mailsOf(aliases.out(post)), turnOf, actorOf, mentioned: mentionedIn, doneAt: (actor, id) => inbox.doneAt(actor, id), canon })
+    },
     told: (thread, actor, status) => options.told?.(aliases.out({ cursor: cursorText({}), type: 'thread.status', createdAt: new Date(now()).toISOString(), payload: { thread, actor, status }, actor: { id: actor, ...authorOf(actor) } })),
   })
   const waiters = new Set<() => void>()
+  const engineLog = (id: string): Log | undefined => (isEngineSet ? engine.logFor(id) : undefined)
+  const settlePost = (post: string) => {
+    const id = aliases.in(post)
+    const log = engineLog(id)
+    const root = log === undefined ? undefined : rootOf(log, id)
+    if (root !== undefined) statuses.settle(root.id)
+  }
   const labelsSent = new Map<string, string | null>()
   const labelChanged = (change: LabelChange) => {
     if (change.kind === 'channel' || change.kind === 'agent') {
@@ -211,6 +246,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
       const message = isChannelEntry(entry) ? undefined : log.messages.get(entry.payload.id)
       told(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf, engine.titleOf), authorOf)))
     }
+    for (const entry of entries) {
+      if (isChannelEntry(entry)) continue
+      const root = rootOf(log, entry.payload.id)
+      if (root !== undefined) statuses.settle(root.id)
+    }
     options.changed?.({ holder: key, seq: log.seq })
     wakeWaiters()
   }
@@ -248,6 +288,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const waiter of waiters) waiter()
   }
   let engine: LocalBoard
+  let isEngineSet = false
   let inbox: Inbox
   let scheduler: Scheduler
   let checks: ReturnType<typeof createChecks>
@@ -256,6 +297,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const closing = new AbortController()
   const opened = (async () => {
     engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
+    isEngineSet = true
     inbox = createInbox({ stream: engine.stream, store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), postKeys: engine.postKeys, authorOf, canon, report, changed: (reader, thread, change) => options.told?.(aliases.out({ cursor: cursorText({}), type: 'inbox.changed', createdAt: new Date(now()).toISOString(), payload: { thread, change, reader }, actor: boardActor })) })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: sessions.holds, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
     checks = createChecks({ device: engine.deviceKey, after, run: options.run ?? runInShell, blocked: () => engine.blockers(), checked: (id, command, exit) => engine.tasksChecked(id, command, exit), report })
@@ -369,7 +411,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
       if (until !== null) holdSnooze(reader, String(item['thread']), until as string)
       return item
     },
-    inboxDone: (as, id) => inbox.done(actor(as as string | null), id as string),
+    inboxDone: async (as, id) => {
+      const done = await inbox.done(actor(as as string | null), id as string)
+      settlePost(id as string)
+      return done
+    },
     inboxSave: (as, id) => inbox.save(actor(as as string | null), id as string),
     inboxUnsave: (as, id) => inbox.unsave(actor(as as string | null), id as string),
     inboxSettings: (as) => inbox.settings(actor(as as string | null)),
@@ -711,6 +757,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
       }
     },
     turnEnded: (session) => statuses.turnEnded(session),
+    mailChanged: (post) => settlePost(post),
+    turnChanged: (session) => {
+      for (const post of sessions.heldPostsOf?.(session) ?? []) settlePost(post)
+      statuses.settleActor(actorOf(session))
+    },
     refreshed: (session) => statuses.refresh(session),
     close: async () => {
       closing.abort()

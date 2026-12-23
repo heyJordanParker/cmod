@@ -463,6 +463,9 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       handleOf: (agent) => mail.computer.foundingSession(agent)?.slice(0, 8),
       agentRecords: (sinceMs) => mail.computer.agentRecordsSince(sinceMs),
       actingAs: (session) => (SessionId.is(session) ? routing.agentOf(session) : session),
+      mailsOf: (post) => mail.computer.postMails(post),
+      turnOf: (session) => (SessionId.is(session) ? routing.turnOf(session) : undefined),
+      heldPostsOf: (session) => (SessionId.is(session) ? mail.computer.heldPosts(session, new Date(Date.now() - 86_400_000).toISOString()) : []),
       runs: async (given) => {
         const session = instanceOf(given)
         return SessionId.is(session) && (runs(session) || routing.registeredSession(session) !== undefined)
@@ -717,9 +720,14 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       const channel = (mail.post === undefined ? undefined : board.channelOf(mail.post)) ?? basename(project ?? cmodPluginName)
       await board.fileTask(stuckPoster, channel, { text: stuckText(mail, routing.agentOf(mail.session)), labels: { stage: 'triage' } })
     },
-    onIntake: (mail) => mail.post === undefined || board.intake(mail.session, mail.post, mail.text),
+    onIntake: (mail) => mail.post === undefined || (board.intake(mail.session, mail.post, mail.text), board.mailChanged(mail.post)),
+    onMail: (mail) => mail.post === undefined || board.mailChanged(mail.post),
     onAnswering: (session, unsent) => board.answering(session, unsent),
-    onTurn: (session, change, isTurnOpen) => (change === 'ended' ? board.turnEnded(session) : isTurnOpen === true ? board.refreshed(session) : undefined),
+    onTurn: (session, change, isTurnOpen) => {
+      if (change === 'ended') board.turnEnded(session)
+      else if (isTurnOpen === true) board.refreshed(session)
+      board.turnChanged(session)
+    },
     onFilesWatched: () => filesWatch.look(),
     onProvidersChange: async (name) => {
       if (name === harnessInterface) void hearHarnesses()
@@ -1873,6 +1881,9 @@ alter table queue add column beforeMail text;
 alter table queue add column turnAt text;
 pragma user_version = 39;`
 
+const mailPostIndex = `create index queue_by_post on queue (post) where post is not null;
+pragma user_version = 40;`
+
 const mailRecords = `drop table launches;
 drop table choices;
 drop table started;
@@ -1980,7 +1991,7 @@ Capability: A person's post reaches an agent of its thread.
 User: whoever wrote the message.
 Done when: the message is in a conversation of that agent.`
 
-function openMail(path: string, tasksFolder: string, records: SessionRecords): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'startedBy' | 'keepStartedBy' | 'keepStart' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; contextOfMail(id: number): MailContext | undefined; handedMails: CostSources['handedMails']; startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly started: ReadonlyMap<SessionId, Pick<SessionData, 'startedBy' | 'openedBy'>>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
+function openMail(path: string, tasksFolder: string, records: SessionRecords): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'startedBy' | 'keepStartedBy' | 'keepStart' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'> & { postMails(post: string): readonly { readonly session: string; readonly state: string; readonly at: string }[]; heldPosts(session: string, since: string): readonly string[] } & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; contextOfMail(id: number): MailContext | undefined; handedMails: CostSources['handedMails']; startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly started: ReadonlyMap<SessionId, Pick<SessionData, 'startedBy' | 'openedBy'>>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   db.exec(`pragma busy_timeout = ${lockWaitMs}`)
@@ -2043,6 +2054,7 @@ function openMail(path: string, tasksFolder: string, records: SessionRecords): {
   }
   if (version() === 37) db.transaction(() => db.exec(mailStates))()
   if (version() === 38) db.transaction(() => db.exec(mailTimed))()
+  if (version() === 39) db.transaction(() => db.exec(mailPostIndex))()
   const carryDefinition = (to: SessionId, from: SessionId) => void db.query('insert or ignore into defined_agents (session, agent) select ?1, agent from defined_agents where session = ?2').run(to, from)
   const agentOf = (session: SessionId, forkedFrom?: SessionId): string =>
     db.transaction(() => {
@@ -2275,6 +2287,8 @@ function openMail(path: string, tasksFolder: string, records: SessionRecords): {
                 : db.query<TaskRow, []>(`select ${taskSelect} from sessions where parent is not null and device is not null and taskStatus != 'ended'`).all()
         ).map(keptTaskOf),
       queued: async (session) => db.query<MailRow, [string]>('select * from queue where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
+      postMails: (post: string) => db.query<{ session: string; state: string; stateAt: string | null }, [string]>('select session, state, stateAt from queue where post = ?').all(post).flatMap((row) => (row.stateAt === null ? [] : [{ session: row.session, state: row.state, at: row.stateAt }])),
+      heldPosts: (session: string, since: string) => db.query<{ post: string }, [string, string]>("select distinct post from queue where session = ? and post is not null and state in ('held', 'starting', 'taken') and stateAt > ?").all(session, since).map((row) => row.post),
       queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from queue where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),
       stated: async (id, { state, at, handedTo, tries, nextAt, alarmedAt, askedAt, heardAt, beforeMail, turnAt }) =>
         void db
