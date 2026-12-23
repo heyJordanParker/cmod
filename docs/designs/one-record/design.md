@@ -136,6 +136,8 @@ load. The record keeps the highest, so a late report never puts an older state b
 **A message** is `waiting` or `entered`, by the table in [states.md](states.md#a-message). The session takes its oldest one with its next step, or at once when it is ready, and
 writes it into the conversation. After a crash `cmod serve` reads the conversation before it gives anything again.
 
+**A move** takes the session's record and its waiting mail along, by the row in [states.md](states.md#a-session). The backup holds both with the conversation, so a move off a computer that is off has them too.
+
 **A message for another computer** stands in `changes` until the computer the session lives on has stored it in its `mail` under the same id. Then it deletes the document. A
 message found in both, after a crash between the two, is the one in `mail`. A computer that was off takes nothing before it has caught up with the others.
 
@@ -154,6 +156,7 @@ changes first, and Jordan sees that before anything is built. Before the version
 - Every row of the tables in [states.md](states.md), for a session and for a message, as one test each.
 - An agent with 1,256 branches: one is main, a post reaches that one, and a clear and a move change it. Two computers that changed it apart agree on the higher count.
 - Two `cmod serve` with a link: a message sent while the other is off enters once after it is back, also when either is killed between the two stores.
+- A move with three messages waiting, also with a kill after each part of it and off a computer that is off: one copy runs, and each message enters once.
 - In real Claude Code, in a test home: five reloads with a message inside each gap, a kill at each step of a start, a restart with a dead plugin. One process holds the session each time.
 - The messages and session ends of 12-23, replayed from a copy: none is lost, stuck, or entered twice, and the 15 late ones without a cause get one.
 - A copy of this Mac's Board, rewritten: no record holds a session as an actor or an old thread id. Every old name of its 1,190 threads opens the same thread. A second run changes nothing. Two computers that rewrite apart end with equal records.
@@ -171,4 +174,4 @@ changes first, and Jordan sees that before anything is built. Before the version
 2. The measured cost of the rewrite of the ids.
 3. An agent's own record, both state tables, and records that match [what you can call](../what-you-can-call/design.md).
 4. An agent is where its main session is, and each session counts its own moves. An end waits for the turn, as today.
-5. One build in one thread, and no steps. What it finishes of the plan of 12-20, and where it departs from it. Mail keeps the name that plan gave it.
+5. One build in one thread, and no steps. What it finishes of the plan of 12-20, and where it departs from it. Mail keeps the name that plan gave it. A move is a row of the states, and carries the record and the waiting mail.

@@ -13,6 +13,7 @@
 | **its process began** | running | running. While the old process lives, no change | no change. The first process stays the one of the record | running |
 | **an end or a release is asked** | noted, and ends it once its process is gone | the same | the same. A release waits while a pane shows it or it holds unsent text | no change |
 | **a restart is asked** | no change | no change | restarting, and `cmod serve` ends the process | restarting |
+| **a move is asked** | noted, and its first turn ends first | the same | noted. When its turn ends, its process ends, and its record and waiting mail go to the new computer, which starts it | its record and waiting mail go, and it stays exited there |
 | **its process ended, as asked** | exited | exited | exited | no change |
 | **its process ended by the person,** exit code 0 or a closed pane | restarting | restarting, and the next process starts | exited | no change |
 | **its process crashed** | restarting. The third crash in 5 minutes: exited, as lost | the same, or the next process starts when the old one ended | the same as created | no change |
@@ -23,6 +24,10 @@ What it does stands beside the state, and only while it runs: `ready`, `working`
 
 **An end or a restart that is asked during a turn waits for the turn to finish,** as today, also when the session asks it for itself. Until then the session stays `running`, with
 what was asked noted in its record. After a restart it goes on with its work.
+
+**From the moment the old computer hands a session over,** nothing starts it there and its `next` takes no mail. A message that arrives there goes on to the new computer under its own id. When the
+handover fails, the note is dropped and the session goes on where it was. Off a computer that is off, the new one takes the record and the waiting mail from the backup. The old computer reads the
+session's higher count when it is back, ends its copy, and passes on each waiting message the new one lacks.
 
 **Not heard from** is in no row. A session that is silent, or missing from Claude Code's list, keeps its state.
 
