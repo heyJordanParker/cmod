@@ -18,7 +18,7 @@ This is cmod's part. How devices connect, a move, and the backup are anyhost's p
 1. **You name what, never where.** A session, a post, a file. cmod looks on this device, then asks the device that has it, then reads the backup. Only `start` and `move`
    name a device, because there the person chooses it.
 2. **One call for each thing people do, named after it.** `complete` completes a task, `react` reacts. `update` and `edit` only change what something says or is called.
-3. **A device that is off changes no call.** A read answers from the backup. A change is taken at once, shows on every device at once, and happens when that device is
+3. **A device that is off changes no call.** A read answers from the backup. A change is taken at once, shows on the device it was made on, and happens when that device is
    back. Only `move` gets a session going before that.
 
 ## Sessions, in the cmod program
@@ -37,14 +37,12 @@ Deviation: `docker` talks to the one host it is pointed at, and cmod finds the d
 
 The whole list, what each old name becomes, and each call's time: [calls.md](calls.md).
 
-**A change waits for its device in one place.** It is a document in the database that every device has, one for each session and each thing changed, with the time
-he changed it. So:
+**A change waits for its device in one place, `mail`,** as [one-record](../one-record/design.md) says, which builds it. So:
 
-- Every device lays it over what it knows of the session.
-- Two changes of the same thing are two writes of one document, and the later time holds. Each message is a document of its own, so none replaces another.
-- The device the session lives on applies it, then deletes the document. After a move off a dead device, that is the new one at once. A message is applied once it stands in
-  that device's `mail` under the same id, as [one-record](../one-record/design.md) says, which builds this part.
-- His marks, such as pinned and settled, need no device. They are his documents, and hold at once.
+- The device it was made on lays it over what it knows of the session.
+- Of two changes of the same thing, the later time holds. Each message is a document of its own, so none replaces another.
+- The device the session lives on applies it. After a move off a dead device, that is the new one at once.
+- His marks, such as pinned and settled, need no device. They are his documents on every device, and hold at once.
 
 ### Depends on
 
@@ -78,8 +76,7 @@ flowchart LR
 ```
 
 ```diff
-- anyhost copies the database to the other devices
-+ cmod does, over the link it uses for every other call
+  anyhost copies the changes to the other devices, as today
 - The device you post on wakes agents on every device, with a message to each
 + Each device wakes its own agents when the post arrives
 - A list of threads also asks anyhost, for a Board of a device that is off
@@ -97,21 +94,47 @@ flowchart LR
 | what he set himself: pins, settled, snoozed, archives, tags, stages, sidebar order, settings, drafts | 1,460 | on every device | they are his and no device's, and he uses each app on all three |
 | the Workspace | 61 | on every device | one layout for all |
 | the inbox of an agent | 121,000 | on the device of its main session, and moves with that session | only its own sessions read it. A branch on another device reads it by rule 1 |
-| a change that waits for a device | 0 | on every device, until applied | he reads it on each |
+| a message or a change that waits for another device | 0 | on its sender's and its receiver's device | it has to get there, and no third device needs it |
+| where each session is | 2,659 | on every device | each has to know whom to ask, also when that device is off |
 | a session's own record | 2,659 | stays with the session | its device answers for it |
 | an agent's record, new in [one-record](../one-record/design.md) | 5,557 | on every device | each has to know which agent an id names, and where its main session is |
 
-cmod's copier carries these, but for an agent's inbox and a session's own record, as documents of one database. anyhost's copier goes only when that runs, in the order below.
+anyhost's copier carries these, but for an agent's inbox and a session's own record. It asks each Store for the changes meant for this device, and names no database.
 
 ### Depends on
 
-anyhost, for the link. With cmod alone, the Board is this device's.
+anyhost, for the link and the copying. With cmod alone, the Board is this device's.
 
-**An agent is where its main session is.** Its record names that device, only that one wakes it, and its inbox is there. A move of the main session raises the count in the
-agent's record. The inbox has no count of its own. A move of a branch changes neither. From a device that is off, the inbox comes from the backup. When that device is back,
-it reads the agent's record before it wakes the agent, so one post wakes one agent.
+**An agent is where its main session is,** by that session's `places` document. Only that device wakes it, and its inbox is there. From a device that is off, the inbox comes from the backup. When that device is back, it reads the document before it wakes the agent, so one post wakes one agent.
 
-**A session's own record counts that session's moves.** Of two copies of one session, main or branch, the one with the lower count ends.
+## The list of sessions, in the cmod program
+
+### Capabilities
+
+```diff
++ - A person can pin, settle, snooze, archive, tag, and stage a session on all their devices.
++ - A person can choose which sessions their list shows, and in which order.
+```
+
+Both work today, in anyhost. The rest of the list is cmod's already.
+
+### Precedent
+
+VS Code's workbench, as `cmod workspace` has it today: one saved state of what a person arranged, and every window draws from it.
+
+### API changes
+
+The calls are in [calls.md](calls.md#the-list-of-sessions). What the list does by itself stays as it is today:
+
+- A session settles after the days he set, and a finished subagent leaves the list.
+- A message, or a session that waits for him, ends a snooze and a settled mark.
+- A session that a window shows is read, and is not put to sleep.
+
+**His drafts, the sections of his sidebar, and what he picks most** are kept in `mod:<name>` databases of the Store, one for each app, on every device. They replace `anyhost/KeyValue`.
+
+### Depends on
+
+anyhost, for the copying.
 
 ## Herdr's mod, cmod-herdr-ui
 
@@ -170,8 +193,7 @@ cmod, for the calls.
 
 ## Overlaps
 
-- anyhost's `cmod/Sessions`, `cmod/Board`, `cmod/Move`, `cmod/Archive`, and `cmod/Repository` go. It gives cmod a link to each device, and a way to read and write the
-  backup.
+- anyhost's `cmod/Sessions`, `cmod/Board`, `cmod/Archive`, `cmod/Repository`, `anyhost/Machines`, and `anyhost/KeyValue` go. It gives cmod a link to each device, the copying, the move, and a way to read the backup.
 - [one-record](../one-record/design.md) fixes how a message enters a session.
 - #th_k7mb65gunmtl makes `release` wait while a person has the session open, and #th_vdjcpkiucpzj uses that. So `release` stays beside `end`.
 
@@ -192,12 +214,12 @@ A pinned session is never put to sleep. What a tab or a page shows for a session
 1. **One Precedent for each system?** Yes, the three above.
 2. **Do they still hold?** Yes.
 3. **From first principles:** a session has one device that can answer for it, so it is asked. A thread has none, so every device has it.
-4. **Does today's Architecture support it?** Yes. The copier, an `update` that waits, and the waking of an agent at home are new in cmod.
+4. **Does today's Architecture support it?** Yes. An `update` that waits, the waking of an agent at home, and the list with his marks are new in cmod.
 
 **Order,** so that nothing anyone uses stops working:
 
 1. Each device wakes the agents whose main session it has, and holds their inboxes.
-2. cmod copies the four kinds above over the link. anyhost's copier goes once a post, a pin, a draft, and a moved pane made on each device are on the other two.
+2. The list, his marks, and `anyhost/KeyValue` move into cmod's Store. Herdr's mod and the web app draw from it once it has every call they need and is as fast as anyhost's.
 3. The new names come, and each old one still answers. cmod's Skills and the shared ones move to the new names.
 4. One major release drops the old names, once a search of every project finds none in a mod, a Skill, or a script. The same one refuses a call that names no account, so each app changes
    its Board calls once.
@@ -209,8 +231,7 @@ A pinned session is never put to sleep. What a tab or a page shows for a session
 - One of the two is off: `read` gives its session from the backup, `send` and `update` are taken, and each has happened a minute after it is back.
 - A fresh agent gets only `cmod sessions --help` and `cmod board --help` and ten tasks, such as "finish this task" and "move this session to the Mac Studio". It picks the right call
   first in all ten.
-- With one device off: `update --title` on a second one, then `list` and `read` show the new title on the second and the third at once. A later title set on the third
-  holds on both, and is the one the session has once its device is back. He sees the same pins as before.
+- With one device off: `update --title` on a second one, then `list` and `read` show it there at once. A later title set on the third is the one the session has once its device is back. He sees the same pins as before.
 - In Herdr and in the web app, with a device off: its session shows its messages, the line, and the box, with no error. A message sent there waits once, and is in the live session once the device is back. With text in the box, the tab turns live only after Enter.
 - Every old name still answers after step 3, by the tests of today.
 

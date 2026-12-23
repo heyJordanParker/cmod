@@ -51,12 +51,35 @@ its work is done, and it stays while a pane shows it or it holds text the person
 +   device: { id, name, isOnline }
   the answer of messages, mail, and turns
 +   asOf: null when it is live, or the time of the backup it is from
+  a message in `mail`
++   state: waiting until the conversation holds it, then entered. Dropped, with the reason, when its session was deleted or a mod refused it
   Change, for the one session a listener names
 +   also when isOnline changes, when a waiting message entered, and when device changes
 + move(session, device)
 ```
 
 A move is done with the `Change` whose `device` is the new one and whose `process` runs. Herdr's tab then turns live, also when somebody else moved the session.
+
+### The list of sessions
+
+What Herdr's mod and the web app draw, from `cmod/Sessions` and `cmod/Workspace`:
+
+```diff
++ list, one row for each session
++   its title, last words, harness, and agent
++   its folder, repository, and folder inside it
++   its device, and whether that is on
++   what it does, since when, and whether something runs in its background
++   its last activity, and when he last looked at it
++   inbox, working, snoozed until, settled, archived, or deleted, and pinned since
++   its parent, how many of its subagents rest, and the section its rule puts it in
++ follow, the same rows as one stream
++   first the open sessions and the newest 25 settled ones, then only rows that changed
++   older ones when he scrolls
++ update, several marks and orders in one step, so his undo takes back the step
++ visit, which sessions a window shows now
+- anyhost shell, list, organize, shown, config, and serve.sock
+```
 
 **What anyhost's session commands become:**
 
@@ -83,7 +106,7 @@ sessions alone, and `list` shows every device's.
 | `--repository-url`, and `--parent ''` to take a session from its starter | cmod `update` | the same |
 | pinned | two pins. Jordan's is a record of anyhost. cmod's keeps the process of a session running. This Mac has 12 of each | one pin, his. A session he pinned is never put to sleep |
 | settled, snoozed until a time, archived, tags | records of anyhost, with a tool for settle and one for snooze | `--settled`, `--snoozed <time>`, `--archived`, `--tag` |
-| the stage it is in | `anyhost organize` | `--stage <name>`. Which stages exist is in `anyhost config` |
+| the stage it is in | `anyhost organize` | `--stage <name>`. Which stages exist is in `cmod workspace` |
 | deleted | a record of anyhost, and `delete` of cmod | `delete`, and `open` brings it back from the backup, as today |
 | visited | a record of anyhost | set by the apps when he opens a session. No command |
 
@@ -136,6 +159,7 @@ A mod also has two listeners that no agent sees: one that decides its agent's ca
 ```text
 cmod device      list                             your devices, this one marked
 cmod workspace   list  close                      the spaces, tabs, and splits of all your devices
+                 read  update                     what the list shows: rules, stages, project names, orders, days until settled
 cmod terminal    screen  press  show              a session's terminal
 cmod artifacts   preview  publish  read  list  delete   small live pages and charts beside a reply
 cmod telemetry   sum  query                       what sessions cost and did
@@ -153,5 +177,4 @@ cmod serve  program  download                     what cmod and its mods run the
 - cmod ui                          nothing. Each app draws its own UI, by #th_tjel3u2ojqvt
 ```
 
-anyhost keeps its own commands for adding a device and for the backup, because without anyhost there is no other device and no backup. Its other commands are in
-anyhost's design.
+anyhost keeps its own commands for adding a device and for the backup, because without anyhost there is no other device and no backup. Starting a session on another device and moving one are cmod's `start --device` and `move`.
