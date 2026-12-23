@@ -89,13 +89,13 @@ type Board = {
   inboxDone(as: string | null, id: string): Promise<unknown>
   inboxSave(as: string | null, id: string): Promise<BoardInboxPage['items'][number]>
   inboxUnsave(as: string | null, id: string): Promise<unknown>
-  inboxSettings(as: string | null): Promise<{ readonly paused: string | null; readonly levels: Readonly<Record<string, string>> }>
+  inboxSettings(as: string | null): Promise<{ readonly paused: string | null; readonly levels: Readonly<Record<string, string>>; readonly threads: Readonly<Record<string, string>> }>
   react(as: string | null, id: string, emoji: string, options?: unknown): Promise<unknown>
   inboxUnfollow(as: string | null, id: string): Promise<unknown>
   inboxFollow(as: string | null, target: string | { readonly channel?: string; readonly id?: string }): Promise<unknown>
   inboxRestoreFollows(as: string | null): Promise<{ readonly restored: number }>
   inboxMarkAll(as: string | null): Promise<{ readonly marked: number }>
-  inboxLevel(as: string | null, channel: string, level: string): Promise<{ readonly channel: string; readonly level: string }>
+  inboxLevel(as: string | null, target: string, level: string): Promise<{ readonly channel?: string; readonly thread?: string; readonly level: string }>
   inboxPause(as: string | null, until: string | null): Promise<{ readonly until: string | null }>
   inboxSnooze(as: string | null, id: string, until: string | null): Promise<unknown>
   inboxCatchUp(as: string | null, options?: { readonly keep?: boolean }): Promise<{ readonly item: Record<string, unknown> | null; readonly left: number }>
@@ -2248,14 +2248,14 @@ test('inbox save keeps any thread to come back to, newest first, and unsave drop
 test("inbox settings reads back the pause and the level of each channel the reader set", async () => {
   const clock = fakeClock()
   const { board } = await boardOn({ clock })
-  expect(await board.inboxSettings(worker)).toEqual({ paused: null, levels: {} })
+  expect(await board.inboxSettings(worker)).toEqual({ paused: null, levels: {}, threads: {} })
   const until = new Date(clock.now() + 3_600_000).toISOString()
   await board.inboxPause(worker, until)
   await board.inboxLevel(worker, 'dev', 'mute')
   await board.inboxLevel(worker, 'ops/', 'all')
   await board.inboxLevel(worker, 'www', 'mentions')
 
-  expect(await board.inboxSettings(worker)).toEqual({ paused: until, levels: { dev: 'mute', 'ops/': 'all', www: 'mentions' } })
+  expect(await board.inboxSettings(worker)).toEqual({ paused: until, levels: { dev: 'mute', 'ops/': 'all', www: 'mentions' }, threads: {} })
   await clock.advance(2 * 3_600_000)
   expect((await board.inboxSettings(worker)).paused).toBeNull()
 })
@@ -2848,6 +2848,116 @@ test('a question marked done on one computer is done on the other', async () => 
   expect((await devbox.board.inboxItems(null, { cleared: true })).items).toMatchObject([{ thread: root.id, why: 'question' }])
 })
 
+const levelUnread = async (board: Board) => (await board.inboxItems(null, { unread: true })).items.map((item) => [item['thread'], item['why']])
+const levelDone = async (board: Board) => (await board.inboxItems(null, { cleared: true })).items.map((item) => item['thread'])
+
+test('a person sets one thread to all messages, only @mentions, or nothing, and settings names the thread each time, also with no reply', async () => {
+  const { board, clock } = await boardOn()
+  const root = await board.post(worker, 'dev', { text: 'the checkout design' })
+  await clock.advance(1_000)
+  const levels: unknown[] = []
+
+  for (const level of ['all', 'nothing', 'mentions', 'all']) {
+    await board.inboxLevel(null, root.id, level)
+    levels.push((await board.inboxSettings(null)).threads)
+    await clock.advance(1_000)
+  }
+  await board.inboxUnfollow(null, root.id)
+  levels.push((await board.inboxSettings(null)).threads)
+  await board.inboxFollow(null, root.id)
+  levels.push((await board.inboxSettings(null)).threads)
+
+  expect(levels).toEqual([{ [root.id]: 'all' }, { [root.id]: 'nothing' }, {}, { [root.id]: 'all' }, {}, { [root.id]: 'all' }])
+  await expect(board.inboxLevel(null, root.id, 'mute')).rejects.toMatchObject({ data: { code: 'invalid_request' } })
+  await expect(board.inboxLevel(null, 'dev', 'nothing')).rejects.toMatchObject({ data: { code: 'invalid_request' } })
+  await expect(board.inboxLevel(worker, root.id, 'nothing')).rejects.toMatchObject({ data: { code: 'invalid_request' } })
+})
+
+test('all brings every untagged reply of an agent to Unread, also one after the thread closed, and mentions brings none', async () => {
+  const { board, clock } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix the typing lag', for: worker })
+  const other = await board.post(worker, 'dev', { text: 'the refund design' })
+  await board.inboxLevel(null, task.id, 'all')
+  await board.inboxLevel(null, other.id, 'mentions')
+  await clock.advance(1_000)
+  const claim = (await board.tasksClaim(worker, task.id)) as BoardClaim
+
+  const reply = await board.reply(worker, task.id, 'still working')
+  await board.reply(worker, other.id, 'still working')
+  await clock.advance(1_000)
+  await board.tasksComplete(worker, task.id, { epoch: claim.epoch, token: claim.token }, 'shipped')
+  await clock.advance(1_000)
+  const afterClose = await board.reply(lead, task.id, 'a note after the release')
+
+  expect(await board.inboxItems(null, { unread: true })).toMatchObject({ items: [{ thread: task.id, why: 'follow', isUnread: true, post: { id: afterClose.id } }] })
+  expect(reply.id).not.toBe(afterClose.id)
+})
+
+test('nothing moves the item to Done at once and brings nothing, and the tags and the question that came meanwhile are in Unread after the change to mentions', async () => {
+  const { board, clock } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'ship the release', for: worker })
+  await board.reply(worker, task.id, '@[person] the build is green')
+  await clock.advance(1_000)
+  const before = await levelUnread(board)
+
+  await board.inboxLevel(null, task.id, 'nothing')
+  await clock.advance(1_000)
+  const silenced = [await levelUnread(board), await levelDone(board)]
+  const tag = await board.reply(worker, task.id, '@[person] the tests pass')
+  await clock.advance(1_000)
+  const asked = await board.reply(worker, task.id, '@[person] which scope? #question')
+  await clock.advance(1_000)
+  const meanwhile = [await levelUnread(board), (await board.thread(null, task.id)).message.task]
+  await board.inboxLevel(null, task.id, 'mentions')
+
+  expect(before).toEqual([[task.id, 'tag']])
+  expect(silenced).toEqual([[], [task.id]])
+  expect(meanwhile[0]).toEqual([])
+  expect(meanwhile[1]).toMatchObject({ state: 'waiting', blockedBy: [{ kind: 'person' }] })
+  expect(await board.inboxItems(null, { unread: true })).toMatchObject({ questions: 1, items: [{ thread: task.id, why: 'question', post: { id: asked.id }, isUnread: true }] })
+  expect(tag.id).not.toBe(asked.id)
+})
+
+test('a reply that reached the person on all stays in Unread after mentions, and a reply that came on mentions does not come with the next all', async () => {
+  const { board, clock } = await boardOn()
+  const root = await board.post(worker, 'dev', { text: 'the checkout design' })
+  await clock.advance(1_000)
+  await board.inboxLevel(null, root.id, 'all')
+  await clock.advance(1_000)
+  const first = await board.reply(worker, root.id, 'first')
+  await clock.advance(1_000)
+  await board.inboxLevel(null, root.id, 'mentions')
+  await clock.advance(1_000)
+  await board.reply(worker, root.id, 'between')
+  await clock.advance(1_000)
+  const afterMentions = await levelUnread(board)
+  await board.inboxLevel(null, root.id, 'all')
+  await clock.advance(1_000)
+
+  expect(afterMentions).toEqual([[root.id, 'follow']])
+  expect(await board.inboxItems(null, { unread: true })).toMatchObject({ items: [{ thread: root.id, why: 'follow', post: { id: first.id } }] })
+})
+
+test('a level set on one computer is the level on the other, and the later of two choices counts', async () => {
+  const { mac, devbox, clock, sync } = await linkedDevices()
+  const root = await mac.board.post(worker, 'dev', { text: 'the checkout design' })
+  sync()
+  await clock.advance(1_000)
+
+  await mac.board.inboxLevel(null, root.id, 'nothing')
+  sync()
+  await clock.advance(1_000)
+  const seen = (await devbox.board.inboxSettings(null)).threads
+  await devbox.board.inboxLevel(null, root.id, 'all')
+  await clock.advance(1_000)
+  await mac.board.inboxLevel(null, root.id, 'nothing')
+  sync()
+
+  expect(seen).toEqual({ [root.id]: 'nothing' })
+  expect((await devbox.board.inboxSettings(null)).threads).toEqual({ [root.id]: 'nothing' })
+  expect((await mac.board.inboxSettings(null)).threads).toEqual({ [root.id]: 'nothing' })
+})
+
 const personItems = async (board: Board, query: Readonly<Record<string, unknown>> = {}) => (await board.inboxItems(null, query)).items.map((item) => [item['thread'], item['why'], item['isUnread']])
 
 const askedOf = async (board: Board, query: Readonly<Record<string, unknown>> = {}) => (await board.inboxItems(null, query)).items.map((item) => [(item['post'] as BoardMessage).id, item['question'] === null ? null : (item['question'] as { label: string }).label])
@@ -2929,7 +3039,7 @@ test('reading takes nothing out of the person\'s inbox, done does, and only a ne
   expect(await personItems(board, { cleared: true })).toEqual([])
 })
 
-test('a thread the person started brings a reply only once followed by hand, also when the Board already follows it, and an unfollow takes it away', async () => {
+test('a thread the person started brings a reply only once followed by hand, also when the Board already follows it, and an unfollow keeps the reply that came', async () => {
   const { board, clock } = await boardOn()
   const root = await board.post(null, 'ideas', 'an idea of the person')
   await clock.advance(1_000)
@@ -2943,7 +3053,7 @@ test('a thread the person started brings a reply only once followed by hand, als
 
   expect(started).toEqual([])
   expect(followed.items).toMatchObject([{ thread: root.id, why: 'follow', isUnread: true, question: null, unread: 1 }])
-  expect(await personItems(board)).toEqual([])
+  expect(await personItems(board)).toEqual([[root.id, 'follow', true]])
 })
 
 test('a task, an answer, a reaction, and a followed channel put no item in the person\'s inbox', async () => {
