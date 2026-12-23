@@ -1116,6 +1116,47 @@ test('a poll its client abandons drops its connection at once: cmod serve forget
   expect((await asked('GET', `/rpc/${id}`)).status).toBe(410)
 })
 
+test('a cmod serve that exits answers the request it took, and one it did not take is answered by the next', async () => {
+  const taken: string[] = []
+  let answer: (value: string) => void = () => undefined
+  const held = new Promise<string>((resolve) => (answer = resolve))
+  let take = () => undefined as void
+  const isTaken = new Promise<void>((resolve) => (take = resolve))
+  let posted = () => undefined as void
+  const isPosted = new Promise<void>((resolve) => (posted = resolve))
+  let routes: RpcRoutes = rpcRoutes({ handle: () => (method) => (taken.push(method), take(), held), now: () => Date.now() })
+  const exiting = routes
+  const client = connectRpc({
+    call: addressCall(async (url, init) => {
+      const reply = await fetchOf(() => routes)(url, init)
+      if (init.body?.includes('demo/Echo.late')) posted()
+      return reply
+    }, 'unix:/store/serve.sock'),
+    handle: async () => null,
+    random: () => 0,
+    clock: {
+      after: (ms, run) => {
+        if (ms === 0) void Promise.resolve().then(run)
+        return { cancel: () => undefined }
+      },
+    },
+  })
+  const early = client.request<string>('demo/Echo.early')
+  await isTaken
+  const drained = exiting.drain()
+  const late = client.request<string>('demo/Echo.late')
+  await isPosted
+
+  answer('the exiting one answered')
+  await drained
+  routes = rpcRoutes({ handle: () => async (method) => `the next one answered ${method}`, now: () => Date.now() })
+  exiting.close()
+
+  expect([await early, await late]).toEqual(['the exiting one answered', 'the next one answered demo/Echo.late'])
+  expect(taken).toEqual(['demo/Echo.early'])
+  await client.close()
+})
+
 test('a request made while cmod serve is down waits for it, and the cmod serve that comes back answers it', async () => {
   let routes: RpcRoutes | undefined = rpcRoutes({ handle: () => async (method) => `first answered ${method}`, now: () => Date.now() })
   let comeBack: () => void = () => undefined

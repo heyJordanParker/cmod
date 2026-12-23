@@ -239,6 +239,13 @@ export async function serve(): Promise<number> {
   const writeApps = () => writeAtomically(serveAppsPath(store), `${JSON.stringify({ url: apps.url, token: apps.token, ...(api === undefined ? {} : { api }) } satisfies ServeApps, null, 2)}\n`, { mode: 0o600 })
   await writeApps()
   const ending = new AbortController()
+  let step = 'finished its last check'
+  ending.signal.addEventListener('abort', () => {
+    setTimeout(() => {
+      process.stderr.write(`cmod serve: ${new Date().toISOString()} ends, because ${closingMs / 1000} s after it said it exits it had not ${step}\n`)
+      process.exit()
+    }, closingMs)
+  })
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => ending.abort(`it got ${signal}`))
   const stopParentCheck = whenParentEnds(() => ending.abort('the process that started it ended'))
   const profile: { startedAt: string | undefined; timer?: Timer } = { startedAt: undefined }
@@ -298,26 +305,37 @@ export async function serve(): Promise<number> {
     if (!ending.signal.aborted) await new Promise<void>((resolve) => ending.signal.addEventListener('abort', () => resolve(), { once: true }))
     await checking
     process.stderr.write(`cmod serve: ${new Date().toISOString()} exits, because ${String(ending.signal.reason)}\n`)
-    return 0
   } finally {
+    step = 'answered the calls it took'
+    await sessions.routes.drain()
     sessions.stopPrograms()
+    step = "stopped the Board's schedules"
     await sessions.closeBoard().catch((error: unknown) => report('stopped the Board\'s schedules', error))
     stopParentCheck()
     clearTimeout(profile.timer)
     clearInterval(workLog)
     clearInterval(loopTick)
     sessions.interfaces.closed(own)
+    step = 'taken its API off your tailnet'
     if (served.isApiOn) await stopServing('cmod', apiProgram).catch((error: unknown) => report('kept its API on your tailnet', error))
+    step = 'closed its mail and records'
     sessions.close()
     passing?.stop(true)
+    step = 'stopped its server'
     await server.stop(true)
+    step = 'stopped its apps server'
     await apps.stop()
+    step = 'removed its socket and serve.json'
     if (isInherited) await rm(bound, { force: true })
     else if ((await stat(socket).catch(ifMissing(undefined)))?.ino === ownSocket) await rm(socket, { force: true })
     if (parseServeApps(await readJson(serveAppsPath(store)), serveAppsPath(store))?.url === apps.url) await rm(serveAppsPath(store), { force: true })
+    step = 'closed its history index'
     await index.close()
   }
+  process.exit(0)
 }
+
+const closingMs = 5000
 
 const workLogMs = 60_000
 
