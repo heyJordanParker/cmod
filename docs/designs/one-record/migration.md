@@ -24,6 +24,8 @@ It runs once on each computer, at the first start of the version that ships step
 - The Board's rewrite waits until the agents of every computer have arrived. Until then the Board runs on what it has.
 - A record that comes in from a computer on an older version is rewritten as it arrives, by the same function. It goes with the release after the last computer is updated.
 
-## What it must not cost
+## What it costs
 
-The rewrite of this Mac's records is timed on a copy first. `cmod serve` answers while it runs.
+Tried on a copy of this Mac's Board, at a load of about 250 on 12 cores: 107,581 of 210,230 records change, in 17 s. No two old names give the same new one, one session has no known agent, and a second run changes nothing.
+
+It runs in parts of 500 records, and `cmod serve` answers between them.
