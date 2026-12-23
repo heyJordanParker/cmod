@@ -1232,6 +1232,27 @@ test.concurrent('cmod serve runs the program of each mod whose record names a ha
   expect([atStart, afterSetup, afterRemoval]).toEqual([['one-adapter'], ['one-adapter', 'two-adapter'], ['two-adapter']])
 })
 
+test.concurrent('cmod serve exits only after the programs it started have exited, so no program of a stopped serve is left running', async () => {
+  const home = await temporaryHome()
+  const store = join(home, '.local/share/cmod')
+  await writeFiles(home, {
+    'one-adapter.ts': `process.on('SIGTERM', () => setTimeout(() => process.exit(0), 1500))\n${adapterProgram('one')}`,
+    '.local/share/cmod/programs/one-adapter': `#!/bin/sh\nexec "${process.execPath}" "${join(home, 'one-adapter.ts')}"\n`,
+    '.local/share/cmod/records/one-adapter.json': JSON.stringify({ name: 'one-adapter', version: '0.1.0', root: join(home, 'dev', 'one-adapter'), installedAt: '2026-12-22T10:00:00.000Z', scriptsSha256: '', uninstall: null, program: 'one-adapter', harness: 'one' }),
+  })
+  await chmod(join(store, 'programs', 'one-adapter'), 0o755)
+  const serving = startCmod(home, 'serve')
+  await serving.firstLine()
+  const changes = serveChanges(home)
+  const providersChange = await changes.listen('cmod/Providers', { interface: 'cmod/Harness' })
+  while (((await changes.request('$/providers', { interface: 'cmod/Harness' })) as readonly unknown[]).length === 0) await providersChange()
+
+  serving.child.kill()
+  await serving.child.exited
+
+  expect((await capture(['ps', '-axo', 'command='])).stdout.split('\n').filter((line) => line.includes(home))).toEqual([])
+})
+
 test.concurrent('a harness that stops answering holds no read back: a session reads as the harness listed it last', async () => {
   const home = await temporaryHome()
   await fakeSession(home, 'worker', { status: 'running', pid: process.pid, cwd: project(home) })
@@ -1979,7 +2000,7 @@ test('a program cmod serve keeps running does not start again once serve closed 
   const keeping = keepRunning({ program: 'exits', argv: [join(home, 'bin', 'exits')] }, () => undefined)
   await until(() => existsSync(join(home, 'starts')))
   await Bun.sleep(100)
-  keeping.close()
+  await keeping.close()
   await Bun.sleep(1500)
 
   expect(readFileSync(join(home, 'starts'), 'utf8')).toBe('started\n')

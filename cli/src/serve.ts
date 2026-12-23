@@ -62,7 +62,7 @@ import { crashWindowMs, created, maxCrashStarts } from '@cmodjs/core/src/session
 import { sessionRecords, sessionsDatabase, type Launch, type ProgramExit, type SessionRecord, type SessionRecords } from './session-records.js'
 import { resolve as resolveAgent, type Registered } from '@cmodjs/core/src/runtime/agents.js'
 
-export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
+export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): Promise<void>; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
 
 export type Adapter = { readonly program: string; readonly argv: readonly string[] }
 
@@ -1088,9 +1088,9 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     })
   }
   const served = () => (harnesses === undefined && registered.length > 0 ? registered.map(({ harness }) => harness) : [...adapters.map((adapter) => adapterHarness(adapter.program)), ...modAdapters().map(({ program }) => program.slice('cmod-'.length))])
-  const stopPrograms = () => {
+  const stopPrograms = async () => {
     isClosed = true
-    for (const each of supervised.values()) each.close()
+    await Promise.all([...supervised.values()].map((each) => each.close()))
   }
   const superviseAdapters = (replaced: ReadonlySet<string>) => {
     if (!areAdaptersStarted || isClosed) return
@@ -1098,13 +1098,13 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     for (const adapter of wanted) if (!supervised.has(adapter.program)) supervised.set(adapter.program, keepRunning(adapter, (error) => report(`restarts the ${adapter.program} program`, error)))
     for (const [program, running] of supervised) {
       if ([...wanted, ...adapters].some((adapter) => adapter.program === program)) continue
-      running.close()
+      void running.close()
       supervised.delete(program)
     }
     for (const adapter of adapters) {
       const running = supervised.get(adapter.program)
       if (replaced.has(adapterHarness(adapter.program))) {
-        running?.close()
+        void running?.close()
         supervised.delete(adapter.program)
       } else if (running === undefined) supervised.set(adapter.program, keepRunning(adapter, (error) => report(`restarts its ${adapter.program} program`, error)))
     }
@@ -1493,7 +1493,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       clearInterval(developmentMods)
       stopHearingIndex()
       watchingWords.close()
-      stopPrograms()
+      void stopPrograms()
       for (const observer of observers) observer.close()
       routing.close()
       mail.close()
@@ -1641,7 +1641,7 @@ const adapterWaitMs = 10_000
 
 const readWaitMs = 1000
 
-type Supervised = { isRunning(): boolean; close(): void }
+type Supervised = { isRunning(): boolean; close(): Promise<void> }
 
 function adapterHarness(program: string): string {
   return program.slice('harness-'.length)
@@ -1666,10 +1666,11 @@ export function keepRunning({ program, argv }: Adapter, report: (error: unknown)
   start()
   return {
     isRunning: () => isRunning,
-    close: () => {
+    close: async () => {
       isClosed = true
       clearTimeout(restarting)
       child?.kill()
+      await child?.exited
     },
   }
 }

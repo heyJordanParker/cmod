@@ -308,7 +308,7 @@ export async function serve(): Promise<number> {
   } finally {
     step = 'answered the calls it took'
     await sessions.routes.drain()
-    sessions.stopPrograms()
+    await sessions.stopPrograms()
     step = "stopped the Board's schedules"
     await sessions.closeBoard().catch((error: unknown) => report('stopped the Board\'s schedules', error))
     stopParentCheck()
