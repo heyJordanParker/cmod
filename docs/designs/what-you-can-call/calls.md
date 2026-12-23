@@ -25,7 +25,7 @@ cmod sessions
 - attach                           open --here
 - read metadata, read surfaces     read state prints both
 - update --resting                 settled, snoozed, and archived say it, and cmod reads it from them
-- harnesses                        cmod computers list names them for each computer
+- harnesses                        cmod device list names them for each device
 - export, import, index, visit     no commands. The move, the backup, and the apps call them
 - cmod task start, cmod task stop  cmod sessions start, cmod sessions stop
 - anyhost's list, tell, new, open, move, fork, sleep, restart, delete
@@ -34,33 +34,11 @@ cmod sessions
 `stop` stops the running turn, and the session goes on. `end` ends the session once its running turn ends, or now between turns, whoever has it open. `release` says that
 its work is done, and it stays while a pane shows it or it holds text the person has not sent, by #th_k7mb65gunmtl. So an agent that is done calls `release`, and never `end`.
 
-### A tab whose computer is off
+### A session whose device is off
 
-`open --here` runs in the tab Herdr opens. Today it opens the session first, and fails with "Jordans-Mac-Studio is offline". It will read the session, and draw this:
-
-```text
-  The engine builder pushes it to master when the run is green.
-
-  ◷ Jordans-Mac-Studio is offline. You see this session as it was at 17:20. A message waits until it is on.
-    Move here
-  ─────────────────────────────────────────────
-  › Is the run green?
-```
-
-- **Its last 50 messages** come from the backup, and the terminal scrolls through them.
-- **Enter sends** as `cmod sessions send` does. The message stands over the line as `◷ Is the run green?`, and the box is empty again. Ctrl+C closes the tab, and the
-  message still waits.
-- **Move here** is a button, for the mouse and the keyboard. It opens the move window of anyhost with this computer chosen, by
-  `cmod sessions move <session> <this computer>` once he confirms, and the tab then becomes the live session here.
-- **The computer comes back:** the tab becomes the live session, by itself. The session gets the waiting messages in the order he sent them, so he sees them there and it
-  answers. A session that sleeps is opened first.
-- **He is typing at that moment:** the tab stays, and the line says `Jordans-Mac-Studio is on. Enter sends this and opens the session.` An emptied box opens it too.
-- **It was moved while he looked:** the tab becomes the live session on its new computer in the same way.
-
-`follow` in `cli/src/attach.ts` already draws an ended session and attaches once it runs. It gets the box and the backup's messages.
-
-**Checks,** red first, in `cli/tests/attach.test.ts`: the tab of an offline session shows its messages, the line, and the box, with no error. A message sent there waits
-once. When the computer is back, the tab attaches with that message in the session, and with text in the box it attaches only after Enter. A press on Move here opens the move window.
+`open --here` says that the device is off, and draws nothing in its place. Jordan ordered UI out of cmod (#th_tjel3u2ojqvt-2o00pj), so each app draws that session itself: cmod-herdr-ui in its tab, and
+cmod-web-ui in its page. They use the calls above and need no new one: `read messages` gives the last messages from the backup with their time, `send` and `move` are taken as for any session, and `follow`
+tells when the device is back or the session moved.
 
 **What anyhost's session commands become:**
 
@@ -71,13 +49,13 @@ once. When the computer is back, the tab attaches with that message in the sessi
 - anyhost tell <session> --keys     cmod terminal press <session> <keys>
 - anyhost resume <session>          cmod sessions open --here <session>
 - anyhost show <session> <place>    cmod terminal show <session> <place>, with the same places
-- anyhost new <machine> <folder>    cmod sessions start --computer <name> --cwd <folder>
-- --device, on start and list       --computer
+- anyhost new <machine> <folder>    cmod sessions start --device <name> --cwd <folder>
+  --device, on start and list       stays
 - --device, everywhere else         nothing. cmod finds the session
 ```
 
-`start --computer` and `move` name a computer, because there it is what the person chooses. Without it, a session starts here. `list --computer` shows one computer's
-sessions alone, and `list` shows every computer's.
+`start --device` and `move` name a device, because there it is what the person chooses. Without it, a session starts here. `list --device` shows one device's
+sessions alone, and `list` shows every device's.
 
 `update` sets what a session is, and nothing it does:
 
@@ -95,10 +73,10 @@ sessions alone, and `list` shows every computer's.
 
 | Call | Now | After |
 | --- | --- | --- |
-| a session of this computer | 0.14 s | the same. It asks nobody |
+| a session of this device | 0.14 s | the same. It asks nobody |
 | a session of another one | one round trip more | the same. cmod knows from the running list whom to ask, and asks only that one |
-| the list of every project | 1.4 to 2.9 s, of which 2.3 s are this computer alone | the same. #th_k6wue2k5qbtp and #th_xgqydsaojyaz make it faster. Another computer's list is kept here in memory, as today, and is never waited for |
-| a session of a computer that is off | not measured, because all three are on | measured in the checks below |
+| the list of every project | 1.4 to 2.9 s, of which 2.3 s are this device alone | the same. #th_k6wue2k5qbtp and #th_xgqydsaojyaz make it faster. Another device's list is kept here in memory, as today, and is never waited for |
+| a session of a device that is off | not measured, because all three are on | measured in the checks below |
 
 ## The Board
 
@@ -138,11 +116,10 @@ A mod also has two listeners that no agent sees: one that decides its agent's ca
 ## Everything else
 
 ```text
-cmod computers   list                             your computers, this one marked
-cmod workspace   list  close                      the spaces, tabs, and splits of all your computers
+cmod device      list                             your devices, this one marked
+cmod workspace   list  close                      the spaces, tabs, and splits of all your devices
 cmod terminal    screen  press  show              a session's terminal
-cmod ui          list  draw  press  open  close   what mods show in a session
-                 show  follow                     for an app that draws them
+cmod artifacts   publish  read  list  delete       small live pages and charts beside a reply
 cmod telemetry   sum  query                       what sessions cost and did
                  commit                           for a git hook
 cmod roles                                        the roles and agents a session in a folder gets
@@ -155,8 +132,8 @@ cmod serve  program  download                     what cmod and its mods run the
 ```
 
 ```diff
-- cmod device                      cmod computers list
+- cmod ui                          nothing. Each app draws its own UI, by #th_tjel3u2ojqvt
 ```
 
-anyhost keeps two commands of its own, `anyhost computers` and `anyhost backup`, because without anyhost there is no other computer and no backup. Its other commands are in
+anyhost keeps its own commands for adding a device and for the backup, because without anyhost there is no other device and no backup. Its other commands are in
 anyhost's design.
