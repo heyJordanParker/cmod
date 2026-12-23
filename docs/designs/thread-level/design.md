@@ -39,7 +39,7 @@ Discord's notification settings of a thread: All Messages, Only @mentions, Nothi
 ### Depends on
 
 - **The Inbox of Herdr stops following threads by itself, before this is released.** It calls `inboxFollow` on each thread that is blocked on Jordan and has no
-  item, which would turn his `nothing` into `all`. #th_dmeeji6pepa3 takes that call out, and its owner puts it out before 33.16.0.
+  item, which would turn his `nothing` into `all`. #th_kexi3nhlfyxn takes that call out, and its owner puts it out before 33.16.0.
 
 ## The mod library, `core`
 
