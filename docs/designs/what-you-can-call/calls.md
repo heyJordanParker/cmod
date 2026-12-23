@@ -43,6 +43,21 @@ its work is done, and it stays while a pane shows it or it holds text the person
 - **`send` and `move`** are taken as for any session.
 - **`follow`** tells, for the sessions of every device, when a device goes off or comes back, when a waiting message entered its session, and when a session moved.
 
+**What an app reads for it,** from `cmod/Sessions`, as every program does:
+
+```diff
+  a session's data
+-   device: { id, name }
++   device: { id, name, isOnline }
+  the answer of messages, mail, and turns
++   asOf: null when it is live, or the time of the backup it is from
+  Change, for the one session a listener names
++   also when isOnline changes, when a waiting message entered, and when device changes
++ move(session, device)
+```
+
+A move is done with the `Change` whose `device` is the new one and whose `process` runs. Herdr's tab then turns live, also when somebody else moved the session.
+
 **What anyhost's session commands become:**
 
 ```diff
