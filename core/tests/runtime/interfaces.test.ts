@@ -7654,3 +7654,90 @@ test('a session whose report of a message is dropped is asked 30 s later, so the
   await app.close()
   await worker.plugin.close()
 })
+
+test('a post for a copy of an agent that no longer runs reaches the session of that agent that runs', async () => {
+  const watched = watchedMail()
+  watched.mailbox.joinAgent(SessionId.parse('copy'), SessionId.parse('own'))
+  const { fetch, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'copy' ? sessionNamed('copy', false) : undefined) } })
+  const own = heldBy(fetch, 'own')
+  await own.hold(true)
+  const { app, send } = appOn(fetch)
+
+  await send('copy', { type: 'prompt', text: 'Ship it', post: 'th_a-1' })
+  await watched.deliveredTimes(1)
+
+  expect((own.acted as readonly (readonly [string, unknown])[]).map(([action]) => action)).toEqual(['send'])
+  expect((await computer.mail(SessionId.parse('own'), {})).map((mail) => [mail.session, mail.to, mail.state])).toEqual([[SessionId.parse('own'), SessionId.parse('copy'), 'taken']])
+  await app.close()
+  await own.plugin.close()
+})
+
+test('a message a session holds through a 5 minute command is asked about every 30 s and never sent again', async () => {
+  const watched = watchedMail()
+  const { fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker', (_input, action) => (action === 'askHeld' ? { 1: 'held' } : null))
+  await worker.plugin.request('$/registerSession', { session: 'worker', project: '/work/app', cwd: '/work/app', acceptsMail: true, tellsTook: true, tellsHeld: true })
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Ship it' })
+  await watched.stated('held')
+  for (let ask = 1; ask <= 10; ask += 1) {
+    await app.request(methodName(sessionsInterface, 'read'), ['worker', 'mail'])
+    clock.pass(30_000)
+    await worker.actedTimes(1 + ask)
+  }
+
+  expect((worker.acted as readonly (readonly [string, unknown])[]).map(([action]) => action)).toEqual(['send', ...Array.from({ length: 10 }, () => 'askHeld')])
+  expect((await computer.mail(SessionId.parse('worker'), {})).map((mail) => mail.state)).toEqual(['held'])
+  await app.close()
+  await worker.plugin.close()
+})
+
+test('a session that takes 3 minutes to start is started once, and its message stays starting until the session has it', async () => {
+  const watched = watchedMail()
+  let isRunning = false
+  const started: unknown[] = []
+  const { fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'ended' ? sessionNamed('ended', isRunning) : undefined), unheld: async (session) => {
+    started.push(session)
+    isRunning = true
+  } } })
+  const { app, send } = appOn(fetch)
+
+  await send('ended', { type: 'prompt', text: 'Ship it' })
+  await watched.stated('starting')
+  for (let ask = 1; ask <= 6; ask += 1) {
+    await app.request(methodName(sessionsInterface, 'read'), ['ended', 'mail'])
+    clock.pass(30_000)
+  }
+  const whileStarting = (await computer.mail(SessionId.parse('ended'), {})).map((mail) => mail.state)
+  const worker = heldBy(fetch, 'ended', (_input, action) => (action === 'askHeld' ? { 1: 'taken' } : null))
+  await worker.plugin.request('$/registerSession', { session: 'ended', project: '/work/app', cwd: '/work/app', acceptsMail: true, tellsTook: true, tellsHeld: true })
+  await watched.deliveredTimes(1)
+
+  expect(whileStarting).toEqual(['starting'])
+  expect(started).toEqual(['ended'])
+  expect((worker.acted as readonly (readonly [string, unknown])[]).map(([action]) => action)).toEqual(['askHeld'])
+  await app.close()
+  await worker.plugin.close()
+})
+
+test('a message for a session of another computer is stored there under one key, so a send repeated after a cut connection adds nothing', async () => {
+  const here = watchedMail()
+  const there = watchedMail()
+  const devices = linkedDevices(
+    { ...noSessions, ...there.mailbox, session: (id) => (id === 'there' ? sessionNamed('there', true) : undefined) },
+    { ...noSessions, ...here.mailbox, ranOn: (id) => (id === 'there' ? devboxDevice : undefined), session: (id) => (id === 'there' ? { ...sessionNamed('there', true), device: devboxDevice } : undefined) },
+  )
+  const held = heldBy(devices.devbox.fetch, 'there')
+  await held.hold(true)
+  const session = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+
+  await session.client.request('cmod/Sessions.send', ['there', { type: 'prompt', text: 'Ship it' }, {}])
+  await there.deliveredTimes(1)
+  await here.deliveredTimes(1)
+
+  expect((await devices.devbox.computer.mail(SessionId.parse('there'), {})).map((mail) => [mail.key, mail.state])).toEqual([['mac-id/1', 'taken']])
+  await held.plugin.close()
+  await devices.close()
+})
