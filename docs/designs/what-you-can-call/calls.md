@@ -42,6 +42,7 @@ its work is done, and it stays while a pane shows it or it holds text the person
   The engine builder pushes it to master when the run is green.
 
   ◷ Jordans-Mac-Studio is offline. You see this session as it was at 17:20. A message waits until it is on.
+    Move here
   ─────────────────────────────────────────────
   › Is the run green?
 ```
@@ -49,6 +50,8 @@ its work is done, and it stays while a pane shows it or it holds text the person
 - **Its last 50 messages** come from the backup, and the terminal scrolls through them.
 - **Enter sends** as `cmod sessions send` does. The message stands over the line as `◷ Is the run green?`, and the box is empty again. Ctrl+C closes the tab, and the
   message still waits.
+- **Move here** is a button, for the mouse and the keyboard. It opens the move window of anyhost with this computer chosen, by
+  `cmod sessions move <session> --to <this computer>` once he confirms, and the tab then becomes the live session here.
 - **The computer comes back:** the tab becomes the live session, by itself. The session gets the waiting messages in the order he sent them, so he sees them there and it
   answers. A session that sleeps is opened first.
 - **He is typing at that moment:** the tab stays, and the line says `Jordans-Mac-Studio is on. Enter sends this and opens the session.` An emptied box opens it too.
@@ -57,7 +60,7 @@ its work is done, and it stays while a pane shows it or it holds text the person
 `follow` in `cli/src/attach.ts` already draws an ended session and attaches once it runs. It gets the box and the backup's messages.
 
 **Checks,** red first, in `cli/tests/attach.test.ts`: the tab of an offline session shows its messages, the line, and the box, with no error. A message sent there waits
-once. When the computer is back, the tab attaches with that message in the session, and with text in the box it attaches only after Enter.
+once. When the computer is back, the tab attaches with that message in the session, and with text in the box it attaches only after Enter. A press on Move here opens the move window.
 
 **What anyhost's session commands become:**
 
