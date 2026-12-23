@@ -43,6 +43,12 @@ type Written = Omit<BoardEntry, 'seq' | 'at'> & { readonly at?: string }
 type Proof = { readonly epoch: number; readonly token: string }
 
 const textMax = 10_000
+const pageSize = 200
+
+type Polled = { readonly at: string; readonly seq: number; readonly key: string; readonly view: () => ReturnType<typeof eventView> }
+
+// threadOfEntry is the thread an entry belongs to. An entry of a channel belongs to no thread, and changes the posts of every thread in it.
+const threadOfEntry = (entry: BoardEntry): string | undefined => (isChannelEntry(entry) ? undefined : entry.type === 'message.posted' ? (entry.payload.re ?? entry.payload.id) : entry.payload.thread)
 const noteMax = 1000
 const leaseDefault = 900
 const leaseRange = [30, 3600] as const
@@ -837,32 +843,96 @@ export function createLocalBoard(options: BoardOptions) {
       const narrows = hasCriteria(filters)
       const isAll = all === true
       const start = typeof afterGiven === 'string' ? parseCursor(afterGiven) : headCursor()
-      const events: { readonly at: string; readonly seq: number; readonly key: string; readonly view: () => ReturnType<typeof eventView> }[] = []
       const position: Record<string, number> = { ...start }
-      for (const [key, place] of held) {
-        const from = last !== undefined ? 0 : typeof afterGiven === 'string' ? (start[key] ?? 0) : place.log.seq
+      for (const [key, place] of held) position[key] = place.log.seq
+      const fromOf = (key: string, place: Held) => (last !== undefined ? 0 : typeof afterGiven === 'string' ? (start[key] ?? 0) : place.log.seq)
+      if (last === undefined && [...held].every(([key, place]) => fromOf(key, place) >= place.log.seq)) return { events: [], cursor: cursorText(position) }
+      const wanted = typeof last === 'number' ? Math.max(last, 1) : pageSize
+      const read = (key: string, place: Held, candidates: readonly number[]): Polled[] => {
+        const { entries } = place.log
+        const threads = new Set<string>()
+        for (const index of candidates) {
+          const thread = threadOfEntry(entries[index] as BoardEntry)
+          if (thread !== undefined) threads.add(thread)
+        }
+        const isCandidate = new Set(candidates)
+        const polled: Polled[] = []
         const scratch = emptyLog()
-        for (const entry of place.log.entries) {
+        for (let index = 0; index <= (candidates.at(-1) ?? -1); index += 1) {
+          const entry = entries[index] as BoardEntry
+          const thread = threadOfEntry(entry)
+          if (thread !== undefined && !threads.has(thread)) continue
           const entryId = isChannelEntry(entry) ? undefined : entry.payload.id
           const before = entryId === undefined ? undefined : scratch.messages.get(entryId)
           const beforeRoot = before === undefined ? undefined : rootOf(scratch, before.id)
           const matchedBefore = before !== undefined && beforeRoot !== undefined && matches(before, beforeRoot, filters, filterCaller, authorOf)
           foldEntry(scratch, entry)
-          if (entry.seq <= from) continue
-          if (entry.type === 'task.renewed' && !isAll) continue
+          if (!isCandidate.has(index)) continue
           const changed = entryId === undefined ? undefined : scratch.messages.get(entryId)
           const root = changed === undefined ? undefined : rootOf(scratch, changed.id)
           const visible = !narrows || matchedBefore || (changed !== undefined && root !== undefined && matches(changed, root, filters, filterCaller, authorOf))
           if (!visible) continue
           const snapshot = changed === undefined ? undefined : view(changed)
-          events.push({ at: entry.at, seq: entry.seq, key, view: () => eventView(entry, cursorText({ ...position, [key]: entry.seq }), snapshot, authorOf) })
+          polled.push({ at: entry.at, seq: entry.seq, key, view: () => eventView(entry, cursorText({ ...position, [key]: entry.seq }), snapshot, authorOf) })
         }
-        position[key] = place.log.seq
+        return polled
       }
-      const ordered = events.sort((left, right) => (left.at < right.at ? -1 : left.at > right.at ? 1 : left.seq - right.seq))
-      const shown = typeof last === 'number' ? ordered.slice(-Math.max(last, 1)) : ordered.slice(0, 200)
-      const head = typeof last === 'number' || shown.length === ordered.length ? position : { ...start, ...Object.fromEntries(shown.map((each) => [each.key, each.seq])) }
-      return { events: shown.map((each) => each.view()), cursor: cursorText(head) }
+      const isEarlier = (left: Polled, right: Polled) => (left.at < right.at ? -1 : left.at > right.at ? 1 : left.seq - right.seq)
+      if (typeof last === 'number') {
+        const polled: Polled[] = []
+        for (const [key, place] of held) {
+          const { entries } = place.log
+          const kept: number[] = []
+          for (let index = 0; index < entries.length; index += 1) if (isAll || (entries[index] as BoardEntry).type !== 'task.renewed') kept.push(index)
+          for (let size = Math.max(wanted * 4, 16); ; size *= 4) {
+            const tail = kept.slice(-size)
+            const found = read(key, place, tail).sort(isEarlier)
+            const cutoff = found.length < wanted ? undefined : found.at(-wanted)
+            const isWhole = tail.length === kept.length
+            const newest = kept.length === tail.length ? undefined : kept.slice(0, kept.length - tail.length).reduce((latest, index) => ((entries[index] as BoardEntry).at > latest ? (entries[index] as BoardEntry).at : latest), '')
+            if (isWhole || (cutoff !== undefined && newest !== undefined && newest < cutoff.at)) {
+              polled.push(...found)
+              break
+            }
+          }
+        }
+        return { events: polled.sort(isEarlier).slice(-wanted).map((each) => each.view()), cursor: cursorText(position) }
+      }
+      for (let size = pageSize; ; size *= 4) {
+        const lists: { readonly key: string; readonly found: Polled[]; readonly more: boolean }[] = []
+        for (const [key, place] of held) {
+          const from = fromOf(key, place)
+          const { entries } = place.log
+          const after: number[] = []
+          for (let index = 0; index < entries.length; index += 1) {
+            const entry = entries[index] as BoardEntry
+            if (entry.seq > from && (isAll || entry.type !== 'task.renewed')) after.push(index)
+          }
+          const more = after.length > size
+          const cutoff = more ? Float64Array.from(after, (index) => (entries[index] as BoardEntry).seq).sort()[size - 1] : Number.POSITIVE_INFINITY
+          const taken = more ? after.filter((index) => (entries[index] as BoardEntry).seq <= (cutoff as number)) : after
+          lists.push({ key, found: read(key, place, taken).sort((left, right) => left.seq - right.seq), more })
+        }
+        const fronts = lists.map((list) => ({ ...list, used: 0 }))
+        const shown: Polled[] = []
+        let isShort = false
+        while (shown.length < pageSize) {
+          let first: (typeof fronts)[number] | undefined
+          for (const front of fronts) {
+            const head = front.found[front.used]
+            if (head === undefined) isShort ||= front.more
+            else if (first === undefined || isEarlier(head, first.found[first.used] as Polled) < 0) first = front
+          }
+          if (isShort || first === undefined) break
+          shown.push(first.found[first.used] as Polled)
+          first.used += 1
+        }
+        if (isShort && shown.length < pageSize) continue
+        const isEnd = fronts.every((front) => !front.more && front.used === front.found.length)
+        const cursor = isEnd ? position : { ...start }
+        if (!isEnd) for (const each of shown) cursor[each.key] = each.seq
+        return { events: shown.map((each) => each.view()), cursor: cursorText(cursor) }
+      }
     },
 
     async tasksCreate(as: string | null, target: string | { readonly re: string }, input?: unknown): Promise<{ task: BoardMessage; claim?: BoardClaim }> {

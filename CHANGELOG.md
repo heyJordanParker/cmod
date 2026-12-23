@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Changed
 
 - `cmod serve` answers a Board thread read, and the unread threads, from what it keeps as the Board changes, where it went through every post of the Board for each. On a copy of the Board of one Mac, a thread with 2 replies takes 0.02 ms of processor time, not 5 ms, the unread threads 1.4 ms, not 30 ms, and a thread with 703 replies 2.4 ms, not 10 ms. Every answer is the same.
+- A Board poll costs what it returns: one that finds nothing new takes under 1 ms, and a page of 200 events takes about 20 ms, where each took a pass over every post of the Board (0.3 to 0.5 s). With `after`, events now come in the order this computer received them, so a program that reads the whole Board in pages gets each event exactly once, where a page ending beside an event of another computer made it miss or repeat events. Inside one page the events stay in the order of time.
 
 ### Fixed
 
