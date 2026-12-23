@@ -12,7 +12,7 @@ Jordan posts in a thread, and it shows nothing until the agent starts on his pos
 
 Two causes, both in `cli/src/board/status.ts`, on two of his posts today:
 
-| Post | Sent | The agent has it | its session runs now, and the queue says `held`. Or it says `starting`, and the session runs its turn. Or it says `taken`, and the session's last turn ended before that |
+| Post | Sent | The agent has it | "Thinking" starts |
 | --- | --- | --- | --- |
 | #th_sskla536f4kw-48jlpj, to dent | 10:31:36 | 10:33:21 | 10:35:26 |
 | #th_sskla536f4kw-48o7pj, to jarvis | 10:33:47 | 10:36:13 | 10:36:21 |
@@ -77,9 +77,9 @@ Posts between agents show what they show today.
 
 | | |
 | --- | --- |
-| The post asks this agent | it tags the agent, or answers a post of it. A post that tags nobody and answers nobody asks one agent of the thread: the last one that answered a person there, else the one it is assigned to, else the agent that started it. A new thread that tags nobody asks the agents that follow its channel |
+| The post asks this agent | it tags the agent. A post that tags nobody asks each agent that has it and wrote in the thread before, or is assigned to it. In a new thread it asks each agent that has it and follows the channel |
 | The agent has it | the queue says `held`. Or it says `starting`, and the session it started runs its turn. Or it says `taken`, and the session's last turn ended before that |
-| The agent has not answered it | no post of the agent answers this one, no post of the agent came after it was `taken`, no reaction of the agent is on it, and the agent did not mark the thread done in its inbox |
+| Nobody has answered him | for a post that tags the agent: no post of the agent after it was `taken`, no answer to it, no reaction, and the agent did not mark the thread done. For a post that tags nobody, the first answer or reaction of any of those agents ends the row of all |
 
 - **A reply to somebody else** that the agent wrote before it took his post ends nothing.
 - **An agent that only follows the thread shows nothing,** and neither does one whose session is gone. `cmod serve` hears of a process that ends, killed ones too, and the row goes with it.
@@ -98,10 +98,21 @@ Tests in `cli/tests/board.test.ts`, red first:
 - A session that starts for a post shows in its thread when its turn begins, while the queue still says `starting`.
 - The session is killed while it holds a post: the row goes. `cmod serve` is killed after a post was taken, and starts again: the row is back, and it goes with the turn's end.
 - The session is killed after it took the post: the row goes.
-- A person opens a thread in a channel with no tag: the agent that follows the channel shows. They post again there with no tag after an agent answered them: that agent shows, and no other.
+- A person opens a thread in a channel with no tag: the agent that follows the channel shows. Two agents write in it, and the person posts again with no tag. Both have the post, and both show. One answers: neither shows.
+- The person answers a Proposal with no tag. The agent that wrote it shows, and so does the one it is assigned to when that one has the post.
 - An agent's post to another agent shows what it shows today.
 
-The 61 posts of Jordan since 12-20, replayed from a copy of the Board and the queue: the agent that had each post is the one that shows, the 7 with no tag among them. The three cases of the reviews too: #th_mb2hfv5aofcw and #th_ewb6uya6ikmx show no old row, and #th_gnkpctgjj5nk shows constructor for all 91 seconds.
+All posts of Jordan since 12-20, replayed from a copy of the Board and the queue. The rule was tried on them already. Of his 180 follow-ups with no tag that an agent took:
+
+| | |
+| --- | --- |
+| at least one agent shows | 180 |
+| the agent that answered first had the post, and shows | 163 |
+| the agent that answered first had the post, and does not show | 0 |
+| the answer came from an agent that never had the post | 13 |
+| nobody answered, so the row goes with the turn | 4 |
+
+The three cases of the reviews too: #th_mb2hfv5aofcw and #th_ewb6uya6ikmx show no old row, and #th_gnkpctgjj5nk shows constructor for all 91 seconds.
 
 On Jordan's Mac, a real agent runs a command of two minutes: a post in another thread shows the row in the web app within a second of `held`, with a screenshot.
 
@@ -115,3 +126,4 @@ The checks pass, and it is in a release.
 2. It is read from the queue, from the moment the agent has the post, for each thread of a person that waits.
 3. Only a post that asks the agent shows it, and only an answer to that post ends it. An agent that starts for a post shows with its turn.
 4. A post with no tag asks the agent that answered last, or the one that follows the channel. A session that is gone shows nothing.
+5. A post with no tag shows each agent that has it and takes part in the thread, and the first answer ends it for all. No rule picks one agent any more.
