@@ -34,6 +34,31 @@ cmod sessions
 `stop` stops the running turn, and the session goes on. `end` ends the session once its running turn ends, or now between turns, whoever has it open. `release` says that
 its work is done, and it stays while a pane shows it or it holds text the person has not sent, by #th_k7mb65gunmtl. So an agent that is done calls `release`, and never `end`.
 
+### A tab whose computer is off
+
+`open --here` runs in the tab Herdr opens. Today it opens the session first, and fails with "Jordans-Mac-Studio is offline". It will read the session, and draw this:
+
+```text
+  The engine builder pushes it to master when the run is green.
+
+  ◷ Jordans-Mac-Studio is offline. You see this session as it was at 17:20. A message waits until it is on.
+  ─────────────────────────────────────────────
+  › Is the run green?
+```
+
+- **Its last 50 messages** come from the backup, and the terminal scrolls through them.
+- **Enter sends** as `cmod sessions send` does. The message stands over the line as `◷ Is the run green?`, and the box is empty again. Ctrl+C closes the tab, and the
+  message still waits.
+- **The computer comes back:** the tab becomes the live session, by itself. The session gets the waiting messages in the order he sent them, so he sees them there and it
+  answers. A session that sleeps is opened first.
+- **He is typing at that moment:** the tab stays, and the line says `Jordans-Mac-Studio is on. Enter sends this and opens the session.` An emptied box opens it too.
+- **It was moved while he looked:** the tab becomes the live session on its new computer in the same way.
+
+`follow` in `cli/src/attach.ts` already draws an ended session and attaches once it runs. It gets the box and the backup's messages.
+
+**Checks,** red first, in `cli/tests/attach.test.ts`: the tab of an offline session shows its messages, the line, and the box, with no error. A message sent there waits
+once. When the computer is back, the tab attaches with that message in the session, and with text in the box it attaches only after Enter.
+
 **What anyhost's session commands become:**
 
 ```diff
