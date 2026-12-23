@@ -657,7 +657,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
         const from = ids.slice(ids.indexOf(message.id)).filter((each) => log.messages.get(each)?.by.actor !== actor)
         const posts = from.length === 0 ? [message.id] : from
         const at = iso()
-        const listed = reader.actor === person ? (isListed(personItems.get(root.id)) ? root.id : undefined) : item?.thread
+        const listed = reader.actor === person ? (personItems.get(root.id)?.isReached === true ? root.id : undefined) : item?.thread
         await append(reader, [{ type: 'posts.unread', posts, at }, ...(listed === undefined ? [] : [{ type: 'item.unread' as const, thread: listed, unread: posts.slice(-1000), at }])])
       } else {
         await read(reader, message.id === root.id ? ids : [message.id])
@@ -787,7 +787,6 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
     async done(actor: string, id: string): Promise<{ ok: true }> {
       const reader = readerOf(actor)
       const item = reader.actor === person ? listedOf(id) : itemOf(reader, id).item
-      if ('questions' in item && item.questions.length > 0) return refuse('needs_answer', 409, `#${id} waits on your answer: reply in the thread`)
       await append(reader, [{ type: 'item.done', thread: item.thread, at: iso() }])
       return { ok: true }
     },
