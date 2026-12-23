@@ -34,7 +34,8 @@ export async function deleteTemporaryHomes(): Promise<void> {
   if (left.length > 0) throw new Error(`These processes still ran in a test home after their tests ended, so cmod's tests killed them:\n${left.join('\n')}`)
 }
 
-const exitGraceMs = 3000
+// A program's holder sends SIGKILL 5 s after SIGTERM, so a program serve stopped is gone within this.
+const exitGraceMs = 8000
 
 async function stopLeftIn(made: readonly string[]): Promise<string[]> {
   if (made.length === 0) return []
