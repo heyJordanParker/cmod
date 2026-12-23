@@ -703,7 +703,7 @@ const sweepMs = longestMs / 10
 
 const wokenCheckMs = 60_000
 
-const stuckMs = 300_000
+const stuckMs = 3_600_000
 
 const retryMs = [60_000, 120_000, 240_000, 300_000] as const
 

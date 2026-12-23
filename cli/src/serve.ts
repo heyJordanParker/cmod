@@ -1959,7 +1959,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
 
 const stuckPoster = 'cmod'
 
-const stuckText = (mail: Mail, agent: string) => `A message has reached no session of its agent for 5 minutes
+const stuckText = (mail: Mail, agent: string) => `A message has reached no session of its agent for 1 hour
 
 Source: cmod serve, mail ${mail.id}${mail.post === undefined ? '' : `, post #${mail.post}`}.
 Problem: agent ${agent} has had it in no conversation since #time:${mail.sentAt.slice(0, 16)}Z. Each try:
