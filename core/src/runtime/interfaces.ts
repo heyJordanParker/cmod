@@ -2328,7 +2328,8 @@ export function routeSessions({
           if (route.to === 'wake') await computer.unheld(session, 'send', sent, { ...context, ...(mail.from === undefined ? {} : { sentBy: mail.from }) }, registeredSession)
           else if (route.to === 'device') {
             const carried = { key: mail.key ?? `${(await device()).id}/${mail.id}`, ...(mail.byPerson === true ? { byPerson: true } : {}), ...(mail.post === undefined ? {} : { post: mail.post }), ...(mail.context.tasks.length === 1 ? { task: mail.context.tasks[0] } : {}) }
-            await providers.call({ interface: sessionsInterface, method: 'send', args: [session, { ...sent, ...carried }, context], ...route.provider })
+            const unanswered = new Promise<never>((_, reject) => after(acceptMs, () => reject(new NotTaken(`${route.provider.device?.name ?? route.provider.mod} did not answer within ${acceptMs / 1000} s.`))))
+            await Promise.race([providers.call({ interface: sessionsInterface, method: 'send', args: [session, { ...sent, ...carried }, context], ...route.provider }), unanswered])
           }
           else {
             const sender = senderOf(mail)
