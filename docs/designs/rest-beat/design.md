@@ -69,7 +69,9 @@ none
 3. **From first principles:** a redraw shows what was read before it. So the read goes first, and the redraw waits for it.
 4. **Does today's Architecture support it?** Yes. A run of `mod.every` already gives the library the promise of its listener.
 
-- **The beat starts when the session comes to rest,** and comes every 60 seconds from then on. So the sessions of a Mac do not all wake at one moment.
+- **The first beat is the moment the session comes to rest,** and one comes every 60 seconds from then on. It is a beat like every other: it runs the
+  timers due before the next one, waits for them, and redraws. Without it, a number is up to 90.7 s old in the first minute at rest. The sessions of a
+  Mac come to rest at different moments, so they do not all wake at once.
 - **On a beat, the library runs the timers that are due, waits for them, and redraws once** when a line changed. The first change at rest no longer
   redraws at once. It waits for the beat, as every other one.
 - **A timer runs early rather than late.** One that would be due between two beats runs on the beat before it. So a timer that renews a claim
@@ -96,6 +98,7 @@ No run redrew more than once a minute.
 - In a hidden session at rest for 10 minutes, with a mod that reads once a minute, sets four values per read, and has a second line that changes each
   minute: no number on the screen is older than 65 s.
 - A press on that session: its lines are redrawn within 100 ms.
+- An `every` of 60,000 ms that last ran 40 s before the session comes to rest: it runs at that moment, and its line is drawn then.
 - An hourly `every` in a session that rests for 3 hours: it runs 3 times.
 - A read that never answers: the redraw goes 5 seconds after the beat.
 
@@ -108,3 +111,4 @@ Every check above passes, and it is on `main` before the release that brings `is
 1. First version.
 2. The page of `mod.every` says how to get a line at most a minute old, and that an hourly timer stays hourly. The UX changes name the lines that can
    be older, and the later first change.
+3. The first beat is the moment the session comes to rest, and a check covers it.
