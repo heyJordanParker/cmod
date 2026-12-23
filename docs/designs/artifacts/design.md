@@ -113,9 +113,9 @@ None from cmod alone. What Jordan approves here, and each client then builds:
 | a button that answers | its text goes into the reply box, or into the session's message box in a conversation | its text goes into the prompt |
 
 **A thread in Herdr's own sidebar** shows the page as a picture, whole and in its place in the text, and draws it again when a new version comes. A press on it opens the
-thread in the web app, where the page is live. It loads and fails as above.
+thread in the web app, where the page is live.
 
-**A Markdown artifact** is text in all three places: a thin box headed by its title, in its place in the post, with its content drawn as that app draws the text around it.
+**A Markdown artifact** is text in all three places: a thin box headed by its title, with its content drawn as that app draws the text around it.
 A new version changes it in place. It needs no browser.
 
 The loading indicator, the one line, and Retry are Jordan's words in #th_2roeywfyxxxm-32kopj, and full screen is what he approved on 12-22.
@@ -141,7 +141,7 @@ screen is paused in both.
 neither client needs the other. Tried with two programs that share nothing but the name: 1.3 s to start it with a page, then 0.08 to 0.18 s for a picture. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a load of 190 to 290:
 
 - **A press reaches the page's button** in 24 ms, and what it set stays.
-- **The browser** takes 110 MB and 5% of a core for one sharp page that changes once a second, and 419 MB and 18% for ten.
+- **The browser** takes 110 MB and 5% of a core for one page, and 419 MB and 18% for ten.
 - **Herdr's own thread view** draws such a picture between two paragraphs (#th_2roeywfyxxxm-4lhapj). Drawn over the one before it, a new picture never shows an empty box.
   Pictures once a second were not steady there, so it takes one from that browser for each version.
 - **Typing:** the slowest 5% of keys take 8 to 9 ms with a page that changes once a second, as with none, also with five terminals (#th_ezclck6pcsng-4k27pj). At 5 a second they take 113 to 145 ms. So a session sends one full
