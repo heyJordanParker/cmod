@@ -140,9 +140,6 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
         if (entry.at >= (reader.silenced.get(entry.thread) ?? '')) reader.silenced.set(entry.thread, entry.at)
         if (entry.at >= (reader.threads.get(entry.thread)?.at ?? '')) reader.threads.delete(entry.thread)
         endFollow(reader, entry.thread, entry.at)
-        reader.done.set(entry.thread, entry.at)
-        reader.putBack.delete(entry.thread)
-        reader.snoozes.delete(entry.thread)
         reader.items.delete(entry.thread)
         return
       case 'item.arrived': {
@@ -290,7 +287,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
     const reader = readerOf(person)
     const found = located(thread)
     const id = found?.root.id ?? thread
-    const item = found === undefined ? undefined : personItemOf(found.log, found.root, { follows: reader.follows.get(id) ?? [], isSilenced: reader.silenced.has(id), doneAt: reader.done.get(id), unreadAt: reader.putBack.get(id), snooze: reader.snoozes.get(id), isSaved: reader.saved.has(id), manualAt: reader.manual ?? iso() })
+    const item = found === undefined ? undefined : personItemOf(found.log, found.root, { follows: reader.follows.get(id) ?? [], silencedAt: reader.silenced.get(id), doneAt: reader.done.get(id), unreadAt: reader.putBack.get(id), snooze: reader.snoozes.get(id), isSaved: reader.saved.has(id), manualAt: reader.manual ?? iso() })
     const before = personItems.get(id)
     const key = item === undefined ? '' : JSON.stringify(item)
     if (key === (before?.key ?? '')) {

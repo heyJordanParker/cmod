@@ -6,7 +6,8 @@ export type Why = 'question' | 'tag' | 'follow'
 
 export type PersonActs = {
   readonly follows: readonly { readonly from: string; readonly until: string | null }[]
-  readonly isSilenced: boolean
+  // While the thread is on nothing, the moment it was set. Nothing that came after it reaches the item.
+  readonly silencedAt: string | undefined
   readonly doneAt: string | undefined
   readonly unreadAt: string | undefined
   readonly snooze: { readonly until: string; readonly at: string } | undefined
@@ -34,20 +35,21 @@ const latest = (...times: (string | undefined)[]): string => times.reduce<string
 
 export function personItemOf(log: Log, root: Message, acts: PersonActs): PersonItem | undefined {
   const posts = postsIn(log, root)
-  const questions = questionsOf(log, root).sort((left, right) => left.since.localeCompare(right.since))
+  const isHeard = (at: string) => acts.silencedAt === undefined || at <= acts.silencedAt
+  const questions = questionsOf(log, root).filter((each) => isHeard(each.since)).sort((left, right) => left.since.localeCompare(right.since))
   const closedAt = root.task?.closed?.at
   const before = (at: string | undefined) => (at !== undefined && at <= acts.manualAt ? at : undefined)
   const settledAt = latest(acts.doneAt, before(closedAt))
   const lastAct = latest(settledAt, before(root.acted?.findLast((at) => at <= acts.manualAt)))
   const isFollowed = (at: string) => acts.follows.some((follow) => at > follow.from && (follow.until === null || at <= follow.until))
-  const tags = posts.filter((post) => post.tagged !== undefined && isTag(post)).map((post) => ({ post, why: 'tag' as const, at: post.tagged as string }))
+  const tags = posts.filter((post) => post.tagged !== undefined && isTag(post) && isHeard(post.tagged)).map((post) => ({ post, why: 'tag' as const, at: post.tagged as string }))
   const replies = acts.follows.length === 0 ? [] : posts.slice(1).filter((post) => !post.deleted && post.by.actor !== person && isFollowed(post.createdAt) && !tags.some((tag) => tag.post === post)).map((post) => ({ post, why: 'follow' as const, at: post.createdAt }))
   // A block on the person reaches them at its post, also once it is over, unless it was over before the moment.
   const blocks = (root.asks ?? []).flatMap((ask) => {
     const post = log.messages.get(ask.post)
     return post === undefined || post.deleted || post.asked !== undefined || (ask.endedAt !== undefined && ask.endedAt <= acts.manualAt) ? [] : [{ post, why: 'tag' as const, at: ask.since }]
   })
-  const reaches = [...tags, ...replies, ...blocks].sort((left, right) => left.at.localeCompare(right.at))
+  const reaches = [...tags, ...replies, ...blocks].filter((reach) => isHeard(reach.at)).sort((left, right) => left.at.localeCompare(right.at))
   const unread = reaches.filter((reach) => reach.at > lastAct).at(-1)
   const isPutBack = latest(acts.unreadAt) > lastAct
   const shown = unread ?? reaches.at(-1)
@@ -62,7 +64,7 @@ export function personItemOf(log: Log, root: Message, acts: PersonActs): PersonI
   const isCleared = question === undefined && !isBack && settledAt !== '' && !reaches.some((reach) => reach.at > settledAt)
   const post = question?.post ?? shown?.post.id ?? first?.post ?? posts.at(-1)?.id ?? root.id
   const snooze = acts.snooze !== undefined && !questions.some((each) => each.since > (acts.snooze as { readonly at: string }).at) ? acts.snooze : null
-  const item: PersonItem = {
+  return {
     thread: root.id,
     why: question !== undefined ? 'question' : unread !== undefined ? unread.why : first !== undefined ? 'question' : (shown?.why ?? null),
     post,
@@ -77,6 +79,4 @@ export function personItemOf(log: Log, root: Message, acts: PersonActs): PersonI
     snooze,
     at: question?.since ?? shown?.at ?? first?.since ?? log.messages.get(post)?.createdAt ?? root.createdAt,
   }
-  // A thread set to nothing is in Done, and nothing reaches it until its level changes.
-  return acts.isSilenced ? { ...item, isUnread: false, isReached: true, clearedAt: acts.doneAt ?? item.at } : item
 }
