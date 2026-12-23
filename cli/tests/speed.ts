@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 type Test = { readonly ms: number; readonly isPassed: boolean }
@@ -24,6 +24,7 @@ const run = async (argv: string[], cwd: string): Promise<string> => {
 
 // A tree's `bun test` writes its report where its bunfig.toml says, as one JUnit file for every file it ran.
 const reporting = (tree: Tree) => {
+  mkdirSync(dirname(tree.report), { recursive: true })
   const config = join(tree.cli, 'bunfig.toml')
   const before = existsSync(config) ? readFileSync(config, 'utf8') : undefined
   writeFileSync(config, `${before ?? ''}\n[test.reporter]\njunit = "${tree.report}"\n`)
