@@ -243,7 +243,7 @@ export type BoardTaskOptions = { blockedBy?: BoardBlockedBy; needs?: string[]; f
 
 export type BoardTasks = { tasks: BoardMessage[]; cursor: string | null; [field: string]: JsonValue | BoardMessage[] | null | undefined }
 
-export type BoardInboxItem = { id: string; why?: 'question' | 'tag' | 'follow' | null; post?: BoardMessage; isUnread?: boolean; question?: { label: 'proposal' | 'question' | 'options'; since: string } | null; [field: string]: JsonValue | BoardMessage | undefined }
+export type BoardInboxItem = { id: string; why?: 'question' | 'tag' | 'follow' | null; post?: BoardMessage; isUnread?: boolean; isAnswered?: boolean; question?: { label: 'proposal' | 'question' | 'options'; since: string } | null; [field: string]: JsonValue | BoardMessage | undefined }
 
 export type BoardInboxSettings = { paused: string | null; levels: Record<string, 'all' | 'mentions' | 'mute'>; threads: Record<string, 'all' | 'nothing'> }
 

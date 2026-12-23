@@ -25,7 +25,9 @@ Linear's inbox, which a person's inbox already copies. Its docs name one way out
 
 ### API changes
 
-none in names. `isUnread` of a person's item stays `true` after a reply, a reaction, and the end of the thread, and `cleared` is set only by `board.inbox.done`.
+One field: `isAnswered` of a person's inbox item, `true` once the person replied or reacted after what last reached them, until a newer post reaches them or they mark the item unread. The end of a thread does not set it. The web app draws its answered rows from it.
+
+No other name changes. `isUnread` of a person's item stays `true` after a reply, a reaction, and the end of the thread, and `cleared` is set only by `board.inbox.done`.
 
 ### Depends on
 
@@ -136,3 +138,4 @@ The tests pass, the lists on the copy are equal, the three rows stay in the web 
 1. First version.
 2. One moment replaces the rewriting of old items, so a computer that updates later takes nothing out. The states have a table. The web app's own clearing and
    its own Unread are named, with the order.
+3. `isAnswered` joins the item, because `why` and `question` do not change after an answer to a mention, and no client could show which rows are answered.
