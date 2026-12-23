@@ -1367,10 +1367,12 @@ export function listSessions(history: History, scope: Scope): IndexedSession[] {
   const running = new Set([...unheld, ...held])
   const inFolder = scope.everyProject ? '' : '(folder = ? or repository = ?) and'
   const wanted = scope.metadata ?? {}
+  const ids = scope.running === true ? [...running] : []
+  const onlyRunning = scope.running === true ? `id in (${foldersMarks(ids.length)}) and` : ''
   const rows = catalog
-    .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where ${inFolder} last_at >= ? and (is_prompted = 1 or custom_title is not null or json_extract(metadata, '$.parent') is not null) order by last_at desc`)
-    .all(...folders, scope.since ?? '')
-    .filter((row) => (scope.running !== true || running.has(row.id)) && (Object.keys(wanted).length === 0 || holdsMetadata(metadataOfRow(row.metadata).metadata, wanted)))
+    .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where ${inFolder} ${onlyRunning} last_at >= ? and (is_prompted = 1 or custom_title is not null or json_extract(metadata, '$.parent') is not null) order by last_at desc`)
+    .all(...folders, ...ids, scope.since ?? '')
+    .filter((row) => Object.keys(wanted).length === 0 || holdsMetadata(metadataOfRow(row.metadata).metadata, wanted))
   const lastTurns = answeredTurnsOf(history, rows.flatMap((row) => (unheld.has(row.id) ? [row.id] : [])))
   return rows.map((row) => sessionDataOf(row, running, lastTurns.get(SessionId.parse(row.id))))
 }
@@ -1384,13 +1386,13 @@ export function getSession(history: History, request: { readonly session: Sessio
   return row === null ? undefined : sessionDataOf(row, running, answeredTurnsOf(history, unheld.has(row.id) ? [row.id] : []).get(SessionId.parse(row.id)))
 }
 
-function lastTurnsQuery(count: number): string {
-  return `select session, prompt, closed_at from (select session, prompt, closed_at, row_number() over (partition by session order by opened_at desc) as newest from turns where task = '' and session in (${foldersMarks(count)})) as turns where newest = 1 and closed_at is not null`
-}
-
 function answeredTurnsOf(history: History, sessions: readonly string[]): ReadonlyMap<SessionId, NonNullable<SessionData['lastTurn']>> {
   if (sessions.length === 0) return new Map()
-  const turns = history.catalog.query<{ session: string; prompt: string; closed_at: string }, string[]>(lastTurnsQuery(sessions.length)).all(...sessions)
+  const newest = history.catalog.query<{ prompt: string; closed_at: string | null }, [string]>("select prompt, closed_at from turns where session = ? and task = '' order by opened_at desc, rowid desc limit 1")
+  const turns = sessions.flatMap((session) => {
+    const turn = newest.get(session)
+    return turn === null || turn.closed_at === null ? [] : [{ session, prompt: turn.prompt, closed_at: turn.closed_at }]
+  })
   const places = turns.flatMap((turn) => placesOf(history, SessionId.parse(turn.session), '', `and ${named('turn', '$turn')} and ${named('type', '$type')}`, { $turn: turn.prompt, $type: Reply }, { last: 1, isKeyed: true }))
   const replies = messagesAt(history, places)
   const replyOf = new Map(replies.flatMap((message) => (message.type === Reply ? [[message.session, firstLine(message.text)] as const] : [])))

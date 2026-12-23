@@ -561,6 +561,21 @@ test("a session list reads each session's parent from the index alone, and index
   }
 })
 
+test('a list of the running sessions names only them, and shows no last turn when two turns opened in one millisecond and the later one is still open', () => {
+  const db = openHistory({ isInMemory: true })
+  const addSession = db.catalog.query('insert into sessions (id, folder, last_at, is_prompted) values (?, ?, ?, 1)')
+  for (const id of ['a', 'b', 'c']) addSession.run(id, folderOf('/work'), '2026-12-23T07:00:00.000Z')
+  const addTurn = db.catalog.query("insert into turns (session, task, prompt, context, opened_at, closed_at) values (?, '', ?, 0, ?, ?)")
+  addTurn.run('a', 'first', '2026-12-23T07:00:00.000Z', '2026-12-23T07:00:00.000Z')
+  addTurn.run('a', 'second', '2026-12-23T07:00:00.000Z', null)
+  addTurn.run('b', 'only', '2026-12-23T07:00:01.000Z', '2026-12-23T07:00:02.000Z')
+  addTurn.run('c', 'other', '2026-12-23T07:00:01.000Z', '2026-12-23T07:00:02.000Z')
+
+  const listed = listSessions(db, { project: '/work', everyProject: true, since: undefined, running: true, held: [], harnessRunning: ['a', 'b'] })
+
+  expect(listed.map(({ id, lastTurn }) => [id, lastTurn?.at])).toEqual([['a', undefined], ['b', '2026-12-23T07:00:02.000Z']])
+})
+
 test("a session that a branch copied never lists the branch as its own parent, even when the branch's first row is older", async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
