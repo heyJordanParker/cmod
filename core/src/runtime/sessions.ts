@@ -18,6 +18,7 @@ import { matches, sentMatcher, type Matcher, type SentMatcher } from '../utils/m
 import { beforeAnswerKeys, foldAnswers, foldBefore, methodOf, takenAnswer, type Answers, type Place } from './before.js'
 import { claudeCodeHarness, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, type SessionUpdate } from '../records.js'
 import type { ModSession } from '../harness.js'
+import type { Redraw } from './redraw.js'
 import { processOf } from './claude-code-process.js'
 import { defaultReleasePolicy } from './release-policy.js'
 import type { SessionEndRequest, SessionProcess, SessionStart, SessionStartWire, WaitOptions } from '../session/session.js'
@@ -179,7 +180,7 @@ export function withoutPermissionCheck(name: string, hearer: string): string {
 
 export type HookOn = (hook: string, listener: (input: unknown, signal: AbortSignal) => HookFields | undefined | Promise<HookFields | undefined>, failed?: (input: unknown, error: Error) => HookFields | undefined) => Subscription
 
-export function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes }: { readonly name: string; readonly claude: ModSession; readonly report: (id: string, message: string, error: unknown) => void; readonly hearChanges?: (session: SessionId, provider: ProviderIdentity | undefined, heard: (change: SequencedChange) => void) => Registering; readonly hookOn?: HookOn; readonly routeOn?: RouteOn; readonly permissionRoutes?: () => PermissionRoutes | undefined }): SessionsClient {
+export function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes, pace }: { readonly name: string; readonly claude: ModSession; readonly pace?: Redraw; readonly report: (id: string, message: string, error: unknown) => void; readonly hearChanges?: (session: SessionId, provider: ProviderIdentity | undefined, heard: (change: SequencedChange) => void) => Registering; readonly hookOn?: HookOn; readonly routeOn?: RouteOn; readonly permissionRoutes?: () => PermissionRoutes | undefined }): SessionsClient {
   const call = async <Answer>(method: string, input: unknown): Promise<Answer> => (await claude.cmod.call({ to: cmodPluginName, method, input })) as Answer
   const listening = new Map<string, Set<Listening>>()
   const deciding = new Map<string, Set<Listening>>()
@@ -777,6 +778,8 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
     async invalidateOffers(options: { readonly breakPromptCache?: boolean } = {}) {
       await call(conversationMethods.invalidateOffers, { breakPromptCache: options.breakPromptCache === true })
     },
+    onActiveChange: (listener: (isActive: boolean) => unknown): Subscription =>
+      pace?.onActiveChange(listener, (error) => report('session:onActiveChange', 'The onActiveChange listener failed', error)) ?? { remove: () => undefined },
     waitUntil(promise: Promise<unknown>) {
       const id = globalThis.crypto.randomUUID()
       const hold = (isHeld: boolean) => call(conversationMethods.hold, { id, isHeld }).catch((error: unknown) => report(`session:hold`, isHeld ? 'Cannot hold its session awake' : 'Cannot let its session go', error))
@@ -785,6 +788,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       promise.then(letGo, letGo)
     },
   })
+  Object.defineProperty(currentSession, 'isActive', { get: () => pace?.isActive ?? true, enumerable: true })
   const failedBefore = (session: SessionId, event: BeforeEvent, change: SessionChange, error: Error) => {
     const asked = decidersOf(session, event).filter((entry) => isInScope(entry.scope, session, change, isUnderIn(parents.get(session))) && (entry.matcher === undefined || matches(payloadOf(change), entry.matcher)))
     return asked.map((entry) => refusalOf(entry.options, beforeAnswerKeys[event], error)).find((answer) => answer !== undefined)

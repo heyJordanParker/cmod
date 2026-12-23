@@ -833,6 +833,49 @@ test('a session an app shows tells isShown, with no part listed, and tells it no
   expect([whileShown, served.isShown()]).toEqual([true, false])
 })
 
+test('the cmod plugin tells each mod it lists whether the session is active: not while nobody can see it, and for 30 s after it comes on the screen or a press', async () => {
+  const fake = fakeClaude({ name: 'cmod', root })
+  const timers: { ms: number; fire: () => void; isCancelled: boolean }[] = []
+  fake.fakes.clock.after = (ms, fire) => {
+    const timer = { ms, fire, isCancelled: false }
+    timers.push(timer)
+    return { cancel: () => void (timer.isCancelled = true) }
+  }
+  const paces: boolean[] = []
+  const told: boolean[] = []
+  fake.fakes.cmod.call = async (call) => {
+    if (call.method === partMethods.shown) told.push((call.input as { readonly isActive: boolean }).isActive)
+    return null
+  }
+  const parts = drawnParts({ claude: fake.claude, report: () => undefined, press: () => undefined })
+  const served = serveParts({ claude: fake.claude, router: createRouter(), report: () => undefined, tellRefusedPress: () => undefined, widgets: { update: () => undefined }, parts, tellPace: (pace) => void paces.push(pace.isActive), tellStylers: () => undefined, tellUi: () => undefined })
+  const shown = served.ui['shown'] as (session: string, listed: readonly unknown[], isHosted: boolean, isShown: boolean, canSee: boolean) => unknown
+  const pass = () => {
+    for (const timer of timers.filter((each) => each.ms === 30_000 && !each.isCancelled)) timer.fire()
+  }
+  served.update('demo', { parts: { widgets: [], pages: [] } })
+
+  shown('s1', [], false, false, false)
+  const unseen = [...told]
+  shown('s1', [], false, false, true)
+  const seen = [...told]
+  pass()
+  const resting = [...told]
+  shown('s1', [], false, false, false)
+  shown('s1', [], false, false, true)
+
+  expect(unseen).toEqual([false])
+  expect(seen).toEqual([false, true])
+  expect(resting).toEqual([false, true, false])
+  expect(told).toEqual([false, true, false, true])
+  shown('s1', [], false, false, false)
+  const whenRest = told.length
+  served.update('later', { parts: { widgets: [], pages: [] } })
+  expect([whenRest, told.length, told.at(-1)]).toEqual([5, 6, false])
+  expect(paces.at(-1)).toBe(false)
+  expect(paces).toContain(true)
+})
+
 test('while an app hosts the session, an open the person asked for tells Open with isAsked, a Settings request tells Open of the Settings view, and the cmod plugin reveals its own views in the app', () => {
   const fake = fakeClaude({ name: 'cmod', root })
   const told: (readonly [string, unknown])[] = []

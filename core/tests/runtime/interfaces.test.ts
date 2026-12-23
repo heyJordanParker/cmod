@@ -817,6 +817,7 @@ test("cmod serve provides cmod/Terminal ahead of every program for each session 
     return 't7'
   }
   const terminals: SessionTerminals = {
+    isIn: async () => true,
     screen: async (session) => `the screen of ${inTerminal(session)}`,
     press: async (session, keys) => void done.push(`${inTerminal(session)} pressed ${JSON.stringify(keys)}`),
     show: async (session, place) => void done.push(`${inTerminal(session)} shown at ${place}`),
@@ -1437,13 +1438,52 @@ test("cmod serve tells a session's cmod plugin the parts its apps show, tells no
   clock.pass(1000)
   await lapsed
 
-  expect(kept).toEqual([['s1', [{ mod: 'demo', id: 'runs' }], false, true]])
+  expect(kept).toEqual([['s1', [{ mod: 'demo', id: 'runs' }], false, true, true]])
   expect(told).toEqual([
-    ['s1', [{ mod: 'demo', id: 'runs' }], false, true],
-    ['s1', [], false, false],
+    ['s1', [{ mod: 'demo', id: 'runs' }], false, true, true],
+    ['s1', [], false, false, true],
   ])
   await app.close()
   await plugin.close()
+  serve.close()
+})
+
+test("cmod serve tells each session whether a person can see it: an app shows it, it runs in no herdr-core terminal, or no app shows any session", async () => {
+  const terminals: SessionTerminals = { isIn: async (session) => session !== 'plain', screen: async () => '', press: async () => undefined, show: async () => undefined }
+  const { serve, fetch, clock } = servedComputer({}, {}, { terminals })
+  const told = new Map<string, boolean[]>()
+  const plugins = await Promise.all(
+    ['watched', 'unseen', 'plain'].map(async (session) => {
+      const plugin = connectRpc({
+        call: addressCall(fetch, 'unix:/store/serve.sock'),
+        handle: async (method, params) => {
+          if (method === '$/ui') told.set(session, [...(told.get(session) ?? []), (params as { readonly args: readonly unknown[] }).args[4] as boolean])
+          return null
+        },
+        clock: retriesAtOnce,
+      })
+      await plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app' })
+      return plugin
+    }),
+  )
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const settle = async () => {
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+  }
+  await settle()
+  const none = Object.fromEntries(told)
+
+  await app.request(methodName(uiInterface, 'show'), ['watched', 'herdr:1', [], { isVisible: true }])
+  await settle()
+  const whileShown = Object.fromEntries(told)
+  clock.pass(showLeaseMs)
+  await settle()
+
+  expect(none).toEqual({})
+  expect(whileShown).toEqual({ watched: [true], unseen: [false] })
+  expect(Object.fromEntries(told)).toEqual({ watched: [true, true], unseen: [false, true] })
+  await app.close()
+  for (const plugin of plugins) await plugin.close()
   serve.close()
 })
 
@@ -1468,7 +1508,7 @@ test("an app's show with isVisible and no parts counts the session as shown for 
 
   expect(before).toBeUndefined()
   expect(shown).toBe(clock.now() - showLeaseMs)
-  expect(told).toEqual([['s1', [], false, true]])
+  expect(told).toEqual([['s1', [], false, true, true]])
   await app.close()
   await plugin.close()
   serve.close()
@@ -1502,9 +1542,9 @@ test("cmod serve tells a session's cmod plugin it is hosted while one app's show
   await lapsed
 
   expect(told).toEqual([
-    ['s1', [], true, true],
-    ['s1', [{ mod: 'demo', id: 'runs' }], true, true],
-    ['s1', [], false, false],
+    ['s1', [], true, true, true],
+    ['s1', [{ mod: 'demo', id: 'runs' }], true, true, true],
+    ['s1', [], false, false, true],
   ])
   await app.close()
   await plugin.close()

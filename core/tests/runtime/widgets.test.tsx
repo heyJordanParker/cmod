@@ -5,6 +5,7 @@ import { createRouter } from '../../src/runtime/router.js'
 import { keptDrawInputs, partMethods } from '../../src/runtime/ui.js'
 import { drawnParts, serveParts } from '../../src/runtime/parts.js'
 import { messageOf } from '../../src/utils/text.js'
+import { createRedraw, type Redraw } from '../../src/runtime/redraw.js'
 import { claudeHint, claudeModes, layoutOf, moved, neverDrawnMs, serveWidgets, toggled, type PartsRedrawn, type PlacedWidget, type WidgetLayout } from '../../src/runtime/widgets.js'
 import { testMod } from '../../src/testing.js'
 import { fakeClaude } from '../../src/claude-code/testing/fake-claude.js'
@@ -236,11 +237,11 @@ test('a press runs the button of the drawing the person saw, after the widget dr
   expect(tested.state.session.picked).toBe('narrow')
 })
 
-const servedLayout = (layout: string, redrawParts?: (redrawn: PartsRedrawn) => Promise<void>) => {
+const servedLayout = (layout: string, redrawParts?: (redrawn: PartsRedrawn) => Promise<void>, rest?: Pick<Redraw, 'hold'>) => {
   const fake = fakeClaude({ name: 'cmod', root: '/test/cmod' })
   Object.assign(fake.fakes.fs, fakeFiles({ [layoutFile]: layout }))
   const toldStore: string[] = []
-  const widgets = serveWidgets({ claude: fake.claude, router: createRouter(), store: '/test/home/.local/share/cmod', report: () => undefined, turnClosedBy: () => undefined, parts: drawnParts({ claude: fake.claude, report: () => undefined, press: () => undefined }), markdownIn: () => undefined, tellStore: (part) => void toldStore.push(part), ...(redrawParts === undefined ? {} : { redrawParts }) })
+  const widgets = serveWidgets({ claude: fake.claude, router: createRouter(), store: '/test/home/.local/share/cmod', report: () => undefined, turnClosedBy: () => undefined, parts: drawnParts({ claude: fake.claude, report: () => undefined, press: () => undefined }), markdownIn: () => undefined, tellStore: (part) => void toldStore.push(part), ...(redrawParts === undefined ? {} : { redrawParts }), ...(rest === undefined ? {} : { rest }) })
   const tell = (caller: string, listed: unknown) => widgets.update(caller, { parts: { widgets: listed as never, pages: [] } })
   const saved = async () => layoutOf(JSON.parse(await fake.claude.fs.read(layoutFile)))
   return { fake, widgets, tell, saved, toldStore }
@@ -366,6 +367,41 @@ test("a mod that tells a widget changed draws it again once the mod's own call r
   ])
   expect(shown()).toContain('hotfix')
   expect(partsDrawn.slice(drawnBefore)).toEqual([['PromptHint']])
+})
+
+test("while the session is at rest, a mod's change draws its widget once when the minute is over, and at once when the session becomes active", async () => {
+  const timers: { fire: () => void }[] = []
+  const rest = createRedraw({ ui: { invalidate: () => undefined }, clock: { after: (_ms: number, fire: () => void) => (timers.push({ fire }), { cancel: () => undefined }) } } as never)
+  const partsDrawn: (readonly string[])[] = []
+  const { fake, widgets, tell } = servedLayout(layout({ belowPrompt: [{ left: ['demo/branch'], right: [] }] }), async ({ components }) => void partsDrawn.push(components), rest)
+  let branch = 'main'
+  let draws = 0
+  fake.fakes.cmod.call = async (input) => (input.method === partMethods.draw ? { draw: ++draws, tree: { $cmodElement: 'Text', props: { children: branch } } } : null)
+  tell('demo', [{ id: 'branch', title: 'Branch', areas: [BelowPrompt] }])
+  await fake.settle()
+  widgets.rows(BelowPrompt, { columns: 80, surface: 'terminal' })
+  await fake.settle()
+  const firstDraws = draws
+  const firstParts = partsDrawn.length
+  rest.tell({ isActive: false, isOpen: false })
+
+  for (const each of ['a', 'b', 'c']) {
+    branch = each
+    widgets.update('demo', { changed: ['branch'] })
+  }
+  await fake.settle()
+  const held = [draws, partsDrawn.length, timers.length]
+  timers[0]?.fire()
+  await fake.settle()
+  const afterMinute = [draws, partsDrawn.length]
+  branch = 'd'
+  widgets.update('demo', { changed: ['branch'] })
+  await fake.settle()
+  const heldAgain = draws
+  rest.tell({ isActive: true, isOpen: false })
+  await fake.settle()
+
+  expect([held, afterMinute, heldAgain, draws]).toEqual([[firstDraws, firstParts, 1], [firstDraws + 1, firstParts + 1], firstDraws + 1, firstDraws + 2])
 })
 
 test("a part a mod's change draws again, whose mod does not answer in time, reaches no Log and draws at the next render instead", async () => {

@@ -559,6 +559,8 @@ export type CurrentSession = Session & OnMethods & BeforeMethods & ProcessOnMeth
   caption(toolCall: Message & { readonly type: typeof ToolCall }, text: string | undefined): void
   invalidateOffers(options?: { readonly breakPromptCache?: boolean }): Promise<void>
   waitUntil(promise: Promise<unknown>): void
+  readonly isActive: boolean
+  onActiveChange(listener: (isActive: boolean) => unknown): Subscription
 }
 
 export type ListOptions = {

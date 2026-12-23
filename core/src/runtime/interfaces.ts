@@ -95,6 +95,7 @@ export const terminalPlaces: readonly TerminalPlace[] = ['focus', 'peek', 'tab',
 const terminalEvents: readonly string[] = ['Shown', 'Pressed']
 
 export type SessionTerminals = {
+  isIn(session: string): Promise<boolean>
   screen(session: string): Promise<string>
   press(session: string, keys: string): Promise<void>
   show(session: string, place: TerminalPlace): Promise<void>
@@ -2704,14 +2705,17 @@ export function routeSessions({
   type ShownPart = { readonly mod: string; readonly id: string }
   type ShownSet = { readonly parts: readonly ShownPart[]; readonly isHost: boolean; readonly until: number }
   const shownSets = new Map<string, Map<string, ShownSet>>()
+  let anyReported = false
   const toldShown = new Map<string, string>()
   const shownAt = new Map<SessionId, number>()
   const perSession = { counts, kept, lastTurns, toldUrls, shownAt, latestStatus, builds }
   const forgetSession = (session: string) => {
     for (const each of Object.values(perSession)) each.delete(session as SessionId)
+    inTerminal.delete(session)
     dropped += 1
   }
-  const toldNothing = JSON.stringify({ union: [], isHosted: false, isShown: false })
+  const toldNothing = JSON.stringify({ union: [], isHosted: false, isShown: false, canSee: true })
+  const inTerminal = new Map<string, boolean>()
 
   const tellShown = (session: string) => {
     const sets = shownSets.get(session) ?? new Map<string, ShownSet>()
@@ -2720,14 +2724,35 @@ export function routeSessions({
     const union = [...new Map([...sets.values()].flatMap(({ parts }) => parts).map(({ mod, id }) => [`${mod}/${id}`, { mod, id }])).values()].sort((first, second) => `${first.mod}/${first.id}`.localeCompare(`${second.mod}/${second.id}`))
     const isHosted = [...sets.values()].some((set) => set.isHost)
     const isShown = sets.size > 0
+    const canSee = isShown || shownSets.size === 0 || inTerminal.get(session) !== true
     const registration = registrationOf(session)
-    const told = JSON.stringify({ union, isHosted, isShown })
+    const told = JSON.stringify({ union, isHosted, isShown, canSee })
     if (registration === undefined || (toldShown.get(session) ?? toldNothing) === told) return
     toldShown.set(session, told)
-    void registration.connection.request(sessionActs.ui, { method: 'shown', args: [session, union, isHosted, isShown] }).catch((error: unknown) => {
+    void registration.connection.request(sessionActs.ui, { method: 'shown', args: [session, union, isHosted, isShown, canSee] }).catch((error: unknown) => {
       if (!isConnectionGone(error)) report(error)
     })
   }
+
+  const tellAllShown = () => {
+    for (const registration of registrations.values()) tellShown(registration.session)
+  }
+
+  const noteReported = () => {
+    if (anyReported === shownSets.size > 0) return
+    anyReported = shownSets.size > 0
+    tellAllShown()
+  }
+
+  const lookedUp = (session: string) =>
+    void terminals?.isIn(session).then(
+      (isIn) => {
+        if (inTerminal.get(session) === isIn) return
+        inTerminal.set(session, isIn)
+        tellShown(session)
+      },
+      (error: unknown) => report(error),
+    )
 
   const show = async (session: string, client: unknown, parts: unknown, options: unknown) => {
     if (session.startsWith(computerPlace)) return null
@@ -2741,8 +2766,12 @@ export function routeSessions({
     shownSets.set(session, sets)
     if (!isVisible) sets.delete(client)
     else sets.set(client, { parts: (parts as readonly ShownPart[]).map(({ mod, id }) => ({ mod, id })), isHost, until: now() + showLeaseMs })
-    after(showLeaseMs, () => tellShown(session))
+    after(showLeaseMs, () => {
+      tellShown(session)
+      noteReported()
+    })
     tellShown(session)
+    noteReported()
     return null
   }
 
@@ -2870,7 +2899,9 @@ export function routeSessions({
         changed({ session, part: 'running' })
         relisted(session)
         toldShown.delete(session)
+        inTerminal.delete(session)
         tellShown(session)
+        lookedUp(session)
         void askHeld(session).then(() => deliver(session)).catch(report)
         void (async () => {
           const agent = computer.agentOf(session)

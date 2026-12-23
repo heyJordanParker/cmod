@@ -7,7 +7,7 @@ import { appPlaceholder, Box, elementData, elementOf, Markdown, markdownText, Te
 import { resourceHost, type AppRef } from '../ui/resources.js'
 import type { StyledAt } from '../ui/styles.js'
 import { listed, messageOf } from '../utils/text.js'
-import type { ModSession } from '../harness.js'
+import type { ModSession, Timer } from '../harness.js'
 import { cmodPluginName, isNotInstalled, isStillInstalling, isUnanswered } from './dependencies.js'
 import { insideData, refusal } from './drawing-rules.js'
 import { styleInterface, uiParts, type Implementation } from './interfaces.js'
@@ -180,6 +180,8 @@ export function drawnParts({ claude, report, press }: { readonly claude: ModSess
 
 const askedWaitMs = 1000
 
+const activeMs = 30_000
+
 const keptUiDraws = 2
 
 export type ModParts = { readonly mod: string; readonly widgets: readonly WidgetDeclaration[]; readonly views: readonly ViewDeclaration[]; readonly pages: readonly PageDeclaration[]; readonly rows: readonly DrawnRow[] }
@@ -207,6 +209,7 @@ export type Parts = {
   update(mod: string, update: PartsUpdate): boolean
   isHosted(): boolean
   isShown(): boolean
+  touch(): void
   revealed(mod: string, id: string): boolean
   tell(mod: string, shown: ShownParts): void
   apply(listener: PartApply): void
@@ -258,6 +261,7 @@ export function serveParts({
   tellStylers,
   tellUi,
   tellProviders = () => undefined,
+  tellPace = () => undefined,
   markdownDrawing,
   rowDrawing,
 }: {
@@ -270,6 +274,7 @@ export function serveParts({
   readonly tellStylers: (stylers: readonly string[]) => void
   readonly tellUi: UiTell
   readonly tellProviders?: (names: readonly string[]) => void
+  readonly tellPace?: (pace: { readonly isActive: boolean; readonly isOpen: boolean }) => void
   readonly markdownDrawing?: (text: string, at: StyledAt) => RenderElement
   readonly rowDrawing?: UiArea<object>['rowDrawing']
 }): Parts {
@@ -280,10 +285,30 @@ export function serveParts({
   let inApps = new Map<string, readonly string[]>()
   let isHosted = false
   let isShown = false
+  let canSee = true
+  let isTouched = true
+  let isActive = true
+  let resting: Timer | undefined
   const tellShown = (mod: string) => {
-    const shown: ShownParts = { ...(shownBy.get(mod) ?? { open: [], shown: null, isFocused: false }), inApps: inApps.get(mod) ?? [] }
+    const shown: ShownParts = { ...(shownBy.get(mod) ?? { open: [], shown: null, isFocused: false }), inApps: inApps.get(mod) ?? [], isActive }
     void claude.cmod.call({ to: mod, method: partMethods.shown, input: plain(shown) }).catch((error: unknown) => claude.ui.warn(`pages:shown:${mod}`, `cmod: ${mod} did not hear which of its views and pages show: ${messageOf(error)}`))
   }
+  const settleActive = () => {
+    const was = isActive
+    isActive = canSee && isTouched
+    tellPace({ isActive, isOpen: [...inApps.values()].some((ids) => ids.length > 0) })
+    if (was !== isActive) for (const mod of declared.keys()) tellShown(mod)
+  }
+  const touch = () => {
+    isTouched = true
+    resting?.cancel()
+    resting = claude.clock.after(activeMs, () => {
+      isTouched = false
+      settleActive()
+    })
+    settleActive()
+  }
+  touch()
   const asking = new Map<string, Promise<void>>()
   const pressing = new Set<Promise<void>>()
   let waiting: { readonly mod: string; readonly requests: readonly PartRequest[] }[] = []
@@ -330,6 +355,7 @@ export function serveParts({
     const changedParts = uiParts.filter((part) => JSON.stringify(before?.[part] ?? []) !== JSON.stringify(after[part]))
     for (const part of changedParts) tellUi('Change', { part })
     if (before === undefined || changedParts.length > 0) declaredChanged(mod)
+    if (before === undefined && !isActive) tellShown(mod)
   }
 
   const ask = (mod: string) => {
@@ -419,6 +445,7 @@ export function serveParts({
   }
 
   const press = (mod: string, input: PartPress) => {
+    touch()
     const pending = claude.cmod
       .call({ to: mod, method: partMethods.press, input })
       .then(
@@ -591,13 +618,18 @@ export function serveParts({
       await requested(part.mod, { close: part.id })
       return null
     },
-    shown(_session: string, listed: readonly UiPart[], hosted?: boolean, visible?: boolean) {
+    shown(_session: string, listed: readonly UiPart[], hosted?: boolean, visible?: boolean, canSeeIt?: boolean) {
       isHosted = hosted === true
       isShown = visible === true
+      const wasSeen = canSee
+      canSee = canSeeIt !== false
+      if (canSee && !wasSeen) touch()
+      else settleActive()
       const next = new Map<string, string[]>()
       for (const { mod, id } of listed) next.set(mod, [...(next.get(mod) ?? []), id])
       const changed = [...new Set([...inApps.keys(), ...next.keys()])].filter((mod) => JSON.stringify(inApps.get(mod) ?? []) !== JSON.stringify(next.get(mod) ?? []))
       inApps = next
+      settleActive()
       for (const mod of changed) tellShown(mod)
       return null
     },
@@ -612,6 +644,7 @@ export function serveParts({
     update,
     isHosted: () => isHosted,
     isShown: () => isShown,
+    touch,
     revealed,
     tell(mod, shown) {
       shownBy.set(mod, shown)

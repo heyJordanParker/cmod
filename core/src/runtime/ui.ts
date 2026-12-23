@@ -14,6 +14,7 @@ import { messageOf } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
 import { styleInterface } from './interfaces.js'
 import { cmodPluginName, isStillInstalling } from './dependencies.js'
+import type { Redraw } from './redraw.js'
 import type { Router } from './router.js'
 import { readsOf } from './state.js'
 import type { Failure } from './toaster.js'
@@ -93,7 +94,7 @@ export type SettingsTab = 'changelog' | 'permissions'
 
 export type PartsUpdate = { readonly parts?: PartList; readonly redraw?: true; readonly changed?: readonly string[]; readonly resources?: readonly string[]; readonly requests?: readonly PartRequest[]; readonly isAsked?: true; readonly isStart?: true }
 
-export type ShownParts = { readonly open: readonly { readonly id: string; readonly params: unknown }[]; readonly shown: string | null; readonly isFocused: boolean; readonly inApps?: readonly string[] }
+export type ShownParts = { readonly open: readonly { readonly id: string; readonly params: unknown }[]; readonly shown: string | null; readonly isFocused: boolean; readonly inApps?: readonly string[]; readonly isActive?: boolean }
 
 
 type PaneSize = Pick<PaneOpenArgs, 'columns' | 'rows'>
@@ -228,6 +229,7 @@ export type UiOptions<State extends object> = {
   readonly nextDraw: () => number
   readonly provided: () => readonly string[]
   readonly drawnIn: () => DrawnIn
+  readonly rest: Pick<Redraw, 'hold'>
 }
 
 export type UiArea<State extends object> = {
@@ -259,7 +261,7 @@ export const keptDrawInputs = 200
 
 const tellGapMs = 100
 
-export function createUi<State extends object>({ name, claude, router, report, announce, mod, borrowed, nextDraw, provided, drawnIn }: UiOptions<State>): UiArea<State> {
+export function createUi<State extends object>({ name, claude, router, report, announce, mod, borrowed, nextDraw, provided, drawnIn, rest }: UiOptions<State>): UiArea<State> {
   const panes = new Map<string, AddedPane<State>>()
   const paneLogs = new Map<string, (failure: string) => void>()
   const openPanes = new Set<string>()
@@ -990,7 +992,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
       })
     },
     changed(key) {
-      if (widgets.size > 0 || parts.size > 0) void send({ redraw: true })
+      if (widgets.size > 0 || parts.size > 0) rest.hold('parts:redraw', () => void send({ redraw: true }))
       const isDrawnFrom = key === undefined ? openPanes.size > 0 || styles.size > 0 : (openPanes.size > 0 && paneReads.has(key)) || (styles.size > 0 && styleReads.has(key))
       if (isDrawnFrom) claude.ui.invalidate('ui.render')
       if (openPanes.size === 0 || isResizeQueued) return

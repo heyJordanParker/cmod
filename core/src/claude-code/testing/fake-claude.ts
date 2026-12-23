@@ -372,7 +372,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
 
 const fetchBodyLimit = 4_194_304
 
-declare function setTimeout(fn: () => void, ms: number): unknown
+declare function setTimeout(fn: () => void, ms: number): { unref(): void }
 declare function clearTimeout(timeout: unknown): void
 
 function isServeHolder(argv: readonly string[]): boolean {
@@ -390,6 +390,7 @@ function servedHolder(program: string): ReturnType<ModSession['process']['spawn'
 
 function realTimer(ms: number, fn: () => void): Timer {
   const timeout = setTimeout(() => ownDispatch(fn), ms)
+  timeout.unref()
   return { cancel: () => clearTimeout(timeout) }
 }
 
