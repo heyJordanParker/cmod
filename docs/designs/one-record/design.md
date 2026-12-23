@@ -80,7 +80,7 @@ none. A person types every name, short id, and old id they type today.
 - **Whether a session runs** belongs to its record. Claude Code's list and herdr-core only report to it.
 - **Which session answers for an agent** belongs to the agent's record, in one field, `main`. Which branch gets a conversation stays total recall's own document, as in
   [thread-holder](../thread-holder/design.md): cmod gives a message to the main session, and total recall may send it on to a branch.
-- **Copying between devices** belongs to [what you can call](../what-you-can-call/design.md). This design says which device gets which document.
+- **Copying between devices** belongs to anyhost, by its design of #th_t2pzmc4hizny. This design says which device gets which document.
 - **Which device a session is on** belongs to its document in `places`. The agent's record, the session's record, and the backup hold no device and no count of moves.
 - **His marks,** pinned, settled, and the others, are his documents there. cmod's second copy of a pin and of `resting` goes.
 
@@ -125,13 +125,15 @@ start is refused. A restart needs no plugin that answers: `cmod serve` ends the 
 
 - **A session names its agent** in its own record. It is a branch when the agent's `main` is another session. Nothing stores that a second time.
 - **`main` is one field of one record,** so two sessions can't both be it. It changes when the person clears the conversation. The agent is on the device of its main session, and so is its inbox.
-- **Only a move writes a session's `places` document,** for a main session and a branch alike. Two devices that changed it apart end with the same one, by the Store's rule: most edits, then the highest hash. A copy that runs on another device than its document names ends. The document is apart from the session's record, because a new title there is an edit too, and would win against a move.
+- **A start writes a session's `places` document, and after that only a move does,** for a main session and a branch alike. Two devices that changed it apart end with the same one, by the Store's rule: most edits, then the highest hash. A copy that runs on another device than its document names ends. The document is apart from the session's record, because a new title there is an edit too, and would win against a move. One device writes the first ones, for all old sessions, from anyhost's claims, so two devices never name different places. A device that was removed counts as off.
 - **What is true of one session,** such as its process or its model, stands in the session's record.
 - **A post to an agent goes to its main session,** which starts for it when it has ended. When that session is deleted, the agent is gone, and its branches are reached by their own
   ids.
 
 **What it does.** The plugin sends `ready`, `working`, or `waiting` with a number of two parts: which load of the plugin it is, which `cmod serve` counts, and a count in that
 load. The record keeps the highest, so a late report never puts an older state back.
+
+**The way to the session is short.** Runs in real Claude Code read each of 100 messages exactly once this way, also through 10 kills. But a message took 0.6 s in the middle from `cmod serve` to the session, and at most 1.9 s, so 29 steps of the session passed before it read 100 messages, where today it is 15 for 80. `cmod serve` sends each message on the connection the session already holds, and a check holds that time under 0.1 s.
 
 **A message** is `waiting` or `entered`, by the table in [states.md](states.md#a-message). The session takes its oldest one with its next step, or at once when it is ready, and
 writes it into the conversation. After a crash `cmod serve` reads the conversation before it gives anything again.
@@ -159,6 +161,7 @@ changes first, and Jordan sees that before anything is built. Before the version
 - Two `cmod serve` with a link: a message sent while the other is off enters once after it is back, also when either is killed between the two stores.
 - A prompt from the web app's box while the session works, and a kill before the conversation holds it: the next start gets it once.
 - A session gets a new title on a device that was cut off while it moved elsewhere: the move holds.
+- 100 messages to a session that works, and 20 to one that is ready, beside today's: no more steps pass before each is read, and none takes longer to start a turn.
 - A move with three messages waiting, also with a kill after each part of it: one copy runs, each message enters once, and a move that fails leaves the session open where it was.
 - A move off a device that is off: no message is lost. Only one that entered after the last backup may enter again. Once that device is back, one copy runs.
 - In real Claude Code, in a test home: five reloads with a message inside each gap, a kill at each step of a start, a restart with a dead plugin. One process holds the session each time.
@@ -182,3 +185,4 @@ changes first, and Jordan sees that before anything is built. Before the version
 6. The word is Device, as Jordan decided on 12-20.
 7. A move ends the old copy last, and the case of a device that is off is named as what the promise does not cover.
 8. Which device a session is on is one document, and what waits for it is in `mail` alone, also what the person types in the web app. The counts of moves and the `changes` database are gone.
+9. A start writes where a session is too, and the way of a message to its session has a limit, from the proof in #th_ylti3fvsxxnh.
