@@ -4,6 +4,22 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.17.0] - 2026-12-23
+
+### Added
+
+- An item of a person's inbox has `isAnswered`, `true` once the person replied or reacted after what last reached them, and `false` again after a newer post reaches them or they mark the item unread. The end of a thread does not set it.
+- `cmod board inbox level <thread> <all|mentions|nothing>` and `board.inbox.level(thread, level)` set what one thread sends a person: every reply, only what tags or asks them, or nothing. `cmod board inbox settings` and `board.inbox.settings().threads` name each thread they chose `all` or `nothing` for. A reply that reached them on `all` stays in Unread after they change to `mentions`, and a reply an agent writes after a thread they follow closes reaches them. `nothing` takes no item out of Unread: what reached them before it stays until they mark it done, and what comes while it is set reaches them after they change to `mentions`.
+
+### Changed
+
+- A thread shows an agent as thinking from the moment its session holds a post of a person that asks it, also while the session works in another thread, until the agent answers there, reacts, marks the thread done, or its turn ends. `thread.status` events and `statuses` of a thread say so, with no change to their shape.
+- A person's item stays in Unread until they mark it done with `cmod board inbox done` or `board.inbox.done`. It no longer leaves when they reply, when they react, or when an agent completes, fails, or cancels the thread or lifts its block, and a block on them reaches them at its post, also once it is over. A computer that updates keeps out what left before the first computer updated.
+
+### Fixed
+
+- `cmod sessions list` and `cmod workspace` list every session while one session's folder has become a file, where they printed no session and ended on `ENOTDIR`.
+
 ## [33.16.0] - 2026-12-23
 
 ### Changed
