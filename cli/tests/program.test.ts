@@ -521,6 +521,7 @@ test.concurrent("cmod program --service writes a launchd agent on macOS, which s
   } else {
     expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toBe(`[Unit]
 Description=fake-server of the demo mod, which cmod runs
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart="${cmodProgram}" "program" "demo" "--" "fake-server" "--port" "0"
@@ -529,7 +530,7 @@ Environment="PATH=${path}"
 Environment="CLAUDE_CODE_EXECPATH=${home}/bin/claude"
 Environment="DEMO_DEVICE=mac-1"
 Restart=always
-RestartSec=10
+RestartSec=100ms
 
 [Install]
 WantedBy=default.target
@@ -711,6 +712,36 @@ test.concurrent.skipIf(!isMac)("a service whose program exits at once is removed
 })
 
 const failedStarts = 5
+
+async function heldHome(program: string): Promise<{ home: string; starts: string }> {
+  const home = await serviceHome()
+  await writeExecutables(home, { '.local/share/cmod/programs/fake-server': program })
+  await writeFiles(servicesOf(home, 'demo'), { 'fake-server.json': JSON.stringify({ label: label(home, 'demo'), unit: unitOf(home, 'demo') }) })
+  return { home, starts: join(instances(home), 'fake-server.starts') }
+}
+
+test.concurrent("a service whose program was ready and exits with 0, as for an update, is never a failed start, however soon it exits", async () => {
+  const { home, starts } = await heldHome('#!/bin/sh\necho "unix:$HOME/$$.sock"\n')
+
+  const exits: number[] = []
+  for (let run = 0; run < failedStarts; run += 1) exits.push((await cmod(home, 'program', 'demo', '--', 'fake-server')).exitCode)
+
+  expect([exits, existsSync(starts), (await cmod(home, 'log')).stdout.includes('failed to start')]).toEqual([[0, 0, 0, 0, 0], false, false])
+})
+
+test.concurrent("a service's holder stays after a failed start, so the next one comes 10 seconds after it, and a stop signal ends that wait at once", async () => {
+  const { home, starts } = await heldHome(crashServer)
+  const holder = startCmod(home, 'program', 'demo', '--', 'fake-server')
+  await changedTo(home, () => existsSync(starts))
+
+  const stoppedAt = Date.now()
+  holder.child.kill('SIGTERM')
+
+  expect(await holder.child.exited).toBe(0)
+  expect(Date.now() - stoppedAt).toBeLessThan(failedRunMs / 2)
+})
+
+const failedRunMs = 10_000
 
 const eightSecondRunMs = 8_000
 
