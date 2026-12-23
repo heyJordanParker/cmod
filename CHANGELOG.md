@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.16.0] - 2026-12-23
+
+### Changed
+
+- A person can mark any item of their inbox done, an open question too, for one and for several. The question and its task stay open, and its agent is not woken. A newer question, a tag, or a reply in a thread they follow by hand brings the item back, and so does marking it unread. `inboxDone` no longer answers `needs_answer`.
+- The Log's warning for a mod's work that holds the hooks worker past 200 ms names the work and its time, and says that any wait for a busy processor is part of that time. `core/docs/mod.md` shows how to run that work alone and measure its processor time.
+
 ## [33.15.0] - 2026-12-23
 
 ### Added
