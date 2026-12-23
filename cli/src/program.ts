@@ -24,7 +24,7 @@ const bunTemporary = /^\.[0-9a-f]{16}-[0-9a-f]{8}\.bun-build$/
 
 export const machine = `${process.platform}-${process.arch}`
 
-export const machines: readonly string[] = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64']
+export const machines: readonly string[] = ['darwin-arm64', 'linux-arm64', 'linux-x64']
 
 const systemNames: Readonly<Record<string, string>> = { darwin: 'macOS', linux: 'Linux' }
 
@@ -43,10 +43,14 @@ export function unsupportedSystems(packageJson: Record<string, unknown> | undefi
 }
 
 export function machineWords(listed: readonly string[]): string {
+  const everyCpu = new Set(machines.map((each) => each.split('-')[1])).size
   const systems = [...new Set(listed.map((each) => each.split('-')[0] as string))]
-  const cpus = [...new Set(listed.map((each) => each.split('-')[1] as string))]
-  const isEveryCpu = cpus.length === new Set(machines.map((each) => each.split('-')[1])).size
-  return `${systems.map((system) => systemNames[system] ?? system).join(' and ')}${isEveryCpu ? '' : ` on ${cpus.join(' and ')}`}`
+  return systems
+    .map((system) => {
+      const cpus = listed.filter((each) => each.startsWith(`${system}-`)).map((each) => each.split('-')[1])
+      return `${systemNames[system] ?? system}${cpus.length === everyCpu ? '' : ` on ${cpus.join(' and ')}`}`
+    })
+    .join(' and ')
 }
 
 export function refuseThisMachine(plugin: Plugin): void {
@@ -157,7 +161,7 @@ async function runBuild(program: Program, wanted: readonly string[], progress: P
   for (const entry of existsSync(folder) ? (await readdir(folder)).sort() : []) {
     if ((await stat(join(folder, entry))).mtimeMs >= startedAt) written.push(entry)
   }
-  const misnamed = written.filter((entry) => !names.includes(entry))
+  const misnamed = written.filter((entry) => !names.includes(entry) && entry !== `${program.name}-darwin-x64`)
   if (misnamed.length > 0) throw new Error(`The build of ${program.name} wrote ${misnamed.join(', ')}, which no machine downloads. Name each build <program>-<os>-<arch>: ${names.join(', ')}.`)
   const builds = written.filter((entry) => wanted.some((each) => entry === `${program.name}-${each}`)).map((entry) => join(folder, entry))
   if (builds.length === 0) throw new Error(`The build of ${program.name} wrote no ${wanted.map((each) => `${program.name}-${each}`).join(', ')} in ${tilde(folder)}. Point "output" at the folder the build writes, and build each machine CMOD_MACHINES names.`)

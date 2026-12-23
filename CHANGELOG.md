@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Removed
 
+- **Breaking:** cmod and its mods no longer run on Intel Macs. A mod needs no program for one, and a release leaves out one that its build still writes. On an Intel Mac, the installer and `cmod update` say that cmod runs on Macs with Apple silicon.
 - **Breaking:** a row of `sessions.list` and of `cmod sessions list --json` has no `branches` and no `instance`. A session an agent started names the session that started it in `parent`, and `sessions.get(id).instance` and the answer of `session(id)` still name the session an `asAgent` session joined.
 
 ### Fixed

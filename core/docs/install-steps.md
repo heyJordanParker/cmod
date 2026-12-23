@@ -226,7 +226,7 @@ cmod also links the program into `~/.local/bin/<program>` so a terminal runs it,
 
 ## Machines
 
-A mod runs on macOS and Linux, on arm64 and x64, unless the `os` and `cpu` keys of its `package.json` say less. They read as npm reads them, and a `!` in front leaves a value out:
+A mod runs on Macs with Apple silicon, and on Linux on arm64 and x64, unless the `os` and `cpu` keys of its `package.json` say less. They read as npm reads them, and a `!` in front leaves a value out:
 
 ```json
 { "name": "my-mod", "os": ["darwin"], "cpu": ["arm64"] }

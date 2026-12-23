@@ -21,7 +21,7 @@ and $CMOD_DATA/bin/<program>, where cmod 7 put it, to that file. A download
 whose SHA-256 differs installs nothing. It prints progress lines that cmod
 setup shows in its bar.
 
-Machines are <os>-<arch>: darwin-arm64, darwin-x64, linux-arm64, linux-x64.
+Machines are <os>-<arch>: darwin-arm64, linux-arm64, linux-x64.
 
 Example:
   cmod download mermaid-ascii \\

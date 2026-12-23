@@ -164,7 +164,7 @@ async function checkSteps(plugin: Plugin): Promise<Result> {
 
 async function checkMachines(plugin: Plugin): Promise<Result> {
   const unsupported = unsupportedSystems(plugin.packageJson)
-  const fix = 'cmod runs mods on "darwin" and "linux", on "arm64" and "x64". List only those in the "os" and "cpu" keys of package.json.'
+  const fix = 'cmod runs mods on "darwin" on "arm64", and on "linux" on "arm64" and "x64". List only those in the "os" and "cpu" keys of package.json.'
   if (unsupported.length > 0) return { status: 'fail', text: `package.json "os" and "cpu" list ${unsupported.join(', ')}, which cmod does not run mods on`, fix }
   const declared = declaredMachines(plugin.packageJson)
   if (declared.length === 0) return { status: 'fail', text: 'package.json "os" and "cpu" leave no machine for the mod to run on', fix }

@@ -39,6 +39,10 @@ if [ -f "$package/package.json" ]; then
       x86_64 | amd64) arch=x64 ;;
       *) fail "cmod has no build for $(uname -m). Build it from https://github.com/heyJordanParker/cmod/tree/main/cli" ;;
     esac
+    if [ "$os-$arch" = darwin-x64 ]; then
+      [ "$(PATH=$PATH:/usr/sbin sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || fail "cmod runs on Macs with Apple silicon, and this Mac has an Intel processor."
+      arch=arm64
+    fi
     release="${CMOD_DIST_SERVER:-https://github.com/heyJordanParker/cmod/releases/download}/v$version"
     build="cmod-$os-$arch"
     folder="$store/$version"

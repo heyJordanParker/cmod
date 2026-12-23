@@ -76,6 +76,38 @@ test('the cmod launcher downloads its version, checks it against SHA256SUMS, and
   expect(existsSync(join(storeOf(home), '0.1.1/cmod'))).toBe(true)
 })
 
+async function onMac(home: string, hasAppleSilicon: boolean): Promise<string> {
+  await writeFiles(home, {
+    'mac/uname': '#!/bin/sh\nif [ "$1" = -s ]; then echo Darwin; else echo x86_64; fi\n',
+    'mac/sysctl': `#!/bin/sh\n${hasAppleSilicon ? 'echo 1' : 'exit 1'}\n`,
+  })
+  await chmod(join(home, 'mac/uname'), 0o755)
+  await chmod(join(home, 'mac/sysctl'), 0o755)
+  return `${join(home, 'mac')}:/usr/bin:/bin`
+}
+
+test('the cmod launcher on an Intel Mac says cmod runs on Macs with Apple silicon, and asks the release for nothing', async () => {
+  const home = await temporaryHome()
+  using release = serveRelease('0.1.1')
+  const launcher = await installPackage(join(home, 'npm/cmod'), '0.1.1')
+
+  const result = await run([launcher, 'update'], home, release.origin, await onMac(home, false))
+
+  expect(result.stderr).toBe('cmod: cmod runs on Macs with Apple silicon, and this Mac has an Intel processor.\n')
+  expect(result.exitCode).toBe(1)
+  expect(release.requested).toEqual([])
+})
+
+test('the cmod launcher in a Rosetta shell on a Mac with Apple silicon downloads the arm64 build', async () => {
+  const home = await temporaryHome()
+  using release = serveRelease('0.1.1')
+  const launcher = await installPackage(join(home, 'npm/cmod'), '0.1.1')
+
+  await run([launcher, 'list'], home, release.origin, await onMac(home, true))
+
+  expect(release.requested).toContain('/v0.1.1/cmod-darwin-arm64')
+})
+
 test('the cmod launcher tells the cmod it just installed that it is new, and tells nothing when it downloaded nothing', async () => {
   const home = await temporaryHome()
   using release = serveRelease('0.1.1')

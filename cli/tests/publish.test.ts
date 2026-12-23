@@ -8,7 +8,7 @@ import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
 
-const platforms = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64']
+const platforms = ['darwin-arm64', 'linux-arm64', 'linux-x64']
 
 const releasedChangelog ='# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-10-13\n\n### Changed\n- Greets by name.\n\n## [0.1.0] - 2026-09-30\n\n- First release.\n'
 
@@ -585,7 +585,7 @@ test('publish refuses a build that is not named <program>-<os>-<arch>', async ()
 
 test('publish asks the build for every machine in CMOD_MACHINES, and refuses a release missing one, even when an earlier run left it in the output folder', async () => {
   const home = await temporaryHome()
-  const root = await committedMod(home, 'mkdir -p dist && echo "$CMOD_MACHINES" > "$HOME/machines" && for machine in darwin-arm64 darwin-x64 linux-x64; do echo hello > dist/hello-$machine; done')
+  const root = await committedMod(home, 'mkdir -p dist && echo "$CMOD_MACHINES" > "$HOME/machines" && for machine in darwin-arm64 linux-x64; do echo hello > dist/hello-$machine; done')
   await writeFiles(root, { 'cli/dist/hello-linux-arm64': 'built by an earlier run\n' })
   await spawned(['touch', '-t', '202001010000', join(root, 'cli/dist/hello-linux-arm64')]).exited
 
@@ -593,7 +593,18 @@ test('publish asks the build for every machine in CMOD_MACHINES, and refuses a r
 
   expect(result.exitCode).toBe(1)
   expect(await readFile(join(home, 'machines'), 'utf8')).toBe(`${platforms.join(' ')}\n`)
-  expect(result.stderr).toBe('cmod publish: The build of hello wrote no hello-linux-arm64, but the mod runs on macOS and Linux. Build each machine CMOD_MACHINES names, or list only the machines it builds in the "os" and "cpu" keys of the mod\'s package.json, such as "os": ["darwin"].\n')
+  expect(result.stderr).toBe('cmod publish: The build of hello wrote no hello-linux-arm64, but the mod runs on macOS on arm64 and Linux. Build each machine CMOD_MACHINES names, or list only the machines it builds in the "os" and "cpu" keys of the mod\'s package.json, such as "os": ["darwin"].\n')
+})
+
+test('publish leaves out a program that the build still writes for an Intel Mac', async () => {
+  const home = await temporaryHome()
+  const root = await committedMod(home, `mkdir -p dist && for platform in ${platforms.join(' ')} darwin-x64; do echo "hello $platform" > dist/hello-$platform; done`)
+
+  const result = await cmod(home, 'publish', root, '--dry-run')
+
+  expect(result.exitCode).toBe(0)
+  const assets = result.stdout.split('\n').filter((line) => line.startsWith('  /')).map((line) => basename(line.trim()))
+  expect(assets).toEqual(['cmod-0.2.0.zip', ...platforms.map((platform) => `hello-${platform}`), 'SHA256SUMS'])
 })
 
 test('publish builds only the machines the "os" and "cpu" keys of package.json list', async () => {

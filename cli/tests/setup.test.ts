@@ -667,11 +667,29 @@ test('setup installs a program whose name PATH finds elsewhere, links it into th
   expect(await new Response(spawned([join(home, '.local/share/cmod/programs/hello')], { stdout: 'pipe' }).stdout).text()).toBe('hello 0.2.0\n')
 })
 
+test('setup on an Intel Mac refuses a mod, before any script runs', async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  await writeFiles(root, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
+    'package.json': JSON.stringify({ name: 'demo', cmod: { install: './setup/install.sh' } }),
+    'setup/install.sh': '#!/bin/sh\necho ran > "$CMOD_DATA/ran"\n',
+  })
+  await writeFiles(home, { 'intel-mac.ts': "Object.defineProperty(process, 'platform', { value: 'darwin' })\nObject.defineProperty(process, 'arch', { value: 'x64' })\n" })
+
+  const setup = spawned([process.execPath, '--preload', join(home, 'intel-mac.ts'), join(import.meta.dir, '../src/main.ts'), 'setup', root, '--events'], { cwd: home, env: environment(home) })
+
+  expect(await new Response(setup.stdout).text()).toBe('failed 1\tdemo runs on macOS on arm64 and Linux, and this is macOS on x64, so cmod set up nothing.\n')
+  expect(await setup.exited).toBe(1)
+  expect(existsSync(join(home, '.local/share/cmod/data/demo'))).toBe(false)
+})
+
 test('setup refuses a mod whose package.json "os" leaves out this system, before any script runs', async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')
   const other = process.platform === 'darwin' ? 'linux' : 'darwin'
   const names: Record<string, string> = { darwin: 'macOS', linux: 'Linux' }
+  const allowed: Record<string, string> = { darwin: 'macOS on arm64', linux: 'Linux' }
   await writeFiles(root, {
     '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
     'package.json': JSON.stringify({ name: 'demo', os: [other], cmod: { install: './setup/install.sh' } }),
@@ -680,7 +698,7 @@ test('setup refuses a mod whose package.json "os" leaves out this system, before
 
   const result = await cmod(home, 'setup', root, '--events')
 
-  expect(result.stdout).toBe(`failed 1\tdemo runs on ${names[other]}, and this is ${names[process.platform]}, so cmod set up nothing.\n`)
+  expect(result.stdout).toBe(`failed 1\tdemo runs on ${allowed[other]}, and this is ${names[process.platform]}, so cmod set up nothing.\n`)
   expect(result.exitCode).toBe(1)
   expect(existsSync(join(home, '.local/share/cmod/data/demo'))).toBe(false)
 })

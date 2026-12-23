@@ -222,7 +222,7 @@ Claude runs `cmod check`, and every failure says how to fix it. If it's still st
 <details class="faq__item">
 <summary class="faq__question">Which systems does it run on?</summary>
 
-macOS and Linux, on arm64 and x64.
+Macs with Apple silicon, and Linux on arm64 and x64.
 
 </details>
 

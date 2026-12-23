@@ -59,7 +59,7 @@ Set `<date>` in `## [<version>] - <date>` to today's date just before the releas
 In the background, run `gh run watch <run id> --exit-status; cmod board reply <thread id> "Run <run id> exited $?."` on the run the push started, so the run's end wakes you. Then fetch `main`, which brings the release bot's `marketplace.json` commit.
 
 ### Prove the release reached people
-`gh release view v<version> --repo heyJordanParker/cmod` shows the changelog section. `git ls-remote origin refs/tags/cmod--v<version>` prints the same commit as `git ls-remote origin refs/heads/release`. `npm view @cmodjs/core@<version> version` and `npm view @cmodjs/cli@<version> version` print the version. The release lists `cmod-<version>.zip`, `SHA256SUMS`, and a `cmod-<os>-<arch>` build for `darwin-arm64`, `darwin-x64`, `linux-arm64`, and `linux-x64`.
+`gh release view v<version> --repo heyJordanParker/cmod` shows the changelog section. `git ls-remote origin refs/tags/cmod--v<version>` prints the same commit as `git ls-remote origin refs/heads/release`. `npm view @cmodjs/core@<version> version` and `npm view @cmodjs/cli@<version> version` print the version. The release lists `cmod-<version>.zip`, `SHA256SUMS`, and a `cmod-<os>-<arch>` build for `darwin-arm64`, `linux-arm64`, and `linux-x64`.
 
 ## 6. Bring the version to `main`
 

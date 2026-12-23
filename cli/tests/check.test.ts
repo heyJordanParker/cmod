@@ -457,31 +457,32 @@ test('cmod check on a machine without Claude Code writes the cmod dependency, fa
   expect(await dependenciesOf(root)).toEqual([{ name: 'cmod', version: '>=4.3.3' }])
 })
 
-test('cmod check names each machine package.json "os" and "cpu" allow that a cmod download line has no build for', async () => {
+test('cmod check names each machine package.json "os" and "cpu" allow that a cmod download line has no build for, and passes a line for an Intel Mac', async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')
   const sha = 'a'.repeat(64)
+  const downloads = (...machines: string[]) => `#!/bin/sh\ncmod download trash \\\n  ${machines.map((machine) => `${machine} https://example.com/trash-${machine}.zip ${sha}`).join(' \\\n  ')}\n`
   await writeFiles(home, { '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })
   await writeFiles(root, {
     '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
-    'package.json': JSON.stringify({ name: 'demo', os: ['darwin'], cmod: { install: './setup/install.sh' } }),
-    'setup/install.sh': `#!/bin/sh\ncmod download trash \\\n  darwin-arm64 https://example.com/trash-arm64.zip ${sha}\n`,
+    'package.json': JSON.stringify({ name: 'demo', cmod: { install: './setup/install.sh' } }),
+    'setup/install.sh': downloads('darwin-arm64'),
   })
 
   const missing = await cmod(home, 'check', root)
 
   expect(missing.stdout).toContain(
-    'Checking the machines…\n✘ The install step misses a download the mod needs on macOS\n    fix: trash has no download for darwin-x64. Add a <machine> <url> <sha256> line for each, or list only the machines it downloads for in the "os" and "cpu" keys of package.json.\n',
+    'Checking the machines…\n✘ The install step misses a download the mod needs on macOS on arm64 and Linux\n    fix: trash has no download for linux-arm64, trash has no download for linux-x64. Add a <machine> <url> <sha256> line for each, or list only the machines it downloads for in the "os" and "cpu" keys of package.json.\n',
   )
 
-  await writeFiles(root, { 'package.json': JSON.stringify({ name: 'demo', os: ['darwin'], cpu: ['arm64'], cmod: { install: './setup/install.sh' } }) })
+  await writeFiles(root, { 'setup/install.sh': downloads('darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64') })
 
-  expect((await cmod(home, 'check', root)).stdout).toContain('Checking the machines…\n✔ demo runs on macOS on arm64, and the install step downloads a program for each\n')
+  expect((await cmod(home, 'check', root)).stdout).toContain('Checking the machines…\n✔ demo runs on macOS on arm64 and Linux, and the install step downloads a program for each\n')
 
   await writeFiles(root, { 'package.json': JSON.stringify({ name: 'demo', os: ['darwin', 'win32'], cmod: { install: './setup/install.sh' } }) })
 
   expect((await cmod(home, 'check', root)).stdout).toContain(
-    '✘ package.json "os" and "cpu" list win32, which cmod does not run mods on\n    fix: cmod runs mods on "darwin" and "linux", on "arm64" and "x64". List only those in the "os" and "cpu" keys of package.json.\n',
+    '✘ package.json "os" and "cpu" list win32, which cmod does not run mods on\n    fix: cmod runs mods on "darwin" on "arm64", and on "linux" on "arm64" and "x64". List only those in the "os" and "cpu" keys of package.json.\n',
   )
 })
 
