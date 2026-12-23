@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -26,7 +26,7 @@ const run = async (argv: string[], cwd: string): Promise<string> => {
 const reporting = (tree: Tree) => {
   const config = join(tree.cli, 'bunfig.toml')
   if (existsSync(config)) throw new Error(`${config} exists, and the speed comparison writes its own.`)
-  Bun.write(config, `[test.reporter]\njunit = "${tree.report}"\n`)
+  writeFileSync(config, `[test.reporter]\njunit = "${tree.report}"\n`)
   process.on('exit', () => rmSync(config, { force: true }))
 }
 
