@@ -1191,6 +1191,20 @@ test('a block by a name no agent on the Board has is refused, and changes nothin
   expect(blockersOf(taken)).toEqual([expect.objectContaining({ kind: 'agent', agent: 'person+ag_aqvskuv4gw6s' })])
 })
 
+test('a name that a program posted under and an agent is called goes to the agent, and a program stays reachable by its own name once no agent has it', async () => {
+  const { board } = await boardOn({ sessions: { titleOf: (session) => (session === lead ? 'cmod' : undefined) } })
+  await board.post('cmod', 'work', 'a message is late')
+  await board.post(lead, 'work', 'hello')
+
+  const { task } = await board.tasksCreate(worker, 'work', { text: 'check the release', for: 'cmod' })
+  const listed = await board.tasksList(null, { for: 'cmod' })
+  const alone = await boardOn()
+  await alone.board.post('cmod', 'work', 'a message is late')
+  const program = await alone.board.tasksCreate(worker, 'work', { text: 'read the alert', for: 'cmod' })
+
+  expect([task.task?.['for'], listed.tasks.map((each) => each.id), program.task.task?.['for']]).toEqual([`person+${lead}`, [task.id], 'person+cmod'])
+})
+
 test('a block by a name two agents have is refused with the id of each', async () => {
   const { board } = await boardOn({ sessions: { titleOf: () => 'Reviewer' } })
   await board.post(lead, 'work', 'one')

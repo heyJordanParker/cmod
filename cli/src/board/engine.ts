@@ -425,14 +425,16 @@ export function createLocalBoard(options: BoardOptions) {
 
   const agentIdShape = /^(?:ag_[a-z0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/.+)?$/
 
-  // What a caller typed to name an agent: its whole id, even before its first post, or its short id or its name, in any case, as the agents that posted here hold it.
+  // What a caller typed to name an agent: its whole id, even before its first post, or its short id or its name, in any case, as the agents that posted here hold it. A poster that is no agent, such as the cmod program, answers to its id after that.
   const agentNamed = (typed: string): string => {
     const wanted = (typed.startsWith(`${person}+`) ? typed.slice(person.length + 1) : typed).trim().toLowerCase()
     if (wanted === person) return person
     const posters = [...new Set([...place.log.messages.values()].map((message) => message.by.actor))].filter((actor) => actor !== person)
-    if (posters.includes(`${person}+${wanted}`)) return `${person}+${wanted}`
-    const found = posters.filter((actor) => [authorOf(actor).handle, authorOf(actor).name].some((word) => word.toLowerCase() === wanted))
+    const agents = posters.filter((actor) => agentIdShape.test(actor.slice(person.length + 1)))
+    if (agents.includes(`${person}+${wanted}`)) return `${person}+${wanted}`
+    const found = agents.filter((actor) => [authorOf(actor).handle, authorOf(actor).name].some((word) => word.toLowerCase() === wanted))
     if (found.length === 1) return found[0] as string
+    if (found.length === 0 && posters.includes(`${person}+${wanted}`)) return `${person}+${wanted}`
     if (found.length === 0 && agentIdShape.test(wanted)) return namedActor(wanted)
     return refuse('invalid_request', 400, found.length === 0 ? `${typed}: no agent of that id, short id, or name has posted on the Board. Name its id, such as person+ag_...` : `${typed}: ${found.length} agents have that name. Name one by its id: ${found.join(', ')}`)
   }
