@@ -889,6 +889,7 @@ export function routeSessions({
   onStuck,
   onTurn = () => undefined,
   onAnswering = () => undefined,
+  onPrompt = () => undefined,
   onFilesWatched = () => undefined,
   cursors,
 }: {
@@ -915,6 +916,7 @@ export function routeSessions({
   readonly onStuck?: (mail: Mail) => Promise<void>
   readonly onTurn?: (session: SessionId, change: 'ended' | 'status', isTurnOpen?: boolean) => void
   readonly onAnswering?: (session: SessionId, unsent: readonly string[]) => void
+  readonly onPrompt?: (session: SessionId) => void
   readonly onFilesWatched?: () => void | Promise<void>
   readonly cursors?: CursorStore
 }): SessionRouting {
@@ -2526,7 +2528,10 @@ export function routeSessions({
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
     const stored = { session, ...sent, ...caller, sentAt: new Date(now()).toISOString() }
     const id = await computer.queue(stored)
-    if (sent.type === Prompt) await startRound(session)
+    if (sent.type === Prompt) {
+      onPrompt(session)
+      await startRound(session)
+    }
     heardMail({ ...withContext(stored), to: session, id, via: [] })
     changed({ session, part: 'mail' })
     void deliver(session).catch(report)
@@ -2988,6 +2993,7 @@ export function routeSessions({
         const isMoved = told.status !== registration.told.status || JSON.stringify(told.waitingFor) !== JSON.stringify(registration.told.waitingFor)
         registrations.set(connection, { ...registration, told, toldAt: isMoved ? now() : registration.toldAt })
         if (told.status !== undefined && told.status !== 'ready' && registration.told.status !== told.status && (registration.told.status === undefined || registration.told.status === 'ready')) prompted.delete(registration.session)
+        if (registration.told.status === 'ready' && told.status !== undefined && told.status !== 'ready') onPrompt(registration.session)
         statusHeardAt.set(registration.session, heardAt)
         if (told.status !== undefined && told.status !== registration.told.status) await computer.moveSession(registration.session, { isTurnOpen: told.status !== 'ready' })
         changed({ session: registration.session, part: 'status' })

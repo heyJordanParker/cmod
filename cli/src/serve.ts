@@ -359,6 +359,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const stopping = new Map<SessionId, Promise<unknown>>()
 
   const stopped = (session: SessionId, end: SessionEnd) => {
+    if (end.reason !== 'release') records.dropRelease(session)
     const run = routing.drain(session).then(() => stopOnce(session, end)).catch((error: unknown) => {
       report(`did not stop session ${session}`, error)
       throw error
@@ -519,7 +520,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     },
     now: () => Date.now(),
     after: timers,
-    changed: (change) => routing.interfaces.emit(workspaceInterface, 'Change', change),
+    changed: (change) => {
+      routing.interfaces.emit(workspaceInterface, 'Change', change)
+      void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
+    },
     report: (error) => report('kept the Workspace as it was, because a change of it failed', error),
   })
   const archives = async () => {
@@ -621,6 +625,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     await Promise.allSettled([stopping.get(session)])
     touch(session)
     const project = projectOf(session, context, registeredSession)
+    if (prompt !== undefined) records.dropRelease(session)
     if (!runs(session)) {
       await index.indexSessions([session])
       const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'open' })
@@ -723,6 +728,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     onIntake: (mail) => mail.post === undefined || (board.intake(mail.session, mail.post, mail.text), board.mailChanged(mail.post)),
     onMail: (mail) => mail.post === undefined || board.mailChanged(mail.post),
     onAnswering: (session, unsent) => board.answering(session, unsent),
+    onPrompt: (session) => records.dropRelease(session),
     onTurn: (session, change, isTurnOpen) => {
       if (change === 'ended') board.turnEnded(session)
       else if (isTurnOpen === true) board.refreshed(session)
@@ -934,7 +940,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       dropClaims: async (claims) => void (await Promise.all(claims.map((claimed) => dropClaim(claimed)))),
       release: async (session, end) => {
         if (!runningOfSession(session).some(ownedBy)) throw new Error(`Session ${session} runs in a process cmod did not open, so cmod does not release it. cmod sessions end ${session} ends it.`)
-        pendingRelease.set(session, end)
+        records.keepRelease(session, end)
         await releasePending()
       },
       repository: async (folder) => {
@@ -1398,10 +1404,17 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     }),
   ]
 
-  const pendingRelease = new Map<SessionId, SessionEnd>()
   const touch = (session: SessionId) => {
     touched.set(session, Date.now())
-    pendingRelease.delete(session)
+  }
+  const hasDraft = async (session: SessionId): Promise<boolean> => {
+    try {
+      const held = await routing.call(session, 'draft', null)
+      return typeof held === 'object' && held !== null && 'isHeld' in held && held.isHeld === true
+    } catch (error) {
+      if (!(error instanceof RpcError && error.code === rpcCodes.notHeld) && !isConnectionGone(error)) report(`cannot read the prompt of session ${session}, so it may be released`, error, 'warning')
+      return false
+    }
   }
   let releasings = Promise.resolve()
   const rolls = new Map<SessionId, SessionEnd>()
@@ -1421,13 +1434,12 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   }
   const releasePass = async () => {
     await rollPass()
-    for (const [session, end] of pendingRelease) {
+    for (const [session, end] of records.releasesOwed()) {
       const data = await routing.read(session)
-      if (pendingRelease.get(session) !== end) continue
       const process = data === undefined ? undefined : processOf(data)
-      if (process === undefined) pendingRelease.delete(session)
-      if (process?.status !== 'ready') continue
-      pendingRelease.delete(session)
+      if (process === undefined && !records.restartsOwed().includes(session) && !carriedLabels.has(session)) records.dropRelease(session)
+      if (rolls.has(session) || process?.status !== 'ready' || workspace.holds(session) || (routing.registeredSession(session) !== undefined && (await hasDraft(session))) || records.releaseOf(session)?.at !== end.at) continue
+      records.dropRelease(session)
       await stopped(session, end)
       routing.changed({ session, part: 'running' })
     }
@@ -1471,6 +1483,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const forgettingFirst = setTimeout(forgetEnded, forgetEndedFirstMs).unref()
   const forgetting = setInterval(forgetEnded, forgetEndedEveryMs)
   const releasing = setInterval(() => {
+    void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
     for (const session of unreached(Date.now(), [...new Set(runningSessions())], (each) => routing.registeredSession(each) !== undefined)) report(`sees session ${session} run with no cmod plugin reaching it for ${unreachedGraceMs / 60_000} minutes, so it takes no mail and no Board wake until /reload-plugins runs in it`, new Error('Its cmod plugin stopped polling cmod serve and did not connect again.'), 'warning')
     releaseIdle({
       now: () => Date.now(),
@@ -1490,15 +1503,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       read: (session) => routing.read(session),
       shownAt: (session) => routing.shownAt(session),
       touchedAt: (session) => touched.get(session),
-      hasDraft: async (session) => {
-        try {
-          const held = await routing.call(session, 'draft', null)
-          return typeof held === 'object' && held !== null && 'isHeld' in held && held.isHeld === true
-        } catch (error) {
-          if (!(error instanceof RpcError && error.code === rpcCodes.notHeld) && !isConnectionGone(error)) report(`cannot read the prompt of session ${session}, so its idle release goes on`, error, 'warning')
-          return false
-        }
-      },
+      hasDraft,
       stop: stopped,
     }).then(
       (released) => {
