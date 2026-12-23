@@ -2,7 +2,7 @@
 
 ## Problem
 
-An agent that wants to do one thing with a session or a post finds several calls that nearly do it, in cmod and anyhost, and has to check where the session is. The Board reaches another computer in four different ways. Source: #th_t2pzmc4hizny-47iapj.
+An agent that wants to do one thing with a session or a post finds several calls that nearly do it, and has to check where the session is. The Board reaches another computer in four ways. Source: #th_t2pzmc4hizny-47iapj.
 
 > Our INTERFACES should expose simple actions & primitives. Not 300 f*cking versions that let agents f*cking guess or do 300 checks. I.e. a "MOVE" action should
 > just MOVE the f*cking session. HOW we move the session is internal.
@@ -101,7 +101,7 @@ flowchart LR
 | his own inbox | 3,500 | on every computer | he reads it on each |
 | what he set himself: pins, settled, snoozed, archives, tags, stages, sidebar order, settings, drafts | 1,460 | on every computer | they are his and no computer's, and he uses each app on all three |
 | the Workspace | 61 | on every computer | one layout for all |
-| the inbox of an agent | 121,000 | stays where the agent runs, and moves with its last session there | nobody else reads it. Its session on another computer reads it by rule 1 |
+| the inbox of an agent | 121,000 | on the computer of its main session, and moves with that session | only its own sessions read it. A branch on another computer reads it by rule 1 |
 | a change that waits for a computer | 0 | on every computer, until applied | he reads it on each |
 | a session's own record | 2,659 | stays with the session | its computer answers for it |
 | an agent's record, new in [one-record](../one-record/design.md) | 5,557 | on every computer | each has to know which agent an id names, and where its main session is |
@@ -112,14 +112,16 @@ cmod's copier carries these, but for an agent's inbox and a session's own record
 
 anyhost, for the link. With cmod alone, the Board is this computer's.
 
-**After a move off a computer that is off,** the agent's inbox comes from the backup, which holds it with the shared data. The agent's record counts its
-moves. A computer that comes back compares that count before it wakes the agent, so one post wakes one agent.
+**An agent is where its main session is.** Its record names that computer, only that one wakes it, and its inbox is there. A move of the main session raises the count in the
+agent's record. The inbox has no count of its own. A move of a branch changes neither. From a computer that is off, the inbox comes from the backup. When that computer is back,
+it reads the agent's record before it wakes the agent, so one post wakes one agent.
+
+**A session's own record counts that session's moves.** Of two copies of one session, main or branch, the one with the lower count ends.
 
 ## Overlaps
 
 - anyhost's `cmod/Sessions`, `cmod/Board`, `cmod/Move`, `cmod/Archive`, and `cmod/Repository` go. It gives cmod a link to each computer, and a way to read and write the
   backup.
-- `docs/designs/thread-level/design.md` brings `inbox level` for a thread. This design only takes away the older names beside it.
 - [one-record](../one-record/design.md) fixes how a message enters a session.
 - #th_k7mb65gunmtl makes `release` wait while a person has the session open, and #th_vdjcpkiucpzj uses that. So `release` stays beside `end`.
 
@@ -137,14 +139,14 @@ A pinned session is never put to sleep. `open --here` on a computer that is off,
 
 ## Architecture
 
-1. **One Precedent for each system?** kubectl for sessions, Vercel Board for the Board's calls, CouchDB for its storage.
-2. **Do they still hold?** Yes. The storage already keeps CouchDB's changes since a number.
+1. **One Precedent for each system?** Yes, the three above.
+2. **Do they still hold?** Yes.
 3. **From first principles:** a session has one computer that can answer for it, so it is asked. A thread has none, so every computer has it.
 4. **Does today's Architecture support it?** Yes. The copier, an `update` that waits, and the waking of an agent at home are new in cmod.
 
 **Order,** so that nothing anyone uses stops working:
 
-1. Each computer wakes its own agents, and an agent's inbox stays with it.
+1. Each computer wakes the agents whose main session it has, and holds their inboxes.
 2. cmod copies the four kinds above over the link. anyhost's copier goes once a post, a pin, a draft, and a moved pane made on each computer are on the other two.
 3. The new names come, and each old one still answers. cmod's Skills and the shared ones move to the new names.
 4. One major release drops the old names, once a search of every project finds none in a mod, a Skill, or a script. The same one refuses a call that names no account, so each app changes
@@ -158,8 +160,7 @@ A pinned session is never put to sleep. `open --here` on a computer that is off,
 - A fresh agent gets only `cmod sessions --help` and `cmod board --help` and ten tasks, such as "finish this task" and "move this session to the Mac Studio". It picks the right call
   first in all ten.
 - With one computer off: `update --title` on a second one, then `list` and `read` show the new title on the second and the third at once. A later title set on the third
-  holds on both, and is the one the session has once its computer is back. The time of each read is posted.
-- After the update he sees the same pins as before.
+  holds on both, and is the one the session has once its computer is back. He sees the same pins as before.
 - Every old name still answers after step 3, by the tests of today.
 
 ## Done when
