@@ -25,6 +25,7 @@ export type ReaderEntry =
   | { readonly type: 'catchup.ended'; readonly at: string }
   | { readonly type: 'thread.followed'; readonly thread: string; readonly by: 'asked' | 'posted' | 'mentioned' | 'assigned'; readonly at: string }
   | { readonly type: 'thread.unfollowed'; readonly thread: string; readonly at: string }
+  | { readonly type: 'thread.silenced'; readonly thread: string; readonly at: string }
   | { readonly type: 'item.arrived'; readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly task?: 'assigned' | 'ready' | 'review'; readonly at: string }
   | { readonly type: 'item.settled'; readonly thread: string; readonly at: string }
   | { readonly type: 'item.read'; readonly thread: string; readonly through: string; readonly at: string }
@@ -55,6 +56,8 @@ type Reader = {
   readonly cleared: Map<string, { readonly item: Item; readonly at: string; readonly order: number }>
   readonly saved: Map<string, { readonly at: string; readonly order: number }>
   readonly levels: Map<string, 'all' | 'mentions' | 'mute'>
+  readonly silenced: Map<string, string>
+  readonly follows: Map<string, { readonly from: string; until: string | null }[]>
   readonly done: Map<string, string>
   readonly putBack: Map<string, string>
   readonly snoozes: Map<string, { readonly until: string; readonly at: string }>
@@ -76,9 +79,15 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
 
   const forgetTaking = (actor: string, root: string) => void takingHeld.get(actor)?.delete(root)
 
-  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, catchUp: { current: null, seen: [] }, threads: new Map(), items: new Map(), cleared: new Map(), saved: new Map(), levels: new Map(), done: new Map(), putBack: new Map(), snoozes: new Map(), order: 0, marks: new Map(), began: null })
+  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, catchUp: { current: null, seen: [] }, threads: new Map(), items: new Map(), cleared: new Map(), saved: new Map(), levels: new Map(), silenced: new Map(), follows: new Map(), done: new Map(), putBack: new Map(), snoozes: new Map(), order: 0, marks: new Map(), began: null })
 
   const personItems = new Map<string, Cached>()
+
+  const endFollow = (reader: Reader, thread: string, at: string) => {
+    const held = reader.follows.get(thread)
+    const open = held?.at(-1)
+    if (held !== undefined && open?.until === null) held[held.length - 1] = { from: open.from, until: at }
+  }
 
   const fold = (reader: Reader, entry: ReaderEntry) => {
     reader.lines.push(entry)
@@ -109,10 +118,27 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       case 'thread.followed':
         forgetTaking(reader.actor, entry.thread)
         if (!reader.threads.has(entry.thread) || (reader.actor === person && entry.by === 'asked')) reader.threads.set(entry.thread, { by: entry.by, at: entry.at })
+        if (reader.actor === person && entry.by === 'asked') {
+          if (entry.at >= (reader.silenced.get(entry.thread) ?? '')) reader.silenced.delete(entry.thread)
+          const held = reader.follows.get(entry.thread) ?? []
+          if (held.at(-1)?.until !== null) reader.follows.set(entry.thread, [...held, { from: entry.at, until: null }])
+        }
         return
       case 'thread.unfollowed':
         forgetTaking(reader.actor, entry.thread)
         reader.threads.delete(entry.thread)
+        if (entry.at >= (reader.silenced.get(entry.thread) ?? '')) reader.silenced.delete(entry.thread)
+        endFollow(reader, entry.thread, entry.at)
+        return
+      case 'thread.silenced':
+        forgetTaking(reader.actor, entry.thread)
+        if (entry.at >= (reader.silenced.get(entry.thread) ?? '')) reader.silenced.set(entry.thread, entry.at)
+        if (entry.at >= (reader.threads.get(entry.thread)?.at ?? '')) reader.threads.delete(entry.thread)
+        endFollow(reader, entry.thread, entry.at)
+        reader.done.set(entry.thread, entry.at)
+        reader.putBack.delete(entry.thread)
+        reader.snoozes.delete(entry.thread)
+        reader.items.delete(entry.thread)
         return
       case 'item.arrived': {
         const found = item ?? { thread: entry.thread, reasons: [], unread: [], mentions: [], task: null, snoozed: null, at: entry.at, order: reader.order, version: reader.order }
@@ -257,8 +283,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
     const reader = readerOf(person)
     const found = located(thread)
     const id = found?.root.id ?? thread
-    const followed = reader.threads.get(id)
-    const item = found === undefined ? undefined : personItemOf(found.log, found.root, { followedAt: followed?.by === 'asked' ? followed.at : undefined, doneAt: reader.done.get(id), unreadAt: reader.putBack.get(id), snooze: reader.snoozes.get(id), isSaved: reader.saved.has(id) })
+    const item = found === undefined ? undefined : personItemOf(found.log, found.root, { follows: reader.follows.get(id) ?? [], isSilenced: reader.silenced.has(id), doneAt: reader.done.get(id), unreadAt: reader.putBack.get(id), snooze: reader.snoozes.get(id), isSaved: reader.saved.has(id) })
     const before = personItems.get(id)
     const key = item === undefined ? '' : JSON.stringify(item)
     if (key === (before?.key ?? '')) {
@@ -739,9 +764,19 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       })
     },
 
-    async level(actor: string, channel: string, level: string): Promise<{ readonly channel: string; readonly level: string }> {
+    async level(actor: string, target: string, level: string): Promise<{ readonly channel: string; readonly level: string } | { readonly thread: string; readonly level: string }> {
+      const found = located(target)
+      if (found !== undefined) {
+        const reader = readerOf(actor)
+        if (level !== 'all' && level !== 'mentions' && level !== 'nothing') return refuse('invalid_request', 400, 'level: a thread takes all, mentions, or nothing')
+        if (level === 'nothing' && reader.actor !== person) return refuse('invalid_request', 400, 'level: nothing is for a person, because a post of a person must reach an agent')
+        const at = iso()
+        await append(reader, [level === 'all' ? { type: 'thread.followed', thread: found.root.id, by: 'asked', at } : level === 'mentions' ? { type: 'thread.unfollowed', thread: found.root.id, at } : { type: 'thread.silenced', thread: found.root.id, at }])
+        return { thread: found.root.id, level }
+      }
+      const channel = target
       if (!/^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*\/?$/.test(channel)) return refuse('invalid_request', 400, 'channel: a channel, or a subtree such as work/')
-      if (level !== 'all' && level !== 'mentions' && level !== 'mute') return refuse('invalid_request', 400, 'level: all, mentions, or mute')
+      if (level !== 'all' && level !== 'mentions' && level !== 'mute') return refuse('invalid_request', 400, 'level: a channel takes all, mentions, or mute')
       await append(readerOf(actor), [{ type: 'channel.level', channel, level, at: iso() }])
       return { channel, level }
     },
@@ -779,9 +814,10 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       return { ok: true }
     },
 
-    settings(actor: string): { readonly paused: string | null; readonly levels: Readonly<Record<string, 'all' | 'mentions' | 'mute'>> } {
+    settings(actor: string): { readonly paused: string | null; readonly levels: Readonly<Record<string, 'all' | 'mentions' | 'mute'>>; readonly threads: Readonly<Record<string, 'all' | 'nothing'>> } {
       const reader = readerOf(actor)
-      return { paused: reader.pause !== null && Date.parse(reader.pause.until) > now() ? reader.pause.until : null, levels: Object.fromEntries(reader.levels) }
+      const threads = [...reader.threads].flatMap(([thread, { by }]) => (by === 'asked' ? [[thread, 'all'] as const] : []))
+      return { paused: reader.pause !== null && Date.parse(reader.pause.until) > now() ? reader.pause.until : null, levels: Object.fromEntries(reader.levels), threads: Object.fromEntries([...threads, ...[...reader.silenced.keys()].map((thread) => [thread, 'nothing'] as const)]) }
     },
 
     async done(actor: string, id: string): Promise<{ ok: true }> {
@@ -794,7 +830,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
     async unfollow(actor: string, id: string): Promise<{ ok: true }> {
       const reader = readerOf(actor)
       const found = located(id) ?? refuse('message_not_found', 404, `message not found: #${id}`)
-      if (reader.threads.has(found.root.id)) await append(reader, [{ type: 'thread.unfollowed', thread: found.root.id, at: iso() }])
+      if (reader.threads.has(found.root.id) || reader.silenced.has(found.root.id)) await append(reader, [{ type: 'thread.unfollowed', thread: found.root.id, at: iso() }])
       return { ok: true }
     },
 

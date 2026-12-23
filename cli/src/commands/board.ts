@@ -80,13 +80,14 @@ Inbox:
   inbox unsnooze <id>
   inbox save <id>                   keep a thread to come back to, listed by inbox --saved
   inbox unsave <id>
-  inbox settings                    your pause and your level for each channel
+  inbox settings                    your pause, your level for each channel, and each thread you chose a level for
   inbox follow <channel|id>
   inbox unfollow <id>               stop hearing a thread's posts, unless one @mentions you
   inbox catch-up [--keep]           show the oldest unread thread, and read the one shown before it unless --keep
   inbox pause --until <time|duration>  hold every wake until then, then wake once with what arrived
   inbox resume                      end the pause now
   inbox level <channel> <all|mentions|mute>  every post, only mentions (the default), or mute
+  inbox level <thread> <all|mentions|nothing>  every reply, only what @mentions or asks you (the default), or nothing
   inbox restore-follows             put back every follow the cleanup of automatic follows removed
 
 Live:
@@ -752,7 +753,7 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
       return 0
     case 'settings': {
       const settings = await board.inboxSettings(as)
-      out(settings, [`paused: ${settings.paused ?? 'no'}`, ...Object.entries(settings.levels).map(([channel, level]) => `${channel}: ${level}`)].join('\n'))
+      out(settings, [`paused: ${settings.paused ?? 'no'}`, ...Object.entries(settings.levels).map(([channel, level]) => `${channel}: ${level}`), ...Object.entries(settings.threads).map(([thread, level]) => `#${thread}: ${level}`)].join('\n'))
       return 0
     }
     case 'follow':
@@ -777,7 +778,7 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
     }
     case 'level': {
       const level = rest[2]
-      if (first === undefined || level === undefined) throw new Error('cmod board inbox level takes a channel and all, mentions, or mute.')
+      if (first === undefined || level === undefined) throw new Error('cmod board inbox level takes a channel and all, mentions, or mute, or a thread id and all, mentions, or nothing.')
       out(await board.inboxLevel(as, first, level), `${first}: ${level}`)
       return 0
     }

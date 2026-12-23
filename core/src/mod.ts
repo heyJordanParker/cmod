@@ -245,7 +245,7 @@ export type BoardTasks = { tasks: BoardMessage[]; cursor: string | null; [field:
 
 export type BoardInboxItem = { id: string; why?: 'question' | 'tag' | 'follow' | null; post?: BoardMessage; isUnread?: boolean; question?: { label: 'proposal' | 'question' | 'options'; since: string } | null; [field: string]: JsonValue | BoardMessage | undefined }
 
-export type BoardInboxSettings = { paused: string | null; levels: Record<string, 'all' | 'mentions' | 'mute'> }
+export type BoardInboxSettings = { paused: string | null; levels: Record<string, 'all' | 'mentions' | 'mute'>; threads: Record<string, 'all' | 'nothing'> }
 
 export type BoardInboxPage = { items: BoardInboxItem[]; older: string | null; questions?: number; [field: string]: JsonValue | BoardInboxItem[] | undefined }
 
@@ -344,7 +344,7 @@ export type BoardInbox = {
   markAll(): Promise<{ marked: number }>
   catchUp(options?: { keep?: boolean }): Promise<{ item: BoardInboxItem | null; left: number }>
   pause(until: string | null): Promise<{ until: string | null }>
-  level(channel: string, level: 'all' | 'mentions' | 'mute'): Promise<{ channel: string; level: string }>
+  level(target: string, level: 'all' | 'mentions' | 'mute' | 'nothing'): Promise<{ channel: string; level: string } | { thread: string; level: string }>
   snooze(id: string, until: string | null): Promise<BoardInboxItem>
   done(id: string): Promise<{ ok: true }>
   save(id: string): Promise<BoardInboxItem>
