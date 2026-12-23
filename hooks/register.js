@@ -605,7 +605,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.20.0";
+var coreVersion = "33.20.1";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -12955,14 +12955,15 @@ ${target}`;
         throw new Error("a fork through a message runs as a background session. Add isBackground: true.");
       return spawnTask(claude, fork, session);
     }
-    if (action === "visit" || action === "delete")
-      return actOn(session, action, input, { caller });
-    const { name, input: toolInput } = input;
-    return resultOf2(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await askHarness("callTool", { name }, toolInput).then((result) => ({ result }), (error) => {
-      if (isNotHeld(error) || isConnectionGone(error))
-        throw error;
-      return { deny: messageOf(error) };
-    }));
+    if (action === "callTool") {
+      const { name, input: toolInput } = input;
+      return resultOf2(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await askHarness("callTool", { name }, toolInput).then((result) => ({ result }), (error) => {
+        if (isNotHeld(error) || isConnectionGone(error))
+          throw error;
+        return { deny: messageOf(error) };
+      }));
+    }
+    return actOn(session, action, input, { caller });
   };
   const abortTurn = async (input, task) => {
     if (!engineTurns.has(task ?? ""))
@@ -14068,7 +14069,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-9xUdkU/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-6y6UWu/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14503,7 +14504,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-9xUdkU/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-6y6UWu/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14693,7 +14694,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-9xUdkU/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-6y6UWu/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15042,7 +15043,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-9xUdkU/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-6y6UWu/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15737,7 +15738,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-9xUdkU/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-6y6UWu/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

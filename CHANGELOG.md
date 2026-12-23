@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.20.1] - 2026-12-23
+
+### Fixed
+
+- A mod's `release()`, `open()`, and `move()` of its own session work, where each failed with `Cannot destructure property 'name'`. So a session that releases itself once it is done now closes.
+
 ## [33.20.0] - 2026-12-23
 
 ### Fixed
