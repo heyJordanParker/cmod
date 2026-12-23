@@ -104,7 +104,10 @@ can see it  =  an app reports this session
                or no app reports any session on this computer
 ```
 
-`cmod serve` answers "can see it", because only it knows every report and the terminal of every session.
+`cmod serve` answers "can see it", because it holds the reports on its computer and the terminal of every session there.
+
+- **A session he watches from another computer** sends no report to the `cmod serve` it runs on. When an app is open on both computers, it
+  counts as unseen, and its lines are up to a minute old. No session of his is watched that way today.
 
 | State | Store | Its one writer | Set | Ended |
 | --- | --- | --- | --- | --- |
