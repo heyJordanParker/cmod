@@ -30,9 +30,11 @@ cmod already writes a session's metadata as a row of its conversation, and reads
 
 ## A turn starts only with the list in use
 
-Before a turn, the session compares the two lists. When they are the same, nothing waits, and that is every turn but the first after a change. When they differ, it calls `use`, and the turn waits until the list is in use. So no turn goes out with an empty or an old list unseen.
+Before a turn, the session compares the list in use with the list that `use` would get: the kept list without the mods that are not loaded. When they are the same, nothing waits, and that is every turn but the first after a change. When they differ, it calls `use`, and the turn waits until the list is in use. So no turn goes out with an empty or an old list unseen.
 
 - **The wait has the limit of a request,** 25 seconds. Then the turn starts with the list that is in use, and the Log says which middleware is missing.
+- **A list that cannot come:** `use` throws, such as when no key is saved or the pool is down. The turn starts at once, and the Log says why.
+- **Only one turn waits for the same failure.** After a throw or a full wait, each later turn calls `use` again and starts without waiting for it. Turns wait again once `state()` or the kept list changes.
 - **A change during a turn** holds from the next request after it is in use.
 - **No transport in the session:** no turn waits. `add` keeps the entry, and `list()` shows that nothing uses it. When a transport appears, the session brings it the list, and `onChange` fires. So a mod can start before the mod that carries the requests.
 
@@ -53,5 +55,6 @@ type MiddlewareEntry = {
 ## What a transport has to do
 
 - It keeps the list of each session on its disk, and uses it for every request of that session until the next `use`.
-- `state()` answers the list that its carrier took, with each metadata. It is empty for a carrier that never took one, such as another pool.
+- `use` ends when the carrier took the list, and throws when it cannot.
+- `state()` answers only the list that its carrier confirmed since the transport started, with each metadata. It is empty before that, and for a carrier that never took one, such as another pool. So the first turn after a start waits for one short call.
 - `Change` comes when that list changes.
