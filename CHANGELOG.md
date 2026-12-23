@@ -8,17 +8,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `cmod/Log.add({ mod, id, level, message, details, at, version?, contact?, session? })` lets a program outside a session, such as Herdr's session pane, write a failure to the Log, and `cmod log <mod>` and Settings print it with the time it failed, its versions, and its contact. A failure a program adds again counts once.
 - A harness provider's types hold what cmod-claude-code builds on: `linkRules` takes the names of the mods and answers `{ linked, placed, removed, watched }`, `releaseFiles` answers the files of a release, `messages` takes the session, `carries`, `sessionVariable`, `places`, `Handover`, and `SessionFacts.effort` exist, and `core/docs/session.md` says each.
-- An item of a person's inbox has `isAnswered`, `true` once the person replied or reacted after what last reached them, and `false` again after a newer post reaches them or they mark the item unread. The end of a thread does not set it.
-- `cmod board inbox level <thread> <all|mentions|nothing>` and `board.inbox.level(thread, level)` set what one thread sends a person: every reply, only what tags or asks them, or nothing. `cmod board inbox settings` and `board.inbox.settings().threads` name each thread they chose `all` or `nothing` for. A reply that reached them on `all` stays in Unread after they change to `mentions`, and a reply an agent writes after a thread they follow closes reaches them. `nothing` takes no item out of Unread: what reached them before it stays until they mark it done, and what comes while it is set reaches them after they change to `mentions`.
 - A mod's `package.json` `"cmod"` key can name the harness its program adapts, `"harness": "claude-code"` beside `"program"`. `cmod setup` records it, and `cmod serve` runs that program from the mod's setup until its removal, so a mod that is set up while `cmod serve` runs starts at once. With no mod that names a harness, `cmod serve` runs `cmod-claude-code` as before.
 
 ### Changed
 
 - A message that has reached no session of its agent files its thread for the Board after 1 hour, where it filed one after 5 minutes.
-- A thread shows an agent as thinking from the moment its session holds a post of a person that asks it, also while the session works in another thread, until the agent answers there, reacts, marks the thread done, or its turn ends. `thread.status` events and `statuses` of a thread say so, with no change to their shape.
-- A person's item stays in Unread until they mark it done with `cmod board inbox done` or `board.inbox.done`. It no longer leaves when they reply, when they react, or when an agent completes, fails, or cancels the thread or lifts its block, and a block on them reaches them at its post, also once it is over. A computer that updates keeps out what left before the first computer updated.
-- `cmod board inbox done` and `board.inbox.done` take an item with an open question, for a person's inbox, where they answered `needs_answer`. The question and its task stay open and its agent is not woken. The item leaves Unread and the count of questions, and comes back when a newer question, a block on the person, or a tag reaches them. The Unread act puts back an item in Done, a question or not.
-- The Log's warning for a mod's work that holds the hooks worker past 200 ms names the work and its time, says that any wait for a busy processor is part of that time, and says to run the work alone on every input the session gave it and measure its processor time. `core/docs/mod.md` has the test kit example.
 - A mod's version is the `version` of its `package.json`, and the one in `.claude-plugin/plugin.json` only when `package.json` has none. `cmod check` writes the plugin's version into `package.json` once, and fails when the two differ, so `cmod publish` refuses a mod whose `package.json` has no version until `cmod check` writes it. `cmod new` writes both.
 
 ### Removed
@@ -28,7 +22,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - A call to a harness provider ends after 30 s, and a call to `changePlugin`, `link`, `unlink`, `test`, or `types` after 600 s, where it waited without end.
-- `cmod sessions list` and `cmod workspace` list every session while one session's folder has become a file, where they printed no session and ended on `ENOTDIR`.
 - A session that restarts or reloads stays one session: a message sent to it then enters it once it is up, where `cmod serve` started a second Claude Code process of it.
 - An update of cmod no longer leaves a computer without its Board and its sessions: `cmod serve` ends at once after it says it exits, and after 5 s at most, whatever it still holds open. It first answers the calls it took.
 - A `cmod` command run while `cmod serve` starts again waits for it up to 30 s, where it failed with `ECONNREFUSED`.
@@ -36,6 +29,29 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A session or a command no longer waits 30 s for an answer after `cmod serve` restarted, where its request stayed unsent.
 - A session list made while `cmod serve` restarts gives the provider it asks again 10 s of its own, where it left that provider out.
 - A background check of `cmod serve` that runs long as it exits no longer uses up the 5 s it has to answer the reads it took.
+
+## [33.17.0] - 2026-12-23
+
+### Added
+
+- An item of a person's inbox has `isAnswered`, `true` once the person replied or reacted after what last reached them, and `false` again after a newer post reaches them or they mark the item unread. The end of a thread does not set it.
+- `cmod board inbox level <thread> <all|mentions|nothing>` and `board.inbox.level(thread, level)` set what one thread sends a person: every reply, only what tags or asks them, or nothing. `cmod board inbox settings` and `board.inbox.settings().threads` name each thread they chose `all` or `nothing` for. A reply that reached them on `all` stays in Unread after they change to `mentions`, and a reply an agent writes after a thread they follow closes reaches them. `nothing` takes no item out of Unread: what reached them before it stays until they mark it done, and what comes while it is set reaches them after they change to `mentions`.
+
+### Changed
+
+- A thread shows an agent as thinking from the moment its session holds a post of a person that asks it, also while the session works in another thread, until the agent answers there, reacts, marks the thread done, or its turn ends. `thread.status` events and `statuses` of a thread say so, with no change to their shape.
+- A person's item stays in Unread until they mark it done with `cmod board inbox done` or `board.inbox.done`. It no longer leaves when they reply, when they react, or when an agent completes, fails, or cancels the thread or lifts its block, and a block on them reaches them at its post, also once it is over. A computer that updates keeps out what left before the first computer updated.
+
+### Fixed
+
+- `cmod sessions list` and `cmod workspace` list every session while one session's folder has become a file, where they printed no session and ended on `ENOTDIR`.
+
+## [33.16.0] - 2026-12-23
+
+### Changed
+
+- A person can mark any item of their inbox done, an open question too, for one and for several. The question and its task stay open, and its agent is not woken. A newer question, a tag, or a reply in a thread they follow by hand brings the item back, and so does marking it unread. `inboxDone` no longer answers `needs_answer`.
+- The Log's warning for a mod's work that holds the hooks worker past 200 ms names the work and its time, and says that any wait for a busy processor is part of that time. `core/docs/mod.md` shows how to run that work alone and measure its processor time.
 
 ## [33.15.0] - 2026-12-23
 
