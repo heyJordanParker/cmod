@@ -71,8 +71,7 @@ VS Code's extension API, as today.
 ## Overlaps
 
 - #th_qkfrohm3iqhs is the menu in the web app. It reads `settings()` once for every menu it draws.
-- #th_j264ncwa5ao6 lets a person clear any item. `nothing` clears the item the same way.
-- #th_nzhwynglckhm keeps an item until the person clears it. Choosing `nothing` is such an act of the person. That design says a reply in a closed thread the
+- #th_nzhwynglckhm keeps an item until the person clears it, so no level takes one out. That design says a reply in a closed thread the
   person follows brings nothing back. This one replaces that line.
 
 ## UX changes
@@ -81,7 +80,7 @@ VS Code's extension API, as today.
 | --- | --- |
 | `all` | every new reply of an agent, also after the thread closed, and all that `mentions` does |
 | `mentions` | a post that tags him, a question, or a block on him |
-| `nothing` | nothing. The item goes to Done at once |
+| `nothing` | nothing. What is in Unread already stays there until he clears it |
 
 - A thread he chose nothing for is on `mentions`, also one he started. The Activity he approved on 12-22 says: "You follow a thread by hand, and nothing else
   follows it for you."
@@ -100,7 +99,8 @@ VS Code's extension API, as today.
   is the level. So the threads Jordan follows now are on `all` with no migration.
 - **A reply reaches him when he was on `all` at the time it came.** The person's record has every follow and its end, so it gives those times. Today only the follow
   that still holds counts, and its end takes his unread replies out of every list.
-- **An item of a silenced thread** counts as done at the time of the choice, and nothing after that time reaches it. The item is worked out again when the level
+- **Nothing that comes after the choice reaches the item of a silenced thread.** What reached him before it stays as it was: an open question stays open in Unread, and an
+  unread reply stays unread. The bell goes through `nothing` on the way from `all` to `mentions`, so passing it loses nothing. The item is worked out again when the level
   changes, so what came meanwhile is there.
 - **The word is `nothing`, and not `mute`.** A muted channel still lets a tag through, and a silenced thread does not.
 - **An agent's own inbox stays as it is.** An agent sets `all` or `mentions`, which are its follow and unfollow. `nothing` is refused for an agent, because a post
@@ -114,8 +114,9 @@ Tests in `cli/tests/board.test.ts`, red first:
 - For each level, on a thread the person started and on another: an untagged reply, a tag, a question, and a block each reach Unread or not, as the table says.
 - `settings()` names the level right after each choice, on a thread with no reply too, and after a follow and an unfollow.
 - On `all`, a reply after the thread closed is in Unread.
-- `nothing` moves an item to Done. A tag and a question that come meanwhile are in Unread after the change to `mentions`, and the question's task was `waiting`
-  all along.
+- A thread holds an open question and an unread reply in Unread. `all`, `nothing`, and `mentions` one after the other leave both there, and so does `nothing` alone.
+- On `nothing`, a tag and a question come: Unread is as before them, and Done stays Done. After the change to `mentions` they are in Unread, and the question's task was
+  `waiting` all along.
 - On `all`, an untagged reply is in Unread. It stays there after the change to `mentions`, and after another `all`. A reply between the two does not come.
 - With the Inbox of Herdr open on the same Board: a thread blocked on the person stays on `nothing`.
 - Two computers: a level set on one is the level on the other, and the later of two choices counts.

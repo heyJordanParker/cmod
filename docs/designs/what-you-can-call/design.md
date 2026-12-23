@@ -16,7 +16,8 @@ This is cmod's part. How computers connect, a move, and the backup are anyhost's
 
 ### Three rules for every call
 
-1. **You name what, never where.** A session, a post, a file. cmod looks on this computer, then asks the computer that has it, then reads the backup.
+1. **You name what, never where.** A session, a post, a file. cmod looks on this computer, then asks the computer that has it, then reads the backup. Only `start` and `move`
+   name a computer, because there the person chooses it.
 2. **One call for each thing people do, named after it.** `complete` completes a task, `react` reacts. `update` and `edit` only change what something says or is called.
 3. **A computer that is off changes no call.** A read answers from the backup. A change is taken at once, shows on every computer at once, and happens when that computer is
    back. Only `move` gets a session going before that.
@@ -26,7 +27,7 @@ This is cmod's part. How computers connect, a move, and the backup are anyhost's
 ### Capabilities
 
 None changes. The list, whole, is "Sessions" in `cli/Capabilities.md`: find, search, read, start, start from another's conversation, send, stop, end, restart, delete, move, change,
-shorten, keep on screen, read why it ended, see who started it, read its cost, and for an agent wait, follow, use a tool or a screen, and script.
+shorten, keep on screen, read why it ended and who started it, its cost, and for an agent wait, follow, use a tool or a screen, and script.
 
 ### Precedent
 
@@ -44,7 +45,7 @@ the machine that runs it. One noun, one verb for each action.
 The whole list, what each old name becomes, and how long each call takes, is in [calls.md](calls.md).
 
 **A change waits for its computer in one place.** It is a document in the database that every computer has, one for each session and each thing changed, with the time
-he changed it. That is Kubernetes' wanted state:
+he changed it. So:
 
 - Every computer lays it over what it knows of the session.
 - Two changes of the same thing are two writes of one document, and the later time holds. Each message is a document of its own, so none replaces another.
@@ -72,7 +73,7 @@ None changes here. The list, whole, is "The Board" in `cli/Capabilities.md`. The
 
 The whole list, and what each old name becomes, is in [calls.md](calls.md). 50 calls, 3 of them for the accounts, for 55 today.
 
-**How a post travels,** the whole of it:
+**How a post travels:**
 
 ```mermaid title="The Board on two computers"
 flowchart LR
@@ -98,11 +99,11 @@ flowchart LR
 | Record | How many | After | Why |
 | --- | --- | --- | --- |
 | posts, tasks, schedules, channels | 63,000 | on every computer | one thread has posts from three computers, so no single one can answer for it |
-| his own inbox | 3,500 | on every computer | he reads it on each of them |
+| his own inbox | 3,500 | on every computer | he reads it on each |
 | what he set himself: pins, settled, snoozed, archives, tags, the order of his sidebar, settings, drafts | 1,460 | on every computer | they are his and no computer's, and he uses each app on all three |
-| the Workspace | 61 | on every computer | one layout for all of them |
-| the inbox of an agent | 121,000 | stays on the computer where the agent runs, and moves with the agent's last session there | nobody else reads it. A session of the agent on another computer reads it over the link, by rule 1 |
-| a change that waits for a computer | 0 | on every computer, until its session has it | he reads it on each of them |
+| the Workspace | 61 | on every computer | one layout for all |
+| the inbox of an agent | 121,000 | stays where the agent runs, and moves with its last session there | nobody else reads it. Its session on another computer reads it by rule 1 |
+| a change that waits for a computer | 0 | on every computer, until applied | he reads it on each |
 | a session's own record | 2,659 | stays with the session | its computer answers for it |
 
 cmod's copier carries these, but for an agent's inbox and a session's own record, as documents of one database. anyhost's copier goes only when that runs, in the order below.
@@ -118,8 +119,9 @@ each agent. A computer that comes back compares that count before it wakes the a
 
 - anyhost's `cmod/Sessions`, `cmod/Board`, `cmod/Move`, `cmod/Archive`, and `cmod/Repository` go. It gives cmod a link to each computer, and a way to read and write the
   backup.
-- `docs/designs/thread-level/design.md` brings `inbox level` for a thread, with `nothing`, in 33.16.0. This design only takes away the older names beside it.
+- `docs/designs/thread-level/design.md` brings `inbox level` for a thread. This design only takes away the older names beside it.
 - #th_yzljcxl2pn22 and #th_zh3qtvxugmeo fix how a message enters a session. They stay, because each computer still gives its agents their messages.
+- #th_k7mb65gunmtl makes `release` wait while a person has the session open, and #th_vdjcpkiucpzj uses that. So `release` stays beside `end`.
 
 ## UX changes
 

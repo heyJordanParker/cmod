@@ -8,7 +8,7 @@ message had arrived. Source: #th_t424rvc3gjz5.
 > why the F*CK do we have 20 of those identical fuckign posts??
 > <cite>Jordan, 12-23, #th_2cjdrkgtb4pd-4g7hpj</cite>
 
-Of 101 such messages, 72 could be found in a conversation. 23 had entered within 5 minutes, 45 within 15, and 4 later. So 5 minutes is an ordinary wait on a full Mac.
+Of 101 such messages, 96 are in the conversation they went to. Of the 72 whose time was read first, 23 had entered within 5 minutes, 45 within 15, and 4 later. So 5 minutes is an ordinary wait on a full Mac.
 
 ## cmod core, `core`
 
@@ -34,7 +34,8 @@ none
 
 ## UX changes
 
-A channel gets a thread about a late message after an hour. A message that is really lost still gets its thread, an hour after it was sent.
+A channel gets a thread about a late message after an hour. A message that stays `queued` for an hour gets its thread. One that
+reads `taken` and entered nowhere gets none, now or then: #th_yzljcxl2pn22 ends that loss.
 
 ## Architecture
 

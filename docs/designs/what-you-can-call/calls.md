@@ -14,6 +14,7 @@ cmod sessions
             usage       mail                     what it cost, and the messages it got
             commands    hooks                    what a person can type in it, and how long each mod took
   start     send        stop       end           run one
+  release                                        done with it: it ends once nobody has it open
   open                                           show one, here or in the app
   move      update      delete                   move it, rename it, delete it
   compact   reload      restart                  shorten it, load new mods, start it anew
@@ -21,7 +22,6 @@ cmod sessions
 ```
 
 ```diff
-- release                          end. A message or an open starts the session again
 - attach                           open --here
 - read metadata, read surfaces     read state prints both
 - update --resting                 settled, snoozed, and archived say it, and cmod reads it from them
@@ -31,7 +31,24 @@ cmod sessions
 - anyhost's list, tell, new, open, move, fork, sleep, restart, delete
 ```
 
-`fork` is `start --from <session>`. Sleep is `end`.
+`end` ends a session now, whoever has it open. `release` says that its work is done, and it stays while a pane shows it or it holds text the person has not sent, by
+#th_k7mb65gunmtl. So an agent that is done calls `release`, and never `end`.
+
+**What anyhost's session commands become:**
+
+```diff
+- anyhost fork <session>            cmod sessions start --from <session>
+- anyhost sleep <session>           cmod sessions end <session>
+- anyhost tell <session> <text>     cmod sessions send <session> <text>
+- anyhost tell <session> --keys     cmod terminal press <session> <keys>
+- anyhost show <session> <place>    cmod terminal show <session> <place>, with the same places
+- anyhost new <machine> <folder>    cmod sessions start --computer <name> --cwd <folder>
+- --device, on start and list       --computer
+- --device, everywhere else         nothing. cmod finds the session
+```
+
+`start --computer` and `move` name a computer, because there it is what the person chooses. Without it, a session starts here. `list --computer` shows one computer's
+sessions alone, and `list` shows every computer's.
 
 `update` sets what a session is, and nothing it does:
 
@@ -111,4 +128,5 @@ cmod serve  program  download                     what cmod and its mods run the
 - cmod device                      cmod computers list
 ```
 
-anyhost keeps two commands of its own, `anyhost computers` and `anyhost backup`, because without anyhost there is no other computer and no backup.
+anyhost keeps two commands of its own, `anyhost computers` and `anyhost backup`, because without anyhost there is no other computer and no backup. Its other commands are in
+anyhost's design.
