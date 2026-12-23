@@ -159,6 +159,20 @@ test("sessions read state reads the lines the index has not yet saved while anot
   expect(JSON.parse(state.stdout)).toMatchObject({ session: 's1', context: 1, turn: { prompt: { id: 'u9', text: 'Now the file pane' } } })
 })
 
+test("sessions read state names the agent a session was changed to while another cmod holds the index's write lock, also once its next start wrote the older one again", async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  await json(home, 'read', 'messages', 's1', '--project', project)
+  await appendFile(join(home, `${projectFolder(project)}/s1.jsonl`), lines([{ type: 'agent-setting', agentSetting: 'cto', sessionId: 's1' }, { type: 'cmod-settings', agentType: 'jarvis', sessionId: 's1' }, { type: 'agent-setting', agentSetting: 'cto', sessionId: 's1' }]))
+  const holder = writeLockOn(home)
+
+  const state = await cmod(home, 'sessions', 'read', 'state', 's1', '--project', project)
+  holder.catalog.exec('rollback')
+  holder.close()
+
+  expect([state.exitCode, JSON.parse(state.stdout)]).toEqual([0, expect.objectContaining({ agentType: 'jarvis' })])
+})
+
 test('sessions read state of a session with no transcript on this computer says it reads only this computer, and which command reads it on any device', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
@@ -173,6 +187,7 @@ test('sessions read state names the agent a session was changed to, as sessions 
   const { project } = await writeHistory(home)
   await appendFile(join(home, `${projectFolder(project)}/s1.jsonl`), lines([{ type: 'agent-setting', agentSetting: 'cto', sessionId: 's1' }, { type: 'cmod-settings', agentType: 'jarvis', sessionId: 's1' }, { type: 'agent-setting', agentSetting: 'cto', sessionId: 's1' }]))
 
+  await indexed(home)
   const listed = (await json(home, 'list', '--project', project)) as readonly { readonly id: string; readonly agentType?: string }[]
   const state = (await json(home, 'read', 'state', 's1', '--project', project)) as { readonly agentType?: string }
 

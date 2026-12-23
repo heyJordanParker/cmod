@@ -1624,10 +1624,12 @@ export function readState(history: History, request: { readonly session: Session
   const [saved, indexed] = catalog.transaction(() => [stateOf(catalog, request.session), offsetsOf(catalog)] as const)()
   const isRewritten = transcripts.some((transcript) => (indexed.get(transcript.path) ?? 0) > sizeOf(transcript.path))
   const conversation = createConversation((isRewritten ? undefined : saved) ?? emptyConversation(request.session))
-  stepThrough(conversation, transcripts, isRewritten ? new Map() : indexed, () => undefined)
+  let chosen = isRewritten ? undefined : (catalog.query<{ agentType: string | null }, [string]>('select agent_choice as agentType from sessions where id = ?').get(request.session)?.agentType ?? undefined)
+  stepThrough(conversation, transcripts, isRewritten ? new Map() : indexed, ({ transcript, raw }) => {
+    if (transcript.task === undefined && raw['type'] === settingsRow && typeof raw['agentType'] === 'string') chosen = raw['agentType']
+  })
   const { state } = conversation
   const goal = savedGoal(request.session)
-  const chosen = catalog.query<{ agentType: string | null }, [string]>('select agent_choice as agentType from sessions where id = ?').get(request.session)?.agentType ?? undefined
   return { ...state, ...(chosen === undefined ? {} : { agentType: chosen }), ...(goal === undefined ? {} : { goal }) }
 }
 
