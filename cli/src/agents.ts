@@ -106,7 +106,7 @@ export function agentCatalogs({ registered, definedFor }: { readonly registered:
     withRoles(sessions) {
       const catalogs = new Map<string, Catalog>()
       return sessions.map((session) => {
-        const folder = session.project || session.cwd
+        const folder = session.cwd || session.project
         const catalog = catalogs.get(folder) ?? catalogFor(folder)
         catalogs.set(folder, catalog)
         const { roles, settings } = resolve(catalog, session.agentType, definitionOf(session.id, session.agentType))
