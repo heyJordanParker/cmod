@@ -36,9 +36,8 @@ its work is done, and it stays while a pane shows it or it holds text the person
 
 ### A session whose device is off
 
-`open --here` says that the device is off, and draws nothing in its place. Jordan ordered UI out of cmod (#th_tjel3u2ojqvt-2o00pj), so each app draws that session itself: cmod-herdr-ui in its tab, and
-cmod-web-ui in its page. They use the calls above and need no new one: `read messages` gives the last messages from the backup with their time, `send` and `move` are taken as for any session, and `follow`
-tells when the device is back or the session moved.
+`open --here` says that the device is off, and draws nothing in its place. Each app draws that session, as its section in [the design](design.md) says, from calls that are above: `read messages` answers from
+the backup, with the time it is from, `send` and `move` are taken as for any session, and `follow` tells when the device is back or the session moved.
 
 **What anyhost's session commands become:**
 
@@ -119,7 +118,7 @@ A mod also has two listeners that no agent sees: one that decides its agent's ca
 cmod device      list                             your devices, this one marked
 cmod workspace   list  close                      the spaces, tabs, and splits of all your devices
 cmod terminal    screen  press  show              a session's terminal
-cmod artifacts   publish  read  list  delete       small live pages and charts beside a reply
+cmod artifacts   preview  publish  read  list  delete   small live pages and charts beside a reply
 cmod telemetry   sum  query                       what sessions cost and did
                  commit                           for a git hook
 cmod roles                                        the roles and agents a session in a folder gets

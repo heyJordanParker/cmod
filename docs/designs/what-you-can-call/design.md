@@ -113,6 +113,57 @@ it reads the agent's record before it wakes the agent, so one post wakes one age
 
 **A session's own record counts that session's moves.** Of two copies of one session, main or branch, the one with the lower count ends.
 
+## Herdr's mod, cmod-herdr-ui
+
+### Capabilities
+
+None changes. A person can read and message a session whose device is off, by cmod's list.
+
+### Precedent
+
+Herdr's own tabs, as today.
+
+### API changes
+
+None. Its tab draws this itself, in place of the error of today:
+
+```text
+  The engine builder pushes it to master when the run is green.
+
+  ◷ Jordans-Mac-Studio is offline. You see this session as it was at 17:20. A message waits until it is on.
+    Move here
+  ─────────────────────────────────────────────
+  › Is the run green?
+```
+
+- **Its last 50 messages** come from `read messages`, and the tab scrolls through them.
+- **Enter sends,** with `send`. The message stands over the line as `◷ Is the run green?`, and the box is empty again. Closing the tab leaves it waiting.
+- **Move here** is a button, for the mouse and the keyboard. It opens the move window with this device chosen, and the tab becomes the live session here once he confirms.
+- **The device comes back,** or the session moved: the tab becomes the live session, by itself, with his waiting messages in it in the order he sent them. A session that sleeps is opened first.
+- **He is typing at that moment:** the tab stays, and the line says `Jordans-Mac-Studio is on. Enter sends this and opens the session.` An emptied box opens it too.
+
+### Depends on
+
+cmod, for the calls.
+
+## The web app, cmod-web-ui
+
+### Capabilities
+
+None changes.
+
+### Precedent
+
+Its own session page, as today.
+
+### API changes
+
+None. The page of a session whose device is off keeps its message box, with the same line and the same **Move here** over it. A message he sends stands in the chat with a clock until the device is back.
+
+### Depends on
+
+cmod, for the calls.
+
 ## Overlaps
 
 - anyhost's `cmod/Sessions`, `cmod/Board`, `cmod/Move`, `cmod/Archive`, and `cmod/Repository` go. It gives cmod a link to each device, and a way to read and write the
@@ -130,7 +181,7 @@ The line above a session's title names its device. When a change or a message wa
   Fix the checkout                     you renamed it while the Mac Studio is off
 ```
 
-A pinned session is never put to sleep. What a tab or a page shows for a session whose device is off is drawn by the app, from [these calls](calls.md#a-session-whose-device-is-off).
+A pinned session is never put to sleep. What a tab or a page shows for a session whose device is off is in the sections of Herdr's mod and the web app above.
 
 ## Architecture
 
@@ -156,6 +207,7 @@ A pinned session is never put to sleep. What a tab or a page shows for a session
   first in all ten.
 - With one device off: `update --title` on a second one, then `list` and `read` show the new title on the second and the third at once. A later title set on the third
   holds on both, and is the one the session has once its device is back. He sees the same pins as before.
+- In Herdr and in the web app, with a device off: its session shows its messages, the line, and the box, with no error. A message sent there waits once, and is in the live session once the device is back. With text in the box, the tab turns live only after Enter.
 - Every old name still answers after step 3, by the tests of today.
 
 ## Done when
