@@ -605,7 +605,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.20.1";
+var coreVersion = "33.21.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -802,7 +802,7 @@ function mailLineOf(text) {
   const posted = boardPostOf(body);
   const subject = subjectOf(posted?.text ?? body);
   const title = attribute("title");
-  const sender = posted !== undefined ? ` from ${posted.sender} in #${posted.channel}` : from === undefined ? "" : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`;
+  const sender = posted !== undefined ? `${posted.sender === undefined ? "" : ` from ${posted.sender}`}${posted.channel === undefined ? "" : ` in #${posted.channel}`}` : from === undefined ? "" : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`;
   return `Message ${id}${sender}${subject === "" ? "" : `: ${subject}`}`;
 }
 function boardEventOf(body) {
@@ -812,21 +812,46 @@ function boardEventOf(body) {
     return;
   return JSON.parse(body.slice(opening.length, end));
 }
+var personNamed = (person) => {
+  if (!isObject(person) || typeof person["name"] !== "string" || person["id"] === "board")
+    return;
+  const handle = person["kind"] === "agent" && typeof person["handle"] === "string" ? ` (${person["handle"]})` : "";
+  return `${person["name"]}${handle}`;
+};
+var wordsOf = (type) => type.replace(/\./g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+var labelsText = (payload) => {
+  const set = isObject(payload["set"]) ? Object.entries(payload["set"]).map(([key, value]) => `${key}=${String(value)}`) : [];
+  const unset = isTextList(payload["unset"]) ? payload["unset"] : [];
+  return [set.length === 0 ? "" : `now has ${set.join(", ")}`, unset.length === 0 ? "" : `no longer has ${unset.join(", ")}`].filter((part) => part !== "").join(" and ");
+};
 function boardPostOf(body) {
-  const parsed = boardEventOf(body);
-  if (!isObject(parsed) || parsed["type"] !== "message.posted" || !isObject(parsed["message"]))
+  const event = boardEventOf(body);
+  if (!isObject(event) || typeof event["type"] !== "string")
     return;
-  const { channel, text, author } = parsed["message"];
-  if (typeof channel !== "string" || typeof text !== "string" || !isObject(author) || typeof author["name"] !== "string")
-    return;
-  const handle = author["kind"] === "agent" && typeof author["handle"] === "string" ? ` (${author["handle"]})` : "";
-  return { sender: `${author["name"]}${handle}`, channel, text };
+  const message = isObject(event["message"]) ? event["message"] : undefined;
+  const channel = typeof message?.["channel"] === "string" ? { channel: message["channel"] } : {};
+  const text = typeof message?.["text"] === "string" ? message["text"] : undefined;
+  const sender = personNamed(event["type"] === "message.posted" ? message?.["author"] ?? event["actor"] : event["actor"]);
+  const from = sender === undefined ? {} : { sender };
+  if (event["type"] === "message.posted" && text !== undefined)
+    return { ...from, ...channel, text };
+  const payload = isObject(event["payload"]) ? event["payload"] : {};
+  const clause = event["type"] === "task.ready" ? " is ready for you" : event["type"] === "task.assigned" ? " is assigned to you" : event["type"] === "labels.changed" && labelsText(payload) !== "" ? ` ${labelsText(payload)}` : undefined;
+  if (text === undefined)
+    return { ...from, ...channel, text: wordsOf(event["type"]) };
+  if (clause !== undefined)
+    return { ...from, ...channel, text: `${subjectOf(text, mailSubjectMax - clause.length)}${clause}` };
+  return { ...from, ...channel, text: `${wordsOf(event["type"])}: ${subjectOf(text)}` };
 }
 var mailSubjectMax = 120;
-function subjectOf(body) {
+function subjectOf(body, max = mailSubjectMax) {
   const first = body.split(`
-`).find((line) => line.trim() !== "")?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim() ?? "";
-  return first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first;
+`).find((line) => line.trim() !== "")?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim() ?? "";
+  if (first.length <= max)
+    return first;
+  const head = first.slice(0, max - 1);
+  const space = head.lastIndexOf(" ");
+  return `${(first[max - 1] === " " || space < 1 ? head : head.slice(0, space)).trimEnd()}…`;
 }
 
 // node_modules/@cmodjs/core/options.js
@@ -3397,6 +3422,9 @@ function isQueuedPeer(message) {
   return message.from.type === "session" && queuedPeerFraming.test(message.text);
 }
 var interruption = /^\[Request interrupted by user( for tool use)?\]$/;
+function isInterruption(text) {
+  return interruption.test(text);
+}
 var memoryPath = /^Contents of (.+?)(?: \([^)\n]*\))?:\r?$/m;
 function instructionPathOf(text) {
   return memoryPath.exec(text)?.[1] ?? "";
@@ -3827,6 +3855,8 @@ function createConversation(start) {
       metadata = sessionMetadataOf(textOf(row.content)) ?? metadata;
     if (task === undefined && row.type === "system" && row.name === "turn_duration")
       return [...changes, ...endTurn(row.at)];
+    if (task === undefined && row.type === "user" && isInterruption(textOf(row.content)))
+      return [...changes, ...endTurn(row.at, { reason: "stopped" })];
     if (row.type === "system" && row.name === "compact_boundary") {
       summaryDue.add(task);
       return [...changes, ...task === undefined ? [...endContext(row.at), ...startContext(row.at)] : compactTask(task, row.at)];
@@ -5819,6 +5849,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, beacon
 // node_modules/@cmodjs/core/runtime/interfaces.js
 var listenMethod = "$/listen";
 var unlistenMethod = "$/unlisten";
+var startedMethod = "$/started";
 var onMethod = "$/on";
 var beforeMethod = "$/before";
 var missedMethod = "$/missed";
@@ -5855,7 +5886,7 @@ var agentsInterface = "cmod/Agents";
 var programsInterface = "cmod/Programs";
 var filesInterface = "cmod/Files";
 var boardInterface = "cmod/Board";
-var interfaceMethods = { providers: "cmod:providers", provider: "cmod:provider", provided: "cmod:provided", listen: "cmod:listenProvided", unlisten: "cmod:unlistenProvided", tell: "cmod:tellProvided", ask: "cmod:askProvided", heard: "cmod:heard" };
+var interfaceMethods = { providers: "cmod:providers", provider: "cmod:provider", provided: "cmod:provided", listen: "cmod:listenProvided", started: "cmod:startedProvided", unlisten: "cmod:unlistenProvided", tell: "cmod:tellProvided", ask: "cmod:askProvided", heard: "cmod:heard" };
 var providerActs = { provide: "$/provide", unprovide: "$/unprovide", providers: "$/providers", provider: "$/provider", call: "$/call", link: "$/link" };
 var providerHoldMs = hookMs / 4;
 function checkInterfaceName(name) {
@@ -6106,6 +6137,7 @@ var unlistenGraceMs = 2000;
 function interfaceListeners({ report: reportAll, clock }) {
   const registered = new Map;
   const shared = new Map;
+  const startedMods = new Map;
   let next = 0;
   const sharedKey = ({ interface: name, event, args, matcher, provider }) => JSON.stringify([name, event, args ?? [], matcher ?? null, provider ?? null], (_key, value) => isObject(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1)) : value);
   const report = (error) => {
@@ -6120,6 +6152,12 @@ function interfaceListeners({ report: reportAll, clock }) {
     each.isPending = error instanceof RpcError && error.code === rpcCodes.notProvided || isInstalling(error);
     if (!each.isPending)
       report(error);
+  });
+  const tellStarted = (request, caller, error) => request.request(startedMethod, { caller, ...error === null ? {} : { error } }).then(() => {
+    return;
+  }, (failure) => {
+    if (!(failure instanceof RpcError && failure.code === rpcCodes.methodNotFound))
+      report(failure);
   });
   const listeners = {
     listen(request, listening, listener, synced = {}) {
@@ -6184,8 +6222,13 @@ function interfaceListeners({ report: reportAll, clock }) {
       }
       return Promise.all(answers).then(([result]) => ({ result: result ?? null }));
     },
+    started(request, caller, error) {
+      startedMods.set(caller, error ?? null);
+      return tellStarted(request, caller, error ?? null);
+    },
     async replay(request) {
       await Promise.all([...registered.values()].map((each) => send(request, each)));
+      await Promise.all([...startedMods].map(([caller, error]) => tellStarted(request, caller, error)));
     },
     followProviders: (request) => listeners.listen(request, listeningOf(providersInterface, "on", "Change", [], undefined), (told) => {
       for (const each of registered.values())
@@ -6395,6 +6438,13 @@ function createProviders({ name, call, changed, after, report, held, sessionOf }
   });
   return {
     provided: () => [...provided.keys()],
+    async started(error) {
+      await Promise.allSettled([...listening.values()].flatMap((pending) => [...pending]));
+      await toCmod(interfaceMethods.started, error === undefined ? {} : { error }).catch((failure) => {
+        if (!isNoMethod(cmodPluginName, interfaceMethods.started, failure))
+          report(failure);
+      });
+    },
     cancel: (replyTo) => replyingTo.get(replyTo)?.abort(new Error(`${name}: the cmod plugin cancelled this listener.`)),
     provide(named, methods) {
       checkInterfaceName(named);
@@ -6500,6 +6550,8 @@ ${id}`))
         return waitForProvider(asked);
       if (method === interfaceMethods.listen)
         return new Promise((resolve) => resolve(listenFor(caller, input)));
+      if (method === interfaceMethods.started)
+        return listeners.started(serve, String(caller), typeof asked["error"] === "string" ? asked["error"] : undefined).then(() => null);
       if (method === interfaceMethods.unlisten)
         return Promise.resolve(stopListening(caller, String(asked["id"])));
       if (method === interfaceMethods.tell)
@@ -9696,7 +9748,7 @@ var Badge = hostComponent("Badge", (given) => ("color" in given) ? { color: give
     return Text({ ...body, children: [" ", badge.children, " "] });
   return Text({ children: [Text({ color: fill, children: pillCaps.start }), Text({ ...body, children: badge.children }), Text({ color: fill, children: pillCaps.end })] });
 });
-var wordsOf = (children) => {
+var wordsOf2 = (children) => {
   const all = [children].flat(Infinity).filter((each) => each !== null && each !== undefined && typeof each !== "boolean");
   return all.every((each) => typeof each === "string" || typeof each === "number") ? all.join("") : undefined;
 };
@@ -9704,7 +9756,7 @@ var Banner = hostComponent("Banner", ({ tone = "info", title, children, actions 
   flexDirection: "column",
   children: [
     ...title === undefined ? [] : [Text({ ...textOf2(tone), bold: true, wrap: "wrap", children: title })],
-    ...children === undefined ? [] : [wordsOf(children) === undefined ? children : Text({ ...title === undefined ? textOf2(tone) : {}, wrap: "wrap", children: wordsOf(children) })],
+    ...children === undefined ? [] : [wordsOf2(children) === undefined ? children : Text({ ...title === undefined ? textOf2(tone) : {}, wrap: "wrap", children: wordsOf2(children) })],
     ...actions === undefined ? [] : [Box({ gap: 2, flexShrink: 0, children: actions })]
   ]
 }));
@@ -11043,21 +11095,29 @@ async function createMod(definition, runtime) {
         await runCmod(claude, ["program", definition.name, "--remove-service", "--", program], session);
     }
   };
-  await failsAs("its state did not load", () => modState.load());
-  await failsAs("its options did not load", () => modOptions.load(root));
-  const missing = modOptions.missing;
-  if (missing.length > 0)
-    throw new MissingOptions(missing, missing.map((key) => definition.options?.[key]?.title ?? key));
-  agentType = await failsAs("its session info did not load", async () => (await claude.session.info()).agentType);
-  await failsAs("the details of its session did not load", () => followCurrent(session, undefined));
-  if (definition.name !== cmodPluginName)
-    await heardSession();
-  bind(imports);
-  const returned = await failsAs("its setup function threw", () => definition.setup(mod));
-  conversations?.ready();
-  api = apiOf(definition.name, returned);
-  await failsAs("its open panes did not load", () => area.restorePanes());
-  await client.subscribed();
+  try {
+    await failsAs("its state did not load", () => modState.load());
+    await failsAs("its options did not load", () => modOptions.load(root));
+    const missing = modOptions.missing;
+    if (missing.length > 0)
+      throw new MissingOptions(missing, missing.map((key) => definition.options?.[key]?.title ?? key));
+    agentType = await failsAs("its session info did not load", async () => (await claude.session.info()).agentType);
+    await failsAs("the details of its session did not load", () => followCurrent(session, undefined));
+    if (definition.name !== cmodPluginName)
+      await heardSession();
+    bind(imports);
+    const returned = await failsAs("its setup function threw", () => definition.setup(mod));
+    conversations?.ready();
+    api = apiOf(definition.name, returned);
+    await failsAs("its open panes did not load", () => area.restorePanes());
+    await client.subscribed();
+    if (definition.name !== cmodPluginName)
+      provided.started();
+  } catch (error) {
+    if (definition.name !== cmodPluginName)
+      provided.started(messageOf(error));
+    throw error;
+  }
   area.started();
   removeUndeclaredServices().catch((error) => report({ id: "program:services", message: "Could not stop a service it no longer runs", error }));
   return { mod, added, imports, raise: client.raise, settingsLoaded, area };
@@ -11828,6 +11888,8 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const failure = e.reason === "refusal" ? e.refusal.explanation ?? e.refusal.category ?? "Claude refused to answer." : failedWith;
     endedTurn = { reason, at: new Date().toISOString(), ...reason === "failed" && failure !== undefined ? { failure } : {}, ...reason === "answered" && repliedWith !== undefined ? { reply: repliedWith } : {} };
     turnMoved(false);
+    if (reason !== "failed" || endedTurn.failure !== undefined)
+      dispatch(conversation.endTurn(endedTurn.at, { reason, ...endedTurn.failure === undefined ? {} : { failure: endedTurn.failure } }));
     if (engineTurns.has(""))
       endTurn({ reason: "stopped" })({}, true);
     const unseen = handed.splice(0).filter(({ mail: id }) => id !== undefined && !mail.isSeen(id));
@@ -14069,7 +14131,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6y6UWu/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-c7C3J8/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14504,7 +14566,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6y6UWu/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-c7C3J8/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14694,7 +14756,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6y6UWu/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-c7C3J8/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15043,7 +15105,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6y6UWu/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-c7C3J8/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15738,7 +15800,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-6y6UWu/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-c7C3J8/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.21.0] - 2026-12-23
+
+### Changed
+
+- A Board call of a session started with `asAgent: true` is decided by the `board.beforeCall` listener its own mod registered for it, and waits for no other session. A mod that registers its listener in `setup` for its own session, with `session` in the matcher, answers the first call of every copy of its agent, also while the agent's own session is too slow to answer, where the call waited 10 seconds for it and was refused with `<title> is starting. Run it again.` The library tells cmod serve that a mod started, after `setup` returned and its listeners hold, or why it failed, and cmod serve holds each call until then.
+
+### Fixed
+
+- A turn you stop with Esc or `cmod sessions stop` ends: a mod's `onTurnEnd` hears it as `stopped`, and `turns()` gives it a `closedAt`, where it stayed open until the next prompt. So a message to a stopped session starts a turn.
+- A message that reaches a session from the Board reads as a sentence that names the thread, such as `Fix the build is ready for you`, `Fix the build is assigned to you`, `Fix the build now has stage=build`, or `task canceled: Fix the build`, where `task.ready`, `task.assigned`, and `labels.changed` showed as raw JSON. A link in that line reads as its text, and a title that is cut ends at a whole word and a `…`. `boardPostOf` and `subjectOf` come from `@cmodjs/core/src/records.js`.
+- `--for`, `--by`, `assign`, `block`, and `read --by` name an agent first when a typed name is the name or short id of an agent, where a name that the cmod program also posted under, such as `cmod`, reached the program and not the agent. A name that no agent has still reaches the poster that has its id.
+
 ## [33.20.1] - 2026-12-23
 
 ### Fixed
