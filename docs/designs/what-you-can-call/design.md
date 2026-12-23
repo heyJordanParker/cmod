@@ -30,7 +30,7 @@ shorten, keep on screen, read why it ended, see who started it, read its cost, a
 
 ### Precedent
 
-Tailscale's `tailscale ssh` and Git's remotes do not fit, because in both the caller names the computer. **Kubernetes' `kubectl`** does: `kubectl logs web-1` names the thing alone, and the cluster finds
+**Kubernetes' `kubectl`**. `kubectl logs web-1` names the thing alone, and the cluster finds
 the machine that runs it. One noun, one verb for each action.
 
 | kubectl | cmod |
