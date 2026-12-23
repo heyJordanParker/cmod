@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A thread whose agent stopped working reaches it again. A claim renews only while its session is in a turn, waits at a question, or has a background command or subagent running. Once the claim lapses, the task is ready and its assignee hears it, where the claim renewed for as long as the session was open and told nobody.
 - A background command that ends in the middle of a turn leaves its session's job list, where it stayed and made an idle session look busy. A job that subagents also report is listed once, and a monitor stays listed after each event it reports.
 - A session that restarts or reloads stays one session: a message sent to it then enters it once it is up, where `cmod serve` started a second Claude Code process of it.
 - An update of cmod no longer leaves a computer without its Board and its sessions: `cmod serve` ends at once after it says it exits, and after 5 s at most, whatever it still holds open. It first answers the calls it took.

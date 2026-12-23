@@ -836,6 +836,7 @@ export type SessionRouting = {
   readonly routes: RpcRoutes
   readonly interfaces: InterfaceServer
   readonly providers: Pick<ProviderRouting, 'list' | 'call' | 'hear'>
+  readonly works: (session: SessionId) => Promise<boolean>
   readonly turnOf: (session: string) => { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined
   registeredSession: RegisteredSessionOf
   registeredSessions(): readonly RegisteredSession[]
@@ -3145,6 +3146,10 @@ export function routeSessions({
     interfaces,
     providers,
     registeredSession,
+    works: async (session: SessionId): Promise<boolean> => {
+      const { process } = withStatus({ id: session, ...(await computer.status(session, toldAt())) }, registrationOf(session))
+      return process !== undefined && (process.status === 'starting' || process.status === 'running' || process.status === 'waiting' || process.hasBackgroundWork === true)
+    },
     turnOf: (session: string): { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined => {
       const registration = registrationOf(session)
       if (registration === undefined) return undefined

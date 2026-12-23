@@ -77,7 +77,7 @@ type Board = {
   tasksList(as: string | null, query?: unknown): Promise<BoardTasks>
   tasksClaim(as: string | null, target: unknown, options?: unknown): Promise<BoardClaim | null>
   tasksComplete(as: string | null, id: string, proof: unknown, result?: string): Promise<BoardMessage>
-  tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string; readonly message?: string }): Promise<BoardMessage>
+  tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string; readonly message?: string; readonly proof?: { readonly epoch: number; readonly token: string } }): Promise<BoardMessage>
   tasksBlockedBy(as: string | null, id: string, options: { readonly by: unknown; readonly proof?: unknown }): Promise<BoardMessage>
   tasksUnblock(as: string | null, id: string, options?: { readonly by?: unknown }): Promise<BoardMessage>
   tasksFail(as: string | null, id: string, proof: unknown, reason: string): Promise<BoardMessage>
@@ -1065,22 +1065,50 @@ test('a claimed task is fenced: once its lease lapses, the old claim completes n
   expect(await board.tasksClaim(lead, { channel: 'work', label: { step: 'fix' } })).toMatchObject({ task: { id: task.id }, epoch: held.epoch + 1 })
 })
 
-test("a claim renews itself while its holder's session runs, and lapses once the session stops, as a Kubernetes Lease holder renews while alive", async () => {
+test("a claim renews itself while its holder's session works, and lapses once it stops working, as a Kubernetes Lease holder renews while alive", async () => {
   const clock = fakeClock()
-  let isRunning = true
-  const { board } = await boardOn({ clock, sessions: { runs: async (session: string) => session === worker && isRunning } })
+  let isWorking = true
+  const { board } = await boardOn({ clock, sessions: { works: async (session: string) => session === worker && isWorking } })
   const { task } = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123' })
   const made = (await board.tasksCreate(worker, 'work', { text: 'migrate the schema', claim: true, lease: 30 })) as unknown as { readonly task: { readonly id: string } }
   await board.tasksClaim(worker, task.id, { lease: 30 })
 
   await clock.advance(200_000)
-  const whileRunning = await Promise.all([task.id, made.task.id].map((id) => board.tasksClaim(lead, id).catch((error: { readonly data?: { readonly code?: string } }) => error.data?.code)))
-  isRunning = false
+  const whileWorking = await Promise.all([task.id, made.task.id].map((id) => board.tasksClaim(lead, id).catch((error: { readonly data?: { readonly code?: string } }) => error.data?.code)))
+  isWorking = false
   await clock.advance(31_000)
 
-  expect(whileRunning).toEqual(['task_claimed', 'task_claimed'])
+  expect(whileWorking).toEqual(['task_claimed', 'task_claimed'])
   expect(await board.tasksClaim(lead, task.id)).toMatchObject({ task: { id: task.id } })
   expect(await board.tasksClaim(lead, made.task.id)).toMatchObject({ task: { id: made.task.id } })
+})
+
+test('the claim of a session that is open and stopped working lapses, and its assignee hears that the task is ready', async () => {
+  const clock = fakeClock()
+  const { board, wakes } = await boardOn({ clock, sessions: { runs: async () => true, works: async () => false } })
+  const assigned = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123', for: worker })
+  const unassigned = await board.tasksCreate(lead, 'work', { text: 'migrate the schema' })
+  const claimed = [assigned.task.id, unassigned.task.id]
+  for (const id of claimed) await board.tasksClaim(worker, id, { lease: 30 })
+  wakes.length = 0
+
+  await clock.advance(31_000)
+
+  expect((await board.inboxItems(worker, {})).items.map(({ thread, unreadTask }) => [thread, unreadTask]).sort()).toEqual(claimed.map((id) => [id, 'ready']).sort())
+  expect(wakes.filter((wake) => wake.session === worker).map((wake) => JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).type)).toEqual(['task.ready', 'task.ready'])
+})
+
+test('a blocked task tells nobody when the lease it was claimed with runs out', async () => {
+  const clock = fakeClock()
+  const { board, wakes } = await boardOn({ clock, sessions: { runs: async () => true, works: async () => false } })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123', for: worker })
+  const claim = (await board.tasksClaim(worker, task.id, { lease: 30 })) as BoardClaim
+  await board.tasksBlock(worker, task.id, 'which npm scope to publish under', { kind: 'jordan', proof: { epoch: claim.epoch, token: claim.token } })
+  wakes.length = 0
+
+  await clock.advance(31_000)
+
+  expect(wakes).toEqual([])
 })
 
 test("a session claims again a task its own agent holds, and the claim of the agent's earlier session is fenced out, as a Kubernetes Lease holder's identity takes its lease over", async () => {

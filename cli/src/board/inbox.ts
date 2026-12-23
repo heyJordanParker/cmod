@@ -509,7 +509,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
     if (entry.type === 'task.ready' || entry.type === 'task.unblocked') {
       const root = log.messages.get(entry.payload.id)
       if (root?.task === undefined || (entry.type === 'task.unblocked' && root.task.blockedBy.length > 0)) return out
-      const target = root.task.for
+      const target = root.task.for ?? (entry.type === 'task.ready' ? entry.payload.for : null)
       for (const actor of new Set([...readers.keys(), ...(target === null ? [] : [target])])) {
         const reader = readerOf(actor)
         const reasons: Reason[] = [...(target !== null && canon(target) === actor ? (['task'] as const) : []), ...(follows(reader, root) && !mutes(reader, root.channel) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) && !mutes(reader, root.channel) ? (['channel'] as const) : [])]
