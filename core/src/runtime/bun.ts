@@ -59,7 +59,7 @@ export function connectServe({
   readonly keepsConnecting?: boolean
 }): RpcClient {
   return connectRpc({
-    call: addressCall(acceptedFetch, `unix:${serveSocketPath(storeFolder(process.env))}`),
+    call: addressCall(onLost === undefined ? acceptedFetch : bunFetch, `unix:${serveSocketPath(storeFolder(process.env))}`),
     pollWaitMs: longestPollMs,
     handle,
     ...(onConnect === undefined ? {} : { onConnect }),
