@@ -22,6 +22,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A session or a command no longer waits 30 s for an answer after `cmod serve` restarted, where its request stayed unsent.
 - A session list made while `cmod serve` restarts gives the provider it asks again 10 s of its own, where it left that provider out.
 - A background check of `cmod serve` that runs long as it exits no longer uses up the 5 s it has to answer the reads it took.
+- A message that reaches a session from the Board reads as a sentence that names the thread, such as `Fix the build is ready for you`, `Fix the build is assigned to you`, `Fix the build now has stage=build`, or `task canceled: Fix the build`, where `task.ready`, `task.assigned`, and `labels.changed` showed as raw JSON. A link in that line reads as its text, and a title that is cut ends at a whole word and a `…`. `boardPostOf` and `subjectOf` come from `@cmodjs/core/src/records.js`.
 
 ## [33.20.1] - 2026-12-23
 
