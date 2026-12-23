@@ -284,8 +284,9 @@ transcripts, goal, subagents, index rows, and development files.
 open prints the Claude Code process that runs the session: its id, status, and
 whether cmod opened it. A session that ended resumes first, with its model and
 the settings it started with, and cmod then owns the process. release asks cmod
-to end the process of a session cmod opened, as soon as it is ready for its next
-prompt, and a prompt sent before then keeps it. cmod serve also releases a
+to end the process of a session cmod opened, once it is ready for its next
+prompt, no pane shows it, and it holds no unsent text. A prompt sent or typed
+before then keeps it. cmod serve also releases a
 process it opened by itself once the session has waited idle for the
 releaseIdleAfter option of the cmod plugin, 24h unless cmod options set cmod
 releaseIdleAfter changes it, never a pinned one, and a resting one after the
@@ -735,7 +736,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   if (command === 'release') {
     const session = await named('release')
     await act(session, 'release', null)
-    process.stdout.write(`Session ${session} releases once it is ready, and a prompt before then keeps it.\n`)
+    process.stdout.write(`Session ${session} releases once it is ready, no pane shows it, and it holds no unsent text. A prompt before then keeps it.\n`)
     return 0
   }
   if (command === 'attach') return attach(script.sessions, await named('attach'))

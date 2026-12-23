@@ -42,3 +42,4 @@
 - An agent can read a thread as a tree, each reply under the post it answers (`cmod board read <thread>`).
 - An agent can read what sessions' model requests cost, by Board task, commit, agent, project, model, or day, on every device cmod reaches (`cmod telemetry sum`).
 - An agent can read each turn, tool call, model request, and commit of a session as OpenTelemetry spans (`cmod telemetry query`).
+- A person can keep reading a session that has finished its work.

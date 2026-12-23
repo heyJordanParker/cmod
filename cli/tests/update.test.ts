@@ -241,3 +241,14 @@ test.concurrent('an update of an ended session writes its model and effort, and 
   expect(updated).toEqual({ exitCode: 0, stdout: 'Updated session worker.\n', stderr: '' })
   expect(args.slice(0, 6)).toEqual(['--resume', 'worker', '--model', 'sonnet', '--effort', 'medium'])
 })
+
+test.concurrent('a released session that restarts for its new model stays released, so it ends once the new process is ready', async () => {
+  const { home, current, next } = await worker('busy', { isOwned: true })
+
+  await cmod(home, 'sessions', 'release', 'worker')
+  await cmod(home, 'sessions', 'update', 'worker', '--model', 'sonnet')
+  await writeFile(join(home, '.claude/sessions/1.json'), await recordOf(home, current.pid, 'idle'))
+  await next.exited
+
+  expect([current.signalCode, next.signalCode]).toEqual(['SIGTERM', 'SIGTERM'])
+})

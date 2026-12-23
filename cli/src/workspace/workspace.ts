@@ -232,6 +232,7 @@ export function openWorkspace({ database, here, linkTo, archive, now, after, cha
       const writer = writerNow()
       if (writer !== undefined) void here.then((computer) => (writer.computer === computer.id ? undefined : linked(writer.computer))).catch(report)
     },
+    holds: (session: string): boolean => sessionsOf(layoutNow()).has(session),
     async leave(sessions: Iterable<string>): Promise<void> {
       const computer = await here
       if (!isWriter(computer)) return
