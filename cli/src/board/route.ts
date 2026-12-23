@@ -158,6 +158,14 @@ export function openBoard(options: BoardOptions): ServedBoard {
         )
         .filter(isActor),
     )
+  // The last time each session came to rest: a turn of it ended while no mail waited for it. A session that never did since this cmod serve started rests at its start.
+  const startedAt = now()
+  const rested = new Map<string, number>()
+  const isMailWaiting = (session: string) => (sessions.heldPostsOf?.(session) ?? []).some((post) => (sessions.mailsOf?.(post) ?? []).some((mail) => mail.session === session && (mail.state === 'held' || mail.state === 'starting')))
+  const turnSince = (session: string) => {
+    const turn = sessions.turnOf?.(session)
+    return turn === undefined ? undefined : { isOpen: turn.isOpen, hasMail: isMailWaiting(session), restedAt: rested.get(session) ?? startedAt }
+  }
   const statuses = createStatuses({
     now,
     after,
@@ -165,8 +173,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
       const log = engineLog(thread)
       const root = log === undefined ? undefined : rootOf(log, thread)
       if (log === undefined || root === undefined || sessions.mailsOf === undefined || sessions.turnOf === undefined) return []
-      const { mailsOf, turnOf } = sessions
-      return waitingOf(log, root, { mailsOf: (post) => mailsOf(aliases.out(post)), turnOf, actorOf, mentioned: mentionedIn, doneAt: (actor, id) => inbox.doneAt(actor, id), canon })
+      const { mailsOf } = sessions
+      return waitingOf(log, root, { mailsOf: (post) => mailsOf(aliases.out(post)), turnOf: turnSince, actorOf, mentioned: mentionedIn, doneAt: (actor, id) => inbox.doneAt(actor, id), canon })
     },
     told: (thread, actor, status) => options.told?.(aliases.out({ cursor: cursorText({}), type: 'thread.status', createdAt: new Date(now()).toISOString(), payload: { thread, actor, status }, actor: { id: actor, ...authorOf(actor) } })),
   })
@@ -760,6 +768,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     turnEnded: (session) => statuses.turnEnded(session),
     mailChanged: (post) => settlePost(post),
     turnChanged: (session) => {
+      const turn = sessions.turnOf?.(session)
+      if (turn !== undefined && !turn.isOpen && turn.endedAt !== undefined && !isMailWaiting(session)) rested.set(session, turn.endedAt)
       for (const post of sessions.heldPostsOf?.(session) ?? []) settlePost(post)
       statuses.settleActor(actorOf(session))
     },
