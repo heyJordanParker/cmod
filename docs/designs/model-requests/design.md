@@ -42,10 +42,10 @@ It goes into `core/Module.md` as a deviation from VS Code, which has no such API
 ```diff title="@cmodjs/core/mod.js"
 + modelRequests.read(sent)              the request in parts, or null when no harness here wrote it
 + modelRequests.write(request)          the same request in the harness's own words
-+ modelRequests.readReply(sent, reply)  the reply in the same parts, with its token counts
++ modelRequests.readReply(harness, reply)  the finished reply in the same parts, with its token counts
 ```
 
-`sent` is `{ path, headers, body }`, as it goes over the wire. The types stand in [types.md](types.md).
+`sent` is `{ path, headers, body }`, as it goes over the wire, and `harness` is the request's own. The types stand in [types.md](types.md).
 
 ```ts title="A mod that adds one line before each turn"
 const request = await modelRequests.read(sent)
@@ -58,10 +58,12 @@ return modelRequests.write(request)
 **What holds for every harness:**
 
 1. **An unchanged request comes back with the same bytes,** as `JSON.stringify` writes its body. Each part and each message keeps the words around it in `native`, so nothing is written anew. A mod can drop a part, or move it to another message, and each tag still closes.
-2. **The same parts always give the same bytes,** so the model's cache holds.
+2. **The same parts always give the same bytes,** so the model's cache holds. That includes a part of another request, also after a mod kept it as JSON. `write` joins a part only with parts of its own block, which its `native` names by the block's content.
 3. **A part that the adapter does not know** comes through whole, with the source `unknown`. The Log names it once for each version of the harness.
-4. **A new part has no `native`.** The adapter writes it as the harness writes one of that source. In the first system message it goes where the harness takes a mod's part, whatever its place in the list. Everywhere else it stays where the mod put it.
-5. **Nothing is kept between two calls.** So either can run again, and `cmod serve` can restart between them.
+4. **A new part has no `native`.** `write` sends its text alone, with no words around it, as a block of its own where the mod put it. Only in the first system message does it go where the harness takes a mod's part.
+5. **A loaded tool stays where it was loaded** while the part that loaded it is in `prompt`, and its entry in `tools` goes out as it came. Once a mod drops that part, `isLoaded` decides.
+6. **An answer reads the same twice.** The text that `readReply` gives equals the text that `read` gives for it in the next request.
+7. **Nothing is kept between two calls.** So each call can be sent again.
 
 ### Depends on
 
@@ -82,10 +84,15 @@ Docker Engine for the adapters, as in `cli/src/harness/Precedent.md`. Nothing de
 ```diff title="cmod/Harness, which an adapter provides"
 + readRequest(sent): ModelRequest | null
 + writeRequest(request: ModelRequest): SentRequest
-+ readReply(sent: SentRequest, reply: JsonValue[]): ModelReply
++ readReply(reply: JsonValue[]): ModelReply
 ```
 
-`read` asks the adapters of the computer it runs on. An adapter answers null to a request its harness did not write. `write` goes to the adapter the request names. The `fake` harness gets all three, with a form of its own, so a test proves that a mod reads no Claude Code.
+`read` asks the adapters of the computer it runs on. An adapter answers null to a request its harness did not write. `write` and `readReply` go to the adapter of the harness they name.
+
+- **An adapter is not connected yet:** `cmod serve` waits for each adapter installed there, as `localHarnesses` in `cli/src/serve.ts` does today. `read` answers null only when all of them looked. After 10 seconds it fails and names the missing one.
+- **`cmod serve` restarts during a call:** `modelRequests` sends the call again, within the same 10 seconds.
+
+The `fake` harness gets all three, with a form of its own, so a test proves that a mod reads no Claude Code.
 
 An adapter of an older version has no such method. Then `read` fails with the version it needs, and never answers null.
 
@@ -135,23 +142,28 @@ sequenceDiagram
   T-->>P: the request
 ```
 
-**What it costs.** I sent requests between two programs through `cmod serve` on this Mac, 20 each, at a load between 60 and 140 on 12 cores:
+**What it costs.** I sent requests between two programs through `cmod serve`, 20 each. This Mac had a load between 60 and 140 on 12 cores, and devbox a load of 1 on 4:
 
-| Size | There and back, middle | 9 of 10 under |
-| --- | --- | --- |
-| 508 KB | 16 ms | 41 ms |
-| 994 KB | 20 ms | 24 ms |
+| Computer | Size | There and back, middle | 9 of 10 under |
+| --- | --- | --- | --- |
+| Mac | 508 KB | 16 ms | 41 ms |
+| Mac | 994 KB | 20 ms | 24 ms |
+| devbox | 602 KB | 37 ms | 47 ms |
+| devbox | 1178 KB | 63 ms | 116 ms |
 
-A turn needs two such trips, so a 500 KB request waits about 35 ms longer, before the adapter's own work. The adapter's work has a budget of 10 ms, and total recall loses the same work. The model's first word takes seconds. A session without recall sends nothing here, so it pays nothing.
+Each step of a turn needs two trips, so it waits about 35 ms longer on the Mac and 75 ms on devbox. The adapter's own work has a budget of 10 ms, and total recall loses the same work. A session that turned recall off pays it too, because total recall takes its tools out there.
 
-**Refused:** a library that total recall imports, one for each harness. It saves the 35 ms, but each mod then ships every harness, and an update of Claude Code needs a release of each mod.
+**Refused:** a library that total recall imports, one for each harness. It saves the trips, but each mod then ships every harness, and an update of Claude Code needs a release of each mod.
 
 ## Verification
 
 - A saved request of Claude Code gives every source in [types.md](types.md), and `write` gives the same bytes. So does each of the last 200 requests that the pool saw on one computer.
 - The same mod code passes both tests with `fake`.
 - A sentence of the harness is changed in a saved request: its part comes back `unknown` and whole, and the Log names it.
-- `read` and `write` of a 500 KB request, through the real `cmod serve`: the middle of 20 stays under 50 ms.
+- `read` and `write` of a 500 KB request, through the real `cmod serve`: the middle of 20 stays under 50 ms on the Mac and 100 ms on devbox.
+- `cmod serve` restarts during each of the three calls, and each still answers. With an adapter that is not connected, `read` waits, then fails, and never answers null.
+- A part of one request, kept as JSON, gives the same bytes in another request.
+- A tool loaded in the running turn leaves `tools` unchanged, and one whose message was dropped goes into `tools`.
 - total recall's cache tests give the same count of cached tokens as before.
 - A real session with recall on, after all three releases: ten turns, a compaction, and a branch.
 
