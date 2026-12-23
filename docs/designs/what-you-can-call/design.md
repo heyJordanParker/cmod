@@ -92,7 +92,7 @@ What an agent can call, whole:
 
 ```text
 cmod board
-  list      read        post       reply         threads
+  list      read        post       reply
   edit      react       label      move   delete
   follow                                         each change as it happens
 
@@ -181,14 +181,15 @@ None in an app. In a terminal, the names above.
 1. **One Precedent for each system?** Docker for sessions, Vercel Board for the Board's calls, CouchDB for its storage.
 2. **Do they still hold?** Yes. The storage already keeps CouchDB's changes since a number.
 3. **From first principles:** a session has one computer that can answer for it, so it is asked. A thread has none, so every computer has it.
-4. **Does today's Architecture support it?** Yes. `cmod/Database` has the changes and the merge. The copier and the waking of an agent at home are new in cmod.
+4. **Does today's Architecture support it?** Yes. `cmod/Database` has the changes and the merge, and a message for a computer that is off already waits. The copier, an
+   `update` that waits, and the waking of an agent at home are new in cmod.
 
 **Order,** so that nothing anyone uses stops working:
 
 1. Each computer wakes its own agents, and an agent's inbox stays with it.
 2. cmod copies the Board over the link. anyhost's copier goes in its next release.
 3. The new names come, and each old one still answers. cmod's Skills and the shared ones move to the new names.
-4. One major release drops the old names, once `cmod log` shows no use of them for a week.
+4. One major release drops the old names, once a search of every project finds none in a mod, a Skill, or a script.
 
 ## Verification
 
