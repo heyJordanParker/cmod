@@ -167,7 +167,9 @@ export type MailContext = { readonly tasks: readonly string[] }
 
 export type MailState = 'queued' | 'sent' | 'starting' | 'held' | 'taken' | 'withdrawn' | 'failed'
 
-export type Mail = {
+export type DeliveryTimes = { readonly heardAt: string; readonly beforeMail: readonly { readonly mod: string; readonly ms: number }[]; readonly turnAt: string }
+
+export type Mail = Partial<DeliveryTimes> & {
   readonly id: MailId
   readonly session: SessionId
   readonly to: SessionId
@@ -184,6 +186,7 @@ export type Mail = {
   readonly post?: string
   readonly context: MailContext
   readonly sentAt: string
+  readonly askedAt?: string
   readonly state?: MailState
   readonly stateAt?: string
   readonly handedAt?: string

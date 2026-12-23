@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- `cmod sessions read mail --json` shows where a message's time went: `askedAt`, `heardAt`, each `beforeMail` listener's `ms`, `turnAt`, and `deliveredAt`.
 - A session says which Agent call started it: `session.openedBy`, `cmod sessions list --json`, and `cmod/Sessions.session` give the `callId`, and leave it out for every other session.
 
 ### Fixed

@@ -5,6 +5,7 @@ import type { ModSession } from '@cmodjs/core/src/harness.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { heldMail } from '@cmodjs/core/src/runtime/held-mail.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
+import type { Mail } from '@cmodjs/core/src/session/session.js'
 import { deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -338,3 +339,21 @@ test('500 posts to 10 agents each enter once and in order while cmod serve and s
   const expected = Array.from({ length: 50 }, (_, marker) => marker)
   expect(agents.map((agent) => agent.markers())).toEqual(agents.map(() => expected))
 }, 600_000)
+
+test('a post that entered keeps when cmod serve asked its session and each stretch the session answered, after cmod serve restarts', async () => {
+  const home = await homeWith(1)
+  const first = await serve(home)
+  const session = sessionOf(0)
+  const times = { heardAt: '2026-12-11T10:00:00.050Z', beforeMail: [{ mod: 'totalrecall', ms: 40 }], turnAt: '2026-12-11T10:00:00.090Z' }
+  const asked = connected(home, async (method, params) => (method === '$/act' && (params as { readonly action: string }).action === 'askMail' ? { sent: true, times } : null))
+  await asked.request('$/registerSession', { session, project: project(home), cwd: project(home), acceptsMail: true, asksMail: true })
+  await person(home).post(`@[person+${session}] marker-1`)
+  await takenStates(home, session, 1)
+  await first.kill()
+  await serve(home)
+
+  const [kept] = (await person(home).client.request('cmod/Sessions.read', [session, 'mail', {}])) as readonly Mail[]
+
+  expect([kept?.heardAt, kept?.beforeMail, kept?.turnAt]).toEqual([times.heardAt, times.beforeMail, times.turnAt])
+  expect(Date.parse(kept?.askedAt ?? '')).toBeGreaterThanOrEqual(Date.parse(kept?.sentAt ?? ''))
+})

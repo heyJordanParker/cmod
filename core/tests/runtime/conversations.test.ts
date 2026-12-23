@@ -1,5 +1,5 @@
 import { noMethod } from '../../src/runtime/dependencies.js'
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { engineOf } from '../../src/runtime/engine.js'
 import { installRetryMs } from '../../src/runtime/dependencies.js'
 import { deviceWaitMs } from '../../src/runtime/deadline.js'
@@ -3623,10 +3623,10 @@ test("the cmod plugin answers the askMail act with what a mod's beforeMail answe
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
   const ask = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'askMail', input: { mail: arrivedMail } }, caller: 'cmod' } as never)
 
-  expect(await ask()).toEqual({ value: null })
+  expect(await ask()).toEqual({ value: { times: expect.anything() } })
   await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'mail' }] }, caller: 'demo' } as never)
 
-  expect(await ask()).toEqual({ value: { session: 'fork', text: 'Rerun the deploy, please.' } })
+  expect(await ask()).toEqual({ value: { session: 'fork', text: 'Rerun the deploy, please.', times: expect.anything() } })
   expect(asked).toMatchObject([{ to: 'demo', method: conversationMethods.before, input: { session: 'test-session', event: 'mail', change: { type: 'mail', mail: arrivedMail } } }])
 })
 
@@ -3637,11 +3637,11 @@ test("the cmod plugin sends the message an askMail act carries when no mod answe
   const ask = (id: number) => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'askMail', input: { mail: { ...arrivedMail, id, type: 'note' }, send: { type: 'note', text: 'Tests pass.' } } }, caller: 'cmod' } as never)
   const appended = () => tested.calls.filter((call) => call.call === 'session.append').length
 
-  expect(await ask(3)).toEqual({ value: { sent: true } })
+  expect(await ask(3)).toEqual({ value: { sent: true, times: expect.anything() } })
   expect(appended()).toBe(1)
   await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'mail' }] }, caller: 'demo' } as never)
 
-  expect(await ask(4)).toEqual({ value: { refuse: 'No deploys from here.' } })
+  expect(await ask(4)).toEqual({ value: { refuse: 'No deploys from here.', times: expect.anything() } })
   expect(appended()).toBe(1)
 })
 
@@ -3655,9 +3655,29 @@ test('mail a session already took is answered as sent when it is asked again, th
 
   const second = await ask()
 
-  expect(first).toEqual({ value: { sent: true } })
-  expect(second).toEqual({ value: { sent: true } })
+  expect(first).toEqual({ value: { sent: true, times: expect.anything() } })
+  expect(second).toEqual({ value: { sent: true, times: expect.anything() } })
   expect(tested.calls.filter((call) => call.call === 'session.append').length).toBe(1)
+})
+
+test('an ask about mail answers when the session heard it, how long each mod listener took, and when its turn came, and the same when it is asked again after the message entered', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  let elapsed = 0
+  const clock = spyOn(performance, 'now').mockImplementation(() => elapsed)
+  tested.fakes.cmod.call = async (input) => {
+    if (input.method === conversationMethods.before) elapsed += 31_000
+    return null
+  }
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'mail' }] }, caller: 'demo' } as never)
+  const ask = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'askMail', input: { mail: { ...arrivedMail, type: 'note' }, send: { type: 'note', text: 'Tests pass.' } } }, caller: 'cmod' } as never)
+
+  const first = await ask()
+  const second = await ask()
+  clock.mockRestore()
+
+  expect(first).toEqual({ value: { sent: true, times: { heardAt: expect.any(String), beforeMail: [{ mod: 'demo', ms: 31_000 }], turnAt: expect.any(String) } } })
+  expect(second).toEqual(first)
 })
 
 test("the cmod plugin answers the askSend act with what a mod's beforeSend answers, and with nothing when no mod listens", async () => {
@@ -3708,7 +3728,7 @@ const replyToOf = (asked: readonly { readonly input: unknown }[]) => asked.map((
 test('a mod on an older core answers cmod:before in the call, and the cmod plugin uses that answer', async () => {
   const { ask, asked } = await askingMailOf({}, () => ({ session: 'fork' }))
 
-  expect(await ask()).toEqual({ value: { session: 'fork' } })
+  expect(await ask()).toEqual({ value: { session: 'fork', times: expect.anything() } })
   expect(asked).toMatchObject([{ input: { event: 'mail', process: { status: 'running' }, replyTo: expect.any(String) } }])
 })
 
@@ -3719,7 +3739,7 @@ test('the cmod plugin waits for the reply of a mod that answers isReplying, and 
   await waiting()
   await reply({ replyTo: replyToOf(asked), value: { session: 'fork' } })
 
-  expect(await answered).toEqual({ value: { session: 'fork' } })
+  expect(await answered).toEqual({ value: { session: 'fork', times: expect.anything() } })
 })
 
 test('the cmod plugin uses a reply that arrives before the mod answered the call', async () => {
@@ -3728,7 +3748,7 @@ test('the cmod plugin uses a reply that arrives before the mod answered the call
     return { isReplying: true }
   })
 
-  expect(await ask()).toEqual({ value: { text: 'Rerun it.' } })
+  expect(await ask()).toEqual({ value: { text: 'Rerun it.', times: expect.anything() } })
 })
 
 test('a mod that never replies leaves the mail delivered as it was once its listener timeout and the call deadline pass', async () => {
@@ -3738,7 +3758,7 @@ test('a mod that never replies leaves the mail delivered as it was once its list
   await waiting()
   timers.find(({ ms }) => ms === 35_000)?.fire()
 
-  expect(await answered).toEqual({ value: null })
+  expect(await answered).toEqual({ value: { times: expect.anything() } })
 })
 
 test('the cmod plugin tells the mods that listen to mail each step of it a tellMail act carries', async () => {

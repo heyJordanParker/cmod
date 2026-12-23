@@ -7,7 +7,7 @@ import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import { createConversation, emptyConversation, historyOf, ownerOfSpawn, startedColor, startedMetadata, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
-import { Mail, Send, Session, UsageChange, type BeforeEvent, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
+import { Mail, Send, Session, UsageChange, type BeforeEvent, type DeliveryTimes, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
 import { GoalChange } from '../session/conversation.js'
 import { TurnEnd, TurnStart } from '../session/context/turn/turn.js'
 import { SubagentEnd, SubagentStart } from '../session/subagent.js'
@@ -143,6 +143,7 @@ export type Conversations = {
   close(): Promise<void>
 }
 
+const keptTimes = 1000
 const keptClosings = 200
 
 const keptMessages = 200
@@ -187,7 +188,11 @@ export function serveConversations({
   const folder = dataFolder(store, cmodPluginName)
   const goals = `${folder}/goals`
   const listeners = `${folder}/listeners`
-  const mail = heldMail(claude, `${folder}/mail`, () => processId(), (at, ids) => local.client.notify(sessionActs.took, { session: at, ids }))
+  const mailTimes = new Map<number, DeliveryTimes>()
+  const mail = heldMail(claude, `${folder}/mail`, () => processId(), (at, ids) => {
+    const times = ids.flatMap((id) => (mailTimes.has(id) ? [[id, mailTimes.get(id)] as const] : []))
+    local.client.notify(sessionActs.took, { session: at, ids, ...(times.length === 0 ? {} : { times: Object.fromEntries(times) }) })
+  })
   const replies =
     given ??
     createReplies(
@@ -1021,12 +1026,20 @@ export function serveConversations({
     return refusing === undefined ? undefined : { refuse: `${refusing.mod}: ${error.message}` }
   }
 
-  const decide = (cancel?: AbortSignal, process?: SessionData['process']): Decide => {
+  const decide = (cancel?: AbortSignal, process?: SessionData['process'], timed?: (mod: string, ms: number) => void): Decide => {
     return (event, change) =>
       foldBefore(
         event,
         change,
-        deciders(event).map((decider) => async (latest: SessionChange) => (cancel?.aborted === true ? undefined : askHere(decider, event, latest, cancel, process))),
+        deciders(event).map((decider) => async (latest: SessionChange) => {
+          if (cancel?.aborted === true) return undefined
+          const from = performance.now()
+          try {
+            return await askHere(decider, event, latest, cancel, process)
+          } finally {
+            timed?.(decider.mod, Math.round(performance.now() - from))
+          }
+        }),
         (error) => {
           if (cancel?.aborted !== true && !isInstalling(error)) report(`before:${event}`, `Passed the ${event} on without a mod's answer`, error)
         },
@@ -1442,12 +1455,17 @@ export function serveConversations({
       return null
     }
     if (action === 'askMail' || action === 'askMails') {
+      const heardAt = new Date().toISOString()
       const answerAsk = async ({ mail: asked, process, send }: { readonly mail: Mail; readonly process?: SessionData['process']; readonly send?: unknown }) => {
-        if (send !== undefined && mail.isAccepted(asked.id)) return { sent: true }
-        const answer = await askMail(asked, process)
-        if (send === undefined || (answer !== null && Object.keys(answer).length > 0)) return answer
+        if (send !== undefined && mail.isAccepted(asked.id)) return { sent: true, times: mailTimes.get(asked.id) }
+        const beforeMail: DeliveryTimes['beforeMail'][number][] = []
+        const answer = await askMail(asked, process, (mod, ms) => beforeMail.push({ mod, ms }))
+        const times = mailTimes.get(asked.id) ?? { heardAt, beforeMail, turnAt: new Date().toISOString() }
+        mailTimes.set(asked.id, times)
+        if (mailTimes.size > keptTimes) mailTimes.delete(mailTimes.keys().next().value!)
+        if (send === undefined || (answer !== null && Object.keys(answer).length > 0)) return { ...answer, times }
         await whileEntering(() => mail.enter(asked.id, (send as SessionSend).text, () => perform(caller, 'send', send, task, asked.id)))
-        return { sent: true }
+        return { sent: true, times }
       }
       const answerOnce = (ask: Parameters<typeof answerAsk>[0]) => {
         const known = answeringMail.get(ask.mail.id)
@@ -1530,8 +1548,8 @@ export function serveConversations({
     return answer
   }
 
-  const askMail = async (mail: Mail, process: SessionData['process']) => {
-    const answer = (await wants(Mail)) ? await decide(undefined, process)(Mail, { type: Mail, mail }) : undefined
+  const askMail = async (mail: Mail, process: SessionData['process'], timed: (mod: string, ms: number) => void) => {
+    const answer = (await wants(Mail)) ? await decide(undefined, process, timed)(Mail, { type: Mail, mail }) : undefined
     return answer === undefined ? null : picked(answer, ['text', 'type', 'session', 'refuse', 'discard'])
   }
 
