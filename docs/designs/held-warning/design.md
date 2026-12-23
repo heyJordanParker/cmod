@@ -35,7 +35,7 @@ No signature changes. The warning's text changes:
 
 ```diff
 - cmod-claude-code: held the hooks worker 390 ms in ui.render ToolGroup without yielding, which delays every mod's hooks in this session
-+ cmod-claude-code: ui.render ToolGroup took 390 ms, any wait for a busy processor included, and every mod's hooks in this session waited. It drew toolu_01AbC, 5,120 characters. 3 of its 412 runs took over 200 ms.
++ cmod-claude-code: ui.render ToolGroup took 390 ms, any wait for a busy processor included, and every mod's hooks in this session waited. 3 of its 412 runs took over 200 ms. The longest, 1,081 ms, drew toolu_01AbC, 5,120 characters.
 ```
 
 ### Depends on
@@ -60,20 +60,27 @@ The Log in Settings and `cmod log` show the new text. The same warnings appear a
 - **`heldFor` gets what the work ran on from its caller,** and reads it only for a run over 200 ms: the id of the drawn message or tool call and the length
   of its props, or the kind of Board event a listener heard. The text itself never goes in the Log.
 - **It counts the runs of each piece of work,** and those over 200 ms, in the memory of the session.
+- **It keeps the longest run,** its time and what it ran on, and each warning names that one. The Log keeps only the newest text for one piece of work
+  in a session, so the text has to carry the longest run itself. One long run is then never overwritten by a later one that only waited.
+- **A listener's time can come from what the mod holds,** not from the event, as with the 16,020 titles. So for a listener the text ends with
+  `Its time can depend on what the mod holds, so a small test does not clear it.` An agent runs it with the mod's real data.
 - **It judges nothing.** Revision 1 did, by the usual time of the work, and would have cleared both real faults.
 
 ## Verification
 
 - A draw that works 250 ms on one tool call: the text names that call, its length, and the two counts.
-- A listener of Board events that works 250 ms on one kind of event: the text names that kind.
+- Two slow runs of one work on different tool calls, 1,081 ms and then 373 ms: the entry in the Log names the first one's call and time.
+- A listener of Board events that works 250 ms on one kind of event: the text names that kind, and says a small test does not clear it.
 - 50 runs with the times of the reply fault, 3 of them over 200 ms: the Log holds the warning, with 3 of 50.
+- On Jordan's Mac: the listener with the most warnings runs on a copy of his Board, and its processor time is posted.
 - On Jordan's Mac: the call of one warning is read with `cmod sessions read`, drawn alone in the test kit, and its processor time is posted.
 
 ## Done when
 
-The first three checks pass as tests, and the last is posted in the thread.
+The first four checks pass as tests, and the last two are posted in the thread.
 
 ## Revisions
 
 1. The usual time of the work decides whether the Log calls a mod slow.
 2. It decides nothing. It names what the work ran on and says the wait is included, because the usual time would have cleared two real faults.
+3. The text names the longest run, because the Log keeps only the newest text. For a listener it says that a small test does not clear the mod.
