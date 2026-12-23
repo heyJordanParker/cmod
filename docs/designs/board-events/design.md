@@ -46,7 +46,11 @@ CouchDB, which the store of the Board copies. `_changes?since=<sequence>` reads 
 ### API changes
 
 none in its shape. With `last`, a poll gives the same events in the same order as today. With `after`, it gives the same events in the order this
-computer received them, so an event that arrived late comes where it arrived and not where its time puts it.
+computer received them, page after page, so an event that arrived late comes in the page where it arrived. Inside one page the events stay in the
+order of time, because `pollMerged` in `cli/src/board/route.ts` joins the pages of mods that way.
+
+A reader that keeps the last state of each thread compares the time of each event, not its place. The flow numbers of the project manager are that
+reader: in 4 of 2,470 threads the last event to arrive is an older `task.expired` of another computer.
 
 ### Depends on
 
@@ -106,3 +110,4 @@ All of it before the release, on a copy of the Board of Jordan's Mac, old and ne
 
 1. A poll reads from its cursor and stops at its page.
 2. It keeps no index and searches none, folds the entries of channels, reads in the order of arrival, and measures every page.
+3. It names who reads the events in order, and what that reader compares.
