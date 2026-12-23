@@ -103,6 +103,16 @@ test('a revision limit keeps that many revisions of each document', () => {
   expect([last.revision.edits, last.history.map((revision) => revision.edits)]).toEqual([5, [4]])
 })
 
+test('a document read lists its history, also as the JSON an RPC reply sends and as a copy', () => {
+  const board = newStore().create({ name: 'board', isReplicated: true })
+  let last = board.put({ id: 'd', body: { n: 0 }, base: null })
+  for (let n = 1; n < 4; n += 1) last = board.put({ id: 'd', body: { n }, base: last.revision })
+  const read = board.get('d')
+  const edits = (revisions: readonly { edits: number }[] | undefined) => revisions?.map((revision) => revision.edits)
+
+  expect([edits(read?.history), edits((JSON.parse(JSON.stringify(read)) as typeof read)?.history), edits({ ...read }.history), edits(board.all()[0]?.history)]).toEqual([[3, 2, 1], [3, 2, 1], [3, 2, 1], [3, 2, 1]])
+})
+
 test('putAll writes every document at once, and one write on an older revision refuses them all', () => {
   const board = newStore().create({ name: 'board', isReplicated: true })
   const first = board.put({ id: 'thread-1', body: { text: 'Ship it' }, base: null })

@@ -103,13 +103,17 @@ export function openStore(path: string): Store {
       }
       return history
     }
+    const withHistory = <Body extends JsonValue>(document: Omit<Document<Body>, 'history'>, parent: string | null): Document<Body> => {
+      let history: Revision[] | undefined
+      return Object.defineProperty(document, 'history', { enumerable: true, get: () => (history ??= historyOf(document.id, parent)) }) as Document<Body>
+    }
     const joinedOf = <Body extends JsonValue>(row: JoinedRow): Document<Body> | null =>
-      row.body === null ? null : { id: row.id, revision: { edits: row.edits, hash: row.hash }, history: row.parent === null ? [] : historyOf(row.id, row.parent), isDeleted: row.isDeleted === 1, body: JSON.parse(row.body) as Body }
+      row.body === null ? null : withHistory({ id: row.id, revision: { edits: row.edits, hash: row.hash }, isDeleted: row.isDeleted === 1, body: JSON.parse(row.body) as Body }, row.parent)
     const joined = 'select d.id, d.edits, d.hash, d.isDeleted, d.sequence, r.body, r.parent from documents d join revisions r on r.database = d.database and r.id = d.id and r.edits = d.edits and r.hash = d.hash'
     const documentOf = <Body extends JsonValue>(id: string, revision: Revision): Document<Body> | null => {
       const row = revisionRow(id, revision)
       if (row === null || row.body === null) return null
-      return { id, revision, history: historyOf(id, row.parent), isDeleted: row.isDeleted === 1, body: JSON.parse(row.body) as Body }
+      return withHistory({ id, revision, isDeleted: row.isDeleted === 1, body: JSON.parse(row.body) as Body }, row.parent)
     }
     const leavesOf = (id: string): (Pick<Document, 'revision' | 'isDeleted'>)[] => sqlite.query<RevisionRow, [string, string]>('select edits, hash, parent, isDeleted, body, isLeaf from revisions where database = ? and id = ? and isLeaf = 1').all(name, id).map((row) => ({ revision: { edits: row.edits, hash: row.hash }, isDeleted: row.isDeleted === 1 }))
     const winnerOf = (id: string) => leavesOf(id).reduce<Pick<Document, 'revision' | 'isDeleted'> | undefined>((best, leaf) => (best === undefined || winsOver(leaf, best) ? leaf : best), undefined)
@@ -126,11 +130,6 @@ export function openStore(path: string): Store {
     const told = (change: Change) => {
       for (const listener of own) listener(change)
       for (const listener of listeners) listener(name, change)
-    }
-    const prune = (id: string, from: Revision) => {
-      const limit = rowOf(name).revisionLimit
-      const chain = [from, ...historyOf(id, revisionRow(id, from)?.parent ?? null)]
-      for (const old of chain.slice(limit)) sqlite.query('delete from revisions where database = ? and id = ? and edits = ? and hash = ? and isLeaf = 0').run(name, id, old.edits, old.hash)
     }
     const insert = (id: string, revision: Revision, parent: Revision | null, isDeleted: boolean, body: JsonValue | null) => {
       sqlite.query('insert or ignore into revisions (database, id, edits, hash, parent, isDeleted, body, isLeaf) values (?, ?, ?, ?, ?, ?, ?, ?)').run(name, id, revision.edits, revision.hash, parent === null ? null : revisionText(parent), isDeleted ? 1 : 0, body === null ? null : JSON.stringify(body), body === null ? 0 : 1)
@@ -158,7 +157,6 @@ export function openStore(path: string): Store {
             const parent = winner?.revision ?? null
             const revision = { edits: (parent?.edits ?? 0) + 1, hash: hashOf(parent, isDeleted, body) }
             insert(id, revision, parent, isDeleted, body)
-            prune(id, revision)
             return changed(id)
           }),
         )()
@@ -195,7 +193,6 @@ export function openStore(path: string): Store {
               if (revisionRow(document.id, ancestor) === null) insert(document.id, ancestor, ancestors[index - 1] ?? null, false, null)
             })
             insert(document.id, document.revision, document.history[0] ?? null, document.isDeleted, document.body)
-            prune(document.id, document.revision)
             return [changed(document.id)]
           }),
         )()
