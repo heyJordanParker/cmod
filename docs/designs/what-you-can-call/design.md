@@ -158,7 +158,13 @@ Its own session page, as today.
 
 ### API changes
 
-None. The page of a session whose device is off keeps its message box, with the same line and the same **Move here** over it. A message he sends stands in the chat with a clock until the device is back.
+None. While a session's device is off, its page keeps its message box, with the same line over it. Its button is **Move**, and opens the page's move window with no device chosen, because a phone is none that
+can run the session.
+
+- **A message he sends** stands in the chat with a clock until the device is back.
+- **He reads back to the first turn,** as in a live session.
+- **What acts on a running process is not shown:** Stop, the choices of a waiting question, and the role menu.
+- **The device comes back:** the page turns live by itself, and his text stays in the box.
 
 ### Depends on
 

@@ -36,8 +36,12 @@ its work is done, and it stays while a pane shows it or it holds text the person
 
 ### A session whose device is off
 
-`open --here` says that the device is off, and draws nothing in its place. Each app draws that session, as its section in [the design](design.md) says, from calls that are above: `read messages` answers from
-the backup, with the time it is from, `send` and `move` are taken as for any session, and `follow` tells when the device is back or the session moved.
+`open --here` says that the device is off, and draws nothing in its place. Each app draws that session, as its section in [the design](design.md) says, from calls that are above:
+
+- **`read messages`** answers from the backup, page by page to the first turn, with the same arguments as for a live session. Each answer says that it is live, or the time of the backup it is from.
+- **`read mail`** answers too, also with the messages that wait for the device.
+- **`send` and `move`** are taken as for any session.
+- **`follow`** tells, for the sessions of every device, when a device goes off or comes back, when a waiting message entered its session, and when a session moved.
 
 **What anyhost's session commands become:**
 
