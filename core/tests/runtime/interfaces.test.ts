@@ -7741,3 +7741,34 @@ test('a message for a session of another computer is stored there under one key,
   await held.plugin.close()
   await devices.close()
 })
+
+test('a message for a session of another computer enters once when that computer stored it and its answer was lost', async () => {
+  const here = watchedMail()
+  const there = watchedMail()
+  const devices = linkedDevices(
+    { ...noSessions, ...there.mailbox, session: (id) => (id === 'there' ? sessionNamed('there', true) : undefined) },
+    { ...noSessions, ...here.mailbox, ranOn: (id) => (id === 'there' ? devboxDevice : undefined), session: (id) => (id === 'there' ? { ...sessionNamed('there', true), device: devboxDevice } : undefined) },
+  )
+  const held = heldBy(devices.devbox.fetch, 'there')
+  await held.hold(true)
+  const session = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  await session.client.request(providerActs.providers, { interface: sessionsInterface })
+  await devices.settled()
+
+  devices.silence(devboxDevice.id)
+  await session.client.request('cmod/Sessions.send', ['there', { type: 'prompt', text: 'Ship it' }, {}])
+  await there.deliveredTimes(1)
+  await here.stated('sent')
+  devices.mac.clock.pass(30_000)
+  await here.stated('queued')
+  devices.unsilence(devboxDevice.id)
+  devices.mac.clock.pass(60_000)
+  await here.deliveredTimes(1)
+
+  expect((held.acted as readonly (readonly [string, unknown])[]).map(([action]) => action)).toEqual(['send'])
+  expect((await devices.devbox.computer.mail(SessionId.parse('there'), {})).map((mail) => mail.state)).toEqual(['taken'])
+  expect((await devices.mac.computer.mail(SessionId.parse('there'), {})).map((mail) => mail.state)).toEqual(['taken'])
+  await held.plugin.close()
+  await devices.close()
+})
