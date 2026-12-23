@@ -3550,3 +3550,63 @@ test('a post of an agent to another agent before it took the post of the person 
   expect(shown).toEqual([mine(worker)])
   expect(told.filter((event) => event.type === 'thread.status').map((event) => (event.payload as { status: string | null }).status)).toEqual(['thinking', null])
 })
+
+const answeredOf = async (board: Board, id: string) => (await board.inboxItems(null, {})).items.find((item) => item['thread'] === id)?.['isAnswered']
+
+test('an item is answered once the person replied after what last reached them', async () => {
+  const { board, clock } = await boardOn()
+  const id = await reachedBy(board, clock, 'tag')
+  const before = await answeredOf(board, id)
+  await clock.advance(1_000)
+  await board.reply(null, id, 'on it')
+
+  expect([before, await answeredOf(board, id)]).toEqual([false, true])
+})
+
+test('an item is answered once the person reacted after what last reached them', async () => {
+  const { board, clock } = await boardOn()
+  const id = await reachedBy(board, clock, 'tag')
+  await clock.advance(1_000)
+  await board.react(null, id, 'thumbs_up')
+
+  expect(await answeredOf(board, id)).toBe(true)
+})
+
+test('an item is not answered once a newer post reaches the person after the answer', async () => {
+  const { board, clock } = await boardOn()
+  const id = await reachedBy(board, clock, 'tag')
+  await clock.advance(1_000)
+  await board.reply(null, id, 'on it')
+  const answered = await answeredOf(board, id)
+  await clock.advance(1_000)
+  await board.reply(worker, id, '@[person] one more thing')
+
+  expect([answered, await answeredOf(board, id)]).toEqual([true, false])
+})
+
+test('marking an item unread takes the answer back, also for an item that came back from Done', async () => {
+  const { board, clock } = await boardOn()
+  const id = await reachedBy(board, clock, 'tag')
+  await clock.advance(1_000)
+  await board.reply(null, id, 'on it')
+  await clock.advance(1_000)
+  await board.inboxMark(null, id, { unread: true })
+  const marked = await answeredOf(board, id)
+  await clock.advance(1_000)
+  await board.reply(null, id, 'and again')
+  await clock.advance(1_000)
+  await board.inboxDone(null, id)
+  await clock.advance(1_000)
+  await board.inboxMark(null, id, { unread: true })
+  const { items } = await board.inboxItems(null, { unread: true })
+
+  expect([marked, items.find((item) => item['thread'] === id)?.['isAnswered']]).toEqual([false, false])
+})
+
+test('the end of a thread does not answer an item', async () => {
+  const { board, clock } = await boardOn()
+  const id = await reachedBy(board, clock, 'block')
+  await board.tasksCancel(lead, id, 'replaced')
+
+  expect(await answeredOf(board, id)).toBe(false)
+})

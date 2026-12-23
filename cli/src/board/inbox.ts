@@ -348,6 +348,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       why: item.why,
       post: messageView(post, authorOf, titles),
       isUnread: item.isUnread,
+      isAnswered: item.isAnswered,
       question: item.question === null ? null : { label: item.question.label, since: item.question.since },
     }
   }

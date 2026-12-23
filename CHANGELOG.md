@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- An item of a person's inbox has `isAnswered`, `true` once the person replied or reacted after what last reached them, and `false` again after a newer post reaches them or they mark the item unread. The end of a thread does not set it.
 - `cmod board inbox level <thread> <all|mentions|nothing>` and `board.inbox.level(thread, level)` set what one thread sends a person: every reply, only what tags or asks them, or nothing. `cmod board inbox settings` and `board.inbox.settings().threads` name each thread they chose `all` or `nothing` for. A reply that reached them on `all` stays in Unread after they change to `mentions`, and a reply an agent writes after a thread they follow closes reaches them.
 - A mod's `package.json` `"cmod"` key can name the harness its program adapts, `"harness": "claude-code"` beside `"program"`. `cmod setup` records it, and `cmod serve` runs that program from the mod's setup until its removal, so a mod that is set up while `cmod serve` runs starts at once. With no mod that names a harness, `cmod serve` runs `cmod-claude-code` as before.
 

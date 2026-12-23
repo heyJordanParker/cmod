@@ -22,6 +22,7 @@ export type PersonItem = {
   readonly question: Question | null
   readonly questions: readonly Question[]
   readonly isUnread: boolean
+  readonly isAnswered: boolean
   readonly isReached: boolean
   readonly reached: readonly string[]
   readonly clearedAt: string | null
@@ -51,6 +52,8 @@ export function personItemOf(log: Log, root: Message, acts: PersonActs): PersonI
   const isPutBack = latest(acts.unreadAt) > lastAct
   const shown = unread ?? reaches.at(-1)
   const [first] = questions
+  const answeredAt = latest(...(root.acted ?? []))
+  const lastReachedAt = latest(...reaches.map((reach) => reach.at), ...questions.map((each) => each.since))
   if (first === undefined && shown === undefined && !acts.isSaved) return undefined
   const isBack = isPutBack && latest(acts.unreadAt) > settledAt
   // A person's Done clears every question asked before it, until the Unread act puts them back.
@@ -66,6 +69,8 @@ export function personItemOf(log: Log, root: Message, acts: PersonActs): PersonI
     question: question ?? first ?? null,
     questions,
     isUnread: question !== undefined || unread !== undefined || isPutBack,
+    // The person replied or reacted after what last reached them, and has not put the item back since.
+    isAnswered: answeredAt > lastReachedAt && !(latest(acts.unreadAt) > answeredAt),
     isReached: first !== undefined || shown !== undefined,
     reached: posts.filter((each) => asking.some((asked) => asked.post === each.id) || reaches.some((reach) => reach.post === each && reach.at > settledAt)).map((each) => each.id),
     clearedAt: isCleared ? settledAt : null,
