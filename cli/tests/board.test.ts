@@ -756,6 +756,23 @@ test("the person's answer on a task blocked on them reaches the task's ended ass
   expect((await board.inboxItems(worker, {})).items).toMatchObject([{ thread: task.id, reasons: ['task', 'thread'], unreadTask: 'ready' }])
 })
 
+test("an untagged reply of an agent that answers a running agent's post wakes it only when it follows the thread, and still lands in its inbox", async () => {
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => true } })
+  const root = await board.post(null, 'work', { text: 'what slows the suite?' })
+  const asked = await board.reply(lead, root.id, `@${worker.slice(0, 8)} can you measure it?`)
+  wakes.length = 0
+
+  await board.reply(worker, root.id, 'thanks, noted')
+  const heard = wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])
+  await board.inboxFollow(lead, root.id)
+  await board.reply(worker, root.id, 'it is the cli suite')
+
+  expect(heard).toEqual([])
+  expect((await board.inboxItems(lead, {})).items).toMatchObject([{ thread: root.id, reasons: expect.arrayContaining(['answer']) }])
+  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([[lead, 'it is the cli suite']])
+  expect(asked.id).toBeDefined()
+})
+
 test('a thread a session started wakes it at each reply while it runs, and resumes it no more once it ended', async () => {
   let isWorkerRunning = true
   const { board, wakes } = await boardOn({ sessions: { runs: async (session) => session === worker && isWorkerRunning } })
@@ -1239,6 +1256,19 @@ test('a task blocked by a reply is ready once someone answers that reply, and no
   const after = await board.thread(null, task.id)
 
   expect([stateOf(before.message), stateOf(after.message)]).toEqual(['waiting', 'ready'])
+})
+
+test("a task blocked by a reply wakes its assignee once an agent answers that reply, with the task ready and no wake for the answer itself", async () => {
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
+  const talk = await board.post(null, 'work', 'the design')
+  const question = await board.reply(lead, talk.id, `@[person+${worker}] which port?`)
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'open the port', for: lead })
+  await board.tasksBlockedBy(lead, task.id, { by: question.id })
+  wakes.length = 0
+
+  await board.reply(worker, talk.id, '8443')
+
+  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).type])).toEqual([[lead, 'task.ready']])
 })
 
 test('a task blocked by a check runs it every 10 minutes in its folder, and is ready once it exits 0', async () => {
