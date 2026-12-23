@@ -16,17 +16,18 @@ This is cmod's part. How computers connect, a move, and the backup are anyhost's
 
 ### Three rules for every call
 
-1. **You name what, never where.** A session, a post, a file. cmod looks on this computer, then asks the computer that has it, then reads the backup.
-2. **One call for each thing people do, named after it.** `close` closes a task, `react` reacts. `update` and `edit` only change what something says or is called.
-3. **A computer that is off changes no call.** A read answers from the backup. A change is taken at once and happens when that computer is back, as a letter does. Only
-   `move` gets a session going before that.
+1. **You name what, never where.** A session, a post, a file. cmod looks on this computer, then asks the computer that has it, then reads the backup. Only `start` and `move`
+   name a computer, because there the person chooses it.
+2. **One call for each thing people do, named after it.** `complete` completes a task, `react` reacts. `update` and `edit` only change what something says or is called.
+3. **A computer that is off changes no call.** A read answers from the backup. A change is taken at once, shows on every computer at once, and happens when that computer is
+   back. Only `move` gets a session going before that.
 
 ## Sessions, in the cmod program
 
 ### Capabilities
 
 None changes. The list, whole, is "Sessions" in `cli/Capabilities.md`: find, search, read, start, start from another's conversation, send, stop, end, restart, delete, move, change,
-shorten, keep on screen, read why it ended, see who started it, read its cost, and for an agent wait, follow, use a tool or a screen, and script.
+shorten, keep on screen, read why it ended and who started it, its cost, and for an agent wait, follow, use a tool or a screen, and script.
 
 ### Precedent
 
@@ -41,42 +42,15 @@ the machine that runs it. One noun, one verb for each action.
 
 ### API changes
 
-What an agent can call, whole. A mod calls the same names on `sessions`.
+The whole list, what each old name becomes, and how long each call takes, is in [calls.md](calls.md).
 
-```text
-cmod sessions
-  list      search      read       follow        find sessions, and what was said in them
-  start     send        stop       end           run one
-  open                                           show one, here or in the app
-  move      update      delete                   move it, rename it, delete it
-  compact   reload      restart                  shorten it, load new mods, start it anew
-  wait      current     call                     wait for one, which one am I, use a tool in one
-```
+**A change waits for its computer in one place.** It is a document in the database that every computer has, one for each session and each thing changed, with the time
+he changed it. So:
 
-```diff
-- release                          end. A message or an open starts the session again
-- attach                           open --here
-- harnesses                        cmod computers list names them for each computer
-- export, import, index, visit     no commands. The move, the backup, and the apps call them
-- cmod task start, cmod task stop  cmod sessions start, cmod sessions stop
-- anyhost's list, tell, new, open, move, fork, sleep, restart, delete
-```
-
-`fork` is `start --from <session>`. Sleep is `end`.
-
-`update` sets what a session is, and nothing it does: title, model, effort, agent, color, tags, pinned, archived, and a mod's own metadata. All of them stay.
-
-**A session whose computer is off:** a change is stored here at once, and each read lays it over what the backup says, as `kubectl get` shows the wanted state. So an agent reads its own change
-back. The row says "waits for Mac Studio" until that computer is back and has it.
-
-**How long a call takes,** on Jordan's Mac at the load it has:
-
-| Call | Now | After |
-| --- | --- | --- |
-| a session of this computer | 0.14 s | the same. It asks nobody |
-| a session of another one | one round trip more | the same. cmod knows from the running list whom to ask, and asks only that one |
-| the list of every project | 1.4 to 2.9 s, of which 2.3 s are this computer alone | under 0.5 s, by #th_xgqydsaojyaz. Another computer's list is kept here in memory, as today, and is never waited for |
-| a session of a computer that is off | not measured, because all three are on | measured in the checks below |
+- Every computer lays it over what it knows of the session.
+- Two changes of the same thing are two writes of one document, and the later time holds. Each message is a document of its own, so none replaces another.
+- The computer the session lives on applies it, then deletes the document. After a move off a dead computer, that is the new one at once.
+- His marks, such as pinned and settled, need no computer. They are his documents, and hold at once.
 
 ### Depends on
 
@@ -90,44 +64,16 @@ None changes here. The list, whole, is "The Board" in `cli/Capabilities.md`. The
 
 ### Precedent
 
-- **What you call:** Vercel Board, as today, and every name it has stays: `tasks complete`, `fail`, `cancel`, `inbox follow`, and `inbox unfollow` too. Agents know them.
+- **What you call:** Vercel Board, as today. A name of it that does one thing stays, and each word that starts something keeps the word that ends it: `follow` and `unfollow`,
+  `snooze` and `unsnooze`, `pause` and `resume`. The names that go are in calls.md, each with the call that does its work. Its `inbox add` and `remove` are `save` and `unsave` here, as today.
 - **How it is stored and copied:** CouchDB, as today. Each computer has the whole database, and asks another for its changes since the last one it saw. A Board change is a
   new document and never an edit, so two computers never disagree on one.
 
 ### API changes
 
-What an agent can call, whole:
+The whole list, and what each old name becomes, is in [calls.md](calls.md). 50 calls, 3 of them for the accounts, for 55 today.
 
-```text
-cmod board
-  list      read        post       reply
-  edit      react       label      move   delete
-  follow                                         each change as it happens
-
-cmod board tasks       list  create  claim  release  assign  block  unblock  complete  fail  cancel  reopen
-cmod board channels    list  create  rename  archive  unarchive  delete
-cmod board schedules   list  create  edit  pause  resume  delete
-cmod board inbox       list  done  unread  snooze  save  follow  unfollow  level  pause
-cmod board accounts    list  create  delete
-cmod board files       upload  download
-```
-
-47 calls, 3 of them for the accounts, for 55 today. Only what does the same as another call goes:
-
-```diff
-- tasks renew                      cmod serve renews a claim itself, as it does today
-- inbox mark, mark all, catch-up   inbox done and unread, for one thread or all. Reading a post marks it read
-- inbox settings                   inbox level, which prints each level when it gets none
-- inbox unsave, unsnooze, resume   save, snooze, and pause take "off"
-- versions                         read --history
-- labels                           a list carries the names a post needs
-- poll, tail, wait, onEvent        follow
-- --board <name>                   a test user, by #th_hanlkqile7al
-```
-
-A mod also has two listeners that no agent sees: one that decides its agent's calls, and one that sees its own post before it is written.
-
-**How a post travels,** the whole of it:
+**How a post travels:**
 
 ```mermaid title="The Board on two computers"
 flowchart LR
@@ -153,50 +99,48 @@ flowchart LR
 | Record | How many | After | Why |
 | --- | --- | --- | --- |
 | posts, tasks, schedules, channels | 63,000 | on every computer | one thread has posts from three computers, so no single one can answer for it |
-| his own inbox | 3,500 | on every computer | he reads it on each of them |
-| what he set himself: pins, archives, tags, the order of his sidebar, settings, drafts | 1,460 | on every computer | they are his and no computer's, and he uses each app on all three |
-| the Workspace | 61 | on every computer | one layout for all of them |
-| the inbox of an agent | 121,000 | stays where the agent runs, and moves with it | nobody else reads it |
+| his own inbox | 3,500 | on every computer | he reads it on each |
+| what he set himself: pins, settled, snoozed, archives, tags, stages, sidebar order, settings, drafts | 1,460 | on every computer | they are his and no computer's, and he uses each app on all three |
+| the Workspace | 61 | on every computer | one layout for all |
+| the inbox of an agent | 121,000 | stays where the agent runs, and moves with its last session there | nobody else reads it. Its session on another computer reads it by rule 1 |
+| a change that waits for a computer | 0 | on every computer, until applied | he reads it on each |
 | a session's own record | 2,659 | stays with the session | its computer answers for it |
 
-cmod's copier carries the first four, all as documents of one database. anyhost's copier goes only when that runs, in the order below.
+cmod's copier carries these, but for an agent's inbox and a session's own record, as documents of one database. anyhost's copier goes only when that runs, in the order below.
 
 ### Depends on
 
 anyhost, for the link. With cmod alone, the Board is this computer's.
 
-## Everything else you can call, unchanged
-
-```text
-cmod computers   list                             add and remove are anyhost's: anyhost computers add, remove
-cmod workspace   list  close                      the spaces, tabs, and splits of all your computers
-cmod terminal    screen  press  show              a session's terminal
-cmod ui          list  draw  press  open  close   what mods show in a session
-cmod telemetry   sum  query                       what sessions cost and did
-cmod install, list, update, remove, and the other commands for mods
-```
-
-anyhost keeps two commands of its own, `anyhost computers` and `anyhost backup`, because without anyhost there is no other computer and no backup.
+**After a move off a computer that is off,** the agent's inbox comes from the backup, which holds it with the shared data. The inbox counts its own moves, one count for
+each agent. A computer that comes back compares that count before it wakes the agent, so one post wakes one agent.
 
 ## Overlaps
 
 - anyhost's `cmod/Sessions`, `cmod/Board`, `cmod/Move`, `cmod/Archive`, and `cmod/Repository` go. It gives cmod a link to each computer, and a way to read and write the
   backup.
-- `docs/designs/thread-level/design.md` brings `inbox level` for a thread, with `nothing`, in 33.16.0. This design only takes away the older names beside it.
-- `docs/designs/board-files/design.md` makes the two sizes of a picture. The sizes and the month stay.
+- `docs/designs/thread-level/design.md` brings `inbox level` for a thread. This design only takes away the older names beside it.
 - #th_yzljcxl2pn22 and #th_zh3qtvxugmeo fix how a message enters a session. They stay, because each computer still gives its agents their messages.
+- #th_k7mb65gunmtl makes `release` wait while a person has the session open, and #th_vdjcpkiucpzj uses that. So `release` stays beside `end`.
 
 ## UX changes
 
-None in an app. In a terminal, the names above.
+The line above a session's title names its computer. When a change or a message waits for a computer that is off, its right end says so:
+
+```diff
+- cmod · mac-studio
++ cmod · mac-studio                  ◷ Waits, offline
+  Fix the checkout                     you renamed it while the Mac Studio is off
+```
+
+Pinning a session also keeps it from being put to sleep.
 
 ## Architecture
 
 1. **One Precedent for each system?** kubectl for sessions, Vercel Board for the Board's calls, CouchDB for its storage.
 2. **Do they still hold?** Yes. The storage already keeps CouchDB's changes since a number.
 3. **From first principles:** a session has one computer that can answer for it, so it is asked. A thread has none, so every computer has it.
-4. **Does today's Architecture support it?** Yes. `cmod/Database` has the changes and the merge, and a message for a computer that is off already waits. The copier, an
-   `update` that waits, and the waking of an agent at home are new in cmod.
+4. **Does today's Architecture support it?** Yes. The copier, an `update` that waits, and the waking of an agent at home are new in cmod.
 
 **Order,** so that nothing anyone uses stops working:
 
@@ -213,16 +157,11 @@ None in an app. In a terminal, the names above.
 - One of the two is off: `read` gives its session from the backup, `send` and `update` are taken, and each has happened a minute after it is back.
 - A fresh agent gets only `cmod sessions --help` and `cmod board --help` and ten tasks, such as "finish this task" and "move this session to the Mac Studio". It picks the right call
   first in all ten.
-- With one computer off: `update --title`, then `list` and `read` show the new title at once, and the time of each is posted.
+- With one computer off: `update --title` on a second one, then `list` and `read` show the new title on the second and the third at once. A later title set on the third
+  holds on both, and is the one the session has once its computer is back. The time of each read is posted.
+- After the update he sees the same pins as before.
 - Every old name still answers after step 3, by the tests of today.
-- The database on Jordan's Mac before and after, in records and MB.
 
 ## Done when
 
 The checks pass, and the old names are gone in a release.
-
-## Revisions
-
-1. This design.
-2. `threads` went, and an update of a session whose computer is off waits.
-3. Every name of Vercel Board stays. kubectl is the Precedent for sessions. What is copied names every kind of record, and a change reads back at once.
