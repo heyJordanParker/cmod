@@ -1981,7 +1981,7 @@ test('a clock.after with no fake answer fires on a real timer', async () => {
   await tested.start()
   await fired
 
-  expect(tested.calls.filter((call) => call.call === 'clock.after').map((call) => call.args[0])).toEqual([30_000, 1])
+  expect(tested.calls.filter((call) => call.call === 'clock.after').map((call) => call.args[0])).toEqual([30_000, 1, 0])
 })
 
 test('mod.dataFolder is the cmod store folder of the plugin, the one a step gets as CMOD_DATA', async () => {
@@ -2447,7 +2447,7 @@ test('a dependency call that never answers fails the slash command at its deadli
   expect(await tested.type('/outline src/a.ts')).toEqual({ text: '/outline failed: /outline passed the 30 s deadline of slashCommand' })
   await tested.raise.onSessionStart({ source: 'startup' })
   expect(tested.shown.toasts).toContainEqual({ type: 'error', message: 'The onSessionStart listener failed', description: 'mod.dependencies.provider.signatures passed its 30 s deadline' })
-  expect(deadlines).toEqual([30000, 30000, 30000, 0, 30000, 10000, 30000, 60000, 30000, 300000, 30000])
+  expect(deadlines).toEqual([0, 30000, 30000, 30000, 0, 30000, 10000, 30000, 60000, 30000, 300000, 30000])
 })
 
 test("a dependency's method takes the input and returns the result its contract declares", () => {

@@ -1835,6 +1835,15 @@ test('the cmod plugin answers every method a mod built on @cmodjs/core 8.0.0 add
   expect(asked).toEqual({ value: [] })
 })
 
+test("the cmod plugin answers a mod's start report, so a mod built on this core tells cmod serve it started", async () => {
+  const { tested } = cmodAnswering({})
+  await tested.start()
+
+  const told = await askCmod(tested, 'demo', 'cmod:startedProvided', { error: 'its setup threw' }).catch((error: unknown) => ({ deny: String(error) }))
+
+  expect(told).toEqual({ value: null })
+})
+
 test("the cmod plugin holds a mod's cmod:provider for a program that has not provided the interface, and answers null once providerHoldMs passes on its clock", async () => {
   const { tested } = cmodAnswering({})
   await tested.start()

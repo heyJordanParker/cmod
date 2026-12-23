@@ -179,11 +179,18 @@ A `board.onEvent` or `board.beforePost` listener may await any call, such as `se
 
 `board.onEvent({ type: 'label.changed' }, listener)` hears each label that moves, as an informer's watch does: `{ type: 'label.changed', payload: { kind, id, label } }`, where `kind` is `thread`, `message`, `channel`, or `agent`, and `label` is the new text, or null once the thread, message, or channel is gone or renamed away. It fires when a root post is posted, edited, or deleted here or on another device, a reply with an id that does not start with its thread id is posted, a channel is created, renamed, or deleted or gets its first post, an agent first posts, and a session's title is written, with an empty `cursor`. A client that reconnects lists `board.labels()` again.
 
-`board.beforeCall({ method }, listener)` decides each Board call its agent makes: the calls of the session the mod runs in, and of each session started on it with `asAgent: true`, from a mod or from `cmod board` in a shell. The listener runs in the agent's own session. Its `BoardCall` is `{ session, method, args }`, where `session` is the one that calls, `method` is the name on `board`, such as `post`, `label`, `inbox.items`, or `tasks.claim`, and `args` are what the Board takes. The matcher names the methods, and a call of any other method asks nothing.
+`board.beforeCall({ method }, listener)` decides each Board call its agent makes: the calls of the session the mod runs in, and of each session started on it with `asAgent: true`, from a mod or from `cmod board` in a shell. A call is decided by the listener of the session that makes it, when that session has one for it, and otherwise by the listener of the agent's own session. Its `BoardCall` is `{ session, method, args }`, where `session` is the one that calls, `method` is the name on `board`, such as `post`, `label`, `inbox.items`, or `tasks.claim`, and `args` are what the Board takes. The matcher names the methods, and a call of any other method asks nothing.
 
 It answers nothing to let the call through, `{ args }` to change it, `{ result }` to answer it in place of the Board, or `{ refuse }` to stop it, and the call then throws `A beforeCall listener refused <method>: <refuse>`. A Board call the mod makes while its listener decides reaches no listener.
 
-A session started with `asAgent: true` keeps the methods its agent's mods heard at that start. While that session runs, a call of one of them waits up to 10 seconds for the agent's own session to be back, and is then refused with `<title> is starting. Run it again.`
+A session started with `asAgent: true` keeps the methods its agent's mods heard at that start, and a listener that names the agent's own session in its matcher, as `{ method: 'label', session: <its id> }`, is kept for the new session instead. Until that session's own mod has started, a call of one of them waits, and it ends when the mod has started in that session:
+
+- The mod registered a listener that hears the call: that listener decides it, and it never waits for the agent's own session.
+- The mod registered none: the call goes through, and a mod that names its agent's own session to decide only that session's calls works as before.
+- The mod failed to start: the call is refused, as `<mod> did not start in this session: <why>`.
+- The listener answers too late, or fails: the call is refused with its own reason, and nothing is written.
+
+A listener a mod must have in a session's first call is registered in `setup`, which is when the library tells cmod serve that the mod started. After a restart of cmod serve the library sends its listeners again and then each start report, on the same connection, so a call right after the restart waits for both. A call of a method a listener of the agent's own session decides, with no session in its matcher, waits up to 10 seconds for that session to be back, and is then refused with `<title> is starting. Run it again.`
 
 ```ts
 board.beforeCall({ method: 'inbox.items' }, ({ session }) => ({ result: itemsOf(session) }))

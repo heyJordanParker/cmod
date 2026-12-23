@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- A Board call of a session started with `asAgent: true` is decided by the `board.beforeCall` listener its own mod registered for it, and waits for no other session. A mod that registers its listener in `setup` for its own session, with `session` in the matcher, answers the first call of every copy of its agent, also while the agent's own session is too slow to answer, where the call waited 10 seconds for it and was refused with `<title> is starting. Run it again.` The library tells cmod serve that a mod started, after `setup` returned and its listeners hold, or why it failed, and cmod serve holds each call until then.
+
 ### Removed
 
 - **Breaking:** a row of `sessions.list` and of `cmod sessions list --json` has no `branches` and no `instance`. A session an agent started names the session that started it in `parent`, and `sessions.get(id).instance` and the answer of `session(id)` still name the session an `asAgent` session joined.

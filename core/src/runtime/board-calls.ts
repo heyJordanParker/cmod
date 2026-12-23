@@ -1,5 +1,5 @@
 import { agentIdPattern, SessionId } from '../ids.js'
-import { listenerMs, listenerRestMs } from './deadline.js'
+import { listenerMs, listenerRestMs, longestMs } from './deadline.js'
 import { isHeardAt, type Implementation, type Listening } from './interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from './rpc.js'
 import type { SentMatcher } from '../utils/matcher.js'
@@ -8,7 +8,9 @@ import { messageOf } from '../utils/text.js'
 
 export type BoardListener = { readonly caller?: string; readonly matcher?: SentMatcher }
 
-export type AskedListener = Pick<Listening, 'id' | 'caller' | 'matcher' | 'timeoutMs' | 'onFailure'> & { readonly connection: object; readonly isLive: () => boolean; ask(payload: unknown, signal: AbortSignal): Promise<unknown> }
+export type AskedListener = Pick<Listening, 'id' | 'caller' | 'matcher' | 'timeoutMs' | 'onFailure'> & { readonly connection: object; readonly isOwn: boolean; readonly isLive: () => boolean; ask(payload: unknown, signal: AbortSignal): Promise<unknown> }
+
+export type Started = { readonly error: string | null }
 
 export const boardCallEvent = 'Call'
 
@@ -24,6 +26,8 @@ export function heardBoard({
   implementation,
   listeners,
   kept,
+  started,
+  isRegistered,
   nameOf,
   now,
   after,
@@ -32,6 +36,8 @@ export function heardBoard({
   readonly implementation: Implementation
   readonly listeners: (session: SessionId) => readonly AskedListener[]
   readonly kept: (session: SessionId) => readonly BoardListener[]
+  readonly started: (session: SessionId, caller: string | undefined) => Started | undefined
+  readonly isRegistered: (session: SessionId) => boolean
   readonly nameOf: (session: SessionId) => Promise<string>
   readonly now: () => number
   readonly after: (ms: number, run: () => void) => unknown
@@ -79,14 +85,29 @@ export function heardBoard({
     const hears = (listener: BoardListener) => isHeardAt(listener, [], payloadOf(given))
     const wanted = kept(session).filter(hears)
     const lost = new Set<object>()
-    const live = () => listeners(session).filter((listener) => hears(listener) && listener.isLive() && !lost.has(listener.connection))
-    const isUp = () => {
-      const up = live()
-      return wanted.every(({ caller }) => up.some((listener) => listener.caller === caller))
+    const live = () => {
+      const heardBy = listeners(session).filter((listener) => hears(listener) && listener.isLive() && !lost.has(listener.connection))
+      const decidingHere = new Set(heardBy.filter((listener) => listener.isOwn).map(({ caller }) => caller))
+      return heardBy.filter((listener) => listener.isOwn || !decidingHere.has(listener.caller))
     }
-    const until = now() + listenerMs
+    const isWaitingFor = ({ caller }: BoardListener) => !live().some((listener) => listener.caller === caller) && started(session, caller) === undefined
+    const namesSession = ({ matcher }: BoardListener) => isObject(matcher) && (matcher as Readonly<Record<string, unknown>>)['session'] === session
+    const own = wanted.filter(namesSession)
+    const others = wanted.filter((entry) => !namesSession(entry))
+    let seen = isRegistered(session)
+    const hasEnded = () => {
+      if (isRegistered(session)) seen = true
+      return seen && !isRegistered(session)
+    }
+    let until = now() + listenerMs
     for (;;) {
-      if (!isUp() && !(await met(isUp, Math.max(until - now(), 0)).promise)) return starting(session)
+      if (others.some(isWaitingFor) && !(await met(() => !others.some(isWaitingFor), Math.max(until - now(), 0)).promise)) return starting(session)
+      if (own.some(isWaitingFor)) {
+        if (!(await met(() => !own.some(isWaitingFor) || hasEnded(), longestMs).promise) || hasEnded()) return starting(session)
+        until = Math.max(until, now() + listenerMs)
+      }
+      const failed = wanted.find(({ caller }) => typeof started(session, caller)?.error === 'string' && !live().some((listener) => listener.caller === caller))
+      if (failed !== undefined) return refused(method, `${failed.caller ?? 'A mod'} did not start in this session: ${started(session, failed.caller)?.error}`)
       let args = given
       let isAgain = false
       for (const listener of live()) {
@@ -104,7 +125,7 @@ export function heardBoard({
         if (heard === 'late' || 'error' in heard) {
           const failed = heard === 'late' ? `beforeCall passed its ${ms / 1000} s timeout` : messageOf(heard.error)
           report(new Error(`${listener.caller ?? 'a mod'} did not decide ${method}: ${failed}`))
-          if (heard === 'late' && isWanted) return starting(session)
+          if (heard === 'late' && isWanted && !listener.isOwn) return starting(session)
           if (!canRest) return refused(method, failed)
           restingUntil.set(listener.connection, (restingUntil.get(listener.connection) ?? new Map<string, number>()).set(listener.id, now() + listenerRestMs))
           continue
