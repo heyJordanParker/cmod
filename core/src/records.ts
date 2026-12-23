@@ -867,7 +867,7 @@ export function mailLineOf(text: string): string | undefined {
   const posted = boardPostOf(body)
   const subject = subjectOf(posted?.text ?? body)
   const title = attribute('title')
-  const sender = posted !== undefined ? ` from ${posted.sender} in #${posted.channel}` : from === undefined ? '' : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`
+  const sender = posted !== undefined ? `${posted.sender === undefined ? '' : ` from ${posted.sender}`}${posted.channel === undefined ? '' : ` in #${posted.channel}`}` : from === undefined ? '' : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`
   return `Message ${id}${sender}${subject === '' ? '' : `: ${subject}`}`
 }
 
@@ -885,18 +885,44 @@ export function boardThreadsOf(body: string): readonly string[] | undefined {
   return items.flatMap((item) => (isObject(item) && typeof item['thread'] === 'string' ? [item['thread']] : []))
 }
 
-function boardPostOf(body: string): { readonly sender: string; readonly channel: string; readonly text: string } | undefined {
-  const parsed = boardEventOf(body)
-  if (!isObject(parsed) || parsed['type'] !== 'message.posted' || !isObject(parsed['message'])) return undefined
-  const { channel, text, author } = parsed['message']
-  if (typeof channel !== 'string' || typeof text !== 'string' || !isObject(author) || typeof author['name'] !== 'string') return undefined
-  const handle = author['kind'] === 'agent' && typeof author['handle'] === 'string' ? ` (${author['handle']})` : ''
-  return { sender: `${author['name']}${handle}`, channel, text }
+export type BoardPost = { readonly sender?: string; readonly channel?: string; readonly text: string }
+
+const personNamed = (person: unknown): string | undefined => {
+  if (!isObject(person) || typeof person['name'] !== 'string' || person['id'] === 'board') return undefined
+  const handle = person['kind'] === 'agent' && typeof person['handle'] === 'string' ? ` (${person['handle']})` : ''
+  return `${person['name']}${handle}`
+}
+
+const wordsOf = (type: string) => type.replace(/\./g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
+
+const labelsText = (payload: Record<string, unknown>): string => {
+  const set = isObject(payload['set']) ? Object.entries(payload['set']).map(([key, value]) => `${key}=${String(value)}`) : []
+  const unset = isTextList(payload['unset']) ? payload['unset'] : []
+  return [set.length === 0 ? '' : `now has ${set.join(', ')}`, unset.length === 0 ? '' : `no longer has ${unset.join(', ')}`].filter((part) => part !== '').join(' and ')
+}
+
+export function boardPostOf(body: string): BoardPost | undefined {
+  const event = boardEventOf(body)
+  if (!isObject(event) || typeof event['type'] !== 'string') return undefined
+  const message = isObject(event['message']) ? event['message'] : undefined
+  const channel = typeof message?.['channel'] === 'string' ? { channel: message['channel'] } : {}
+  const text = typeof message?.['text'] === 'string' ? message['text'] : undefined
+  const sender = personNamed(event['type'] === 'message.posted' ? (message?.['author'] ?? event['actor']) : event['actor'])
+  const from = sender === undefined ? {} : { sender }
+  if (event['type'] === 'message.posted' && text !== undefined) return { ...from, ...channel, text }
+  const payload = isObject(event['payload']) ? event['payload'] : {}
+  const clause = event['type'] === 'task.ready' ? ' is ready for you' : event['type'] === 'task.assigned' ? ' is assigned to you' : event['type'] === 'labels.changed' && labelsText(payload) !== '' ? ` ${labelsText(payload)}` : undefined
+  if (text === undefined) return { ...from, ...channel, text: wordsOf(event['type']) }
+  if (clause !== undefined) return { ...from, ...channel, text: `${subjectOf(text, mailSubjectMax - clause.length)}${clause}` }
+  return { ...from, ...channel, text: `${wordsOf(event['type'])}: ${subjectOf(text)}` }
 }
 
 const mailSubjectMax = 120
 
-function subjectOf(body: string): string {
-  const first = body.split('\n').find((line) => line.trim() !== '')?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim() ?? ''
-  return first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first
+export function subjectOf(body: string, max = mailSubjectMax): string {
+  const first = body.split('\n').find((line) => line.trim() !== '')?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim() ?? ''
+  if (first.length <= max) return first
+  const head = first.slice(0, max - 1)
+  const space = head.lastIndexOf(' ')
+  return `${(first[max - 1] === ' ' || space < 1 ? head : head.slice(0, space)).trimEnd()}…`
 }
