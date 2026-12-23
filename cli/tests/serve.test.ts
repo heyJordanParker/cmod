@@ -978,6 +978,69 @@ test.concurrent('a failure cmod serve reports reaches the Log from its own file,
   expect(file).toEqual(logged)
 })
 
+type Logged = { readonly mod: string; readonly id: string; readonly level: string; readonly message: string; readonly at: string; readonly firstAt?: string; readonly count?: number; readonly session?: string; readonly versions?: { readonly program?: string }; readonly contact?: unknown }
+
+const logAdd = (override: object = {}) => ({ mod: 'cmod-herdr-ui', id: 'open:s1', level: 'error', message: 'Herdr could not open a session', details: 'ENOENT: no such session', at: '2026-12-23T10:00:00.000Z', ...override })
+
+const loggedOf = async (home: string, ...args: string[]) => JSON.parse((await cmod(home, 'log', ...args, '--json')).stdout) as Logged[]
+
+test.concurrent("a program adds a failure to the Log over cmod serve, and cmod log prints its message, details, and versions, and --json holds its session and contact", async () => {
+  const { home, client, stopped } = await servedHome()
+
+  await client.request('cmod/Log.add', [logAdd({ version: '0.4.1', session: '6b0c2a0e-3f43-4d6c-9a43-3a1f5d2f1111', contact: { kind: 'github', repository: 'heyJordanParker/cmod-herdr-ui' } })])
+  await stopped()
+  const printed = (await cmod(home, 'log', 'cmod-herdr-ui')).stdout
+
+  expect(printed).toContain('Herdr could not open a session')
+  expect(printed).toContain('ENOENT: no such session')
+  expect(printed).toContain('cmod program 0.4.1')
+  expect(printed).not.toContain('Claude Code')
+  expect(await loggedOf(home, 'cmod-herdr-ui')).toEqual([expect.objectContaining({ mod: 'cmod-herdr-ui', level: 'error', session: '6b0c2a0e-3f43-4d6c-9a43-3a1f5d2f1111', count: 1, contact: { kind: 'github', repository: 'heyJordanParker/cmod-herdr-ui' }, versions: expect.objectContaining({ program: '0.4.1' }) })])
+})
+
+test.concurrent('a program adds the same failure at two times, and the Log counts 2, and an add of either time again counts nothing', async () => {
+  const { home, client, stopped } = await servedHome()
+
+  for (const at of ['2026-12-23T10:00:00.000Z', '2026-12-23T11:00:00.000Z', '2026-12-23T10:00:00.000Z', '2026-12-23T11:00:00.000Z']) await client.request('cmod/Log.add', [logAdd({ at })])
+  const counted = await Promise.resolve(cmod(home, 'log', '--json')).then(({ stdout }) => JSON.parse(stdout) as Logged[])
+  await client.request('cmod/Log.add', [logAdd({ at: '2026-12-23T09:00:00.000Z' })])
+  await stopped()
+
+  expect(counted).toEqual([expect.objectContaining({ count: 2, firstAt: '2026-12-23T10:00:00.000Z', at: '2026-12-23T11:00:00.000Z' })])
+  expect(await loggedOf(home)).toEqual([expect.objectContaining({ count: 3, firstAt: '2026-12-23T09:00:00.000Z', at: '2026-12-23T11:00:00.000Z' })])
+})
+
+test.concurrent('a program adds a failure after cmod serve started again, and the entry says when the failure happened', async () => {
+  const first = await servedHome()
+  await first.stopped()
+  const { client, stopped } = await servedHome({}, first.home)
+
+  await client.request('cmod/Log.add', [logAdd({ at: new Date(Date.now() - 3_600_000).toISOString() })])
+  await stopped()
+
+  const [entry] = await loggedOf(first.home)
+
+  expect(Date.now() - Date.parse(entry?.at ?? '')).toBeGreaterThan(3_500_000)
+})
+
+test.concurrent('two failures a program adds at the same moment are both in the Log', async () => {
+  const { home, client, stopped } = await servedHome()
+
+  await Promise.all([client.request('cmod/Log.add', [logAdd({ id: 'open:s1' })]), client.request('cmod/Log.add', [logAdd({ id: 'open:s2', message: 'Herdr could not open another session' })])])
+  await stopped()
+
+  expect((await loggedOf(home, 'cmod-herdr-ui')).map((entry) => entry.id).toSorted()).toEqual(['open:s1', 'open:s2'])
+})
+
+test.concurrent('cmod serve refuses an add with a level that is neither error nor warning, with no mod, or with no time, and says what is missing', async () => {
+  const { client, stopped } = await servedHome()
+
+  const refused = await Promise.all([logAdd({ level: 'info' }), logAdd({ mod: undefined }), logAdd({ at: undefined })].map((entry) => client.request('cmod/Log.add', [entry]).catch((error: unknown) => (error as Error).message)))
+  await stopped()
+
+  expect(refused).toEqual([expect.stringContaining('Its level is neither'), expect.stringContaining('It got no mod'), expect.stringContaining('It got no at')])
+})
+
 test.concurrent('cmod serve sets aside a Log file a cut write left unreadable at its start, and leaves one still being written, so the Log reads every other file with no skip', async () => {
   const home = await servedFiles(await temporaryHome())
   const log = join(home, '.local/share/cmod/data/cmod/log')

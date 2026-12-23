@@ -136,6 +136,8 @@ export const storeInterface = 'cmod/Store'
 
 export const databaseInterface = 'cmod/Database'
 
+export const logInterface = 'cmod/Log'
+
 export const workspaceInterface = 'cmod/Workspace'
 
 export const archiveInterface = 'cmod/Archive'
@@ -873,6 +875,7 @@ export function routeSessions({
   terminalRecords,
   files,
   database,
+  log,
   board,
   workspace,
   telemetry,
@@ -899,6 +902,7 @@ export function routeSessions({
   readonly files?: Implementation
   readonly board?: Implementation
   readonly database?: Implementation
+  readonly log?: Implementation
   readonly workspace?: Implementation
   readonly telemetry?: Implementation
   readonly agents?: Implementation
@@ -1202,7 +1206,7 @@ export function routeSessions({
     }
   }
 
-  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface) || (database !== undefined && name === databaseInterface) || (workspace !== undefined && name === workspaceInterface) || (telemetry !== undefined && name === telemetryInterface) || (agents !== undefined && name === agentsInterface)
+  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface) || (database !== undefined && name === databaseInterface) || (log !== undefined && name === logInterface) || (workspace !== undefined && name === workspaceInterface) || (telemetry !== undefined && name === telemetryInterface) || (agents !== undefined && name === agentsInterface)
 
   const endOf = (reason: EndReason, by?: string, message?: string): SessionEnd => sessionEnd(reason, now(), by, message)
 
@@ -2854,7 +2858,7 @@ export function routeSessions({
     },
     initialOf: async (listening) =>
       names.includes(listening.interface) && listening.event === 'Change' ? (await Promise.all(await listSessions(listening.initial))).map((data) => ({ args: [data.id], payload: { session: data.id, part: 'running', sequence: latestOf(data.id), data } satisfies SequencedChange })) : [],
-    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(database === undefined ? {} : { [databaseInterface]: database }), ...(workspace === undefined ? {} : { [workspaceInterface]: workspace }), ...(telemetry === undefined ? {} : { [telemetryInterface]: telemetry }), ...(agents === undefined ? {} : { [agentsInterface]: agents }), ...(heardCalls === undefined ? {} : { [boardInterface]: heardCalls.implementation }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
+    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(database === undefined ? {} : { [databaseInterface]: database }), ...(log === undefined ? {} : { [logInterface]: log }), ...(workspace === undefined ? {} : { [workspaceInterface]: workspace }), ...(telemetry === undefined ? {} : { [telemetryInterface]: telemetry }), ...(agents === undefined ? {} : { [agentsInterface]: agents }), ...(heardCalls === undefined ? {} : { [boardInterface]: heardCalls.implementation }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
     onHeld: (listening) => {
       if (listening.interface === boardInterface) heardCalls?.moved()
       return listening.interface === filesInterface ? onFilesWatched() : undefined

@@ -56,6 +56,7 @@ import type { CostSources } from './costs.js'
 import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, type CostPage, type TelemetryPage } from './telemetry.js'
 import { agentCatalogs, projectRootOf, type WithAgent } from './agents.js'
 import { openStore, serveDatabase } from './database.js'
+import { serveLogAdd } from './log.js'
 import { boardDatabase } from './board/stream.js'
 import { crashWindowMs, created, maxCrashStarts } from '@cmodjs/core/src/session/record.js'
 import { sessionRecords, sessionsDatabase, type Launch, type ProgramExit, type SessionRecord, type SessionRecords } from './session-records.js'
@@ -744,6 +745,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     terminalRecords: (session) => words.get(session),
     files: serveFiles({ fs: nodeFiles, yaml: bunYaml, warn: (message) => report('skipped a file while it found files for a mod', new Error(message), 'warning') }),
     database: serveDatabase(store),
+    log: serveLogAdd(storeFolder(process.env)),
     workspace: serveWorkspace(workspace),
     agents: agents.implementation,
     telemetry: serveTelemetry(telemetry, {
