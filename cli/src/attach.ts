@@ -145,6 +145,7 @@ async function attached(sessions: Sessions, id: SessionId): Promise<number> {
   for (;;) {
     const session = opened ? await sessionWithProcess(sessions, id) : await readSession(sessions, id)
     opened = false
+    const ran = session.process?.id
     const target = await terminalTarget(session, endedProcess)
     if (target === undefined) {
       const followed = await follow(sessions, session, endedProcess).catch(async (error: unknown) => {
@@ -166,6 +167,6 @@ async function attached(sessions: Sessions, id: SessionId): Promise<number> {
       if (exitCode !== 0) throw new Error(`hc attach ${target} exited ${exitCode}.`)
       return 0
     }
-    endedProcess = session.process?.id
+    endedProcess = ran
   }
 }

@@ -3,7 +3,7 @@ import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Sessions } from '@cmodjs/core/src/mod.js'
 import { sessionWithProcess } from '../src/attach.js'
-import { cmod, cmodWith, deleteTemporaryHomes, fakeHarness, fakeSession, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, fakeHarness, fakeSession, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, temporaryHome, waitFor, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -178,6 +178,32 @@ test('a process another client opens while attach draws the session is attached 
 
   expect(opened.exitCode).toBe(0)
   expect(finished.exitCode).toBe(0)
+  expect(await attached(home)).toEqual(['t7', 't9'])
+  await rm(join(home, '.claude/sessions/777.json'), { force: true })
+})
+
+test('a restart that lists the new process before the old terminal ends leaves the pane attached to the new terminal', async () => {
+  const home = await runningInTerminal()
+  await writeFiles(home, { 'hc-attach-effect-t7': 'until [ -e "$HOME/hc-go" ]; do :; done; rm "$HOME/.claude/sessions/1.json"; touch "$HOME/hc-finished-t7"' })
+  const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
+  await waitFor(join(home, 'hc-attached'))
+
+  await writeFiles(home, {
+    '.claude/sessions/777.json': recordOf(home, 'owned', process.ppid),
+    'hc-terminals.json': `${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { terminals: [{ address: 't7', pid: process.pid }, { address: 't9', pid: process.ppid }] } })}\n`,
+  })
+  for (;;) {
+    const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--running', '--json')).stdout) as { process?: { pid: number } }[]
+    if (listed.some((session) => session.process?.pid === process.ppid)) break
+    await Bun.sleep(100)
+  }
+  await writeFiles(home, { 'hc-go': '' })
+  const deadline = Date.now() + 10_000
+  while (!(await attached(home)).includes('t9') && Date.now() < deadline) await Bun.sleep(100)
+  void attaching.child.stdin.write('q')
+  await attaching.child.stdin.flush()
+  await attaching.done
+
   expect(await attached(home)).toEqual(['t7', 't9'])
   await rm(join(home, '.claude/sessions/777.json'), { force: true })
 })
