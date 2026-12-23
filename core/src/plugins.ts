@@ -23,6 +23,14 @@ export type PluginChange =
   | { readonly type: 'install'; readonly name: string; readonly version?: string }
   | { readonly type: 'update' | 'remove' | 'enable' | 'disable' | 'autoUpdate'; readonly plugin: Plugin }
 
+export type Release = {
+  readonly plugin: Plugin
+  readonly repository: string
+  readonly tag: string
+  readonly archive: { readonly url: string; readonly sha256: string }
+  readonly dependencies: readonly { readonly name: string; readonly repository: string; readonly description?: string }[]
+}
+
 export type TextFile = File & { readonly text: string }
 
 export type SettingChange = { readonly key: string; readonly value: JsonValue; readonly in: 'user' | 'project' | 'local'; readonly project: Project }

@@ -5802,6 +5802,36 @@ test("a program's Connection.call to a provider that never answers rejects once 
   expect(computer.reported).toEqual([])
 })
 
+test("cmod serve ends a call to a harness provider after 30 s, and a call to changePlugin, link, unlink, test, or types after 600 s", async () => {
+  const computer = servedComputer()
+  const provider = connectRpc({
+    call: addressCall(computer.fetch, 'unix:/store/serve.sock'),
+    handle: (method) => (method.startsWith('cmod/Harness.') ? new Promise(() => undefined) : null),
+    clock: retriesAtOnce,
+  })
+  await provider.request('$/provide', { interface: 'cmod/Harness', mod: 'cmod-claude-code', program: 'adapter' })
+  const identity = { mod: 'cmod-claude-code', program: 'adapter' }
+  const outcomes = new Map<string, string>()
+  const ask = (method: string) =>
+    void computer.serve.providers.call({ interface: 'cmod/Harness', method, args: [], ...identity }, undefined).then(
+      () => void outcomes.set(method, 'resolved'),
+      (error: unknown) => void outcomes.set(method, (error as Error).message),
+    )
+  const methods = ['capabilities', 'launch', 'changePlugin', 'link', 'unlink', 'test', 'types']
+  for (const method of methods) ask(method)
+  await isDoneWithin(() => false)
+  computer.clock.pass(30_000)
+  await isDoneWithin(() => outcomes.size === 2)
+  const at30 = Object.fromEntries(outcomes)
+  computer.clock.pass(570_000)
+  await isDoneWithin(() => outcomes.size === methods.length)
+  for (const each of [provider]) await each.close()
+  computer.serve.close()
+
+  expect(at30).toEqual({ capabilities: 'cmod/Harness.capabilities passed its 30 s deadline', launch: 'cmod/Harness.launch passed its 30 s deadline' })
+  expect(Object.fromEntries(outcomes)).toEqual(Object.fromEntries(methods.map((method) => [method, `cmod/Harness.${method} passed its ${['capabilities', 'launch'].includes(method) ? 30 : 600} s deadline`])))
+})
+
 test("the cmod plugin's call to a program's provider for a session mod rejects once its clock passes 30 s, and cancels the provider's request", async () => {
   const computer = servedComputer()
   const { provider, heard } = await silentEcho(computer)

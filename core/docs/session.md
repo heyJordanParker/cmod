@@ -86,7 +86,7 @@ A harness is the program a session runs in, such as Claude Code or Codex. Each h
 
 ```ts
 type Harness = {
-  capabilities(): { harness: string; canFork: boolean; canResume: boolean }
+  capabilities(): { harness: string; canFork: boolean; canResume: boolean; sessionVariable?: string }
   launch(intent: LaunchIntent): LaunchSpec
   fork(source: string, options?: { at?: string; native?: string }): string
   end(session: SessionWire): { isEnded: boolean }
@@ -94,10 +94,10 @@ type Harness = {
   exportSession(native: string, to: { path: string; since?: string }): { cursor: string }
   importSession(from: { paths: string[]; cwd?: string; native?: string; title?: string }): { native: string }
   readExports(exports: string[], part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state', options?: { task?: string; turn?: string; after?: string; around?: string; surrounding?: number; context?: number; last?: number; all?: true }): unknown
-  list(): HarnessRunning[]
+  list(): (HarnessRunning & { carries?: string })[]
   sessions(): HeldSession[]
   changes(native: string, options: { after: string | null }): ChangePage
-  messages(places: string[]): (Message | null)[]
+  messages(native: string, places: string[]): (Unplaced | null)[]
   plugins(folder?: Folder): Plugin[]
   changePlugin(change: PluginChange): Plugin | null
   configurePlugin(plugin: Plugin, options: Record<string, string | null>): null
@@ -107,10 +107,11 @@ type Harness = {
   test(checkout: Folder): Refusal | { hasTests: boolean }
   types(checkout: Folder): TextFile[]
   pluginFiles(checkout: Folder, use: 'link' | 'release'): TextFile[]
+  releaseFiles(release: Release): TextFile[]
   changeSettings(mod: { name: string }, changes: SettingChange[]): File[]
   hotkeys(): BoundKey[]
   bindKeys(mod: { name: string }, keys: BoundKey[]): { bound: BoundKey[]; kept: BoundKey[] }
-  linkRules(project: Project, mods: Plugin[]): LinkedRules[]
+  linkRules(project: Project, mods: { name: string; folder?: Folder }[]): { linked: LinkedRules[]; placed: string[]; removed: string[]; watched: (File | Folder)[] }
   configRoot(): Folder
   events: { Change: { harness: string; native: string; part: 'discovered' | 'messages' | 'status' | 'running' | 'ended' } }
 }
@@ -123,8 +124,10 @@ type HarnessSession = {
 type Request = { model: string; kind: 'turn' | 'subagent' | 'compaction' | 'other'; input: number; output: number; cacheRead: number; cacheCreation: number; costUsd: number | null; durationMs: number | null }
 type HarnessRunning = { native: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; hasBackgroundWork: boolean; waitingFor?: { dialog: string }; cwd: string; title?: string; isHosted: boolean }
 type HeldSession = { native: string; revision: string }
-type ChangePage = { changes: { change: SessionChange; place: string | null; request?: Request }[]; session: SessionFacts; cursor: string; isRestart: boolean; isLast: boolean }
-type SessionFacts = { title: string | null; model: string | null; color: string | null; agentType: string | null; cwd: string | null; forkedFrom: string | null }
+type ChangePage = { changes: { change: SessionChange; place: string | null; request?: Request }[]; places?: string; session: SessionFacts; cursor: string; isRestart: boolean; isLast: boolean }
+type SessionFacts = { title: string | null; model: string | null; color: string | null; agentType: string | null; cwd: string | null; forkedFrom: string | null; effort: string | null }
+type Handover = { files: { path: string; offset: number }[]; state: ConversationState; session: SessionFacts; messages: string }
+type Release = { plugin: Plugin; repository: string; tag: string; archive: { url: string; sha256: string }; dependencies: { name: string; repository: string; description?: string }[] }
 type LaunchIntent = { kind: 'start' | 'resume'; native: string; cwd: string; prompt?: string; title?: string; model?: string; effort?: string; agentType?: string; agent?: { name: string; description: string; color: Color | null; tools: Tool[] | null; settings: AgentSettings }; instructions?: string; permissions?: { deny: string[]; ask: string[] }; telemetry?: { endpoint: string }; parent?: string; forkedFrom?: string; metadata?: JsonValue; color?: string; options?: Record<string, string>; isBackground?: boolean; trial?: { settingsFrom: Folder } }
 type LaunchSpec = { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
 type PluginSource = { type: 'github'; repository: string } | { type: 'folder'; folder: Folder }
@@ -145,8 +148,10 @@ type LinkedRules = { mod: string; folder: Folder; rules: { name: string; isGloba
 - `fork` writes a copy of the session's conversation, whole or through the message `at` names, under the id `native` names or a new one, and answers the copy's id, which `cmod serve` then launches with `kind: 'resume'`. A start with an `id` and a `fork` passes that id as `native`.
 - `sessions` answers every session the harness holds, running or ended, each with a `revision` that changes when its conversation does, as `docker ps --all` lists stopped containers too.
 - `changes` answers what happened in one session after the `cursor` of an earlier page, or from its start with `after: null`: each message, each start and end of a turn, a context, and a subagent, each goal, and each usage. A model reply's change carries its `request`. `place` is the harness's own name of a message, null for any other change. `isLast` is false while more pages follow, and `isRestart` is true when the page starts the session again, because the harness no longer reads on from that cursor. `session` is what the conversation says of itself so far.
-- `messages` reads single messages again by the `place` that `changes` gave each, null for one the harness no longer has.
+- `messages` reads single messages of one session again by the `place` that `changes` gave each, in the same order, null for one the harness no longer has. On the first page of a switch, `places` holds one `place` per message in one text, a line each, so a session of a million messages crosses in one string, never a list.
+- A switch to this harness gives the first `changes` of a session a `Handover` as JSON in `after`: the files the conversation is in with the offset each is read to, its `state`, its `SessionFacts`, and one line for each message, `<index in files>:<offset>:<length>:<part>`. `effort` is the effort a person chose. A session still rebuilding is handed over by no one, because its offsets do not match its state.
 - `list` answers every process the harness runs now, as `docker ps` does, with the harness's own words already turned into `status`. `cmod serve` keeps that list in memory and reads it again after each `Change`, so no client reads a harness's files. `isHosted` is true for a process the harness hosts itself, such as a Claude Code background session, which `cmod serve` ends only through the harness's `end`, never by signal.
+- `carries` names the session whose conversation a process runs under a new id, as the process of a resumed background session does, and `sessionVariable` names the environment variable in which a process of the harness holds the id of its session.
 - `end` ends the session's process and answers whether one ended.
 - `trial` asks for the command of a throwaway session, as `cmod try` starts one. The harness keeps the login and the model settings of `settingsFrom`, and leaves its own files as they were once the session ends.
 - `plugins` answers every plugin the harness holds as `folder` sees them: the ones built into it, the installed ones, the linked checkouts, and the ones only this session loads. `project` is the one project a copy loads in, and `null` means every project. `folder` is `null` for a built-in plugin. `unsatisfied` names each dependency whose version it lacks. `options` holds the person's values, and never a secret.
@@ -154,12 +159,13 @@ type LinkedRules = { mod: string; folder: Folder; rules: { name: string; isGloba
 - `configurePlugin` sets each option it names, and unsets each one given as `null`.
 - `link` loads a checkout as it is in its own folder, in place of the installed release there, and `unlink` puts the release back and answers whether the checkout was linked.
 - `validate` answers why the harness refuses the checkout, as a link or as a release, and `null` when it takes it. `test` runs the checkout's tests that use the harness's own test kit.
-- `pluginFiles` answers the text of each file the harness needs in a mod's folder, such as its manifest, and for a release its bundled code too. `types` answers the API types a mod's code compiles against. Both write nothing.
+- `pluginFiles` answers the text of each file the harness needs in a mod's folder, such as its manifest, and for a release its bundled code too. `releaseFiles` answers the text of each file the harness's own marketplace needs to list a mod's release, from its `repository`, `tag`, `archive`, and `dependencies`. `types` answers the API types a mod's code compiles against. Both write nothing.
 - `changeSettings` changes the harness's settings for a mod and answers the file of each change, in order. With no changes it puts back every value the mod changed.
 - `bindKeys` gives a mod exactly the keys it names, and none with an empty list. `kept` lists each combo that already runs something else, which stays as it is. `hotkeys` answers every combo and the command it runs now.
-- `linkRules` makes a project load the rules of exactly the mods it names, and answers the rules it loads.
+- `linkRules` makes a project load the rules of exactly the mods it names, which are every mod cmod has a record of and cmod itself, and answers the rules it loads as `linked`, the files it `placed` and `removed`, and the paths it `watched`. The harness finds the copy of each mod that runs, takes `folder` only for a mod a session loads from a folder, and leaves out a mod that is off. It runs no program of the harness's.
 - `configRoot` answers the folder that holds the person's own files for the harness.
 - A `cmod/HarnessSession` provider acts on the session it runs in, and the session's cmod plugin asks it, so none of these acts waits on the harness's program. A session with no such provider refuses them and names the mod to turn on. `abort` stops the running turn, as Esc does, or the turn of the subagent `task` names. `compact` compacts the conversation, keeping what `keep` names. `reload` reads again whatever the harness can reload in a running session, such as its plugins and skills. `callTool` runs a tool in the session and answers its output, and throws what the tool failed with.
+- `cmod serve` ends a call to a harness after 30 s, and a call to `changePlugin`, `link`, `unlink`, `test`, or `types` after 600 s, because those run a program of the harness's.
 - A message to the session enters through its cmod plugin, never through the harness's mod: it starts a turn in an idle session and once a turn ends, and reaches a running turn at its next tool call.
 - `translate` names one telemetry record as a model request in the terms of OpenTelemetry's GenAI conventions, tokens as counts, and answers `null` for a record that is no request.
 - `agent` is the agent the session runs, as [`agents.list()`](mod.md#agents-and-roles-who-an-agent-is-and-what-it-may-do) or the start defines it. `instructions` is composed by `cmod serve`: each of the agent's roles' instructions in the listed order, then the agent's own, or the `default` role's for a session with no agent. It already holds the body of the agent's file, so a harness that reads agent files itself passes on only their frontmatter. `permissions` joins every role's `deny` and `ask` rules. The harness gives both to its program at every launch and resume, so a compaction keeps them: Claude Code takes them as `--append-system-prompt` and the `permissions` of `--settings`. `cmod serve` fills `model` and `effort` from the agent when the start names none.

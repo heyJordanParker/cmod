@@ -17,7 +17,7 @@ import type { Skill } from './context/turn/message/skill.js'
 import type { ToolCall } from './context/turn/message/tool-call.js'
 import type { ToolResult } from './context/turn/message/tool-result.js'
 import type { Turn, TurnEnd, TurnStart } from './context/turn/turn.js'
-import type { SessionChange } from './conversation.js'
+import type { ConversationState, SessionChange } from './conversation.js'
 import type { Request } from '../telemetry.js'
 import type { Subagent, SubagentEnd, SubagentStart } from './subagent.js'
 import type { BoardThread, Role, RolePermissions } from '../mod.js'
@@ -258,7 +258,7 @@ export type SessionEvent = { readonly kind: 'snapshot'; readonly sequence: Seque
 
 export type ReleasePolicy = { readonly idleAfterMs: number | 'never'; readonly holdWhileShownMs: number | false; readonly maxBackgroundHoldMs: number; readonly restingAfterMs: number }
 
-export type HarnessCapabilities = { readonly harness: HarnessId; readonly canFork: boolean; readonly canResume: boolean }
+export type HarnessCapabilities = { readonly harness: HarnessId; readonly canFork: boolean; readonly canResume: boolean; readonly sessionVariable?: string }
 
 export type LaunchIntent = {
   readonly kind: 'start' | 'resume'
@@ -300,20 +300,31 @@ export type SessionFacts = {
   readonly agentType: string | null
   readonly cwd: string | null
   readonly forkedFrom: NativeId | null
+  readonly effort: string | null
 }
 
 export type PlacedChange = { readonly change: SessionChange; readonly place: string | null; readonly request?: Request }
 
 export type ChangePage = {
   readonly changes: readonly PlacedChange[]
+  readonly places?: string
   readonly session: SessionFacts
   readonly cursor: string
   readonly isRestart: boolean
   readonly isLast: boolean
 }
 
+// What the first `changes` of a session takes as JSON in `after` when the session switches harness. `messages` has one line per message: <index in files>:<offset>:<length>:<part>.
+export type Handover = {
+  readonly files: readonly { readonly path: string; readonly offset: number }[]
+  readonly state: ConversationState
+  readonly session: SessionFacts
+  readonly messages: string
+}
+
 export type HarnessRunning = {
   readonly native: HarnessRef
+  readonly carries?: HarnessRef
   readonly pid: number
   readonly startedAt: string
   readonly status: ProcessStatus

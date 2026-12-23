@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- A harness provider's types hold what cmod-claude-code builds on: `linkRules` takes the names of the mods and answers `{ linked, placed, removed, watched }`, `releaseFiles` answers the files of a release, `messages` takes the session, `carries`, `sessionVariable`, `places`, `Handover`, and `SessionFacts.effort` exist, and `core/docs/session.md` says each.
 - An item of a person's inbox has `isAnswered`, `true` once the person replied or reacted after what last reached them, and `false` again after a newer post reaches them or they mark the item unread. The end of a thread does not set it.
 - `cmod board inbox level <thread> <all|mentions|nothing>` and `board.inbox.level(thread, level)` set what one thread sends a person: every reply, only what tags or asks them, or nothing. `cmod board inbox settings` and `board.inbox.settings().threads` name each thread they chose `all` or `nothing` for. A reply that reached them on `all` stays in Unread after they change to `mentions`, and a reply an agent writes after a thread they follow closes reaches them. `nothing` takes no item out of Unread: what reached them before it stays until they mark it done, and what comes while it is set reaches them after they change to `mentions`.
 - A mod's `package.json` `"cmod"` key can name the harness its program adapts, `"harness": "claude-code"` beside `"program"`. `cmod setup` records it, and `cmod serve` runs that program from the mod's setup until its removal, so a mod that is set up while `cmod serve` runs starts at once. With no mod that names a harness, `cmod serve` runs `cmod-claude-code` as before.
@@ -24,6 +25,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A call to a harness provider ends after 30 s, and a call to `changePlugin`, `link`, `unlink`, `test`, or `types` after 600 s, where it waited without end.
 - `cmod sessions list` and `cmod workspace` list every session while one session's folder has become a file, where they printed no session and ended on `ENOTDIR`.
 - A session that restarts or reloads stays one session: a message sent to it then enters it once it is up, where `cmod serve` started a second Claude Code process of it.
 - An update of cmod no longer leaves a computer without its Board and its sessions: `cmod serve` ends at once after it says it exits, and after 5 s at most, whatever it still holds open. It first answers the calls it took.

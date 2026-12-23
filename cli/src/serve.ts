@@ -737,7 +737,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     },
     device: async () => device.device ?? { id: noDevice, name: '' },
     now: () => Date.now(),
-    after: (ms, run) => setTimeout(run, ms).unref(),
+    after: (ms, run) => {
+      const timer = setTimeout(run, ms).unref()
+      return { cancel: () => clearTimeout(timer) }
+    },
     report: (error) => report('missed a message between sessions, programs, and devices', error, 'warning'),
     aliases: olderPluginNames,
     terminals: herdrTerminals(pidOf),
