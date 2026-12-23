@@ -15,7 +15,7 @@ Jordan talks to agents through cmod all day. Sessions run twice, read as working
 Jordan approved [ten systems, each with one owner](../../plans/systems/README.md) on 12-20. Its Store holds every record of cmod in one file, `cmod.sqlite`, and its Sessions move there with their mail, and the old tables go. The Store and the Board were built so. Mail stayed in `mail.sqlite`, and so did half of each session's record. [Agent ids](../../agents/20261216-agent-ids/design.md), ordered on 12-16, were added as a second name beside the stored session ids. This design finishes both, and departs from the plan in two places:
 
 - **systemd takes Docker's place** for sessions and mail. Jordan approved it on 12-23.
-- **A session's record stays on its computer.** The plan copied it to each one. Jordan wrote since: "we also don't want to duplicate data in 300 places" (#th_t2pzmc4hizny-3m4jpj).
+- **A session's record stays on its device.** The plan copied it to each one. Jordan wrote since: "we also don't want to duplicate data in 300 places" (#th_t2pzmc4hizny-3m4jpj).
 
 ### Cause
 
@@ -80,9 +80,9 @@ none. A person types every name, short id, and old id they type today.
 - **Whether a session runs** belongs to its record. Claude Code's list and herdr-core only report to it.
 - **Which session answers for an agent** belongs to the agent's record, in one field, `main`. Which branch gets a conversation stays total recall's own document, as in
   [thread-holder](../thread-holder/design.md): cmod gives a message to the main session, and total recall may send it on to a branch.
-- **Copying between computers** belongs to [what you can call](../what-you-can-call/design.md): cmod copies once its second step ships, and anyhost until then. This design
+- **Copying between devices** belongs to [what you can call](../what-you-can-call/design.md): cmod copies once its second step ships, and anyhost until then. This design
   only marks a database as copied, which works with either.
-- **A message for a session of another computer** is the document that design describes. This one builds it.
+- **A message for a session of another device** is the document that design describes. This one builds it.
 - **His marks,** pinned, settled, and the others, are his documents there. cmod's second copy of a pin and of `resting` goes.
 
 ## UX changes
@@ -98,19 +98,19 @@ none. What Jordan sees becomes true: one session, its real state, and each messa
 5. **One call for each action?** Yes, the ones of today.
 
 ```text
-cmod.sqlite                                                       copied to every computer?
-├── sessions   one for each session: process, state, agent,       no, its computer answers for it
+cmod.sqlite                                                       copied to every device?
+├── sessions   one for each session: process, state, agent,       no, its device answers for it
 │              what it does, release, settings, moves
-├── agents     one for each agent: main session, computer,        yes
+├── agents     one for each agent: main session, device,        yes
 │              moves, handle, forkedFrom, createdAt, was
 ├── mail       one for each message of a session here             no
-├── changes    a message for a session of another computer        yes, until that one has it
+├── changes    a message for a session of another device        yes, until that one has it
 └── board      actors as ag_…, threads as th_…                    yes
 ```
 
 ```ts
 // Records hold primitives. The Store writes each one's id, and rebuilds the primitive on a read.
-type AgentRecord   = { main: Session; computer: Device; moves: number; handle: string
+type AgentRecord   = { main: Session; device: Device; moves: number; handle: string
                        forkedFrom?: Agent; createdAt: Date; was: readonly string[] }
 type SessionRecord = { agent: Agent; state: 'created' | 'running' | 'restarting' | 'exited'
                        process?: SessionProcess; doing?: 'ready' | 'working' | 'waiting'; moves: number }
@@ -124,7 +124,7 @@ start is refused. A restart needs no plugin that answers: `cmod serve` ends the 
 
 - **A session names its agent** in its own record. It is a branch when the agent's `main` is another session. Nothing stores that a second time.
 - **`main` is one field of one record,** so two sessions can't both be it. It changes when the person clears the conversation. When the main session moves, the
-  agent's `computer` changes and its `moves` rises, and after a computer was off the higher count holds. The agent's inbox is on that computer.
+  agent's `device` changes and its `moves` rises, and after a device was off the higher count holds. The agent's inbox is on that device.
 - **A session counts its own moves** in its own record. Of two copies of one session, the lower count ends. A branch that moves changes nothing in the agent's record.
 - **What is true of one session,** such as its process or its model, stands in the session's record.
 - **A post to an agent goes to its main session,** which starts for it when it has ended. When that session is deleted, the agent is gone, and its branches are reached by their own
@@ -136,10 +136,10 @@ load. The record keeps the highest, so a late report never puts an older state b
 **A message** is `waiting` or `entered`, by the table in [states.md](states.md#a-message). The session takes its oldest one with its next step, or at once when it is ready, and
 writes it into the conversation. After a crash `cmod serve` reads the conversation before it gives anything again.
 
-**A move** takes the session's record and its waiting mail along, by the row in [states.md](states.md#a-session). The backup holds both with the conversation, so a move off a computer that is off has them too.
+**A move** takes the session's record and its waiting mail along, by the row in [states.md](states.md#a-session). The backup holds both with the conversation, so a move off a device that is off has them too.
 
-**A message for another computer** stands in `changes` until the computer the session lives on has stored it in its `mail` under the same id. Then it deletes the document. A
-message found in both, after a crash between the two, is the one in `mail`. A computer that was off takes nothing before it has caught up with the others.
+**A message for another device** stands in `changes` until the device the session lives on has stored it in its `mail` under the same id. Then it deletes the document. A
+message found in both, after a crash between the two, is the one in `mail`. A device that was off takes nothing before it has caught up with the others.
 
 **An id.** One function, `resolve`, turns what was typed into an agent or a thread where a call comes in. Inside, ids are compared as they are. The rewrite in
 [migration.md](migration.md) runs once.
@@ -147,26 +147,26 @@ message found in both, after a crash between the two, is the one in `mail`. A co
 **A check keeps it so.** `cmod`'s lint fails when code outside `session-records.ts` and `resolve` reads one of the replaced places, or maps one id to another.
 
 **One build, in one thread.** #th_pia56zvvioob holds all of it, one builder builds it, and it ships whole. The proof in #th_ylti3fvsxxnh comes before it and ships nothing. When it fails, the mail part of this design
-changes first, and Jordan sees that before anything is built. Before the version that holds it, one version gives each agent its record on every computer, as [migration.md](migration.md) says.
+changes first, and Jordan sees that before anything is built. Before the version that holds it, one version gives each agent its record on every device, as [migration.md](migration.md) says.
 
 **Cost.** `cmod serve` stops asking 30-second questions for each waiting message, and stops mapping ids over every Board answer. The Board's start folds 68,123 entries in 0.4 s, and that must not grow.
 
 ## Verification
 
 - Every row of the tables in [states.md](states.md), for a session and for a message, as one test each.
-- An agent with 1,256 branches: one is main, a post reaches that one, and a clear and a move change it. Two computers that changed it apart agree on the higher count.
+- An agent with 1,256 branches: one is main, a post reaches that one, and a clear and a move change it. Two devices that changed it apart agree on the higher count.
 - Two `cmod serve` with a link: a message sent while the other is off enters once after it is back, also when either is killed between the two stores.
-- A move with three messages waiting, also with a kill after each part of it and off a computer that is off: one copy runs, and each message enters once.
+- A move with three messages waiting, also with a kill after each part of it and off a device that is off: one copy runs, and each message enters once.
 - In real Claude Code, in a test home: five reloads with a message inside each gap, a kill at each step of a start, a restart with a dead plugin. One process holds the session each time.
 - The messages and session ends of 12-23, replayed from a copy: none is lost, stuck, or entered twice, and the 15 late ones without a cause get one.
-- A copy of this Mac's Board, rewritten: no record holds a session as an actor or an old thread id. Every old name of its 1,190 threads opens the same thread. A second run changes nothing. Two computers that rewrite apart end with equal records.
+- A copy of this Mac's Board, rewritten: no record holds a session as an actor or an old thread id. Every old name of its 1,190 threads opens the same thread. A second run changes nothing. Two devices that rewrite apart end with equal records.
 - The ten faults of the ids, as tests that type each kind of name.
 
 ## Done when
 
 - The search for each name in [deleted.md](deleted.md) finds nothing in `core/src` and `cli/src`.
 - `cmod check` fails on a branch that reads Claude Code's list to decide whether a session runs.
-- One day after the release, on Jordan's three computers: no session has two processes, no message entered twice, and none waited behind one that had entered.
+- One day after the release, on Jordan's three devices: no session has two processes, no message entered twice, and none waited behind one that had entered.
 
 ## Revisions
 
@@ -175,3 +175,4 @@ changes first, and Jordan sees that before anything is built. Before the version
 3. An agent's own record, both state tables, and records that match [what you can call](../what-you-can-call/design.md).
 4. An agent is where its main session is, and each session counts its own moves. An end waits for the turn, as today.
 5. One build in one thread, and no steps. What it finishes of the plan of 12-20, and where it departs from it. Mail keeps the name that plan gave it. A move is a row of the states, and carries the record and the waiting mail.
+6. The word is Device, as Jordan decided on 12-20.

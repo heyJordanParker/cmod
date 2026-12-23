@@ -20,7 +20,7 @@
 
 - `told` and `toldAt` of a registration, and `statusHeardAt`
 - `isTurnOpen` and `pausedWith` of the `sessions` table, and the table itself, once its task columns moved into the record
-- the tables `repositories`, whose rows move into the record, and `registered`, which becomes documents of this computer
+- the tables `repositories`, whose rows move into the record, and `registered`, which becomes documents of this device
 
 ## Second names of an agent and a thread
 
