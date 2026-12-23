@@ -65,7 +65,8 @@ none, because nothing in it is new
 
 ### API changes
 
-none. `show` of `cmod/UI` already carries what this needs.
+none. `show` of `cmod/UI` stays as it is. `cmod serve` tells each session one more fact in the `shown` it already sends: whether a
+person can see it. It sends it when the session registers, and each time the answer changes.
 
 ### Depends on
 
@@ -74,12 +75,14 @@ of the tab Herdr shows, every 5 seconds, and Herdr's Activity sends `show` with 
 
 ## Overlaps
 
-The usage line of cmod-claude-code takes its pace from this, and its own 30 second timer goes. #th_favgcvmnbl3r follows this one.
+The usage line of cmod-claude-code takes its pace from this: every 30 seconds in an active session, as today, and once a minute at rest. #th_favgcvmnbl3r follows this one.
 `cmod sessions update --resting` stays what it is, which is why this API says active and not resting.
 
 ## UX changes
 
-- A clock or a count in a mod's line can be up to a minute old in a session that is idle, or that nobody looks at.
+- A clock, a count, or the usage line can be up to a minute old in a session that is idle, or that nobody looks at. The usage line is
+  up to 30 seconds old today.
+- A toast draws and goes at once in every session, as today.
 - Accounts, Machines, Settings, and every other view that is open stays live, in an idle session too.
 - A message, a turn, a key, or a look at the session brings every line up to date at once.
 
@@ -93,25 +96,38 @@ The usage line of cmod-claude-code takes its pace from this, and its own 30 seco
    mod is a call of `invalidate('ui.render')` in `core/src/runtime`.
 
 ```text
-active      =  a person sees the session, and a turn runs or a key, message, or press came in the last 30 seconds
-at rest     =  not active for 30 seconds
-sees        =  an app reports this session, or no app reports any session on this computer
+active      =  the person can see the session, and in the last 30 seconds it came on the screen, a turn ran, or a key, message, or
+               press came
+at rest     =  not active
+can see it  =  an app reports this session
+               or the session runs in no herdr-core terminal, so no app can report it
+               or no app reports any session on this computer
 ```
+
+`cmod serve` answers "can see it", because only it knows every report and the terminal of every session.
 
 | State | Store | Its one writer | Set | Ended |
 | --- | --- | --- | --- | --- |
 | Which app shows which session | `shownSets`, in memory of `cmod serve` | `show` of `cmod/UI` | each report | the app says so, or no report for 16 s |
-| A person sees this session | the cmod plugin of the session | `shown` from `cmod serve` | the first report | the last report ends, or `cmod serve` is gone, which counts as seen |
-| A turn runs, and the last key, message, or press | the cmod plugin of the session | its hooks | each event | 30 s after the last one |
+| The person can see this session | `cmod serve`, told to the cmod plugin of the session | `tellShown` | its registration, each report, and the first and last report on this computer | the same three events, or `cmod serve` is gone, which counts as seen until the session registers again |
+| A turn runs, and the last look, key, message, or press | the cmod plugin of the session | its hooks, and `shown` for a look | each event | 30 s after the last one |
 | `isActive` | each mod, from the cmod plugin | the cmod plugin | at once | 30 s after the last reason ends |
 
 - **Jordan works in his browser with Herdr beside it.** Herdr then reports nothing through anyhost, and Activity reports one session. The
   others rest, and draw at once when he returns to Herdr. His words name sessions that are not focused.
 - **A report comes late on a busy Mac.** It lapses after 16 s, and rest begins 30 s after that. So one late report changes nothing.
-- **No app reports a session,** as in a plain terminal: every session there counts as seen.
+- **He clicks an idle session.** Its report makes it visible, a look counts like a key, and every line draws at once. 30 seconds later
+  it rests again.
+- **A session he never opened.** It runs in a herdr-core terminal, so `cmod serve` tells it at its registration that nobody sees it.
+- **A plain terminal beside Herdr.** The session runs in no herdr-core terminal, so it always counts as seen, and a turn there draws at
+  full pace.
+- **`cmod serve` restarts.** Every session registers again and is told its answer then, so none keeps the answer of the old one. The
+  reports come back within 5 seconds. Until the first one, no app reports any session, so all count as seen.
 - **One `redraw()` in the library makes every redraw call.** At rest it keeps one request and makes it when the minute is over. Becoming active
-  makes it at once. Three things pass it at full pace: an open view, a question that waits for an answer, and a press.
-- **cmod-claude-code holds its pool reads while not active,** and reads once when it becomes active. It is the one mod whose reads were
+  makes it at once. Four things pass it at full pace: an open view, a
+  question that waits for an answer, a press, and a toast as it comes and goes.
+- **cmod-claude-code reads its pool once a minute at rest,** and at once when the session becomes active. So an account that needs him
+  shows within a minute in an idle session he left on the screen. It is the one mod whose reads were
   measured as a cost, in #th_q5awvjdq37pw-38cvpj.
 - **A mod gets this with its next release,** because each mod bundles its own copy of the library.
 
@@ -119,7 +135,13 @@ sees        =  an app reports this session, or no app reports any session on thi
 
 - A mod that asks for a redraw every second, in an unseen session with a turn and in an idle one on the screen: at most 2 redraws in 90 s.
   In a session on the screen with a turn: one each second.
-- An unseen session is shown: its redraw comes within 100 ms. A turn starts in the idle one: the same.
+- An idle session is clicked, with no key and no turn: its lines are redrawn within 100 ms. A turn starts in an idle one on the screen:
+  the same.
+- A session in a herdr-core terminal that no app has shown since its start, while Herdr shows another: it rests.
+- A turn in a plain terminal while Herdr shows another session: full pace.
+- `cmod serve` restarts while a session is unseen and Herdr shows another: the unseen one rests again within 40 s.
+- A mod raises a toast by itself in a session at rest: it shows, and it is gone after its 4 seconds.
+- An account changes in the pool while a session on the screen is idle: the usage line shows it within 60 s.
 - A question opens in an unseen session: it draws at once.
 - Accounts open in an idle session: its bars move at full pace.
 - No app connected, a turn runs: full pace. `cmod serve` stopped while a session is unseen: full pace.
