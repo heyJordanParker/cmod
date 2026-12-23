@@ -10,8 +10,7 @@ orchestrators would skip them, and nobody would see it. Source: #th_exjukqlf5v52
 - In these 5 the record names another repository as `project`, where no agent of that name exists. So the session runs as its agent, and
   cmod answers that it has no roles.
 
-`project` is not a wrong record. It is the folder the session first started in, and Claude Code keeps the conversation under that name, so
-cmod finds the conversation by it. Each of these 5 moved to its own repository later. `cwd` and `root` say where it works now.
+`project` names another folder than the one each of these 5 works in, while `cwd` and `root` name the right one.
 
 ## The cmod program, `cli`
 
@@ -49,7 +48,7 @@ One rule finds the agent file of a session, when it starts and when it is read: 
 + const folder = session.cwd || session.project
 ```
 
-`project` stays as it is recorded, because cmod finds the conversation by it.
+This design leaves `project` as it is recorded. A search for a conversation looks there first, and then in every other folder.
 
 ## Verification
 
