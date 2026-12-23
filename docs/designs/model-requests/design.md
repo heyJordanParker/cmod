@@ -44,13 +44,13 @@ It goes into `core/Module.md` as a deviation from VS Code, which has no such API
 ```diff title="@cmodjs/core/mod.js, in a session"
 + sessions.current.middleware.add({ interface, metadata })   from the next request on
 + sessions.current.middleware.remove(interface)
-+ sessions.current.middleware.list()         each one, and whether requests pass it now
++ sessions.current.middleware.list()         each one, as asked for and as in use
 + sessions.current.middleware.onChange(listener)
 ```
 
 ```diff title="A middleware, an interface that a mod's program provides"
 + request(request, metadata): ModelRequest    the changed request
-+ reply?(reply, metadata): void               the finished reply, with its token counts
++ reply?(reply, metadata): void               the finished reply. It can come twice, with the same id
 ```
 
 ```ts title="A mod that adds one line before each turn"
@@ -67,11 +67,12 @@ provide('brief/Middleware', {
 await sessions.current.middleware.add({ interface: 'brief/Middleware' })
 ```
 
-The types, and what holds for every harness, stand in [types.md](types.md).
+The types, and what holds for every harness, stand in [types.md](types.md). Where a session keeps its list, and what a turn does until it is in use, stands in [list.md](list.md).
 
 - **Two mods** change one request in the order they were added. Each sees what the one before it changed. Replies reach them in reverse.
 - **A subagent's requests** pass the same middlewares, and name the `subagent`.
-- **Nothing carries the session's requests,** as in Claude Code without oneclaude: `add` fails and says so. So a mod never waits for calls that cannot come.
+- **The list stays with the conversation,** through a restart, a move, a branch, and `/clear`, and a turn starts only with that list in use.
+- **Nothing carries the session's requests,** as in Claude Code without oneclaude: `list()` shows the middleware as not in use, and nothing waits.
 
 ### Depends on
 
@@ -97,17 +98,21 @@ Docker Engine for the adapters, as in `cli/src/harness/Precedent.md`. Nothing de
 
 ```diff title="cmod/ModelTransport, which whoever carries a session's requests provides in that session"
 + use(middleware): void      sends the session's requests through cmod/ModelRequests, or stops when the list is empty
-+ state(): the list in use   and Change, when it changes
++ state(): the list in use   what the carrier took, with each metadata, and Change
 ```
 
 ```diff title="cmod/ModelRequests, which cmod serve provides on each computer"
-+ request({ request }, { middleware })     read, each middleware, write
++ request({ request }, { middleware })     read, each middleware, write. Answers headers, body, and cacheKey
 + response({ response }, { middleware })   read, each middleware
 ```
 
-Its two methods have the form that oneclaude already calls for a filter. So oneclaude's mod provides the transport with its own `addFilter`, and its pool does not change. An adapter whose harness lets it change a request can provide the transport itself, with no pool.
+Its two methods have the form that oneclaude already calls for a filter. So oneclaude's mod provides the transport with its own `addFilter`. Its pool changes in one place: it reads `cacheKey` from the answer, so no other program knows oneclaude's header. An adapter whose harness lets it change a request can provide the transport itself, with no pool.
 
 **When a program is away,** `cmod serve` waits for it, up to 25 seconds for the whole request. Then it leaves the middleware out, and the next requests wait no more until the program is back. An adapter that is away leaves every middleware out. One of an older version, without these methods, is not waited for. The Log names each.
+
+**That limit follows Jordan's answer in #th_wiwu4i4e445m.** He is asked there what a session does when its memory stays away. This design has the recommended answer, to work on without it. With the other one, to wait until it is back, the 25 seconds go, for a program and for the adapter.
+
+**`cmod serve` lists `cmod/ModelRequests` before it takes connections,** so a request never finds a computer without it. The one beside the pool is updated before total recall moves.
 
 The `fake` harness gets the three methods and a transport, with a form of its own, so a test proves that a mod reads no Claude Code.
 
@@ -126,7 +131,7 @@ The `fake` harness gets the three methods and a transport, with a form of its ow
 | Project | What it does | Waits for |
 | --- | --- | --- |
 | cmod-claude-code | The three methods for Claude Code. total recall's patterns move there, with its saved cases as tests. | cmod's release |
-| oneclaude | Its mod provides `cmod/ModelTransport`. | cmod's release |
+| oneclaude | Its mod provides `cmod/ModelTransport`, and its pool reads `cacheKey`. It sends a reply again when `cmod serve` stopped before it answered. | cmod's release |
 | total recall | Its filter becomes a middleware that works on the parts, and its patterns go. | both releases, on all three computers |
 
 Recall keeps working in between, because total recall changes last, and in one release.
@@ -163,15 +168,7 @@ sequenceDiagram
 
 ## Verification
 
-- A saved request of Claude Code gives every source in [types.md](types.md), and `writeRequest` gives the same bytes. So does each of the last 200 requests that the pool saw.
-- The example above changes a request of `fake`, and one of Claude Code, with the same code. Two mods change one request in their order.
-- A sentence of the harness is changed in a saved request: its part comes back `unknown` and whole. A turn whose start is not recognized has the purpose `unknown`.
-- A 500 KB request through the real `cmod serve` on devbox, with one middleware and without: the middle of 20 differs by less than 75 ms.
-- The adapter restarts 20 times on devbox while a session works: each request goes out with its memory, and none waits over 5 seconds.
-- The adapter stays away: one request waits 25 seconds, the next ones do not wait, and once it is back the middleware runs again.
-- `cmod serve` restarts during each call, and each still answers.
-- total recall's cache tests give the same count of cached tokens as before.
-- A real session with recall on, after all releases: ten turns, a compaction, a branch, and recall turned off.
+Each check stands in [checks.md](checks.md).
 
 ## Done when
 
