@@ -121,7 +121,7 @@ test.concurrent('cmod sessions send, stop, end, compact, and delete reach the cm
   expect([mail.exitCode, mail.stderr, mail.stdout.trimEnd().split('\n').map((line) => line.slice('2026-11-25 10:00  '.length))]).toEqual([
     0,
     '',
-    ['1  delivered  from outside a session to worker  prompt  Rerun the deploy', '2  delivered  from planner to worker  note  Tests pass.', '3  delivered  from planner to worker  prompt  Merged.'],
+    ['1  taken  from outside a session to worker  prompt  Rerun the deploy', '2  taken  from planner to worker  note  Tests pass.', '3  taken  from planner to worker  prompt  Merged.'],
   ])
   expect(acted).toEqual([
     ['worker', 'send', { type: 'prompt', text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }],

@@ -925,7 +925,7 @@ function senderWords(from: Sender): string {
 }
 
 function mailLine(mail: Mail): string {
-  const state = mail.discarded !== undefined ? 'discarded' : mail.deliveredAt !== undefined ? 'delivered' : mail.failure !== undefined ? 'failed' : 'queued'
+  const state = mail.discarded !== undefined ? 'discarded' : (mail.state ?? (mail.deliveredAt !== undefined ? 'taken' : mail.failure !== undefined ? 'failed' : 'queued'))
   const why = mail.failure ?? mail.discarded
   const failure = why === undefined ? '' : `\n  ${why}`
   const sender = mail.sender === undefined ? '' : ` sent by ${mail.sender}`

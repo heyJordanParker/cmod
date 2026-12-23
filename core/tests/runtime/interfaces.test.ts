@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type BoardCall, type Provided, type Session } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
-import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals, type TerminalRecord } from '../../src/runtime/interfaces.js'
+import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals, type TerminalRecord, NotTaken } from '../../src/runtime/interfaces.js'
 import { changeGapMs, deviceRestMs, deviceWaitMs, listenerMs } from '../../src/runtime/deadline.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
@@ -2864,7 +2864,7 @@ test('a task that answers after the parent was handed the first wake gets a wake
   const answered = (child: string) => () => ({ status: 'answered' as const, key: '1:answered', wake: `Task ${child} (${child}) [answered]:\n${child} done.` })
 
   const first = await mail.moveTask(SessionId.parse('api'), answered('api'), '2026-12-14T07:01:00.000Z')
-  await mail.handed(first!.mail!, '2026-12-14T07:01:01.000Z')
+  await mail.stated(first!.mail!, { state: 'held', at: '2026-12-14T07:01:01.000Z' })
   const second = await mail.moveTask(SessionId.parse('ui'), answered('ui'), '2026-12-14T07:01:02.000Z')
 
   expect(second!.mail).not.toBe(first!.mail)
@@ -3206,7 +3206,7 @@ test('cmod serve acts on no session it does not hold while another device runs i
 
   const shared = await session.client.request('cmod/Sessions.send', ['shared', { type: 'prompt', text: 'Go on' }, {}]).catch((error: unknown) => error as RpcError)
   const ended = await session.client.request('cmod/Sessions.send', ['ended', { type: 'prompt', text: 'Go on' }, {}])
-  await watched.deliveredTimes(1)
+  await watched.stated('starting')
 
   expect([(shared as RpcError).code, (shared as RpcError).message]).toEqual([rpcCodes.notHeld, 'No session shared on this computer.'])
   expect(await devices.mac.computer.mail(SessionId.parse('shared'), {})).toEqual([])
@@ -3315,8 +3315,17 @@ function watchedMail() {
     for (const each of failing.filter((wait) => failures >= wait.count)) each.resolve()
     bounced()
   }
+  const seen: string[] = []
+  const awaited: { readonly state: string; readonly resolve: () => void }[] = []
+  const stated = async (id: MailId, change: Parameters<typeof kept.stated>[1]) => {
+    await kept.stated(id, change)
+    if (change.state === undefined) return
+    seen.push(change.state)
+    for (const each of awaited.filter((wait) => wait.state === change.state)) each.resolve()
+  }
   return {
-    mailbox: { ...kept, delivered, failed, discarded: async (id: MailId, reason: string, at: string) => {
+    stated: (state: string) => new Promise<void>((resolve) => (seen.includes(state) ? resolve() : awaited.push({ state, resolve }))),
+    mailbox: { ...kept, stated, delivered, failed, discarded: async (id: MailId, reason: string, at: string) => {
       await kept.discarded(id, reason, at)
       count += 1
       for (const each of waiting.filter((wait) => count >= wait.count)) each.resolve()
@@ -3439,7 +3448,7 @@ test("a prompt from a held session to another goes through the sender's cmod plu
   await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner })
   await watched.deliveredTimes(1)
 
-  expect(sender.messaged).toEqual([{ to: 'worker', text: 'Rerun the deploy' }])
+  expect(sender.messaged).toEqual([{ to: 'worker', text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }])
   expect(worker.acted).toEqual([['send', { type: 'note', text: `<cmod-message from="${planner.session}" title="${planner.title}" reply="cmod sessions send 4b1e9c2a --reply-to 2">\nThe deploy key rotated.\n</cmod-message>` }]])
   expect((await computer.mail(SessionId.parse('worker'), {})).map((mail) => mail.deliveredAt === undefined)).toEqual([true, false])
   expect(reported).toEqual([])
@@ -3449,7 +3458,7 @@ test("a prompt from a held session to another goes through the sender's cmod plu
   serve.close()
 })
 
-const taken = (worker: ReturnType<typeof heldBy>, text: string) => worker.plugin.request('$/took', { session: 'worker', text })
+const taken = (worker: ReturnType<typeof heldBy>, ...mails: readonly (readonly [number, string])[]) => worker.plugin.request('$/took', { session: 'worker', text: mails.map(([id, text]) => `<cmod-message id="${id}">\n${text}\n</cmod-message>`).join('\n') })
 const handedOf = (mail: { readonly deliveredAt?: string }) => (mail as { readonly handedAt?: string }).handedAt
 
 test("a prompt handed to its receiver through the sender is delivered only once the receiver's cmod plugin takes it, and stays handed until then", async () => {
@@ -3465,7 +3474,7 @@ test("a prompt handed to its receiver through the sender is delivered only once 
   await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner })
   await watched.deliveredTimes(1)
   const handed = (await computer.mail(SessionId.parse('worker'), {})).map((mail) => [mail.id, mail.deliveredAt === undefined, handedOf(mail) !== undefined])
-  await taken(worker, 'Rerun the deploy')
+  await taken(worker, [1, 'Rerun the deploy'])
   const after = (await computer.mail(SessionId.parse('worker'), {})).map((mail) => [mail.id, mail.deliveredAt === undefined])
 
   expect(handed).toEqual([[MailId.parse(1), true, true], [MailId.parse(2), false, false]])
@@ -3495,7 +3504,7 @@ test("a session that holds a handed prompt from a session of another permission 
   const before = await read()
   clock.pass(acceptMs + 1)
   const held = await read()
-  await taken(worker, 'Rerun the deploy')
+  await taken(worker, [1, 'Rerun the deploy'])
   const released = await read()
 
   expect([before.process?.status, before.waitingFor]).toEqual(['running', undefined])
@@ -3554,7 +3563,7 @@ test("a prompt handed to a session that restarts before it takes it is handed ag
   await sender.messagedTimes(2)
 
   expect(afterReload).toBe(1)
-  expect(sender.messaged).toEqual([{ to: 'worker', text: 'Rerun the deploy' }, { to: 'worker', text: 'Rerun the deploy' }])
+  expect(sender.messaged).toEqual([1, 2].map(() => ({ to: 'worker', text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' })))
   await app.close()
   await Promise.all([worker, reloaded, restarted, sender].map(({ plugin }) => plugin.close()))
   serve.close()
@@ -3574,7 +3583,7 @@ test("two prompts handed to a busy session that reads them as one prompt are bot
   await sender.messagedTimes(2)
   await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner })
   await watched.deliveredTimes(1)
-  await taken(worker, 'Rerun the deploy\n\nThen the smoke test')
+  await taken(worker, [1, 'Rerun the deploy'], [2, 'Then the smoke test'])
 
   expect((await computer.mail(SessionId.parse('worker'), {})).filter((mail) => mail.deliveredAt === undefined)).toEqual([])
   await app.close()
@@ -3599,7 +3608,7 @@ test("a session that ends while a prompt sent to it is still on its way hears it
   await sender.messagedTimes(1)
   const whileHanding = await asked.stopping
   const waiting = stop()
-  await taken(worker, 'Rerun the deploy')
+  await taken(worker, [1, 'Rerun the deploy'])
   const whileHanded = await waiting
   const beforeStop = [...stops]
   const answers = [await stop(), await stop()]
@@ -3706,7 +3715,7 @@ test("cmod serve drains a session before it stops it: the drain waits for the se
   await drained
   await watched.deliveredTimes(2)
 
-  expect({ beforeAnswer, messaged: sender.messaged, acted: reviewer.acted.map((each) => (each as readonly [string, unknown])[0]) }).toEqual({ beforeAnswer: false, messaged: [{ to: 'worker', text: 'Rerun the deploy' }], acted: ['send'] })
+  expect({ beforeAnswer, messaged: sender.messaged, acted: reviewer.acted.map((each) => (each as readonly [string, unknown])[0]) }).toEqual({ beforeAnswer: false, messaged: [{ to: 'worker', text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }], acted: ['send'] })
   expect(reported).toEqual([])
   await app.close()
   await worker.plugin.close()
@@ -3757,7 +3766,7 @@ test("a prompt from a held session whose Claude Code has no route to the receive
   await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
   await watched.deliveredTimes(1)
 
-  expect(sender.messaged).toEqual([{ to: 'worker', text: 'Rerun the deploy' }])
+  expect(sender.messaged).toEqual([{ to: 'worker', text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }])
   expect(worker.acted).toEqual([['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }]])
   expect(reported).toEqual([])
   await app.close()
@@ -3813,7 +3822,7 @@ test("a prompt whose sender's Claude Code holds it past acceptMs, as a sender in
   await new Promise<void>((done) => setTimeout(done, 50))
   const held = (await computer.mail(SessionId.parse('worker'), {})).map((mail) => [mail.deliveredAt === undefined, handedOf(mail) !== undefined, mail.failure])
   const noted = (await computer.mail(planner.session, {})).filter((mail) => mail.type === 'note').length
-  await taken(worker, 'Rerun the deploy')
+  await taken(worker, [1, 'Rerun the deploy'])
   const after = (await computer.mail(SessionId.parse('worker'), {})).map((mail) => [mail.deliveredAt === undefined, mail.failure])
 
   expect(held).toEqual([[true, true, undefined]])
@@ -3940,25 +3949,35 @@ test("a mail to a session whose cmod plugin asks beforeMail goes where the answe
   serve.close()
 })
 
-test('a message that wakes a session whose program ends before it reads it reads as failed, and its sender is told', async () => {
+test('a message that wakes a session whose program ends before it reads it stays queued and wakes the session again a minute later', async () => {
   const watched = watchedMail()
   const wakes: unknown[] = []
-  const { serve, fetch, clock, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'sleeper' ? { ...sessionNamed('sleeper', false), lastAt: '1969-12-31T10:00:00.000Z' } : undefined), unheld: async (_session, action) => void wakes.push(action) } })
+  let woke: () => void = () => undefined
+  const wokeAgain = new Promise<void>((resolve) => (woke = resolve))
+  const { serve, fetch, clock, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'sleeper' ? { ...sessionNamed('sleeper', false), lastAt: '1969-12-31T10:00:00.000Z' } : undefined), unheld: async (_session, action) => {
+    wakes.push(action)
+    if (wakes.length === 2) woke()
+    return undefined
+  } } })
   const sender = heldBy(fetch, planner.session)
   await sender.hold()
   const { app, send } = appOn(fetch)
 
   clock.pass(1000)
   await send('sleeper', { type: 'prompt', text: 'Rerun the deploy', from: planner })
-  await watched.deliveredTimes(1)
+  await watched.stated('starting')
   await app.request(methodName(sessionsInterface, 'read'), ['sleeper', 'mail'])
   clock.pass(60_000)
-  await watched.failedTimes(1)
-  await watched.deliveredTimes(2)
+  await watched.stated('queued')
+  await app.request(methodName(sessionsInterface, 'read'), ['sleeper', 'mail'])
+  const waiting = await computer.mail(SessionId.parse('sleeper'), {})
+  clock.pass(60_000)
+  await wokeAgain
 
-  expect(wakes).toEqual(['send'])
-  expect(await computer.mail(SessionId.parse('sleeper'), {})).toMatchObject([{ id: 1, failure: expect.stringContaining('did not start') }])
-  expect(JSON.stringify(sender.acted)).toContain('was refused: Session sleeper did not start')
+  expect(waiting).toMatchObject([{ id: 1, state: 'queued', tries: 1 }])
+  expect(waiting[0]?.failure).toBeUndefined()
+  expect(wakes).toEqual(['send', 'send'])
+  expect(sender.acted).toEqual([])
   await app.close()
   await sender.plugin.close()
   serve.close()
@@ -3970,10 +3989,10 @@ test('a message that wakes a session which reads it and ends within a minute sta
   const { app, send } = appOn(fetch)
 
   await send('sleeper', { type: 'prompt', text: 'Rerun the deploy' })
-  await watched.deliveredTimes(1)
+  await watched.stated('starting')
   await app.request(methodName(sessionsInterface, 'read'), ['sleeper', 'mail'])
   clock.pass(60_000)
-  await app.request(methodName(sessionsInterface, 'read'), ['sleeper', 'mail'])
+  await watched.deliveredTimes(1)
 
   const [mail] = await computer.mail(SessionId.parse('sleeper'), {})
   expect([mail?.deliveredAt !== undefined, mail?.failure, reported]).toEqual([true, undefined, []])
@@ -3981,7 +4000,7 @@ test('a message that wakes a session which reads it and ends within a minute sta
   serve.close()
 })
 
-test('a mail whose two sessions both do not start fails once and tells its sender, and never goes between them', async () => {
+test('a mail whose two sessions both do not start goes back once, stays queued, and never goes between them', async () => {
   const watched = watchedMail()
   let moves = 0
   let isMoved: () => void = () => undefined
@@ -4002,28 +4021,39 @@ test('a mail whose two sessions both do not start fails once and tells its sende
   await send('orchestrator', { type: 'prompt', text: 'Rerun the deploy', from: planner })
   await moved
   await orchestrator.plugin.close()
-  for (const id of ['orchestrator', 'fork']) await app.request('cmod/Sessions.start', [{ id, title: 'Rerun the deploy' }]).catch(String)
-  await watched.failedTimes(1)
+  for (const id of ['fork', 'fork', 'orchestrator', 'orchestrator']) await app.request('cmod/Sessions.start', [{ id, title: 'Rerun the deploy' }]).catch(String)
 
-  expect(await computer.mail(SessionId.parse('orchestrator'), {})).toMatchObject([{ id: 1, via: ['orchestrator', 'fork'], failure: expect.stringContaining('did not start') }])
+  const [mail] = await computer.mail(SessionId.parse('orchestrator'), {})
+  expect(mail).toMatchObject({ id: 1, session: 'orchestrator', via: ['orchestrator', 'fork'], state: 'queued' })
+  expect(mail?.failure).toBeUndefined()
   expect(reported.map(String).filter((each) => each.includes('went back'))).toHaveLength(1)
   await app.close()
   await sender.plugin.close()
   serve.close()
 })
 
-test('a mail redirected to a session that does not start goes back to the session that redirected it, which gets it', async () => {
+test('a mail redirected to a session whose start fails twice goes back to the session that redirected it, which gets it', async () => {
   const watched = watchedMail()
-  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  let isMoved: () => void = () => undefined
+  const moved = new Promise<void>((resolve) => void (isMoved = resolve))
+  const amend: typeof watched.mailbox.amend = async (...change) => {
+    await watched.mailbox.amend(...change)
+    isMoved()
+  }
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, amend } })
   const orchestrator = heldBy(fetch, 'orchestrator', (input, action) => (action === 'askMail' && (input as { readonly mail: { readonly via: readonly string[] } }).mail.via.length === 0 ? { session: 'fork' } : null))
   await orchestrator.holdAsking()
   const { app, send } = appOn(fetch)
+  const start = () => app.request('cmod/Sessions.start', [{ id: 'fork', title: 'Rerun the deploy' }]).catch(String)
 
-  const starting = app.request('cmod/Sessions.start', [{ id: 'fork', title: 'Rerun the deploy' }]).catch(String)
   await send('orchestrator', { type: 'prompt', text: 'Rerun the deploy', from: planner })
-  expect(await starting).toContain('no session')
+  await moved
+  expect(await start()).toContain('no session')
+  const once = await computer.mail(SessionId.parse('orchestrator'), {})
+  await start()
   await watched.deliveredTimes(1)
 
+  expect(once).toMatchObject([{ id: 1, session: 'fork', state: 'queued', tries: 1 }])
   expect(actedOf(orchestrator).at(-1)).toEqual(['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }])
   expect(await computer.mail(SessionId.parse('orchestrator'), {})).toMatchObject([{ id: 1, session: 'orchestrator', via: ['orchestrator', 'fork'] }])
   expect(reported.map(String)).toEqual([expect.stringContaining('Mail 1 went back to session orchestrator')])
@@ -4604,19 +4634,36 @@ test('a mail to a running session no cmod plugin holds stays queued for days, an
   serve.close()
 })
 
-test('an ended session a send resumes gets the mail that waited first, then the fresh mail', async () => {
+test('an ended session a send resumes gets the mail that waited first, and the fresh mail once it started', async () => {
   const watched = watchedMail()
   const resumed: unknown[] = []
+  let woke: () => void = () => undefined
+  const wokeAgain = new Promise<void>((resolve) => (woke = resolve))
   let isRunning = true
-  const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'worker' ? sessionNamed('worker', isRunning) : undefined), unheld: async (session, action, input) => void resumed.push([session, action, input]) } })
+  let isStarting = false
+  const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'worker' ? sessionNamed('worker', isRunning) : undefined), unheld: async (session, action, input) => {
+    if (isStarting) throw new NotTaken(`Session ${session} starts already.`)
+    isStarting = true
+    resumed.push([session, action, input])
+    if (resumed.length === 2) woke()
+    return undefined
+  } } })
   const { app, send } = appOn(fetch)
 
   await send('worker', { type: 'prompt', text: 'Rerun the deploy' })
   clock.pass(threeDaysMs)
   isRunning = false
   await send('worker', { type: 'prompt', text: 'Ship it.' })
+  await watched.stated('starting')
+  const first = [...resumed]
+  isStarting = false
+  clock.pass(60_000)
+  await wokeAgain
+  await app.request(methodName(sessionsInterface, 'read'), ['worker', 'mail'])
+  clock.pass(60_000)
   await watched.deliveredTimes(2)
 
+  expect(first).toHaveLength(1)
   expect(resumed).toEqual([
     ['worker', 'send', { type: 'prompt', text: unsigned(1, 'Rerun the deploy') }],
     ['worker', 'send', { type: 'prompt', text: unsigned(2, 'Ship it.') }],
@@ -4889,7 +4936,7 @@ test('a note queued before a cmod serve restart reaches the holder with the mod 
   after.serve.close()
 })
 
-test('a send to a session that ended resumes it with the labelled text, marks the mail delivered, and a send to a session this computer has none of is not stored', async () => {
+test('a send to a session that ended resumes it with the labelled text, keeps the mail as starting, and a send to a session this computer has none of is not stored', async () => {
   const resumed: unknown[] = []
   const watched = watchedMail()
   const { serve, fetch, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'ended' ? sessionNamed('ended', false) : undefined), unheld: async (session, action, input) => void resumed.push([session, action, input]) } })
@@ -4897,11 +4944,11 @@ test('a send to a session that ended resumes it with the labelled text, marks th
 
   const sent = await send('ended', { type: 'prompt', text: 'Run it again', from: planner })
   const gone = await send('gone', { type: 'prompt', text: 'Run it again' }).catch((error: unknown) => error as RpcError)
-  await watched.deliveredTimes(1)
+  await watched.stated('starting')
 
   expect(sent).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
   expect(resumed).toEqual([['ended', 'send', { type: 'prompt', text: fromPlanner(1, 'Run it again') }]])
-  expect((await computer.mail(SessionId.parse('ended'), {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
+  expect((await computer.mail(SessionId.parse('ended'), {})).map((mail) => mail.state)).toEqual(['starting'])
   expect([(gone as RpcError).code, (gone as RpcError).message]).toEqual([rpcCodes.notHeld, 'No session gone on this computer.'])
   expect(await computer.mail(SessionId.parse('gone'), {})).toEqual([])
   await app.close()
@@ -4924,10 +4971,10 @@ test('mail to an ended session on this computer wakes it while every cmod/Sessio
   const { app, send } = appOn(fetch)
 
   await send('ended', { type: 'prompt', text: 'Run it again' })
-  await watched.deliveredTimes(1)
+  await watched.stated('starting')
 
   expect(resumed).toEqual([['ended', 'send', { type: 'prompt', text: unsigned(1, 'Run it again') }]])
-  expect((await computer.mail(SessionId.parse('ended'), {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
+  expect((await computer.mail(SessionId.parse('ended'), {})).map((mail) => mail.state)).toEqual(['starting'])
   expect([asked, reported]).toEqual([[], []])
   await app.close()
   await relay.client.close()
@@ -5062,10 +5109,10 @@ test("mail to an ended session whose files are on this computer resumes it here,
   const { send } = appOn(fetch)
 
   await send('moved', { type: 'prompt', text: 'Run it again', from: planner })
-  await watched.deliveredTimes(1)
+  await watched.stated('starting')
 
   expect({ resumed, sentThere }).toEqual({ resumed: [['moved', 'send', { type: 'prompt', text: fromPlanner(1, 'Run it again') }]], sentThere: [] })
-  expect((await computer.mail(SessionId.parse('moved'), {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
+  expect((await computer.mail(SessionId.parse('moved'), {})).map((mail) => mail.state)).toEqual(['starting'])
   await program.client.close()
   serve.close()
 })
@@ -7583,4 +7630,27 @@ test('a session that ended and one that was deleted leave no entry in the per-se
   ])
   expect([serve.heldFor(SessionId.parse('worker')), serve.heldFor(SessionId.parse('helper'))]).toEqual([[], []])
   await app.close()
+})
+
+test('a session whose report of a message is dropped is asked 30 s later, so the message turns taken once and the next one of its thread enters', async () => {
+  const watched = watchedMail()
+  const { fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker', (input, action) => (action === 'askHeld' ? Object.fromEntries((input as { readonly mails: readonly { readonly id: number }[] }).mails.map(({ id }) => [id, 'taken'])) : null))
+  await worker.plugin.request('$/registerSession', { session: 'worker', project: '/work/app', cwd: '/work/app', acceptsMail: true, tellsTook: true, tellsHeld: true })
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'One', post: 'th_a-1' })
+  await send('worker', { type: 'prompt', text: 'Two', post: 'th_a-2' })
+  await watched.stated('held')
+  await app.request(methodName(sessionsInterface, 'read'), ['worker', 'mail'])
+  const beforeAsk = (worker.acted as readonly (readonly [string, unknown])[]).map(([action]) => action)
+  clock.pass(30_000)
+  await worker.actedTimes(3)
+  const states = (await computer.mail(SessionId.parse('worker'), {})).map((mail) => mail.state)
+
+  expect(beforeAsk).toEqual(['send'])
+  expect((worker.acted as readonly (readonly [string, unknown])[]).map(([action]) => action)).toEqual(['send', 'askHeld', 'send'])
+  expect(states[0]).toBe('taken')
+  await app.close()
+  await worker.plugin.close()
 })

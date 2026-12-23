@@ -794,7 +794,7 @@ test("a Board wake names no sender, so its delivery waits on no session of the p
   const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
   await board.reply(lead, root.id, 'thanks')
 
-  expect(wakes.map((wake) => Object.keys(wake).sort())).toEqual([['post', 'session', 'text'], ['post', 'session', 'text']])
+  expect(wakes.map((wake) => Object.keys(wake).sort())).toEqual([['key', 'post', 'session', 'text'], ['key', 'post', 'session', 'text']])
 })
 
 test("a post by an agent's branch wakes no session of that agent, as a post by the agent itself wakes none", async () => {

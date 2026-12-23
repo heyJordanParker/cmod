@@ -70,7 +70,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'keepStartedBy' | 'keepStart' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'keepStartedBy' | 'keepStart' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -92,9 +92,12 @@ export function memoryMail(): Mailbox {
     if (mail !== undefined) kept[id - 1] = { ...mail, ...fields }
   }
   const isQueued = (mail: Mail) => mail.deliveredAt === undefined && mail.failure === undefined
-  const isJoinable = (mail: Mail) => isQueued(mail) && mail.handedAt === undefined
+  const isJoinable = (mail: Mail) => isQueued(mail) && (mail.state === undefined || mail.state === 'queued')
   const tasks = new Map<SessionId, KeptTask>()
-  const queue = (mail: Parameters<SessionComputer['queue']>[0]) => MailId.parse(kept.push({ ...withContext(mail), to: mail.session, via: [], id: MailId.parse(kept.length + 1) }))
+  const queue = (mail: Parameters<SessionComputer['queue']>[0]) => {
+    const known = mail.key === undefined ? undefined : kept.find((each) => each.key === mail.key)
+    return known?.id ?? MailId.parse(kept.push({ ...withContext(mail), to: mail.session, via: [], state: 'queued', id: MailId.parse(kept.length + 1) }))
+  }
   const carried = (wake: MailId) => [...tasks.values()].filter((task) => task.wake === wake).toSorted((first, second) => first.at.localeCompare(second.at))
   const rendered = (wake: MailId) => {
     const texts = carried(wake).flatMap((task) => (task.wakeText === undefined ? [] : [task.wakeText]))
@@ -153,7 +156,7 @@ export function memoryMail(): Mailbox {
     agentSessions: (agent) => agentSessions.filter((each) => each.agent === agent && each.isBranch !== true).map((each) => each.session),
     queue: async (mail) => queue(mail),
     amend: async (id, fields) => change(id, fields),
-    handed: async (id, at, to) => change(id, { handedAt: at, ...(to === undefined ? {} : { handedTo: to }) }),
+    stated: async (id, { at, state, ...rest }) => change(id, { ...rest, ...(state === undefined ? {} : { state }), ...(at === undefined || state === undefined ? {} : { stateAt: at }), ...(state === 'held' && kept[id - 1]?.handedAt === undefined && at !== undefined ? { handedAt: at } : {}) }),
     keepStartedBy: async () => {},
     keepStart: async () => {},
     keepTask: async (task) => void tasks.set(task.child, { status: 'running', at: task.openedAt, round: 1, acknowledged: false, ...task }),
@@ -235,9 +238,9 @@ export function memoryMail(): Mailbox {
     claims: async () => [...claims.values()],
     queued: async (session) => kept.filter((mail) => mail.session === session && isQueued(mail)),
     queuedSessions: async () => [...new Set(kept.filter(isQueued).map((mail) => mail.session))],
-    delivered: async (id, deliveredAt) => change(id, { deliveredAt }),
-    failed: async (id, failure) => change(id, { failure }),
-    discarded: async (id, reason, at) => change(id, { deliveredAt: at, discarded: reason }),
+    delivered: async (id, deliveredAt) => change(id, { deliveredAt, state: 'taken' }),
+    failed: async (id, failure) => change(id, { failure, state: 'failed' }),
+    discarded: async (id, reason, at) => change(id, { deliveredAt: at, discarded: reason, state: 'taken' }),
     mail: async (session, { last, id }) => {
       const rows = kept.filter((mail) => (mail.session === session || mail.to === session || mail.from === session || mail.sender === session) && (id === undefined || mail.id === id))
       return last === undefined ? rows : rows.slice(-last)
@@ -415,7 +418,7 @@ export function fakeServe(
       amend: (...args) => answer('amend')(...args),
       queued: (...args) => answer('queued')(...args),
       queuedSessions: (...args) => answer('queuedSessions')(...args),
-      handed: (...args) => answer('handed')(...args),
+      stated: (...args) => answer('stated')(...args),
       delivered: (...args) => answer('delivered')(...args),
       failed: (...args) => answer('failed')(...args),
       discarded: (...args) => answer('discarded')(...args),

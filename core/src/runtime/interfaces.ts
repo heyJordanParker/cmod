@@ -1,4 +1,4 @@
-import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, serveSocketPath, updateOf, type ChosenSettings } from '../records.js'
+import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceName, isObject, mailIdsIn, mailTag, serveSocketPath, updateOf, type ChosenSettings } from '../records.js'
 import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
 import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
@@ -100,7 +100,7 @@ export type SessionTerminals = {
   show(session: string, place: TerminalPlace): Promise<void>
 }
 
-export type RegisteredSession = { readonly session: SessionId; readonly project: string; readonly cwd: string; readonly acceptsMail?: true; readonly asksMail?: true; readonly tellsTook?: true; readonly isHeadless?: true; readonly pid?: number; readonly replaces?: SessionId; readonly forkedFrom?: SessionId; readonly agentType?: string }
+export type RegisteredSession = { readonly session: SessionId; readonly project: string; readonly cwd: string; readonly acceptsMail?: true; readonly asksMail?: true; readonly tellsTook?: true; readonly tellsHeld?: true; readonly isHeadless?: true; readonly pid?: number; readonly replaces?: SessionId; readonly forkedFrom?: SessionId; readonly agentType?: string }
 
 export type SessionEnded = { readonly session: SessionId; readonly reason: string }
 
@@ -680,8 +680,9 @@ export type RegisteredSessionOf = (session: string) => RegisteredSession | undef
 
 export type ToldAt = ReadonlyMap<string, number>
 
-export type { Mail } from '../session/session.js'
-import type { Mail, MailContext } from '../session/session.js'
+export type { Mail, MailState } from '../session/session.js'
+export type MailChange = { readonly state?: MailState; readonly at?: string; readonly handedTo?: number; readonly tries?: number; readonly nextAt?: string; readonly alarmedAt?: string }
+import type { Mail, MailContext, MailState } from '../session/session.js'
 import { taskContext, withContext } from './mail-context.js'
 import { boardCallEvent, heardBoard, type BoardListener } from './board-calls.js'
 
@@ -700,6 +701,10 @@ export const registerWithinMs = 20_000
 const sweepMs = longestMs / 10
 
 const wokenCheckMs = 60_000
+
+const stuckMs = 300_000
+
+const retryMs = [60_000, 120_000, 240_000, 300_000] as const
 
 const deviceGone: readonly number[] = [rpcCodes.unreached, rpcCodes.notProvided]
 
@@ -744,7 +749,7 @@ export type SessionComputer = {
   amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string; readonly type?: Mail['type'] }): Promise<void>
   queued(session: SessionId): Promise<readonly Mail[]>
   queuedSessions(): Promise<readonly SessionId[]>
-  handed(id: MailId, at: string, to?: number): Promise<void>
+  stated(id: MailId, change: MailChange): Promise<void>
   delivered(id: MailId, at: string): Promise<void>
   failed(id: MailId, failure: string): Promise<void>
   discarded(id: MailId, reason: string, at: string): Promise<void>
@@ -872,7 +877,7 @@ export function routeSessions({
   agents,
   onProvidersChange = () => undefined,
   onIntake = () => undefined,
-  onFailed = () => undefined,
+  onStuck,
   onTurn = () => undefined,
   onAnswering = () => undefined,
   onFilesWatched = () => undefined,
@@ -896,7 +901,7 @@ export function routeSessions({
   readonly agents?: Implementation
   readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
   readonly onIntake?: (mail: Mail) => void
-  readonly onFailed?: (mail: Mail) => void
+  readonly onStuck?: (mail: Mail) => Promise<void>
   readonly onTurn?: (session: SessionId, change: 'ended' | 'status', isTurnOpen?: boolean) => void
   readonly onAnswering?: (session: SessionId, unsent: readonly string[]) => void
   readonly onFilesWatched?: () => void | Promise<void>
@@ -1657,7 +1662,7 @@ export function routeSessions({
 
   const messagedBySender = async (sender: Registration, mail: Mail): Promise<boolean> => {
     try {
-      await accepted(sender, sessionActs.message, { to: mail.session, text: mail.text })
+      await accepted(sender, sessionActs.message, { to: mail.session, text: `<${mailTag} id="${mail.id}">\n${mail.text}\n</${mailTag}>` })
       return true
     } catch (error) {
       if (error instanceof Undelivered) throw error
@@ -1681,7 +1686,6 @@ export function routeSessions({
     handedOver(mail.id)
     await computer.failed(mail.id, failure)
     heardMail({ ...mail, failure })
-    onFailed({ ...mail, failure })
     report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
     changed({ session: mail.session, part: 'mail' })
     const returnPath = mail.sender ?? mail.from
@@ -1887,7 +1891,7 @@ export function routeSessions({
     try {
       return await startClaimed(task)
     } catch (error) {
-      if (isObject(task) && SessionId.is(task['id'])) didNotStart(task['id'], `Session ${task['id']} did not start: ${messageOf(error)}`)
+      if (isObject(task) && SessionId.is(task['id'])) await didNotStart(task['id'])
       throw error
     }
   }
@@ -2096,6 +2100,8 @@ export function routeSessions({
     return answers
   }
 
+  const isPersons = (mail: Mail) => mail.asUser || mail.byPerson === true
+
   const consult = async (mail: Mail, registration: Registration, send?: object, prefetched?: unknown): Promise<Mail | undefined> => {
     const key = `${mail.id}@${mail.session}`
     if (registration.asksMail !== true || asked.has(key)) return mail
@@ -2114,18 +2120,18 @@ export function routeSessions({
         asked.delete(key)
         throw new NotTaken(error.message)
       }
-      if (isRefused(error)) {
+      if (isRefused(error) && mail.byPerson !== true) {
         await refuseMail(mail, error.message)
         return undefined
       }
       if (!(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) report(error)
       return mail
     }
-    if (typeof answer['refuse'] === 'string') {
+    if (typeof answer['refuse'] === 'string' && mail.byPerson !== true) {
       await refuseMail(mail, answer['refuse'])
       return undefined
     }
-    if (typeof answer['discard'] === 'string' && !mail.asUser) {
+    if (typeof answer['discard'] === 'string' && !isPersons(mail)) {
       const deliveredAt = new Date(now()).toISOString()
       await computer.discarded(mail.id, answer['discard'], deliveredAt)
       heardMail({ ...mail, deliveredAt, discarded: answer['discard'] })
@@ -2139,6 +2145,7 @@ export function routeSessions({
     const target = answer['session']
     if (!SessionId.is(target)) return reworded
     if ([...mail.via, mail.session].includes(target)) {
+      if (isPersons(mail)) return reworded
       await refuseMail(reworded, `mail ${mail.id} looped`)
       return undefined
     }
@@ -2151,40 +2158,114 @@ export function routeSessions({
     return undefined
   }
 
-  const unstarted = new Map<SessionId, string>()
+  const orderOf = (mail: Mail) => mail.post?.split('-')[0] ?? `${mail.id}`
 
-  const didNotStart = (session: SessionId, reason: string) => {
-    unstarted.set(session, reason)
-    after(longestMs, () => unstarted.delete(session))
-    void deliver(session).catch(report)
+  const stated = (mail: Mail, state: MailState, change: MailChange = {}) => computer.stated(mail.id, { state, at: new Date(now()).toISOString(), ...change })
+
+  const finish = async (mail: Mail) => {
+    handedOver(mail.id)
+    const deliveredAt = new Date(now()).toISOString()
+    await computer.delivered(mail.id, deliveredAt)
+    heardMail({ ...mail, deliveredAt })
+    onIntake({ ...mail, deliveredAt })
   }
 
-  const returnMail = async (mail: Mail, reason: string) => {
+  const holdFor = async (mail: Mail, session: SessionId) => {
+    const pid = registrationOf(session)?.pid
+    await stated(mail, 'held', pid === undefined ? {} : { handedTo: pid })
+    if (!handing.has(mail.id)) hand(mail, session, now())
+    after(acceptMs + 1, () => handing.has(mail.id) && changed({ session, part: 'status' }))
+    watch(session)
+    changed({ session, part: 'mail' })
+  }
+
+  const notStarted = async (mail: Mail) => {
+    handedOver(mail.id)
+    const tries = (mail.tries ?? 0) + 1
+    await stated(mail, 'queued', { tries, nextAt: new Date(now() + retryMs[Math.min(tries, retryMs.length) - 1]!).toISOString() })
     const back = mail.via.includes(mail.session) ? undefined : mail.via.at(-1)
-    if (back === undefined) return refuseMail(mail, reason)
+    if (back === undefined || tries < 2) return
     const returned: Mail = { ...mail, session: back, via: [...mail.via, mail.session] }
     await computer.amend(mail.id, { session: back, via: returned.via })
-    report(new Error(`Mail ${mail.id} went back to session ${back}, which had handed it to session ${mail.session}: ${reason}`))
+    report(new Error(`Mail ${mail.id} went back to session ${back}, which had handed it to session ${mail.session}, which did not start.`))
     changed({ session: mail.session, part: 'mail' })
     changed({ session: back, part: 'mail' })
     heardMail(returned, [mail.session])
     void deliver(back).catch(report)
   }
 
-  const checkWoken = (mail: Mail, wokenAt: number) =>
-    after(wokenCheckMs, () => {
-      void (async () => {
-        if (registrationOf(mail.session) !== undefined) return
-        await computer.indexed(mail.session)
-        const found = await computer.session(mail.session, registeredSession, toldAt(), 'checkWoken')
-        if (found?.isRunning === true) {
-          if (now() - wokenAt < longestMs) checkWoken(mail, wokenAt)
-          return
-        }
-        const readAt = Math.max(Date.parse(found?.lastAt ?? '') || 0, Date.parse(found?.lastTurn?.at ?? '') || 0)
-        if (readAt < wokenAt) await refuseMail(mail, `Session ${mail.session} did not start, so it never read this message. Send it again once the session runs.`)
-      })().catch(report)
+  const didNotStart = async (session: SessionId) => {
+    await inOrder(session, async () => {
+      const unheld = (await computer.queued(session)).filter((mail) => mail.state !== 'held')
+      const starting = unheld.filter((mail) => mail.state === 'starting')
+      for (const mail of starting.length > 0 ? starting : unheld) await notStarted(mail)
+      changed({ session, part: 'mail' })
     })
+    void deliver(session).catch(report)
+  }
+
+  const watched = new Set<SessionId>()
+
+  const watch = (session: SessionId) => {
+    if (watched.has(session)) return
+    watched.add(session)
+    after(acceptMs, () => {
+      watched.delete(session)
+      void askHeld(session).catch(report)
+    })
+  }
+
+  const answersOf = async (registration: Registration, mails: readonly Mail[]): Promise<Readonly<Record<string, unknown>>> => {
+    try {
+      const given = await accepted(registration, sessionActs.act, { action: 'askHeld', input: { mails: mails.map((mail) => ({ id: mail.id, text: labelledText(mail), ...(mail.state === 'starting' ? { isStarting: true } : {}) })) } })
+      return isObject(given) ? given : {}
+    } catch (error) {
+      if (!(error instanceof NotTaken || error instanceof Undelivered)) report(error)
+      return {}
+    }
+  }
+
+  const askHeld = (session: SessionId) =>
+    inOrder(session, async () => {
+      const flying = (await computer.queued(session)).filter((mail) => mail.state === 'held' || mail.state === 'starting')
+      if (flying.length === 0) return
+      const registration = registrationOf(session)
+      if (registration === undefined) {
+        const found = await computer.session(session, registeredSession, toldAt(), 'askHeld')
+        const readAt = Math.max(Date.parse(found?.lastAt ?? '') || 0, Date.parse(found?.lastTurn?.at ?? '') || 0)
+        for (const mail of flying) {
+          const since = Date.parse(mail.stateAt ?? mail.sentAt)
+          if (found?.isRunning === true && now() - since < longestMs) continue
+          if (mail.state === 'held') await stated(mail, 'queued')
+          else if (readAt >= since) await finish(mail)
+          else if (now() - since >= wokenCheckMs) await notStarted(mail)
+        }
+      } else {
+        const answers = registration.tellsHeld === true ? await answersOf(registration, flying) : undefined
+        for (const mail of flying) {
+          const answer = answers === undefined ? (mail.state === 'starting' ? 'taken' : 'unasked') : answers[mail.id]
+          if (answer === 'unasked') continue
+          if (answer === 'taken') await finish(mail)
+          else if (answer === 'held') await holdFor(mail, session)
+          else if (mail.state === 'held') {
+            handedOver(mail.id)
+            await stated(mail, 'queued')
+          } else if (now() - Date.parse(mail.stateAt ?? mail.sentAt) >= longestMs) await notStarted(mail)
+        }
+      }
+      if ((await computer.queued(session)).some((mail) => mail.state === 'held' || mail.state === 'starting')) watch(session)
+      changed({ session, part: 'mail' })
+      void deliver(session).catch(report)
+    })
+
+  const retargeted = (mail: Mail, session: SessionId): SessionId | undefined => {
+    if (mail.post === undefined || mail.via.length > 0 || registrationOf(session) !== undefined) return undefined
+    const sessions = computer.agentSessions(computer.agentOf(session))
+    const running = sessions.find((each) => registrationOf(each) !== undefined)
+    if (running !== undefined) return running
+    const own = (mail.tries ?? 0) >= 2 ? sessions.at(-1) : undefined
+    return own === session ? undefined : own
+  }
 
   const deliver = (session: SessionId) =>
     inOrder(session, async () => {
@@ -2193,27 +2274,43 @@ export function routeSessions({
       const queued = await computer.queued(session)
       const registered = registrationOf(session)
       const together = registered === undefined || isDraining(registered) ? new Map<MailId, unknown>() : await askedTogether(queued, registered)
+      const inFlight = new Set<string>()
       for (const listed of queued) {
         let mail = listed
-        if (mail.handedAt !== undefined) {
+        const order = orderOf(mail)
+        if (inFlight.has(order)) continue
+        if (mail.state === 'held' || mail.state === 'starting') {
           const pid = registrationOf(session)?.pid
-          if (pid === undefined || mail.handedTo === undefined || mail.handedTo === pid) {
-            if (!handing.has(mail.id)) hand(mail, session, Date.parse(mail.handedAt))
+          if (mail.state === 'starting' || pid === undefined || mail.handedTo === undefined || mail.handedTo === pid) {
+            if (mail.state === 'held' && !handing.has(mail.id)) hand(mail, session, Date.parse(mail.stateAt ?? mail.sentAt))
+            watch(session)
+            inFlight.add(order)
             continue
           }
           handedOver(mail.id)
+        }
+        const target = retargeted(mail, session)
+        if (target !== undefined) {
+          await computer.amend(mail.id, { session: target })
+          changed({ session, part: 'mail' })
+          changed({ session: target, part: 'mail' })
+          void deliver(target).catch(report)
+          continue
         }
         const registration = registrationOf(session)
         if (isDraining(registration)) break
         const route: Unheld | { readonly to: 'registration'; readonly registration: Registration } = registration === undefined ? (unheld ??= await unheldRoute(session)) : { to: 'registration', registration }
         if (route.to === 'nowhere') {
-          const reason = unstarted.get(session) ?? (mail.via.length > 0 && now() - Date.parse(mail.sentAt) > longestMs ? `Session ${session} did not start.` : undefined)
-          if (reason === undefined) break
-          await returnMail(mail, reason)
+          if (mail.via.length === 0 || now() - Date.parse(mail.sentAt) <= longestMs) break
+          await notStarted({ ...mail, tries: 1 })
           continue
         }
         if (route.to === 'wait' || (route.to === 'wake' && route.ended.isHeadless)) break
         if (route.to === 'wake' && done.length > 0) break
+        if (route.to === 'wake' && mail.nextAt !== undefined && Date.parse(mail.nextAt) > now()) {
+          inFlight.add(order)
+          continue
+        }
         if (route.to === 'registration') {
           const consulted = await consult(mail, route.registration, sendOf(mail), together.get(mail.id)).catch((error: unknown) => {
             if (error instanceof NotTaken) return null
@@ -2226,9 +2323,13 @@ export function routeSessions({
         const sent = { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) }
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
         let isHanded = false
+        if (route.to !== 'wake') await stated(mail, 'sent')
         try {
           if (route.to === 'wake') await computer.unheld(session, 'send', sent, { ...context, ...(mail.from === undefined ? {} : { sentBy: mail.from }) }, registeredSession)
-          else if (route.to === 'device') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, { ...sent, ...(mail.context.tasks.length === 1 ? { task: mail.context.tasks[0] } : {}) }, context], ...route.provider })
+          else if (route.to === 'device') {
+            const carried = { key: mail.key ?? `${(await device()).id}/${mail.id}`, ...(mail.byPerson === true ? { byPerson: true } : {}), ...(mail.post === undefined ? {} : { post: mail.post }), ...(mail.context.tasks.length === 1 ? { task: mail.context.tasks[0] } : {}) }
+            await providers.call({ interface: sessionsInterface, method: 'send', args: [session, { ...sent, ...carried }, context], ...route.provider })
+          }
           else {
             const sender = senderOf(mail)
             if (!sentWithAsk.delete(mail.id)) {
@@ -2237,8 +2338,9 @@ export function routeSessions({
             }
           }
         } catch (error) {
+          if (route.to !== 'wake') await stated(mail, 'queued')
           if (error instanceof NotTaken || error instanceof Undelivered || route.to === 'device') break
-          if (isRefused(error)) {
+          if (isRefused(error) && mail.byPerson !== true) {
             await refuseMail(mail, error.message)
             continue
           }
@@ -2247,43 +2349,48 @@ export function routeSessions({
           break
         }
         refused.delete(mail.id)
-        if (isHanded) {
-          await computer.handed(mail.id, new Date(now()).toISOString(), registrationOf(session)?.pid)
-          hand(mail, session, now())
-          after(acceptMs + 1, () => handing.has(mail.id) && changed({ session, part: 'status' }))
-          changed({ session, part: 'mail' })
+        if (isHanded || (route.to === 'registration' && route.registration.tellsHeld === true)) {
+          await holdFor(mail, session)
+          inFlight.add(order)
           continue
         }
-        const deliveredAt = new Date(now()).toISOString()
-        await computer.delivered(mail.id, deliveredAt)
-        heardMail({ ...mail, deliveredAt })
-        onIntake({ ...mail, deliveredAt })
         if (mail.type === Prompt && (route.to === 'wake' || (route.to === 'registration' && route.registration.asksMail === true))) handedPrompt(session)
+        if (route.to === 'wake') {
+          for (const lost of queued) if (lost.id !== mail.id && lost.state === 'starting') await stated(lost, 'queued')
+          await stated(mail, 'starting')
+          watch(session)
+          changed({ session, part: 'mail' })
+          break
+        }
+        await finish(mail)
         changed({ session, part: 'mail' })
-        if (route.to === 'wake') checkWoken(mail, now())
         done.push(mail.id)
       }
     })
 
-  const took = (session: SessionId, text: string) =>
-    inOrder(session, async () => {
-      const mails = (await computer.queued(session)).filter((each) => each.handedAt !== undefined && text.includes(each.text))
-      if (mails.length === 0) return
-      for (const mail of mails) {
-        handedOver(mail.id)
-        const deliveredAt = new Date(now()).toISOString()
-        await computer.delivered(mail.id, deliveredAt)
-        heardMail({ ...mail, deliveredAt })
-        onIntake({ ...mail, deliveredAt })
-      }
-      if (registrationOf(session)?.asksMail === true) handedPrompt(session)
-      changed({ session, part: 'mail' })
-      changed({ session, part: 'status' })
+  const took = async (session: SessionId, ids: readonly number[]) => {
+    const isTaken = await inOrder(session, async () => {
+      const mails = (await computer.queued(session)).filter((each) => ids.includes(each.id))
+      for (const mail of mails) await finish(mail)
+      return mails.length > 0
     })
+    if (!isTaken) return
+    if (registrationOf(session)?.asksMail === true) handedPrompt(session)
+    changed({ session, part: 'mail' })
+    changed({ session, part: 'status' })
+    void deliver(session).catch(report)
+  }
 
   const expireQueued = async () => {
     for (const session of held.keys()) void settle(session).catch(report)
-    for (const session of await computer.queuedSessions()) void deliver(session).catch(report)
+    for (const session of await computer.queuedSessions()) {
+      void deliver(session).catch(report)
+      if (onStuck === undefined) continue
+      for (const mail of await computer.queued(session)) {
+        if (mail.state === 'held' || mail.alarmedAt !== undefined || now() - Date.parse(mail.sentAt) < stuckMs) continue
+        await onStuck(mail).then(() => computer.stated(mail.id, { alarmedAt: new Date(now()).toISOString() }), report)
+      }
+    }
     for (const task of await computer.tasks({ isElsewhere: true })) if (!follows.has(task.child)) await followTask(task).catch(report)
   }
   const sweepQueued = () => {
@@ -2367,7 +2474,7 @@ export function routeSessions({
     const text = `Session ${session} did not start. Its program exited${output === '' ? ' and printed nothing.' : ` and last printed:\n\n${output}`}`
     await computer.endSession(session, { ...endOf('lost'), message: text })
     changed({ session, part: 'running' })
-    didNotStart(session, text)
+    await didNotStart(session)
     if (startedBy === undefined) report(new Error(text))
     else await send(startedBy, { type: Note, text, from: { session, title: '' } }, {})
   }
@@ -2740,18 +2847,22 @@ export function routeSessions({
         return { result: null }
       }
       if (method === sessionActs.register || method === registerBefore12) {
-        const { session, project, cwd, acceptsMail, asksMail, tellsTook, isHeadless, pid, replaces, forkedFrom, agentType } = params as RegisteredSession
+        const { session, project, cwd, acceptsMail, asksMail, tellsTook, tellsHeld, isHeadless, pid, replaces, forkedFrom, agentType } = params as RegisteredSession
         if (replaces !== undefined && replaces !== session) computer.joinAgent(session, replaces)
         else computer.agentOf(session, forkedFrom)
         const known = registrations.get(connection)
         for (const [each, registration] of registrations) if (registration.session === session && each !== connection) registrations.delete(each)
-        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(tellsTook === true ? { tellsTook } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
+        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(tellsTook === true ? { tellsTook } : {}), ...(tellsHeld === true ? { tellsHeld } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
         for (const done of registeredWaits.get(session) ?? []) done()
         changed({ session, part: 'running' })
         relisted(session)
         toldShown.delete(session)
         tellShown(session)
-        void deliver(session).catch(report)
+        void askHeld(session).then(() => deliver(session)).catch(report)
+        void (async () => {
+          const agent = computer.agentOf(session)
+          for (const other of await computer.queuedSessions()) if (other !== session && computer.agentOf(other) === agent) void deliver(other).catch(report)
+        })().catch(report)
         void (async () => {
           await computer.ran(session)
           if (pid !== undefined) await adoptStarted(session, pid, replaces)
@@ -2823,8 +2934,8 @@ export function routeSessions({
       }
       if (method === sessionActs.took) {
         const registration = registrations.get(connection)
-        const { session, text } = (isObject(params) ? params : {}) as { readonly session?: unknown; readonly text?: unknown }
-        if (registration !== undefined && registration.session === session && typeof text === 'string') await took(registration.session, text)
+        const { session, text, ids } = (isObject(params) ? params : {}) as { readonly session?: unknown; readonly text?: unknown; readonly ids?: unknown }
+        if (registration !== undefined && registration.session === session) await took(registration.session, [...(typeof text === 'string' ? mailIdsIn(text) : []), ...(Array.isArray(ids) ? ids.map(Number) : [])])
         return { result: null }
       }
       if (method === sessionActs.end) {
@@ -2986,7 +3097,7 @@ export function routeSessions({
   }
 }
 
-type SentMail = Pick<Mail, 'type' | 'text' | 'from' | 'fromTitle' | 'fromAgent' | 'sender' | 'replyTo' | 'asUser' | 'post'> & { readonly context?: MailContext }
+type SentMail = Pick<Mail, 'type' | 'text' | 'from' | 'fromTitle' | 'fromAgent' | 'sender' | 'replyTo' | 'asUser' | 'post' | 'key' | 'byPerson'> & { readonly context?: MailContext }
 
 export function mailSeenBy(mail: Mail, session: SessionId): Mail {
   const hidden = [...(mail.sender === undefined || session === mail.sender || session === mail.from ? [] : ['sender']), ...(mail.discarded === undefined || session === mail.session ? [] : ['discarded'])]
@@ -2994,14 +3105,14 @@ export function mailSeenBy(mail: Mail, session: SessionId): Mail {
 }
 
 function sentMail(input: unknown): SentMail {
-  const { type, text, from, replyTo, as, post, task } = (isObject(input) ? input : {}) as Readonly<Record<string, unknown>>
+  const { type, text, from, replyTo, as, post, task, key, byPerson } = (isObject(input) ? input : {}) as Readonly<Record<string, unknown>>
   if (type !== Prompt && type !== Note) throw new RpcError(rpcCodes.invalidParams, `send takes a type, ${Prompt} or ${Note}.`)
   if (typeof text !== 'string' || text.trim() === '') throw new RpcError(rpcCodes.invalidParams, 'send needs text.')
   if (from !== undefined && !(isObject(from) && SessionId.is(from['session']) && typeof from['title'] === 'string' && (from['agentType'] === undefined || typeof from['agentType'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, 'send takes from as { session, title, agentType? }, the session that sends it.')
   if (replyTo !== undefined && !MailId.is(replyTo)) throw new RpcError(rpcCodes.invalidParams, 'send takes replyTo as the id of the mail it answers.')
   if (post !== undefined && typeof post !== 'string') throw new RpcError(rpcCodes.invalidParams, 'send takes post as the id of the Board message the mail carries.')
   if (task !== undefined && (typeof task !== 'string' || task.trim() === '')) throw new RpcError(rpcCodes.invalidParams, 'send takes task as the id of the Board task the message counts to.')
-  return { type, text, ...(task === undefined ? {} : { context: taskContext(task) }), ...(isObject(from) && SessionId.is(from['session']) ? { from: from['session'], fromTitle: String(from['title']), ...(typeof from['agentType'] === 'string' && from['agentType'] !== '' ? { fromAgent: from['agentType'] } : {}) } : {}), ...(MailId.is(replyTo) ? { replyTo } : {}), ...(typeof post === 'string' ? { post } : {}), asUser: as === Person }
+  return { type, text, ...(task === undefined ? {} : { context: taskContext(task) }), ...(isObject(from) && SessionId.is(from['session']) ? { from: from['session'], fromTitle: String(from['title']), ...(typeof from['agentType'] === 'string' && from['agentType'] !== '' ? { fromAgent: from['agentType'] } : {}) } : {}), ...(MailId.is(replyTo) ? { replyTo } : {}), ...(typeof post === 'string' ? { post } : {}), ...(typeof key === 'string' ? { key } : {}), ...(byPerson === true ? { byPerson } : {}), asUser: as === Person }
 }
 
 export const wakeBytes = 16_384

@@ -13,10 +13,10 @@ import { attachmentShape, createLocalBoard, type LocalBoard } from './engine.js'
 export type { BoardRepository } from './pictures.js'
 import type { BoardRepository } from './pictures.js'
 import { byOf, sessionOfActor } from './identity.js'
-import { createInbox, type Inbox } from './inbox.js'
+import { createInbox, type Inbox, type Arrival } from './inbox.js'
 import { isModChannel, isThreadId, type Holder } from './ids.js'
 import { changesOf, labelsOf, type LabelChange } from './labels.js'
-import { isChannelEntry, hasReplied, rootOf, type BoardEntry, type ThreadEntry } from './record.js'
+import { isChannelEntry, hasReplied, rootOf, type BoardEntry, type ThreadEntry, type Log } from './record.js'
 import { createChecks } from './blockers.js'
 import { createScheduler, runInShell, type Ran, type Scheduler, type Stored } from './schedules.js'
 import { createAliases } from './aliases.js'
@@ -66,7 +66,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly posterOf: (post: string) => string | undefined; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly refreshed: (session: string) => void; readonly close: () => Promise<void> }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly posterOf: (post: string) => string | undefined; readonly channelOf: (post: string) => string | undefined; readonly fileTask: (as: string, channel: string, input: { readonly text: string; readonly labels: Readonly<Record<string, string>> }) => Promise<unknown>; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly refreshed: (session: string) => void; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -79,6 +79,10 @@ export { deviceRestMs, deviceWaitMs }
 const waitOf = (value: unknown) => (typeof value === 'number' && value > 0 ? Math.min(value * 1000, waitMaxMs) : 0)
 
 const authorFreshMs = 30_000
+
+const queuedSeq = 'board-queued'
+
+const queueRetryMs = 1000
 
 const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number) => {
   const owner = userInfo().username
@@ -160,15 +164,48 @@ export function openBoard(options: BoardOptions): ServedBoard {
       labelChanged({ kind: 'agent', id: named, label: authorOf(`person+${named}`).name })
     }
   }
+  const queuedUpTo = () => Number(options.database.getLocal(queuedSeq) ?? 0)
+  let queuing: Promise<unknown> = Promise.resolve()
+  let isBehind = false
+  const queueWakes = async (log: Log, entries: readonly BoardEntry[], arrivals: readonly Arrival[]) => {
+    const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
+    const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
+    const threads = entries.filter((entry): entry is ThreadEntry => !isChannelEntry(entry))
+    for (const wake of wakesOf(log, threads, arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [engine.deviceKey]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session), titleOf: engine.titleOf }))
+      await sessions.wake({ ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }).catch((error: unknown) => {
+        if (!(error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.refused))) throw error
+        report(error)
+      })
+    options.database.putLocal(queuedSeq, Math.max(queuedUpTo(), ...entries.map((entry) => entry.seq)))
+  }
+  const catchUp = async () => {
+    const log = engine.logOf(engine.holders()[0]!)
+    const from = queuedUpTo()
+    const missed = engine.stream
+      .read<BoardEntry>('e/')
+      .filter(({ id, sequence }) => engine.stream.isOwn(id) && sequence > from)
+      .map(({ sequence, entry }) => ({ ...entry, seq: sequence }))
+    if (log !== undefined && missed.length > 0) await queueWakes(log, missed, (await inbox.heard(log, missed)).filter(({ actor }) => !inbox.isPaused(actor)))
+    isBehind = false
+  }
+  const queuePosts = (work: () => Promise<void>): Promise<unknown> => {
+    queuing = queuing.then(work).catch((error: unknown) => {
+      if (closing.signal.aborted) return
+      report(error)
+      if (isBehind) return
+      isBehind = true
+      const retry = () => void queuePosts(catchUp).then(() => isBehind && !closing.signal.aborted && after(queueRetryMs, retry))
+      after(queueRetryMs, retry)
+    })
+    return queuing
+  }
   const heard = async (holder: Holder, entries: readonly BoardEntry[], isOwn: boolean) => {
     const log = engine.logOf(holder)
     if (log === undefined) return
     const key = engine.deviceKey
     const arrivals = isOwn ? (await inbox.heard(log, entries).catch((error: unknown) => (report(error), []))).filter(({ actor }) => !inbox.isPaused(actor)) : []
     inbox.noticed(log, entries)
-    const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
-    const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
-    for (const wake of isOwn ? wakesOf(log, entries.filter((entry): entry is ThreadEntry => !isChannelEntry(entry)), arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [key]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session), titleOf: engine.titleOf }) : []) void sessions.wake({ ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }).catch(report)
+    if (isOwn) void queuePosts(() => (isBehind ? catchUp() : queueWakes(log, entries, arrivals)))
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
       const message = isChannelEntry(entry) ? undefined : log.messages.get(entry.payload.id)
@@ -184,7 +221,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     if (session === undefined || arrived.length === 0) return
     const isRunning = (await (sessions.runs?.(session) ?? false)) === true
     if (!isRunning && !arrived.some(({ reasons }) => reasons.some((reason) => reason === 'mention' || reason === 'review' || reason === 'task'))) return
-    void sessions.wake({ session, text: `<board-event>${JSON.stringify({ type: 'inbox.resumed', items: arrived })}</board-event>` }).catch(report)
+    await sessions.wake({ session, text: `<board-event>${JSON.stringify({ type: 'inbox.resumed', items: arrived })}</board-event>` })
     await inbox.read(actor, arrived.flatMap(({ message }) => message ?? []))
   }
   const wakeSnooze = async (actor: string, thread: string, until: string) => {
@@ -227,6 +264,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     await engine.open()
     engine.startPictures()
     await inbox.open()
+    if (options.database.getLocal(queuedSeq) === null) options.database.putLocal(queuedSeq, Math.max(0, ...engine.stream.read('e/').map(({ sequence }) => sequence)))
+    else void queuePosts(catchUp)
     for (const { actor, until } of inbox.pauses()) holdPause(actor, until)
     for (const { actor, thread, until } of inbox.snoozes()) holdSnooze(actor, thread, until)
     if (closing.signal.aborted) return
@@ -642,6 +681,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
       const id = aliases.in(post)
       return engine.logFor(id)?.messages.get(id)?.by.profile ?? undefined
     },
+    channelOf: (post) => {
+      const id = aliases.in(post)
+      return engine.logFor(id)?.messages.get(id)?.channel
+    },
+    fileTask: async (as, channel, input) => methods['tasksCreate']?.(as, channel, input),
     intake: (session, post, text) => {
       taken.set(session, [...(taken.get(session) ?? []), { post: aliases.in(post), text }])
     },

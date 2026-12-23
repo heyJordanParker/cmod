@@ -1,0 +1,340 @@
+import { Database } from 'bun:sqlite'
+import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
+import { join } from 'node:path'
+import type { ModSession } from '@cmodjs/core/src/harness.js'
+import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
+import { heldMail } from '@cmodjs/core/src/runtime/held-mail.js'
+import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
+import { deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
+
+setDefaultTimeout(spawningTestLimitMs)
+const clients: RpcClient[] = []
+const serving: ReturnType<typeof startCmod>[] = []
+
+afterAll(async () => {
+  for (const client of clients.splice(0)) await client.close()
+  for (const each of serving.splice(0)) each.child.kill()
+  await deleteTemporaryHomes()
+})
+
+const project = (home: string) => join(home, 'work/app')
+const sessionOf = (index: number) => `a0000000-0000-4000-8000-${String(index).padStart(12, '0')}`
+const database = (home: string) => join(home, '.local/share/cmod/mail.sqlite')
+
+async function homeWith(sessions: number): Promise<string> {
+  const home = await temporaryHome()
+  const folder = `.claude/projects/${project(home).replace(/[^A-Za-z0-9]/g, '-')}`
+  const files: Record<string, string> = { 'work/app/.keep': '' }
+  for (let index = 0; index < sessions; index += 1) {
+    const sessionId = sessionOf(index)
+    files[`${folder}/${sessionId}.jsonl`] = `${JSON.stringify({ type: 'user', uuid: `u${index}`, sessionId, timestamp: '2026-11-19T10:00:00.000Z', cwd: project(home), message: { role: 'user', content: 'Fix the login test' } })}\n`
+    files[`.claude/sessions/${index + 1}.json`] = JSON.stringify({ pid: process.pid, sessionId, cwd: project(home), kind: 'interactive', entrypoint: 'cli' })
+  }
+  await writeFiles(home, files)
+  return home
+}
+
+async function serve(home: string) {
+  const started = startCmod(home, 'serve')
+  serving.push(started)
+  await started.waitForOutput('unix:')
+  const kill = async () => {
+    started.child.kill('SIGKILL')
+    await started.done
+  }
+  return { ...started, kill }
+}
+
+function connected(home: string, handle: (method: string, params: unknown) => Promise<unknown>): RpcClient {
+  const client = connectRpc({ call: addressCall(bunFetch, `unix:${join(home, '.local/share/cmod/serve.sock')}`), handle, clock: bunClock(true) })
+  clients.push(client)
+  return client
+}
+
+function person(home: string) {
+  const client = connected(home, async () => null)
+  const write = async (method: 'post' | 'reply', target: string, text: string) => ((await client.request(`cmod/Board.${method}`, [null, target, { text }])) as { readonly id: string }).id
+  return { client, post: (text: string) => write('post', 'work', text), reply: (thread: string, text: string) => write('reply', thread, text) }
+}
+
+function signal() {
+  let fire = () => undefined as void
+  const fired = new Promise<void>((resolve) => (fire = resolve))
+  return { fire, fired }
+}
+
+type Entering = (text: string, say: () => void) => Promise<unknown>
+
+const atOnce: Entering = async (_text, say) => say()
+const never: Entering = () => new Promise(() => undefined)
+
+function agentSession(home: string, index: number) {
+  const session = sessionOf(index)
+  const rows: { readonly uuid: string; readonly role: 'user'; readonly text: string }[] = []
+  const files = new Map<string, string>()
+  const watchers = new Set<() => void>()
+  const claude = {
+    fs: {
+      read: async (path: string) => {
+        const text = files.get(path)
+        if (text === undefined) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
+        return text
+      },
+      write: async (path: string, text: string) => void files.set(path, text),
+    },
+    session: { messages: async () => [...rows] },
+    ui: { warn: () => undefined },
+  } as unknown as ModSession
+  const markers = () => rows.map(({ text }) => Number(/marker-(\d+)\b/.exec(text)?.[1]))
+  const say = (text: string) => {
+    rows.push({ uuid: `${session}-${rows.length}`, role: 'user', text })
+    for (const watcher of watchers) watcher()
+  }
+  let client: RpcClient | undefined
+  let processes = 0
+  let mail: ReturnType<typeof heldMail>
+  let entering = atOnce
+  const connect = async () => {
+    await client?.close()
+    client = connected(home, async (method, params) => {
+      if (method !== '$/act') return null
+      const { action, input, mail: id } = params as { readonly action: string; readonly input: { readonly text: string; readonly mails: Parameters<typeof mail.answer>[0] }; readonly mail?: number }
+      if (action === 'askHeld') return mail.answer(input.mails)
+      if (action !== 'send' || id === undefined) return null
+      await mail.enter(id, input.text, () => entering(input.text, () => say(input.text)))
+      await mail.check()
+      return null
+    })
+    await client.request('$/registerSession', { session, project: project(home), cwd: project(home), acceptsMail: true, tellsTook: true, tellsHeld: true })
+  }
+  const start = async (enters: Entering = atOnce) => {
+    processes += 1
+    entering = enters
+    const pid = processes
+    mail = heldMail(claude, '/mail', async () => pid, (id, ids) => void client?.request('$/took', { session: id, ids }).catch((error: unknown) => {
+      if (!(error instanceof RpcError && error.code === rpcCodes.closed)) throw error
+    }))
+    await mail.start(session)
+    await connect()
+  }
+  const restart = async () => {
+    await client?.close()
+    await start()
+  }
+  const entered = (count: number) =>
+    new Promise<void>((resolve) => {
+      const watcher = () => {
+        if (markers().length < count) return
+        watchers.delete(watcher)
+        resolve()
+      }
+      watchers.add(watcher)
+      watcher()
+    })
+  return { session, mention: `@[person+${session}]`, rows, markers, start, connect, restart, entered }
+}
+
+const statesOf = async (client: RpcClient, session: string) => ((await client.request('cmod/Sessions.read', [session, 'mail', {}])) as readonly { readonly state: string }[]).map((each) => each.state)
+
+async function takenStates(home: string, session: string, count: number) {
+  const changed = await serveChanges(home).listen('cmod/Sessions', { session, part: 'mail' })
+  const { client } = person(home)
+  for (;;) {
+    const states = await statesOf(client, session)
+    if (states.filter((state) => state === 'taken').length >= count) return states
+    await changed()
+  }
+}
+
+function locked(home: string) {
+  const other = new Database(database(home))
+  other.run('begin immediate')
+  return () => {
+    other.run('rollback')
+    other.close()
+  }
+}
+
+test("a person's post stored while the mail database is locked reaches its session once, after cmod serve is killed before it queued it", async () => {
+  const home = await homeWith(1)
+  const first = await serve(home)
+  const agent = agentSession(home, 0)
+  await agent.start()
+  const jordan = person(home)
+  const thread = await jordan.post(`${agent.mention} marker-1`)
+  await takenStates(home, agent.session, 1)
+
+  const unlock = locked(home)
+  await jordan.reply(thread, `${agent.mention} marker-2`)
+  await first.kill()
+  unlock()
+  await serve(home)
+  await agent.connect()
+  await agent.entered(2)
+
+  expect(await takenStates(home, agent.session, 2)).toEqual(['taken', 'taken'])
+  expect(agent.markers()).toEqual([1, 2])
+})
+
+test("a person's post reaches its session when the mail database stays locked past the wait, without a restart", async () => {
+  const home = await homeWith(1)
+  const running = await serve(home)
+  const agent = agentSession(home, 0)
+  await agent.start()
+  const jordan = person(home)
+  const thread = await jordan.post(`${agent.mention} marker-1`)
+  await takenStates(home, agent.session, 1)
+
+  const unlock = locked(home)
+  const replied = jordan.reply(thread, `${agent.mention} marker-2`)
+  await running.waitForOutput('locked')
+  unlock()
+  await replied
+  await agent.entered(2)
+
+  expect(agent.markers()).toEqual([1, 2])
+})
+
+test('a message its session holds reaches it once when cmod serve is killed before the session answered', async () => {
+  const home = await homeWith(1)
+  const first = await serve(home)
+  const agent = agentSession(home, 0)
+  await agent.start((_text, say) => {
+    say()
+    return never('', say)
+  })
+  await person(home).post(`${agent.mention} marker-1`)
+  await agent.entered(1)
+
+  await first.kill()
+  await serve(home)
+  await agent.connect()
+
+  expect(await takenStates(home, agent.session, 1)).toEqual(['taken'])
+  expect(agent.markers()).toEqual([1])
+})
+
+test('a post queued while no session holds it enters once after cmod serve is killed and the session connects', async () => {
+  const home = await homeWith(1)
+  const first = await serve(home)
+  const agent = agentSession(home, 0)
+  const queued = await serveChanges(home).listen('cmod/Sessions', { session: agent.session, part: 'mail' })
+  await person(home).post(`${agent.mention} marker-1`)
+  await queued()
+
+  await first.kill()
+  await serve(home)
+  await agent.start()
+  await agent.entered(1)
+
+  expect(await takenStates(home, agent.session, 1)).toEqual(['taken'])
+  expect(agent.markers()).toEqual([1])
+})
+
+test.each(['a post', "a person's message"])('%s a session recorded and lost before it entered the conversation enters it once', async (kind) => {
+  const home = await homeWith(1)
+  await serve(home)
+  const agent = agentSession(home, 0)
+  const recorded = signal()
+  await agent.start((text, say) => {
+    recorded.fire()
+    return never(text, say)
+  })
+  const jordan = person(home)
+  if (kind === 'a post') await jordan.post(`${agent.mention} marker-1`)
+  else await jordan.client.request('cmod/Sessions.send', [agent.session, { type: 'prompt', text: 'marker-1', as: 'person' }, { project: project(home) }])
+  await recorded.fired
+
+  await agent.restart()
+  await agent.entered(1)
+
+  expect(await takenStates(home, agent.session, 1)).toEqual(['taken'])
+  expect(agent.markers()).toEqual([1])
+})
+
+test('one post to three agents reaches the other two while the first still runs a command', async () => {
+  const home = await homeWith(3)
+  await serve(home)
+  const agents = [agentSession(home, 0), agentSession(home, 1), agentSession(home, 2)] as const
+  await agents[0].start(never)
+  await agents[1].start()
+  await agents[2].start()
+
+  await person(home).post(`${agents.map((agent) => agent.mention).join(' ')} marker-1`)
+  await Promise.all([agents[1].entered(1), agents[2].entered(1)])
+
+  expect(agents.map((agent) => agent.markers())).toEqual([[], [1], [1]])
+})
+
+test('a message stored twice under one key, as a second send from another computer is, enters once', async () => {
+  const home = await homeWith(1)
+  await serve(home)
+  const agent = agentSession(home, 0)
+  await agent.start()
+  const { client } = person(home)
+  const send = () => client.request('cmod/Sessions.send', [agent.session, { type: 'prompt', text: 'marker-1', key: 'mac/7' }, { project: project(home) }]) as Promise<{ readonly id: number }>
+
+  const first = await send()
+  await agent.entered(1)
+  const second = await send()
+
+  expect(second.id).toBe(first.id)
+  expect(await takenStates(home, agent.session, 1)).toEqual(['taken'])
+  expect(agent.markers()).toEqual([1])
+})
+
+test('a message no session has had for 5 minutes files one task that names what was tried, and files it once', async () => {
+  const home = await homeWith(0)
+  const first = await serve(home)
+  await first.kill()
+  const stuck = (session: string) => {
+    const mail = new Database(database(home))
+    mail.query("insert into queue (session, type, text, asUser, sentAt) values (?1, 'prompt', 'Did this reach you?', 0, ?2)").run(session, new Date(Date.now() - 600_000).toISOString())
+    mail.close()
+  }
+  const tasks = async (count: number) => {
+    const changed = await serveChanges(home).listen('cmod/Board')
+    const { client } = person(home)
+    for (;;) {
+      const { tasks: listed } = (await client.request('cmod/Board.tasksList', [null, { channel: 'cmod' }])) as { readonly tasks: readonly unknown[] }
+      if (listed.length >= count) return listed
+      await changed()
+    }
+  }
+
+  stuck(sessionOf(1))
+  const second = await serve(home)
+  const filed = await tasks(1)
+  await second.kill()
+  stuck(sessionOf(2))
+  await serve(home)
+
+  expect(JSON.stringify(filed)).toContain('A message has reached no session of its agent for 5 minutes')
+  expect(await tasks(2)).toHaveLength(2)
+})
+
+test('500 posts to 10 agents each enter once and in order while cmod serve and sessions are killed', async () => {
+  const home = await homeWith(10)
+  let running = await serve(home)
+  const agents = Array.from({ length: 10 }, (_, index) => agentSession(home, index))
+  for (const agent of agents) await agent.start()
+  let jordan = person(home)
+  const threads: string[] = []
+  for (const agent of agents) threads.push(await jordan.post(`${agent.mention} marker-0`))
+
+  for (let post = 10; post < 500; post += 1) {
+    const index = post % 10
+    await jordan.reply(threads[index]!, `${agents[index]!.mention} marker-${Math.floor(post / 10)}`)
+    if (post % 37 === 0) await agents[(post * 7) % 10]!.restart()
+    if (post % 83 === 0) {
+      await running.kill()
+      running = await serve(home)
+      jordan = person(home)
+      for (const agent of agents) await agent.connect()
+    }
+  }
+  await Promise.all(agents.map((agent) => agent.entered(50)))
+
+  const expected = Array.from({ length: 50 }, (_, marker) => marker)
+  expect(agents.map((agent) => agent.markers())).toEqual(agents.map(() => expected))
+}, 600_000)

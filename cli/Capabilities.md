@@ -37,6 +37,7 @@
 - A person sees which items wait on their answer, since when, and which post asks (`cmod board inbox`).
 - A person's item leaves by itself when its thread closes, and a new tag brings it back.
 - An agent asks a person with one tag and one label, and is woken by the answer (`cmod board post`, `cmod board reply`).
+- A person's post reaches an agent of its thread, whatever state its task has (`cmod board reply`).
 - A mod can read which tool call started a session.
 - An agent can read a thread as a tree, each reply under the post it answers (`cmod board read <thread>`).
 - An agent can read what sessions' model requests cost, by Board task, commit, agent, project, model, or day, on every device cmod reaches (`cmod telemetry sum`).
