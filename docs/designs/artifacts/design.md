@@ -136,8 +136,8 @@ In a terminal all pages on the screen share that one change a second. While he w
 - **Who may change one.** Any agent publishes to one. A publish built on an older version is refused and names the newest. Its author or Jordan deletes it.
 
 **What draws a page in a terminal:** a background browser of the client that shows it, never another's. The program of cmod-claude-code runs one for all its terminals on the
-computer. Each page has a tab, kept by its id, so a key goes to the page he works in. A page keeps its tab while its session
-runs, paused off the screen, so what he set stays. The browser ends with the last session that has a page, and by no timer. If it dies, each page shows the loading indicator and opens again. cmod-herdr-ui starts one only to take the picture of a new version. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a load of 190 to 290:
+computer. Each page has a tab, kept by its id, so a key goes to the page he works in. A page he pressed or typed in keeps its tab while its session runs, paused off the screen, so
+what he set stays. Any other closes once it is off the screen, and opens again. The browser ends with its last tab, by no timer. If it dies, each page shows the loading indicator and opens again. cmod-herdr-ui starts one only to take the picture of a new version. Measured in #th_ezclck6pcsng-4j6fpj, on Jordan's Mac at a load of 190 to 290:
 
 - **A press reaches the page's button** in 24 ms, and what it set stays.
 - **The browser** takes 110 MB and 5% of a core for one page, and 419 MB and 18% for ten.
