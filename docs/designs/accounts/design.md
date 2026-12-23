@@ -54,7 +54,7 @@ GitHub's accounts, whole.
 ```diff
 + cmod board accounts list                 every person, agent, app, and test account
 + cmod board accounts create <name> --test
-+ cmod board accounts sign-in <name>       a link that opens the web app as a test account
++ cmod board accounts sign-in <name>       a link that works once and opens the web app as that account
 + cmod board --as <test account> ...       a command as that account
   every write                              the caller's account, and for a person the app it was pressed in
 - every write                              null for the person
@@ -88,7 +88,10 @@ GitHub's passkey sign-in.
 
 ### API changes
 
-The server reads the account from the browser's sign-in and gives it to each call. `settleClosed` goes, as #th_nzhwynglckhm already has it.
+- The server reads the account from the browser's sign-in and gives it to each call. What it reads ahead for a person, before any page is open, it reads as the app.
+- The web app has one address, `https://macbook.tailac0786.ts.net` on Jordan's Mac. `http://127.0.0.1:47380` sends a browser there, because a passkey belongs to a domain name and
+  a browser refuses one for an IP address.
+- `settleClosed` goes, as #th_nzhwynglckhm already has it.
 
 ### Depends on
 
@@ -114,8 +117,8 @@ The Board's accounts.
 
 On his Mac, in Claude Code and in Herdr, he signs in nowhere.
 
-The first passkey is made on his Mac: the page shows "Create your passkey" once, on the computer that runs `cmod serve`, while the account has none. His iPhone gets it from
-iCloud.
+The first passkey is made through a link that works once. When the release that brings the sign-in starts, it opens that link in his browser on the Mac, and the page says "Create your
+passkey". His iPhone gets it from iCloud. `cmod board accounts sign-in jordan` makes a new link, only in a terminal someone types in.
 
 ## Architecture
 
@@ -152,3 +155,4 @@ iCloud.
 ## Revisions
 
 1. This design.
+2. The web app has one address, and the first passkey is made through a link, because a browser makes none for an IP address and the server can not tell his Mac from his phone.
