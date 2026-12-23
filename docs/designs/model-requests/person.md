@@ -19,18 +19,28 @@
 
 I found no case where a reworded sentence cost anybody something. What did go wrong, eight times from 12-12 to 12-23, is that total recall lost or misread a part whose form it did not handle:
 
-| When | What an agent or the chat lost |
-| --- | --- |
-| 12-12 | a compaction wrote the whole view into the chat as the person's words, nine times |
-| 12-13 | a changed effort was dropped, and the request failed |
-| 12-16 | after a restart, every later turn had no CLAUDE.md |
-| 12-22 | the text of a loaded Skill opened a new turn |
-| 12-23 | the lists of Skills, agents, and tools were gone from every later turn |
-| 12-23 | a corrected rule went back to its old text |
-| 12-23 | a message that arrived during a tool call was not in the chat |
-| 12-23 | a web search got the whole chat, and was logged as the person's words |
+| When | What an agent or the chat lost | With named parts |
+| --- | --- | --- |
+| 12-13 | a changed effort was dropped, and the request failed | does not happen |
+| 12-16 | after a restart, every later turn had no CLAUDE.md | does not happen |
+| 12-23 | the lists of Skills, agents, and tools were gone from every later turn | does not happen |
+| 12-23 | a corrected rule went back to its old text | does not happen |
+| 12-23 | a message that arrived during a tool call was not in the chat | the session keeps it, and the chat still lacks it |
+| 12-12 | a compaction wrote the whole view into the chat as the person's words, nine times | happens. The view is total recall's own text, so total recall checks for it |
+| 12-22 | the text of a loaded Skill opened a new turn | happens until the adapter knows that text |
+| 12-23 | a web search got the whole chat, and was logged as the person's words | happens until the adapter knows that request |
 
-Each was fixed in total recall. With this design a part of an unknown form stays in the request whole and the Log names it, so such a loss shows on the first day. How many of the eight it would have prevented was not tested.
+Each was fixed in total recall. Its owner compared each fix with this design by reading them, and nothing has run yet. The eight tests of those fixes run through the adapter before this ships, so the last two are known to it from the first day.
+
+## OpenCode lets an adapter do this
+
+I ran OpenCode 2.6.7 with a small plugin against a stand-in for the model, two turns in one session. The plugin did what recall does:
+
+- **It changed the whole request.** The second turn reached the model with the plugin's text and the new prompt. The first turn's prompt and answer were left out, and OpenCode's instructions and the project's `AGENTS.md` stayed.
+- **It read the reply** of each turn.
+- **OpenCode names a request itself:** its session, whether it is a turn, a title, or a compaction, and each source of its instructions.
+
+These are the hooks `context`, `compaction`, and `http.response` of its plugin API. So its adapter can carry the requests itself, without oneclaude. total recall itself has not run there, because the adapter does not exist yet.
 
 ## A turn waits longer
 
