@@ -148,21 +148,18 @@ Herdr's own tabs, as today.
 
 ### API changes
 
-None. Its tab draws this itself, in place of the error of today:
+None in cmod-herdr-ui. The screen for a session whose device is off is drawn by the design of #th_akumgsnut2pa alone: dimmed, with the session's history, the reason, and a button that moves it here, as Jordan asked in #th_xdyghop4zsx3-d6g. These calls give it what it shows:
 
 ```text
-  The engine builder pushes it to master when the run is green.
-
-  ◷ Jordans-Mac-Studio is offline. You see this session as it was at 17:20. A message waits until it is on.
-  ─────────────────────────────────────────────
-  › Is the run green?
+read messages     its history to the first turn, and the time of the backup it is from
+device list       why the device can't be reached, and since when
+send              a message he types there, which waits until the device is on
+sessions move     moves it here, once he confirmed in the move window
 ```
 
-- **Its last 50 messages** come from `read messages`, and the tab scrolls through them.
-- **Enter sends,** with `send`. The message stands over the line as `◷ Is the run green?`, and the box is empty again. Closing the tab leaves it waiting.
-- **He moves it** with Herdr's Move to… menu, as today.
-- **The device comes back,** or the session moved: the tab becomes the live session, by itself, with his waiting messages in it in the order he sent them. A session that sleeps is opened first.
-- **He is typing at that moment:** the tab stays, and the line says `Jordans-Mac-Studio is on. Enter sends this and opens the session.` An emptied box opens it too.
+- **The button opens the move window he approved,** with this device chosen, and he confirms there, as he asked for every move in #th_d6ejx74gt74p-35l2pj. No other confirmation is added.
+- **A move he confirmed waits while the other device may still answer.** That is while it is on and its cmod stalls, and in its first 2 minutes of silence, by anyhost's table. The call answers with what it waits for and until when, and the window shows that where it shows a turn it waits for. When the device answers, it hands the session over. After 2 minutes of silence the session comes from the backup. He can cancel until then.
+- **The device comes back,** or the session moved: its record says so, and the tab becomes the live session.
 
 ### Depends on
 

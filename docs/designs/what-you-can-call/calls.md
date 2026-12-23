@@ -159,6 +159,7 @@ A mod also has two listeners that no agent sees: one that decides its agent's ca
 
 ```text
 cmod device      list                             your devices, this one marked
+                                                  one that can't be reached says why, and since when
 cmod workspace   list  close                      the spaces, tabs, and splits of all your devices
                  read  update                     what the list shows: rules, stages, project names, orders, days until settled
 cmod terminal    screen  press  show              a session's terminal
