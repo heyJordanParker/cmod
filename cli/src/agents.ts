@@ -16,8 +16,18 @@ const read = new Map<string, { readonly signature: string; readonly file: Catalo
 
 const homeOf = (): string => process.env['HOME'] ?? homedir()
 
+// A file in place of a folder is as missing as a folder that is gone, as isMissing counts it.
+function statOf(path: string): ReturnType<typeof statSync> | undefined {
+  try {
+    return statSync(path, { throwIfNoEntry: false })
+  } catch (error) {
+    if (isMissing(error)) return undefined
+    throw error
+  }
+}
+
 function fileAt(path: string): CatalogFile | undefined {
-  const stat = statSync(path, { throwIfNoEntry: false })
+  const stat = statOf(path)
   if (stat === undefined || !stat.isFile()) return undefined
   const signature = `${stat.mtimeMs}:${stat.size}`
   const cached = read.get(path)
