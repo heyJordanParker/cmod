@@ -158,13 +158,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
         )
         .filter(isActor),
     )
-  // The last time each session came to rest: a turn of it ended while no mail waited for it. A session that never did since this cmod serve started rests at its start.
-  const startedAt = now()
+  // The last time each session came to rest: a turn of it ended while no mail waited for it. A session that did not since this cmod serve started has not rested as far as it knows, so a post taken before a restart keeps its mark while the session works.
   const rested = new Map<string, number>()
   const isMailWaiting = (session: string) => (sessions.heldPostsOf?.(session) ?? []).some((post) => (sessions.mailsOf?.(post) ?? []).some((mail) => mail.session === session && (mail.state === 'queued' || mail.state === 'sent' || mail.state === 'held' || mail.state === 'starting')))
   const turnSince = (session: string) => {
     const turn = sessions.turnOf?.(session)
-    return turn === undefined ? undefined : { isOpen: turn.isOpen, hasMail: isMailWaiting(session), restedAt: rested.get(session) ?? startedAt }
+    return turn === undefined ? undefined : { isOpen: turn.isOpen, hasMail: isMailWaiting(session), restedAt: rested.get(session) ?? 0 }
   }
   const statuses = createStatuses({
     now,
