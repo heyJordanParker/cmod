@@ -201,8 +201,11 @@ test('a restart that lists the new process before the old terminal ends leaves t
   await writeFiles(home, { 'hc-go': '' })
   const deadline = Date.now() + 10_000
   while (!(await attached(home)).includes('t9') && Date.now() < deadline) await Bun.sleep(100)
-  void attaching.child.stdin.write('q')
-  await attaching.child.stdin.flush()
+  await Promise.resolve()
+    .then(() => (attaching.child.stdin.write('q'), attaching.child.stdin.flush()))
+    .catch((error: unknown) => {
+      if ((error as { code?: string }).code !== 'EPIPE') throw error
+    })
   await attaching.done
 
   expect(await attached(home)).toEqual(['t7', 't9'])
