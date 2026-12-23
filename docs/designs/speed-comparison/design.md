@@ -77,6 +77,9 @@ none
 - **When the suite is over that limit, every file runs alone once on each version,** and the result names the files whose processor time is over
   the file limit of today, 15% and half a second. This replaces the 3 runs of the files over the limit. The rounds can not name them, because
   `bun run test` shares its processes between files.
+  A file also counts as slower there when its wall time is over that limit both in the rounds and alone, so a file that only waits longer is named too.
+- **When more than 10 files are over the limit in the rounds and the suite is not, no file runs alone.** Everything waits longer then, so the run ends
+  with 1 and names all of them from the rounds. In the trial, equal versions never had more than 4 files over it.
 - **A file that fails in a round gives no time for that round.** One that fails in every round is named as not measured.
 - **What only a Mac runs is not compared:** launchd and `/bin/ps`. The tests give every home a stand-in for `launchctl`, so today's comparison on Mac
   Studio does not time launchd either. No release is known to have slowed this part, and each comparison would load the Mac Jordan works on.
@@ -88,6 +91,8 @@ none
 - One old test that keeps a processor busy for 30 s: it ends with 1, and names the suite's processor time and that file.
 - 33.13.0 with 33.14.0: `attach.test.ts` is not named as slower, and its new test is listed with its time.
 - One test made to fail in one round: the result still goes by speed, and names the failed test.
+- Every test made to wait 16% longer: it ends with 1 within the limit, and names the files from the rounds.
+- One old test that keeps a processor busy, and another file that only waits 1 s longer: it names both files.
 - Each run ends within its limit of 90 minutes. The rounds take about 30 and the builds a few more. The busy run then takes 20 for every file alone. A
   run with only slow files takes 9 for the slowest pair of files.
 
@@ -104,3 +109,4 @@ Every run above ends as it says, and the next release's thread holds the result 
    suite counts only processor time.
 4. The Mac's own part is not compared, and the design says so. The run that looks for a busy file replaces the 3 runs, uses today's file limit, and has
    time to end.
+5. When everything waits longer, the run ends in time and says so. When the suite is over its processor limit, a file that only waits longer is named.
