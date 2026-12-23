@@ -97,8 +97,8 @@ Docker Engine for the adapters, as in `cli/src/harness/Precedent.md`. Nothing de
 ```
 
 ```diff title="cmod/ModelTransport, which whoever carries a session's requests provides in that session"
-+ use(middleware): void      sends the session's requests through cmod/ModelRequests, or stops when the list is empty
-+ state(): the list in use   what the carrier took, with each metadata, and Change
++ use(middleware): void      sends the session's requests through cmod/ModelRequests, or stops when the list is empty. Throws when the carrier cannot take it
++ state(): the list in use   what the carrier confirmed since the start, with each metadata, and Change
 ```
 
 ```diff title="cmod/ModelRequests, which cmod serve provides on each computer"
