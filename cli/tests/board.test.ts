@@ -2894,29 +2894,57 @@ test('all brings every untagged reply of an agent to Unread, also one after the 
   expect(reply.id).not.toBe(afterClose.id)
 })
 
-test('nothing moves the item to Done at once and brings nothing, and the tags and the question that came meanwhile are in Unread after the change to mentions', async () => {
+test('nothing leaves the item in Unread as it was and brings nothing, and the tags and the question that came meanwhile are in Unread after the change to mentions', async () => {
   const { board, clock } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'work', { text: 'ship the release', for: worker })
   await board.reply(worker, task.id, '@[person] the build is green')
   await clock.advance(1_000)
-  const before = await levelUnread(board)
+  const before = await board.inboxItems(null, { unread: true })
 
   await board.inboxLevel(null, task.id, 'nothing')
   await clock.advance(1_000)
-  const silenced = [await levelUnread(board), await levelDone(board)]
-  const tag = await board.reply(worker, task.id, '@[person] the tests pass')
+  const silenced = [await board.inboxItems(null, { unread: true }), await levelDone(board)]
+  await board.reply(worker, task.id, '@[person] the tests pass')
   await clock.advance(1_000)
   const asked = await board.reply(worker, task.id, '@[person] which scope? #question')
   await clock.advance(1_000)
-  const meanwhile = [await levelUnread(board), (await board.thread(null, task.id)).message.task]
+  const meanwhile = [(await board.inboxItems(null, { unread: true })).items.map((item) => item['post']), (await board.thread(null, task.id)).message.task]
   await board.inboxLevel(null, task.id, 'mentions')
 
-  expect(before).toEqual([[task.id, 'tag']])
-  expect(silenced).toEqual([[], [task.id]])
-  expect(meanwhile[0]).toEqual([])
+  expect(silenced[0]).toEqual(before)
+  expect(silenced[1]).toEqual([])
+  expect(meanwhile[0]).toEqual(before.items.map((item) => item['post']))
   expect(meanwhile[1]).toMatchObject({ state: 'waiting', blockedBy: [{ kind: 'person' }] })
   expect(await board.inboxItems(null, { unread: true })).toMatchObject({ questions: 1, items: [{ thread: task.id, why: 'question', post: { id: asked.id }, isUnread: true }] })
-  expect(tag.id).not.toBe(asked.id)
+})
+
+test('all, nothing, and mentions one after the other, and nothing alone, leave an open question and an unread reply in Unread, and Done stays Done', async () => {
+  const { board, clock } = await boardOn()
+  const asking = await board.tasksCreate(lead, 'work', { text: 'ship the release', for: worker })
+  await board.reply(worker, asking.task.id, '@[person] which scope? #question')
+  const replied = await board.post(worker, 'dev', { text: 'the refund design' })
+  await board.inboxLevel(null, replied.id, 'all')
+  await clock.advance(1_000)
+  await board.reply(worker, replied.id, 'a first draft')
+  await clock.advance(1_000)
+  const done = await board.post(worker, 'dev', { text: 'the old design' })
+  await board.reply(worker, done.id, '@[person] one thing')
+  await clock.advance(1_000)
+  await board.inboxDone(null, done.id)
+  await clock.advance(1_000)
+  const unread = async () => (await board.inboxItems(null, { unread: true })).items.map((item) => [item['thread'], item['why']]).sort()
+  const start = await unread()
+  const seen: unknown[] = []
+
+  for (const level of ['all', 'nothing', 'mentions', 'nothing']) {
+    for (const thread of [asking.task.id, replied.id, done.id]) await board.inboxLevel(null, thread, level)
+    await clock.advance(1_000)
+    seen.push(await unread(), await levelDone(board))
+  }
+
+  expect(start).toEqual([[asking.task.id, 'question'], [replied.id, 'follow']].sort())
+  expect(seen.filter((_, at) => at % 2 === 0)).toEqual([start, start, start, start])
+  expect(seen.filter((_, at) => at % 2 === 1)).toEqual([[done.id], [done.id], [done.id], [done.id]])
 })
 
 test('a reply that reached the person on all stays in Unread after mentions, and a reply that came on mentions does not come with the next all', async () => {
