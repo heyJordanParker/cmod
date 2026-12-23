@@ -80,6 +80,8 @@ none
 
 ## Overlaps
 
+- **`metadata` in a role works today,** and `cmod roles --help` shows it. It goes, because an agent file refuses the same word, so a policy moved from a role to an agent would stop
+  with an error. One form works in both.
 - **#th_t2pzmc4hizny, the backup.** anyhost declares its `backup` setting in its own `package.json`, and decides what a policy can say. cmod only carries the value to it.
 - **`telemetry: { keep: "14d" }`,** cmod's own setting, works in a role as soon as this ships.
 
@@ -107,6 +109,7 @@ Tests in `core/tests/runtime/agents.test.ts`, red first:
 - The agent's own file says `backup: { keep: forever }`: it wins, and the role's other values stay.
 - Two roles set the same key: the later one in the agent's list wins.
 - A role with `metadata` is named in `errors`.
+- The `default` role sets a key: every agent answers it, and a session with no agent too.
 
 ## Done when
 
@@ -116,3 +119,4 @@ Tests in `core/tests/runtime/agents.test.ts`, red first:
 ## Revisions
 
 - 1: the first.
+- 2: why `metadata` goes though it works, and a test of the `default` role.
