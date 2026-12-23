@@ -166,7 +166,9 @@ The Board's accounts.
   Opening the web app in a new browser
 - it is Jordan
 + everything is there to read. A bar on top says "You are reading as a guest", with the button "Sign in as Jordan"
-+ Sending, reacting, or clearing in it asks to sign in first
++ Pressing Send, a reaction, or Done as a guest opens "Sign in as Jordan" there. After that one press it does what
++ was pressed, and the text he typed is still in the box
++ "Sign out" is the last row of Settings, and makes the browser a guest again
 ```
 
 One press in each browser, once for each computer whose web app he opens there. In Claude Code, in Herdr, and in a terminal he signs in nowhere.
@@ -181,9 +183,9 @@ One press in each browser, once for each computer whose web app he opens there. 
 **Order.** Each step is a release, and none waits for other work but the names of #th_dd5qjepn2x2h:
 
 1. cmod takes `{ account, by }`, and brings the accounts and the test user. `null`, `as: 'person'`, and `--board` still work.
-   **From here on** agents test as a test user.
+   **From here on** agents test the Board as a test user with `cmod board`. The web app takes one with step 2.
 2. Each app that writes names its account, and each test on `--board` moves to a test user, in rulebook and in cmod's own suite: cmod-web-ui, cmod-herdr-ui, cmod-claude-code, rulebook, totalrecall, anyhost. Before its release, its own suite runs on a cmod that
-   refuses `null`. **From here on** none of the apps he runs acts as him on its own, and the web app has its sign-in.
+   refuses `null`. **From here on** none of the apps he runs acts as him on its own, and the web app has its sign-in, so agents test it as a test user too.
 3. The major version refuses `null` and `as: 'person'`, and `--board` is gone. The 123 Boards it made on Jordan's Mac hold only tests, and this version deletes them.
    **From here on** no app can do it again, also one that is new. Before it, a search of every project finds no such call, and each app's installed build runs its suite on that version.
 
@@ -213,3 +215,4 @@ One press in each browser, once for each computer whose web app he opens there. 
 3. A button signs him in, and a guest reads. A test user's writes stay beside the real Board. Each app says where its presses arrive. The model, the schedules, and the order are in it.
 4. A test user changes no real session, file, or mod, and signs in by a link. This and the new names are one major version. What is stored today is Jordan's.
 5. A test user changes only its own things, and every other write is refused by default. It has one way in. The refusal waits for no other rework.
+6. What a guest's press does, and where "Sign out" is. Agents test the web app as a test user from step 2.
