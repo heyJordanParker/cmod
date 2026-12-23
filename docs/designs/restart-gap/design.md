@@ -32,8 +32,15 @@ one Jordan started in his terminal, has only that list. `activeSessions`, the ch
 
 ### Precedent
 
-systemd, which the launch record already copies. A service is active while its main process lives. A service that reloads is `reloading`, which is still
-active, so a second start of it starts nothing.
+Docker Engine, as `cli/src/harness/Precedent.md` says for every session. A container is `Running` while its `State.Pid` lives, `dockerd` keeps that state on
+disk, and a start of a running container does nothing. No program inside a container decides whether it runs.
+
+```diff
+- - Deviation: a session keeps one process. An older copy of the same id branches away, where a container never runs twice
++ - Deviation: a person can start a second process of a session with Claude Code's own `claude --resume`, where a container never runs twice
+```
+
+The old line is not true. The code that made a copy branch away went with the launch record, and today's copies ran beside the first process for up to 2 hours.
 
 ### API changes
 
@@ -45,8 +52,9 @@ none
 
 ## Overlaps
 
-- #th_d6ejx74gt74p gives each session one record, written before its process starts. This design makes that record right during a restart, and ships before it.
-- #th_yzljcxl2pn22 holds a message until it is in the conversation. A post in a restart waits in the same queue.
+- #th_d6ejx74gt74p gives each session one record, written before its process starts. This design keeps the process in that record right, and ships before it. That
+  one starts a session whose record says `restarting` with no process, so the records of `php#` and `cmod` have to be right before it ships.
+- #th_yzljcxl2pn22 changes when a message that starts a session counts as taken. This design does not need it: a post to a session that restarts starts nothing.
 - #th_zh3qtvxugmeo is the alert on a post that waits. This design changes no alert.
 
 ## UX changes
@@ -55,31 +63,55 @@ none. A post to a session that restarts enters it once it is up, in place of sta
 
 ## Architecture
 
-1. **One Precedent?** systemd's main process of a service.
-2. **Does it hold for the Module?** Yes. `cmod serve` starts, stops, and restarts sessions as systemd does services.
+1. **One Precedent?** Docker Engine's `State`.
+2. **Does it hold for the Module?** Yes. `cmod serve` is `dockerd` for sessions already.
 3. **From first principles:** a session has ended when its process has ended. Claude Code's list says what the session does, never whether it lives.
-4. **Does today's Architecture support it?** Yes. `cmod serve` already keeps the process of each session it has seen, in `running`.
+4. **Does today's Architecture support it?** Yes. The session's record in `cmod.sqlite` already has `state.process`. Today only a launch of cmod writes it.
 
-- **One rule decides it, in `readRunning`:** a session `cmod serve` saw run stays in `running` while its process lives, unless Claude Code lists that process
-  under another session, as after `/clear`. The process is the same one only when its id and its start time match, because a computer uses an id again.
-- **`isLive` loses its second case.** A launch with a process is live by the same rule, whether it was ever listed or not.
-- **Every reader gets it from there.** The route of a post answers `wait`, `launch` refuses a second start, and an open waits for the process it has.
-- **`resume` asks `running` in place of `activeSessions`.** That deletes a run of `claude agents` before each resume, and `activeSessions` with it.
-- **Limit:** a `cmod serve` that starts inside a restart, of a session cmod did not launch, has never seen it. It reads that session as ended, as today.
+**Where the state is:**
+
+| What | Where | Who writes it | After `cmod serve` is killed |
+| --- | --- | --- | --- |
+| The process that runs a session: its id and its start time | `state.process` of the session's record, in `cmod.sqlite` | `cmod serve`, at a launch, and when Claude Code lists a session whose record names no living process | It is still there, so a restart that is under way still reads as running |
+| What the session does now | `running`, in memory | `cmod serve`, from Claude Code's list | Read again |
+| A post that waits | the `queue` table of `mail.sqlite` | `cmod serve` | It is still there |
+
+- **One rule decides whether a session runs:** the process in its record lives, by its id and its start time, and Claude Code does not list that process under
+  another session, as after `/clear`. `isLive` keeps this one case. `readRunning`, `launch`, `open`, the route of a post, and `resume` all ask it.
+- **The record follows a living process.** When Claude Code lists a session and its record names no living process, the listed one goes into the record. So a
+  session Jordan started in his terminal has one too. When a recorded process ends while another process of the session lives, the record takes that one, and
+  nothing starts again.
+- **That repairs the three sessions.** At the first list after the update, 71835 goes into the record of `php#` and 17973 into that of `cmod`. `project-manager`
+  names the copy, 84850, until it ends, and then 4141.
+- **Who opened it stays apart.** `openedAt` says that cmod opened the process and may release it when it idles. The three sessions lost that, so cmod does not
+  release them until they are opened again.
+- **A post waits in the `queue` table.** Its route answers `wait` for a running session, and `cmod serve` delivers it when the session registers, which is the
+  first thing it does once it is up. That path exists and serves every busy session today.
+- **`resume` asks this rule in place of `activeSessions`.** That deletes a run of `claude agents` before each resume, and `activeSessions` with it.
+- **A second process that cmod does not start is not refused.** The thread asked for that too. All three copies were cmod's own starts, and nobody has met the
+  other case. Claude Code starts such a process itself, before cmod knows of it.
 
 ## Verification
 
-- A test with a real process: its session is listed, its file goes away while the process lives, and a post arrives. No launch happens, and the post enters
-  the session once the file is back.
-- The same test for a session that cmod did not launch.
-- A test that the process ends while its file is gone: the post then resumes the session once.
-- A test that the process is listed under another session, as after `/clear`: the first session reads as ended.
-- On Jordan's Mac: a throwaway session restarts five times, with a post sent inside each gap. One process holds the session each time.
+With a real process in a test home:
+
+- The session is listed, its file goes away while the process lives, and a post arrives. Nothing starts, and the post enters once the file is back.
+- The same for a session that cmod did not launch.
+- The same, with `cmod serve` killed and started again while the file is gone.
+- The process ends while its file is gone: the post then starts the session once.
+- The process is listed under another session, as after `/clear`: the first session reads as ended.
+- A record that says `restarting` with no process, and one that names a copy, each end with the living process in it, and nothing starts.
+
+With real Claude Code, in a test home whose `cmod serve` is the build of this change: a session reloads five times, with a post sent inside each gap. One process
+holds the session each time, and each post enters it once.
 
 ## Done when
 
-The tests pass, the five restarts start no second process, and no session on Jordan's computers has two Claude Code processes.
+The tests pass, and the five reloads in the test home start no second process. After the release that ships it, its thread checks that no session on Jordan's
+computers has two Claude Code processes.
 
 ## Revisions
 
 1. A session runs while its process lives, whether or not Claude Code lists it.
+2. The process is kept in the session's record, for every session, so it outlives `cmod serve` and repairs the three records. The Precedent is Docker Engine, as
+   for every session.
