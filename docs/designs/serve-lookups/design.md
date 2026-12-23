@@ -25,7 +25,7 @@ none
 
 ### Precedent
 
-VS Code, as `cli/Module.md` says. Its `CachedExtensionScanner` keeps the list of extensions it scanned and answers from it, and scans again when the folder changed.
+The Linux kernel's directory cache, as Git uses it in its index: a remembered path is checked with one `stat`, and only a miss searches again.
 
 ### API changes
 
@@ -47,32 +47,33 @@ none
 
 ## Architecture
 
-1. **One Precedent?** VS Code.
-2. **Does it hold for the Module?** Yes. `cmod serve` is its shared process.
-3. **From first principles:** a lookup whose answer changes a few times a day runs when the answer changes, and not when somebody asks.
-4. **Does today's Architecture support it?** Yes. `cmod serve` already hears each change that matters here.
+1. **One Precedent?** A remembered path checked by one `stat`.
+2. **Does it hold for the Module?** Yes. It is what `fileAt` does here for a role's file today.
+3. **From first principles:** the disk is right, and memory only says where to look first. So a wrong memory costs one search, and never a wrong answer.
+4. **Does today's Architecture support it?** Yes. No watch, no new record, and no caller changes.
 
-- **The registered roles stay in memory.** `cmod serve` is the only writer of the `registered` table, so its two writes replace the list it holds.
-- **The settings each mod declares stay in memory.** `cmod serve` already watches the folder of install records, and that watch drops the list.
-- **A role or agent file is still checked by its time and size on each read,** as `fileAt` does today, so an edit shows at once.
-- **The folder of a transcript stays in memory.** Once found, it is checked with one look at that path. A session that has none is looked up again only after the
-  files watch, which already lists `~/.claude/projects`, sees a new transcript or folder.
-- **`hasTranscript`, `sessionFolder`, and `readOpenings` ask that one place.** No caller changes.
+- **`sessionFolder` looks first where it last found the session's transcript,** with one look at that path. When it is not there, it searches every folder, as today, and
+  remembers what it finds. Each thread remembers for itself, so the index's workers need no message.
+- **"No transcript" is never remembered.** A session whose transcript was just written is found by the next ask, as today.
+- **The list of project folders is read again only when `~/.claude/projects` has a new modification time,** which a new folder changes. So a search looks at each folder
+  and does not list them.
+- **The registered roles stay parsed in memory.** `cmod serve` is the only writer of the `registered` table, so its two writes replace the list.
+- **Every role file, agent file, and mod's `package.json` is still checked by time and size on each read,** so an edit shows at once.
 
-**What is stored:** nothing on disk. All of it is read again when `cmod serve` starts.
+**What is stored:** nothing on disk.
 
 ## Verification
 
-- A test: 100 lists of sessions in 10 folders read the `registered` table once, and once more after a mod registers a role.
-- A test: a mod installed while `cmod serve` runs shows its setting in the next list.
-- A test: 100 titles of a session with no transcript list the projects folder once. A transcript written after that is found by the next ask.
-- A test: a transcript that moves to another folder is found there.
-- On Jordan's Mac after the release: the same 2-minute profile, posted next to this one.
+- A test: 100 lists of sessions in 10 folders parse the `registered` table once, and once more after a mod registers a role.
+- A test: a transcript written after a "no" is found by the next ask, in the main thread and through the index's worker.
+- A test: a transcript that moves to another folder is found there, and one that is deleted is gone at once.
+- Before the hand over: a 2-minute profile of the new build on a copy of Jordan's data, and how often each caller asks for a list, posted with the count.
 
 ## Done when
 
-The tests pass, and in the profile after the release the two lookups together take under 4% of the main thread.
+The tests pass, and in that profile the two lookups together take under 12% of the main thread, for 44% today. How often the lists are asked for is #th_xgqydsaojyaz.
 
 ## Revisions
 
 1. Two lookups answer from memory, and look again when their source changed.
+2. Memory says only where to look first, so no watch is needed and a "no" is never remembered. The target follows from a measured 1.0 ms for 2.7 ms.

@@ -38,6 +38,7 @@ none
 ## Overlaps
 
 - #th_nee36c7y253q makes the check fail where it skips today. It changes what a step answers, and this changes when a step runs.
+- #th_p5liujbfhjvj fixes the one test of cmod-claude-code that took 57 s alone. More files at once can not shorten one test, so that mod gets under 90 s with both.
 - #th_773aouycd5fw is totalrecall's own part of its suite. It is on its `main` and waits for this.
 
 ## UX changes
@@ -51,25 +52,30 @@ none. The steps print in the order of today, each once it and those before it ar
 3. **From first principles:** two steps wait for each other only when one reads what the other writes.
 4. **Does today's Architecture support it?** Yes. Each step is a function that returns its result, and `runChecks` alone prints.
 
-- **The steps that write come first, one after another, as today:** the packages, the layout, the version, and the metadata.
+- **The steps that write come first, one after another, as today:** the packages, the layout, the version, the metadata, and Claude Code's types, which `addClaudeApi`
+  writes again in a fresh clone. It leaves the type check for a step of its own.
 - **The steps that only read then start together:** building and validating the release, loading the checkout, the type check, lint, `bun test`, and
   `claude plugin test`. A step says in its own entry that it writes.
 - **`bun test` runs with `--parallel=4`.** Bun keeps what a preload file sets only for the first file of a plain run, so this also makes each file get it.
-- **A program that did not finish in time is not a refusal.** When Claude Code answers that it did not validate the mod in time, the step fails with those words, and its fix
-  says to run the check again. It no longer says that Claude Code refuses the mod.
+- **A slow run is not a failure.** `claude plugin validate`, the load of the checkout, and `addClaudeApi` stop after 1 minute today. They get the 10 minutes a test
+  already has, so on a full Mac the step ends late and gives its real answer. One that still ends without an answer fails as "did not finish", and never says that
+  Claude Code refuses the mod.
 
 ## Verification
 
 - A test: two reading steps are in progress at the same time, and their lines print in the order of the list.
 - A test: a writing step ends before any reading step starts.
 - A test: a mod with a preload file and two test files gets its setting in both.
-- A test: a validator that does not finish fails the step with the new text.
+- A test: a validator that answers after its old limit passes the step, and one that never answers fails with "did not finish".
+- A test: in a fresh clone with no types folder, no reading step starts before the types are written.
 - On Jordan's Mac: `cmod check` for cmod-claude-code, oneclaude, and totalrecall, three runs each, with the load beside each time.
 
 ## Done when
 
-The tests pass, and each of the three mods' checks takes under 90 s on Jordan's Mac.
+The tests pass. On Jordan's Mac at the load it has, the three mods' checks pass, and oneclaude's and totalrecall's take under 90 s. cmod-claude-code's is under 90 s
+once #th_p5liujbfhjvj is on its `main`.
 
 ## Revisions
 
 1. Reading steps run together, and test files run four at a time.
+2. A slow run is not a failure, the types are written before the steps that read, and the slow test of cmod-claude-code is named.

@@ -1,0 +1,99 @@
+# What you can call in cmod
+
+The whole list after [this design](design.md). You name what, never where. Every line starting with `-` goes, and the text beside it is what does its work.
+
+## Sessions
+
+What an agent can call, whole. A mod calls the same names on `sessions`.
+
+```text
+cmod sessions
+  list      search      follow                   find sessions, and hear what changes in them
+  read      messages    turns      contexts  subagents    what was said and done
+            state                                what it is now: all that update sets, its process, and how it ended
+            usage       mail                     what it cost, and the messages it got
+            commands    hooks                    what a person can type in it, and how long each mod took
+  start     send        stop       end           run one
+  open                                           show one, here or in the app
+  move      update      delete                   move it, rename it, delete it
+  compact   reload      restart                  shorten it, load new mods, start it anew
+  wait      current     call                     wait for one, which one am I, use a tool in one
+```
+
+```diff
+- release                          end. A message or an open starts the session again
+- attach                           open --here
+- read metadata, read surfaces     read state prints both
+- update --resting                 settled, snoozed, and archived say it, and cmod reads it from them
+- harnesses                        cmod computers list names them for each computer
+- export, import, index, visit     no commands. The move, the backup, and the apps call them
+- cmod task start, cmod task stop  cmod sessions start, cmod sessions stop
+- anyhost's list, tell, new, open, move, fork, sleep, restart, delete
+```
+
+`fork` is `start --from <session>`. Sleep is `end`.
+
+`update` sets what a session is, and nothing it does:
+
+| What | Today | After |
+| --- | --- | --- |
+| title, model, effort, agent, color, a mod's metadata | cmod `update` | the same |
+| `--repository-url`, and `--parent ''` to take a session from its starter | cmod `update` | the same |
+| pinned | two pins. Jordan's is a record of anyhost. cmod's keeps the process of a session running. This Mac has 12 of each | one pin, his. A session he pinned is never put to sleep |
+| settled, snoozed until a time, archived, tags | records of anyhost, with a tool for settle and one for snooze | `--settled`, `--snoozed <time>`, `--archived`, `--tag` |
+| deleted | a record of anyhost, and `delete` of cmod | `delete`, and `open` brings it back from the backup, as today |
+| visited | a record of anyhost | set by the apps when he opens a session. No command |
+
+**How long a call takes,** on Jordan's Mac at the load it has:
+
+| Call | Now | After |
+| --- | --- | --- |
+| a session of this computer | 0.14 s | the same. It asks nobody |
+| a session of another one | one round trip more | the same. cmod knows from the running list whom to ask, and asks only that one |
+| the list of every project | 1.4 to 2.9 s, of which 2.3 s are this computer alone | the same. #th_k6wue2k5qbtp and #th_xgqydsaojyaz make it faster. Another computer's list is kept here in memory, as today, and is never waited for |
+| a session of a computer that is off | not measured, because all three are on | measured in the checks below |
+
+## The Board
+
+What an agent can call, whole:
+
+```text
+cmod board
+  list      read        post       reply
+  edit      react       label      move   delete
+  tail                                           each change as it happens
+
+cmod board tasks       list  create  claim  release  assign  block  unblock  complete  fail  cancel  reopen
+cmod board channels    list  create  rename  archive  unarchive  delete
+cmod board schedules   list  create  edit  pause  resume  delete
+cmod board inbox       list  done  unread  snooze  unsnooze  save  unsave  follow  unfollow  level  pause  resume
+cmod board accounts    list  create  delete
+cmod board files       upload  download
+```
+
+50 calls, 3 of them for the accounts, for 55 today. Only what does the same as another call goes:
+
+```diff
+- tasks renew                      cmod serve renews a claim itself, as it does today
+- inbox mark, mark all, catch-up   inbox done and unread, for one thread or all. Reading a post marks it read
+- inbox settings                   inbox level, which prints each level when it gets none
+- versions                         read --history
+- labels                           a list carries the names a post needs
+- poll, wait, onEvent              tail
+- --board <name>                   a test user, by #th_hanlkqile7al
+```
+
+A mod also has two listeners that no agent sees: one that decides its agent's calls, and one that sees its own post before it is written.
+
+## Everything else, unchanged
+
+```text
+cmod computers   list                             add and remove are anyhost's: anyhost computers add, remove
+cmod workspace   list  close                      the spaces, tabs, and splits of all your computers
+cmod terminal    screen  press  show              a session's terminal
+cmod ui          list  draw  press  open  close   what mods show in a session
+cmod telemetry   sum  query                       what sessions cost and did
+cmod install, list, update, remove, and the other commands for mods
+```
+
+anyhost keeps two commands of its own, `anyhost computers` and `anyhost backup`, because without anyhost there is no other computer and no backup.
