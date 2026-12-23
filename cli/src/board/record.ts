@@ -60,7 +60,7 @@ export type Message = {
   hasAsked?: true
   tagged?: string
   acted?: string[]
-  reacts?: { by: string; at: string }[]
+  reacts?: { by: string; at: string; emoji: string }[]
   asks?: Ask[]
   answered?: readonly string[]
 }
@@ -180,7 +180,7 @@ function noteActs(log: Log, changed: Message, entry: Exclude<ThreadEntry, { read
     }
   }
   if ((entry.type === 'message.posted' || entry.type === 'reaction.added') && entry.payload.by.actor === person) (root.acted ??= []).push(entry.at)
-  if (entry.type === 'reaction.added' && entry.payload.by.actor !== person) (root.reacts ??= []).push({ by: entry.payload.by.actor, at: entry.at })
+  if (entry.type === 'reaction.added' && entry.payload.by.actor !== person) (root.reacts ??= []).push({ by: entry.payload.by.actor, at: entry.at, emoji: entry.payload.emoji })
   noteAsks(log, root, entry.at)
   if (holdAsked(log, root)) root.version = entry.seq
 }

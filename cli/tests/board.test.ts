@@ -3593,6 +3593,7 @@ test('a thread shows each agent that holds a post of a person tagging it, and an
   served.mailChanged(fourth.id)
   const taken = await shownIn(board, fourth.id)
   await clock.advance(1_000)
+  for (const [at, mail] of queue.mails.entries()) queue.mails[at] = { ...mail, state: 'taken' }
   queue.turns.set(worker, { isOpen: false, endedAt: clock.now() })
   served.turnChanged(worker)
 
@@ -3601,6 +3602,60 @@ test('a thread shows each agent that holds a post of a person tagging it, and an
   expect(held).toEqual([[mine(worker)], [mine(worker)], [mine(worker)], [mine(worker)]])
   expect(answered).toEqual([[], [], [], [mine(worker)]])
   expect(await shownIn(board, fourth.id)).toEqual([])
+})
+
+test("an eyes reaction of an agent leaves the post's mark, and any other reaction takes it away", async () => {
+  const clock = fakeClock()
+  const queue = queueOf(clock)
+  const { board, served } = await boardOn({ clock, sessions: queue.sessions })
+  const eyed = await board.post(null, 'dev', `@[${mine(worker)}] one`)
+  const liked = await board.post(null, 'dev', `@[${mine(worker)}] two`)
+  queue.run(worker)
+  for (const post of [eyed, liked]) {
+    queue.hold(post.id, worker)
+    served.mailChanged(post.id)
+  }
+  await clock.advance(1_000)
+
+  await board.react(worker, eyed.id, 'eyes')
+  await board.react(worker, liked.id, 'thumbs_up')
+
+  expect([await shownIn(board, eyed.id), await shownIn(board, liked.id)]).toEqual([[mine(worker)], []])
+})
+
+test("a turn that ends into the next one at once keeps the mark of a post it took, and the turn that ends at rest takes it away for good", async () => {
+  const clock = fakeClock()
+  const queue = queueOf(clock)
+  const { board, served } = await boardOn({ clock, sessions: queue.sessions })
+  const post = await board.post(null, 'dev', `@[${mine(worker)}] one`)
+  const other = await board.post(null, 'dev', `@[${mine(worker)}] two`)
+  queue.run(worker)
+  queue.hold(post.id, worker)
+  served.mailChanged(post.id)
+  await clock.advance(1_000)
+  queue.mails[0] = { ...(queue.mails[0] as { post: string; session: string; at: string }), state: 'taken', at: new Date(clock.now()).toISOString() }
+  served.mailChanged(post.id)
+  await clock.advance(1_000)
+  queue.hold(other.id, worker)
+  await clock.advance(1_000)
+
+  queue.turns.set(worker, { isOpen: false, endedAt: clock.now() })
+  served.turnChanged(worker)
+  const between = await shownIn(board, post.id)
+  queue.run(worker)
+  queue.turns.set(worker, { isOpen: true, endedAt: clock.now() })
+  served.turnChanged(worker)
+  const next = await shownIn(board, post.id)
+  await clock.advance(1_000)
+  queue.mails[1] = { ...(queue.mails[1] as { post: string; session: string; at: string }), state: 'taken', at: new Date(clock.now()).toISOString() }
+  queue.turns.set(worker, { isOpen: false, endedAt: clock.now() })
+  served.turnChanged(worker)
+  const rested = await shownIn(board, post.id)
+  await clock.advance(1_000)
+  queue.turns.set(worker, { isOpen: true, endedAt: clock.now() - 500 })
+  served.turnChanged(worker)
+
+  expect([between, next, rested, await shownIn(board, post.id)]).toEqual([[mine(worker)], [mine(worker)], [], []])
 })
 
 test('a thread shows no agent for a post that still waits in the queue, or whose session is gone', async () => {
