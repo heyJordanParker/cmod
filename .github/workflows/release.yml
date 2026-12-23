@@ -2,7 +2,8 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    branches: ['release-*']
+    paths-ignore: ['.claude-plugin/marketplace.json']
 
 permissions:
   contents: write
@@ -23,6 +24,7 @@ jobs:
       core: ${{ steps.version.outputs.core }}
       cli: ${{ steps.version.outputs.cli }}
       release: ${{ steps.version.outputs.release }}
+      listed: ${{ steps.version.outputs.listed }}
     steps:
       - uses: actions/checkout@v7
 
@@ -30,13 +32,17 @@ jobs:
         id: version
         run: |
           version=$(node -p "require('./.claude-plugin/plugin.json').version")
+          [ "$GITHUB_REF_NAME" = "release-$version" ] || { echo "The branch is $GITHUB_REF_NAME but its version is $version. Name it release-$version, or raise the version on it."; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           for package in core cli; do
             own=$(node -p "require('./$package/package.json').version")
             [ "$own" = "$version" ] || { echo "$package/package.json is $own but .claude-plugin/plugin.json is $version"; exit 1; }
+            latest=$(npm view "@cmodjs/$package" version)
+            [ "$(printf '%s\n' "$latest" "$version" | sort -V | tail -1)" = "$version" ] || { echo "npm already has @cmodjs/$package $latest, and it tags the last version published as latest. Release a version above $latest."; exit 1; }
+            if npm view "@cmodjs/$package@$version" version > /dev/null 2>&1; then echo "$package=done" >> "$GITHUB_OUTPUT"; fi
           done
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if npm view "@cmodjs/core@$version" version > /dev/null 2>&1; then echo "core=done" >> "$GITHUB_OUTPUT"; fi
-          if npm view "@cmodjs/cli@$version" version > /dev/null 2>&1; then echo "cli=done" >> "$GITHUB_OUTPUT"; fi
+          git fetch --quiet origin main
+          if git show FETCH_HEAD:.claude-plugin/marketplace.json | grep -q "/releases/download/v$version/"; then echo "listed=done" >> "$GITHUB_OUTPUT"; fi
           if gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 && git ls-remote --exit-code --tags origin "refs/tags/cmod--v$version" > /dev/null; then echo "release=done" >> "$GITHUB_OUTPUT"; fi
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,7 +52,7 @@ jobs:
 
   release:
     needs: [version, test]
-    if: needs.version.outputs.core != 'done' || needs.version.outputs.cli != 'done' || needs.version.outputs.release != 'done'
+    if: needs.version.outputs.core != 'done' || needs.version.outputs.cli != 'done' || needs.version.outputs.release != 'done' || needs.version.outputs.listed != 'done'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -55,29 +61,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Leave the release to main's run when main's workflows changed
-        id: main
-        run: |
-          git fetch --quiet origin main
-          if ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- .github/workflows; then
-            echo "::notice::main's .github/workflows changed since $GITHUB_SHA, and GitHub refuses this run's token a tag whose workflows differ from main's, so the run for main releases"
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
 
       - uses: oven-sh/setup-bun@v2
-        if: steps.main.outputs.changed != 'true'
         with:
           bun-version: 1.4.4
 
       - uses: actions/setup-node@v7
-        if: steps.main.outputs.changed != 'true'
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Build @cmodjs/core into the cmod plugin, and install the Claude Code cmod publish validates it with
-        if: steps.main.outputs.changed != 'true'
         run: |
           curl -fsSL https://claude.ai/install.sh | bash -s latest
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -91,22 +86,36 @@ jobs:
           tar -xzf "$RUNNER_TEMP/cmodjs-core-${{ needs.version.outputs.version }}.tgz" -C node_modules/@cmodjs/core --strip-components=1
 
       - name: Check the release before npm gets any of it
-        if: needs.version.outputs.release != 'done' && steps.main.outputs.changed != 'true'
+        if: needs.version.outputs.release != 'done'
         run: bun cli/src/main.ts publish --dry-run
 
-      - name: Publish @cmodjs/core to npm
-        if: needs.version.outputs.core != 'done' && steps.main.outputs.changed != 'true'
-        working-directory: core
-        run: npm view "@cmodjs/core@${{ needs.version.outputs.version }}" version > /dev/null 2>&1 || npm publish --provenance
-
-      - name: Publish @cmodjs/cli to npm
-        if: needs.version.outputs.cli != 'done' && steps.main.outputs.changed != 'true'
-        working-directory: cli
-        run: npm view "@cmodjs/cli@${{ needs.version.outputs.version }}" version > /dev/null 2>&1 || npm publish --provenance
-
-      - name: Release the cmod plugin and the cmod program on GitHub
-        if: needs.version.outputs.release != 'done' && steps.main.outputs.changed != 'true'
+      - name: Release the cmod plugin and the cmod program on GitHub, before npm, so a tag GitHub refuses leaves npm untouched
+        if: needs.version.outputs.release != 'done'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           bun cli/src/main.ts publish
+
+      - name: Publish @cmodjs/core to npm
+        if: needs.version.outputs.core != 'done'
+        working-directory: core
+        run: npm view "@cmodjs/core@${{ needs.version.outputs.version }}" version > /dev/null 2>&1 || npm publish --provenance
+
+      - name: Publish @cmodjs/cli to npm
+        if: needs.version.outputs.cli != 'done'
+        working-directory: cli
+        run: npm view "@cmodjs/cli@${{ needs.version.outputs.version }}" version > /dev/null 2>&1 || npm publish --provenance
+
+      - name: List the version on main, where Claude Code reads which version is newest
+        if: needs.version.outputs.listed != 'done'
+        run: |
+          version=${{ needs.version.outputs.version }}
+          git fetch --quiet origin main
+          git checkout --quiet -B main FETCH_HEAD
+          git checkout --quiet "v$version" -- .claude-plugin/marketplace.json
+          git add .claude-plugin/marketplace.json
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --message "chore: main lists cmod $version"
+          git push origin main || { git pull --rebase origin main && git push origin main; }
