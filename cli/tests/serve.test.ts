@@ -1955,3 +1955,108 @@ test('cmod serve prints its address within 5 seconds when a mod program provides
 
   expect(tookMs).toBeLessThan(5000)
 })
+
+async function preloaded(home: string, source: string): Promise<Record<string, string>> {
+  await writeFiles(home, { 'preload.ts': `if (process.env.CMOD_PROGRAM === undefined) {\n${source}}\n` })
+  return { BUN_OPTIONS: `--preload=${join(home, 'preload.ts')}` }
+}
+
+test.concurrent('cmod serve ends once it has closed, with a socket and a timer still open in it', async () => {
+  const home = await temporaryHome()
+  const env = await preloaded(home, `Bun.listen({ unix: ${JSON.stringify(join(home, 'left.sock'))}, socket: { data() {} } })\nsetInterval(() => undefined, 1000)\n`)
+  const serving = startCmodWith(home, env, 'serve')
+  await serving.waitForOutput('unix:')
+
+  serving.child.kill('SIGTERM')
+  const { exitCode, stderr } = await serving.done
+
+  expect([exitCode, withoutExitLine(stderr)]).toEqual([0, ''])
+})
+
+test.concurrent('a closing step of cmod serve that never finishes is cut 5 s after it says it exits, and is named', async () => {
+  const home = await temporaryHome()
+  const env = await preloaded(home, 'const serve = Bun.serve.bind(Bun)\nBun.serve = ((options) => Object.assign(serve(options), { stop: () => new Promise(() => undefined) })) as typeof Bun.serve\n')
+  const serving = startCmodWith(home, env, 'serve')
+  await serving.waitForOutput('unix:')
+
+  serving.child.kill('SIGTERM')
+  const { exitCode, stderr } = await serving.done
+
+  expect(exitCode).toBe(0)
+  expect(withoutExitLine(stderr)).toMatch(/cmod serve: \S+ ends, because 5 s after it said it exits it had not stopped its server\n$/)
+})
+
+test.concurrent('a Board read and a post held open while cmod serve exits are both answered', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const { stop, exited, waitForOutput } = await servedHome({}, home)
+  const asked: unknown[] = []
+  const bothAsked = Promise.withResolvers<void>()
+  const answered = Promise.withResolvers<void>()
+  const listener = connectRpc({
+    call: addressCall(bunFetch, `unix:${join(home, '.local/share/cmod/serve.sock')}`),
+    handle: async (method, params) => {
+      if (method !== '$/before') return null
+      if (asked.push(params) === 2) bothAsked.resolve()
+      await answered.promise
+      return null
+    },
+    clock: bunClock(true),
+    keepsConnecting: true,
+  })
+  clients.push(listener)
+  await listener.request('$/registerSession', { session: 'worker', project: project(home), cwd: project(home) })
+  await listener.request('$/listen', { id: '1', interface: 'cmod/Board', event: 'Call', kind: 'before', caller: 'recall', matcher: { method: 'inbox.items' } })
+  await listener.request('$/listen', { id: '2', interface: 'cmod/Board', event: 'Post', kind: 'before' })
+  const env = { CLAUDE_CODE_SESSION_ID: 'worker' }
+  const read = cmodWith(home, env, 'board', 'inbox', '--json')
+  const posted = cmodWith(home, env, 'board', 'post', 'dev', 'Held post', '--json')
+  await bothAsked.promise
+
+  stop()
+  await waitForOutput('exits, because')
+  answered.resolve()
+  const answers = await Promise.all([read, posted])
+  await exited
+
+  expect(answers.map(({ exitCode, stderr }) => [exitCode, stderr])).toEqual([[0, ''], [0, '']])
+})
+
+test.concurrent('a command that finds serve.sock refused waits for the next cmod serve, and is answered', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const store = join(home, '.local/share/cmod')
+  const socket = join(store, 'serve.sock')
+  await mkdir(store, { recursive: true })
+  const dead = spawned([process.execPath, '-e', `Bun.listen({ unix: ${JSON.stringify(socket)}, socket: { data() {} } }); console.log('up'); setInterval(() => undefined, 1000)`], { stdout: 'pipe', stderr: 'pipe' })
+  await dead.stdout.getReader().read()
+  dead.kill('SIGKILL')
+  await dead.exited
+  const refusals = join(home, 'refusals')
+  const env = { ...(await preloaded(home, `const { appendFileSync } = require('node:fs')\nconst ask = globalThis.fetch\nglobalThis.fetch = ((...args) => ask(...args).catch((error) => (appendFileSync(${JSON.stringify(refusals)}, 'refused\\n'), Promise.reject(error)))) as typeof fetch\n`)), CLAUDE_CODE_SESSION_ID: 'worker' }
+  const waiting = [['board', 'channels'], ['board', 'post', 'dev', 'Waited'], ['sessions', 'list']].map((args) => cmodWith(home, env, ...args))
+  await until(() => existsSync(refusals) && readFileSync(refusals, 'utf8').split('\n').length > 3)
+
+  const serving = startCmod(home, 'serve')
+  await serving.waitForOutput('unix:')
+  const answers = await Promise.all(waiting)
+  serving.child.kill()
+
+  expect(answers.map(({ exitCode, stderr }) => [exitCode, stderr])).toEqual([[0, ''], [0, ''], [0, '']])
+})
+
+test.concurrent('a post, a mail, and a label sent just before cmod serve exits are there once it starts again', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const first = await servedHome({}, home)
+  const env = { CLAUDE_CODE_SESSION_ID: '' }
+  const { id } = JSON.parse((await cmodWith(home, env, 'board', 'post', 'dev', 'Kept post', '--json')).stdout) as { readonly id: string }
+  await cmodWith(home, env, 'board', 'label', id, 'stage=todo')
+  const mail = (await first.act('send', 'older', { type: 'prompt', text: 'Kept mail' })) as { readonly id: number }
+  await first.stopped()
+
+  const second = await servedHome({}, home)
+  const thread = await cmodWith(home, env, 'board', 'read', id, '--json')
+  const kept = await second.client.request('cmod/Sessions.read', ['older', 'mail', { id: mail.id }])
+  await second.stopped()
+
+  expect(JSON.parse(thread.stdout)).toMatchObject({ message: { text: 'Kept post', labels: { stage: 'todo' } } })
+  expect(kept).toMatchObject([{ id: mail.id, text: 'Kept mail' }])
+})

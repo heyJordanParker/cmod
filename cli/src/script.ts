@@ -7,6 +7,7 @@ import { bunFetch, connectServe } from '@cmodjs/core/src/runtime/bun.js'
 import type { ModSession } from '@cmodjs/core/src/harness.js'
 import { serveConversations } from '@cmodjs/core/src/runtime/conversations.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
+import { callDeadline } from '@cmodjs/core/src/runtime/deadline.js'
 import { createProviders, interfaceMethods, sessionsInterface, type Registering, type SequencedChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { createRouter } from '@cmodjs/core/src/runtime/router.js'
 import { createSessionsClient, type SessionsClient } from '@cmodjs/core/src/runtime/sessions.js'
@@ -68,9 +69,12 @@ const refusalOf = (socket: string): Promise<string | undefined> =>
 
 const stopped = new Set(['ENOENT', 'ECONNREFUSED', 'FailedToOpenSocket', 'ConnectionRefused'])
 
-export async function waitForServe(retryMs: number, onWait: () => void): Promise<void> {
+export async function waitForServe(retryMs: number, onWait: () => void, forMs = Infinity): Promise<string | undefined> {
   const socket = serveSocketPath(storeFolder(process.env))
-  for (let tries = 0; stopped.has((await refusalOf(socket)) ?? ''); tries += 1) {
+  const until = performance.now() + forMs
+  for (let tries = 0; ; tries += 1) {
+    const refused = await refusalOf(socket)
+    if (!stopped.has(refused ?? '') || performance.now() >= until) return refused
     if (tries === 0) onWait()
     await new Promise((resolve) => setTimeout(resolve, retryMs))
   }
@@ -78,7 +82,8 @@ export async function waitForServe(retryMs: number, onWait: () => void): Promise
 
 export async function reachServe(name: string): Promise<void> {
   const socket = serveSocketPath(storeFolder(process.env))
-  const refused = await refusalOf(socket)
+  let refused = await refusalOf(socket)
+  if (refused !== undefined && existsSync(socket)) refused = await waitForServe(100, () => undefined, callDeadline.ms)
   if (refused === 'EPERM' || refused === 'EACCES') {
     throw new Error(`cmod ${name} may not open cmod serve's socket ${socket} (${refused}). In Claude Code's sandbox, list the socket in sandbox.network.allowUnixSockets on macOS, turn on sandbox.network.allowAllUnixSockets on Linux, or list cmod in sandbox.excludedCommands.`)
   }

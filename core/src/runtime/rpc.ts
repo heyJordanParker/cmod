@@ -44,12 +44,20 @@ export type Peer = {
   notify(method: string, params?: unknown): void
   receive(message: unknown): void
   close(reason: Error): void
+  isAnswering(): boolean
   readonly signal: AbortSignal
 }
 
 const cancelMethod = '$/cancelRequest'
 
 const partMethod = '$/part'
+
+const notTakenMethod = '$/notTaken'
+
+function isCall(message: unknown): message is { readonly id: RpcId; readonly method: string } {
+  const fields = typeof message === 'object' && message !== null ? (message as Readonly<Record<string, unknown>>) : {}
+  return typeof fields['method'] === 'string' && (typeof fields['id'] === 'number' || typeof fields['id'] === 'string')
+}
 
 export const pollChars = 1_000_000
 
@@ -64,6 +72,11 @@ function partOf(message: unknown): Readonly<Record<string, unknown>> | undefined
   const fields = message as Readonly<Record<string, unknown>>
   const params = fields['params']
   return fields['method'] === partMethod && typeof params === 'object' && params !== null ? (params as Readonly<Record<string, unknown>>) : undefined
+}
+
+function notTakenIds(message: unknown): readonly RpcId[] {
+  const fields = typeof message === 'object' && message !== null ? (message as Readonly<Record<string, unknown>>) : {}
+  return fields['method'] === notTakenMethod ? (fields['params'] as { readonly ids: readonly RpcId[] }).ids : []
 }
 
 type Queued = { readonly text: string; readonly isPart: boolean }
@@ -136,6 +149,7 @@ export function createPeer({ send, handle }: { readonly send: (message: RpcMessa
 
   return {
     signal: closing.signal,
+    isAnswering: () => running.size > 0,
     request<Result>(method: string, params?: unknown, signal?: AbortSignal) {
       if (closing.signal.aborted) return Promise.reject(closedError(closing.signal.reason))
       const id = (nextId += 1)
@@ -209,6 +223,7 @@ export type RpcRoutes = {
   route(request: RpcHttpRequest): Promise<RpcHttpAnswer> | undefined
   channel(send: (message: RpcMessage) => void): RpcConnection
   connections(): RpcConnection[]
+  drain(): Promise<void>
   close(): void
 }
 
@@ -241,11 +256,27 @@ export function rpcRoutes({
   readonly sweepMs?: number
 }): RpcRoutes {
   const held = new Map<string, Held>()
+  let isDraining = false
+  const draining = new Map<string, () => void>()
+
+  const drained = (id: string) => {
+    draining.get(id)?.()
+    draining.delete(id)
+  }
+
+  const receiving = (peer: Peer) => (message: unknown) => {
+    if (!isDraining) return peer.receive(message)
+    const messages = [message].flat()
+    const ids = messages.filter(isCall).map((call) => call.id)
+    if (ids.length > 0) peer.notify(notTakenMethod, { ids })
+    peer.receive(messages.filter((each) => !isCall(each)))
+  }
 
   const drop = (id: string, reason: Error) => {
     const each = held.get(id)
     if (each === undefined) return
     held.delete(id)
+    drained(id)
     each.poll?.('[]')
     each.peer.close(reason)
     onClose?.(each.connection)
@@ -270,7 +301,7 @@ export function rpcRoutes({
       },
       handle: (method, params, signal) => handler(method, params, signal),
     })
-    const connection: RpcConnection = { ...peer, id, close: (reason) => drop(id, reason) }
+    const connection: RpcConnection = { ...peer, id, receive: receiving(peer), close: (reason) => drop(id, reason) }
     const handler = handle(connection)
     entry = { peer, connection, outbox, poll: undefined, chars: undefined, seenAt: now(), isUnpolled: false }
     held.set(id, entry)
@@ -310,6 +341,7 @@ export function rpcRoutes({
         resolve(messages)
       }
       each.poll = answer
+      if (!each.peer.isAnswering()) drained(each.connection.id)
       signal.addEventListener('abort', () => {
         if (each.poll !== answer) return
         each.poll = undefined
@@ -326,10 +358,8 @@ export function rpcRoutes({
     } catch (error) {
       return { status: 200, json: { jsonrpc: '2.0', id: null, error: { code: rpcCodes.parse, message: `cmod reads one JSON-RPC request or a batch: ${error instanceof Error ? error.message : String(error)}` } } }
     }
-    const asked = (Array.isArray(body) ? body : [body]).flatMap((message) => {
-      const fields = typeof message === 'object' && message !== null ? (message as Readonly<Record<string, unknown>>) : {}
-      return typeof fields['method'] === 'string' && (typeof fields['id'] === 'number' || typeof fields['id'] === 'string') ? [fields['id']] : []
-    })
+    const asked = [body].flat().filter(isCall).map((call) => call.id)
+    if (isDraining && asked.length > 0) return { status: goneStatus, json: { error: 'cmod serve is exiting, so it took no call. Ask again.' } }
     if (asked.length === 0) {
       const connection = channel(() => undefined)
       connection.receive(body)
@@ -387,12 +417,20 @@ export function rpcRoutes({
 
   const channel = (send: (message: RpcMessage) => void): RpcConnection => {
     const id = crypto.randomUUID()
-    const peer = createPeer({ send, handle: (method, params, signal) => handler(method, params, signal) })
+    const peer: Peer = createPeer({
+      send: (message) => {
+        send(message)
+        if (!peer.isAnswering()) drained(id)
+      },
+      handle: (method, params, signal) => handler(method, params, signal),
+    })
     const connection: RpcConnection = {
       ...peer,
       id,
+      receive: receiving(peer),
       close(reason) {
         if (!channels.delete(id)) return
+        drained(id)
         peer.close(reason)
         onClose?.(connection)
       },
@@ -406,6 +444,11 @@ export function rpcRoutes({
     route: (request) => (request.path.startsWith(rpcPath) ? route(request) : undefined),
     channel,
     connections: () => [...[...held.values()].map((each) => each.connection), ...channels.values()],
+    async drain() {
+      isDraining = true
+      const answering = [...[...held.values()].map((each) => each.connection), ...channels.values()].filter((each) => each.isAnswering())
+      await Promise.all(answering.map(({ id }) => new Promise<void>((resolve) => draining.set(id, resolve))))
+    },
     close() {
       sweeping?.cancel()
       for (const id of held.keys()) drop(id, new Error('the server stopped'))
@@ -546,6 +589,7 @@ export function connectRpc({
       for (const message of [JSON.parse(answer.text) as unknown].flat()) {
         const part = partOf(message)
         if (part === undefined) {
+          for (const id of notTakenIds(message)) link.undelivered.add(id)
           link.peer.receive(message)
           continue
         }

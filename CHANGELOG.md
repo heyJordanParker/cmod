@@ -15,6 +15,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- An update of cmod no longer leaves a computer without its Board and its sessions: `cmod serve` ends at once after it says it exits, and after 5 s at most, whatever it still holds open. It first answers the calls it took.
+- A `cmod` command run while `cmod serve` starts again waits for it up to 30 s, where it failed with `ECONNREFUSED`.
 - A message a session got as one line, or inside a command, is marked `taken` once its row is in the conversation's file, so it no longer stays `held` or enters a second time after a restart.
 - A session says again that it has a message when `cmod serve` sends it that message once more, so a report lost while `cmod serve` was down no longer makes each later message of the thread wait 30 seconds.
 - A thread's posts enter a restarted session in order: none passes an earlier one the old process had.
