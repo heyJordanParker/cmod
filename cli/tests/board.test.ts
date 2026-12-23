@@ -154,13 +154,14 @@ async function boardOn(options: { readonly repository?: BoardRepository; readonl
 }
 
 const checkpoints = new WeakMap<Database, string>()
-const replicate = (source: Database, target: Database) => {
+const everything = () => true
+const replicate = (source: Database, target: Database, only: (id: string) => boolean = everything) => {
   const label = checkpoints.get(source) ?? String(checkpoints.set(source, crypto.randomUUID()).get(source))
   const since = (target.getLocal(`from-${label}`) as number | null) ?? 0
-  const changes = source.changes({ since })
+  const changes = source.changes({ since }).filter(({ document }) => only(document.id))
   const offered = changes.map(({ document }) => ({ id: document.id, revisions: [document.revision] }))
   target.bulkDocs(source.bulkGet(target.revsDiff(offered).flatMap(({ id, missing }) => missing.map((revision) => ({ id, revision })))))
-  if (changes.length > 0) target.putLocal(`from-${label}`, changes.at(-1)?.sequence ?? since)
+  if (changes.length > 0 && only === everything) target.putLocal(`from-${label}`, changes.at(-1)?.sequence ?? since)
 }
 
 const linesOf = (database: Database) =>
@@ -2726,7 +2727,7 @@ test("an agent's post that tags the person with #question waits on them, with th
 
   wakes.length = 0
   await board.reply(null, root.id, 'yes')
-  expect((await board.inboxItems(null, {})).items).toMatchObject([{ thread: root.id, question: null, isUnread: false }])
+  expect((await board.inboxItems(null, {})).items).toMatchObject([{ thread: root.id, why: 'tag', question: null, isUnread: true }])
   expect(wakes.filter((wake) => wake.session === worker)).toHaveLength(1)
 })
 
@@ -2999,10 +3000,10 @@ test('an answered question never opens again, and one answer of the person close
 
   expect(waiting).toMatchObject({ questions: 1, items: [{ post: { id: root.id }, question: { label: 'question', since: root.createdAt } }] })
   expect(wakes.map((wake) => wake.session).sort()).toEqual([worker, lead])
-  expect((await board.inboxItems(null, {})).items).toMatchObject([{ question: null, isUnread: false }])
+  expect((await board.inboxItems(null, {})).items).toMatchObject([{ why: 'tag', question: null, isUnread: true }])
 })
 
-test('a reaction closes no question and takes a tag that asks nothing out of Unread, and the Unread act puts it back', async () => {
+test('a reaction closes no question and takes no tag out of Unread, and the Unread act changes nothing there', async () => {
   const { board, clock, wakes } = await boardOn()
   const tagged = await board.post(worker, 'dev', '@[person] the build is green')
   await clock.advance(1_000)
@@ -3016,7 +3017,7 @@ test('a reaction closes no question and takes a tag that asks nothing out of Unr
   await clock.advance(1_000)
   await board.inboxMark(null, tagged.id, { unread: true })
 
-  expect(reacted).toEqual([[asked.id, 'question', true], [tagged.id, 'tag', false]])
+  expect(reacted).toEqual([[asked.id, 'question', true], [tagged.id, 'tag', true]])
   expect(wakes).toEqual([])
   expect(await personItems(board, { unread: true })).toEqual([[asked.id, 'question', true], [tagged.id, 'tag', true]])
 })
@@ -3088,7 +3089,7 @@ test('a tagged question makes its task wait, refuses a claim, and lists it as bl
   expect((await board.tasksList(null, { blockedBy: 'person' })).tasks).toEqual([])
 })
 
-test('a block on the person opens its question at the newest proposal, lifting the block closes it, and completing the thread closes it and clears the item', async () => {
+test('a block on the person opens its question at the newest proposal, lifting the block closes it, and ending the thread keeps the item in Unread', async () => {
   const { board, clock } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
   await clock.advance(1_000)
@@ -3105,9 +3106,9 @@ test('a block on the person opens its question at the newest proposal, lifting t
   await board.tasksCancel(lead, task.id, 'replaced')
 
   expect(blocked).toEqual([[proposal.id, 'proposal']])
-  expect(lifted).toEqual([])
+  expect(lifted).toEqual([[proposal.id, null]])
   expect(claim).toBe('task_waiting')
-  expect(await personItems(board)).toEqual([])
+  expect(await personItems(board)).toEqual([[task.id, 'tag', true]])
   expect((await board.thread(null, task.id)).message.task).toMatchObject({ state: 'canceled', closed: { at: '2026-12-11T09:00:03.000Z', by: `person+${lead}` } })
 })
 
@@ -3241,4 +3242,160 @@ test('the threads with an unread post follow each post, mark, unmark, follow and
   states.push(await listed())
 
   expect(states).toEqual([[], [root.id], [], [root.id], [root.id], [], [], [stranger.id], []])
+})
+
+const dayMs = 86_400_000
+
+type Kind = 'tag' | 'block' | 'reply'
+
+// An item reached the person by a tag, by a block on them, or by a reply of an agent while the thread is on all.
+async function reachedBy(board: Board, clock: ReturnType<typeof fakeClock>, kind: Kind): Promise<string> {
+  if (kind === 'reply') {
+    const root = await board.post(null, 'ideas', 'an idea of the person')
+    await board.inboxLevel(null, root.id, 'all')
+    await clock.advance(1_000)
+    await board.reply(worker, root.id, 'an answer')
+    return root.id
+  }
+  const { task } = await board.tasksCreate(lead, 'work', kind === 'tag' ? 'ship the release @[person] please look' : 'ship the release')
+  if (kind === 'block') await board.tasksBlockedBy(lead, task.id, { by: ['person'] })
+  await clock.advance(1_000)
+  return task.id
+}
+
+const kinds: readonly Kind[] = ['tag', 'block', 'reply']
+
+const manualStateOf = async (board: Board, id: string) => {
+  const listed = (await board.inboxItems(null, {})).items.find((each) => each['thread'] === id)
+  if (listed !== undefined) return listed['isUnread'] === true ? 'unread' : 'listed'
+  return (await board.inboxItems(null, { cleared: true })).items.some((each) => each['thread'] === id) ? 'done' : 'none'
+}
+
+test('an item stays in Unread after the person replies in its thread, whatever reached them', async () => {
+  const states: string[] = []
+  for (const kind of kinds) {
+    const { board, clock } = await boardOn()
+    const id = await reachedBy(board, clock, kind)
+    await board.reply(null, id, 'on it')
+    states.push(await manualStateOf(board, id))
+  }
+
+  expect(states).toEqual(['unread', 'unread', 'unread'])
+})
+
+test('an item stays in Unread after the person reacts to a post of its thread, whatever reached them', async () => {
+  const states: string[] = []
+  for (const kind of kinds) {
+    const { board, clock } = await boardOn()
+    const id = await reachedBy(board, clock, kind)
+    await board.react(null, id, 'thumbs_up')
+    states.push(await manualStateOf(board, id))
+  }
+
+  expect(states).toEqual(['unread', 'unread', 'unread'])
+})
+
+test('an item stays in Unread after an agent completes or cancels its thread, and no longer waits on the person', async () => {
+  const { board, clock } = await boardOn()
+  const tagged = await reachedBy(board, clock, 'tag')
+  const claim = (await board.tasksClaim(lead, tagged)) as { epoch: number; token: string }
+  await board.tasksComplete(lead, tagged, { epoch: claim.epoch, token: claim.token }, 'shipped')
+  const blocked = await reachedBy(board, clock, 'block')
+  const before = (await board.inboxItems(null, { unread: true })).questions
+  await board.tasksCancel(lead, blocked, 'replaced')
+
+  expect([await manualStateOf(board, tagged), await manualStateOf(board, blocked), before, (await board.inboxItems(null, { unread: true })).questions]).toEqual(['unread', 'unread', 1, 0])
+})
+
+test('an item stays in Unread when an agent lifts its block, with no question left, and marking it done takes it out', async () => {
+  const { board, clock } = await boardOn()
+  const id = await reachedBy(board, clock, 'block')
+  await board.tasksUnblock(lead, id)
+  const lifted = (await board.inboxItems(null, {})).items
+  await board.inboxDone(null, id)
+
+  expect(lifted).toMatchObject([{ thread: id, why: 'tag', question: null, isUnread: true }])
+  expect(await manualStateOf(board, id)).toBe('done')
+})
+
+test('an item leaves when an agent deletes the post that reached the person, because nothing is left to show', async () => {
+  const { board } = await boardOn()
+  const post = await board.post(worker, 'dev', '@[person] the build is green')
+  const before = await manualStateOf(board, post.id)
+  await board.delete(worker, post.id)
+
+  expect([before, await manualStateOf(board, post.id)]).toEqual(['unread', 'none'])
+})
+
+test('an item in Done comes back only when something newer reaches the person, and the Unread act puts it back', async () => {
+  const { board, clock } = await boardOn()
+  const id = await reachedBy(board, clock, 'tag')
+  await board.inboxDone(null, id)
+  await clock.advance(1_000)
+  await board.reply(worker, id, 'the build is green')
+  const quiet = await manualStateOf(board, id)
+  await clock.advance(1_000)
+  await board.reply(worker, id, '@[person] one more thing')
+  const tagged = await manualStateOf(board, id)
+  await board.inboxDone(null, id)
+  await clock.advance(1_000)
+  await board.inboxMark(null, id, { unread: true })
+
+  expect([quiet, tagged, await manualStateOf(board, id)]).toEqual(['done', 'unread', 'unread'])
+})
+
+test('after an answer, the item of a block is in Unread at the post of the block, with no question', async () => {
+  const { board, clock } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
+  await clock.advance(1_000)
+  const proposal = await board.reply(lead, task.id, 'Publish under @cmodjs. #proposal')
+  await board.tasksBlockedBy(lead, task.id, { by: ['person'] })
+  await clock.advance(1_000)
+  await board.reply(null, task.id, 'yes')
+
+  expect((await board.inboxItems(null, { unread: true })).items).toMatchObject([{ thread: task.id, why: 'tag', question: null, post: { id: proposal.id }, isUnread: true }])
+})
+
+// A computer that updates after the history was written holds the older computer's entries and starts its own moment later.
+async function updatedAfter(history: (older: Awaited<ReturnType<typeof boardOn>>) => Promise<void>) {
+  const older = await boardOn()
+  await history(older)
+  await older.clock.advance(dayMs)
+  const updated = await boardOn({ device: devboxDevice, clock: older.clock })
+  replicate(older.database, updated.database, (id) => id.startsWith('e/'))
+  return { older, updated }
+}
+
+test('what left before the update stays away: a reply, a reaction, and the end of a thread from before it take the item out', async () => {
+  const ids: Record<string, string> = {}
+  const { updated } = await updatedAfter(async ({ board, clock }) => {
+    ids['replied'] = await reachedBy(board, clock, 'tag')
+    await board.reply(null, ids['replied'], 'on it')
+    ids['reacted'] = await reachedBy(board, clock, 'tag')
+    await board.react(null, ids['reacted'], 'thumbs_up')
+    ids['closed'] = await reachedBy(board, clock, 'block')
+    await board.tasksCancel(lead, ids['closed'], 'replaced')
+    ids['lifted'] = await reachedBy(board, clock, 'block')
+    await board.tasksUnblock(lead, ids['lifted'])
+    ids['waiting'] = await reachedBy(board, clock, 'tag')
+  })
+
+  expect(await personItems(updated.board, { unread: true })).toEqual([[ids['waiting'], 'tag', true]])
+})
+
+test('the same happening after the update leaves the item in Unread, and the earliest moment counts on every computer', async () => {
+  let replied = ''
+  let closed = ''
+  const { older, updated } = await updatedAfter(async ({ board, clock }) => {
+    replied = await reachedBy(board, clock, 'tag')
+    closed = await reachedBy(board, clock, 'block')
+  })
+  await older.board.reply(null, replied, 'on it')
+  await older.board.tasksCancel(lead, closed, 'replaced')
+  replicate(older.database, updated.database)
+  replicate(updated.database, older.database)
+  const unread = async (board: Board) => (await personItems(board, { unread: true })).map(([thread]) => thread).sort()
+
+  expect(await unread(updated.board)).toEqual([replied, closed].sort())
+  expect(await unread(older.board)).toEqual([replied, closed].sort())
 })

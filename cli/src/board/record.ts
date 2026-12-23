@@ -1,4 +1,4 @@
-import { asks, isTag, questionsOf, taggedQuestionsOf } from './asks.js'
+import { asks, isTag, questionsOf, taggedQuestionsOf, type Question } from './asks.js'
 import { isFinished, keyOf } from './blockers.js'
 import { person } from './identity.js'
 import { mappedActors } from './canon.js'
@@ -59,9 +59,12 @@ export type Message = {
   asked?: string
   hasAsked?: true
   tagged?: string
-  actedAt?: string
+  acted?: string[]
+  asks?: Ask[]
   answered?: readonly string[]
 }
+
+export type Ask = Question & { endedAt?: string }
 
 type Of<Type extends string, Payload> = { readonly seq: number; readonly at: string; readonly type: Type; readonly payload: Payload }
 
@@ -175,8 +178,21 @@ function noteActs(log: Log, changed: Message, entry: Exclude<ThreadEntry, { read
       root.hasAsked = true
     }
   }
-  if ((entry.type === 'message.posted' || entry.type === 'reaction.added') && entry.payload.by.actor === person) root.actedAt = entry.at
+  if ((entry.type === 'message.posted' || entry.type === 'reaction.added') && entry.payload.by.actor === person) (root.acted ??= []).push(entry.at)
+  noteAsks(log, root, entry.at)
   if (holdAsked(log, root)) root.version = entry.seq
+}
+
+// An ask reaches a person at its post, also once it is over, so the log keeps each one and when it ended.
+function noteAsks(log: Log, root: Message, at: string): void {
+  const task = root.task
+  const isHeld = task !== undefined && (task.blockedBy.some((blocker) => blocker.kind === 'person') || task.blocked?.kind === 'jordan')
+  const open = root.asks?.some((each) => each.endedAt === undefined) === true
+  if (!isHeld && root.hasAsked !== true && !open) return
+  const now = questionsOf(log, root)
+  const is = (left: Question, right: Question) => left.post === right.post && left.since === right.since
+  for (const question of now) if (root.asks?.some((each) => is(each, question)) !== true) (root.asks ??= []).push({ ...question })
+  for (const each of root.asks ?? []) if (each.endedAt === undefined && !now.some((question) => is(question, each))) each.endedAt = at
 }
 
 function holdAsked(log: Log, root: Message): boolean {

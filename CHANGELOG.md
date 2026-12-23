@@ -11,6 +11,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Changed
 
+- A person's item stays in Unread until they mark it done with `cmod board inbox done` or `board.inbox.done`. It no longer leaves when they reply, when they react, or when an agent completes, fails, or cancels the thread or lifts its block, and a block on them reaches them at its post, also once it is over. A computer that updates keeps out what left before the first computer updated.
 - `cmod board inbox done` and `board.inbox.done` take an item with an open question, for a person's inbox, where they answered `needs_answer`. The question and its task stay open and its agent is not woken. The item leaves Unread and the count of questions, and comes back when a newer question, a block on the person, or a tag reaches them. The Unread act puts back an item in Done, a question or not.
 - The Log's warning for a mod's work that holds the hooks worker past 200 ms names the work and its time, says that any wait for a busy processor is part of that time, and says to run the work alone on every input the session gave it and measure its processor time. `core/docs/mod.md` has the test kit example.
 - A mod's version is the `version` of its `package.json`, and the one in `.claude-plugin/plugin.json` only when `package.json` has none. `cmod check` writes the plugin's version into `package.json` once, and fails when the two differ, so `cmod publish` refuses a mod whose `package.json` has no version until `cmod check` writes it. `cmod new` writes both.

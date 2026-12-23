@@ -11,6 +11,8 @@ export type PersonActs = {
   readonly unreadAt: string | undefined
   readonly snooze: { readonly until: string; readonly at: string } | undefined
   readonly isSaved: boolean
+  // The moment the first computer ran this rule. What happened before it follows the old rule: a reply, a reaction, or the end of a thread cleared the item.
+  readonly manualAt: string
 }
 
 export type PersonItem = {
@@ -33,12 +35,18 @@ export function personItemOf(log: Log, root: Message, acts: PersonActs): PersonI
   const posts = postsIn(log, root)
   const questions = questionsOf(log, root).sort((left, right) => left.since.localeCompare(right.since))
   const closedAt = root.task?.closed?.at
-  const settledAt = latest(acts.doneAt, closedAt)
-  const lastAct = latest(settledAt, root.actedAt)
+  const before = (at: string | undefined) => (at !== undefined && at <= acts.manualAt ? at : undefined)
+  const settledAt = latest(acts.doneAt, before(closedAt))
+  const lastAct = latest(settledAt, before(root.acted?.findLast((at) => at <= acts.manualAt)))
   const isFollowed = (at: string) => acts.follows.some((follow) => at > follow.from && (follow.until === null || at <= follow.until))
   const tags = posts.filter((post) => post.tagged !== undefined && isTag(post)).map((post) => ({ post, why: 'tag' as const, at: post.tagged as string }))
   const replies = acts.follows.length === 0 ? [] : posts.slice(1).filter((post) => !post.deleted && post.by.actor !== person && isFollowed(post.createdAt) && !tags.some((tag) => tag.post === post)).map((post) => ({ post, why: 'follow' as const, at: post.createdAt }))
-  const reaches = [...tags, ...replies].sort((left, right) => left.at.localeCompare(right.at))
+  // A block on the person reaches them at its post, also once it is over, unless it was over before the moment.
+  const blocks = (root.asks ?? []).flatMap((ask) => {
+    const post = log.messages.get(ask.post)
+    return post === undefined || post.deleted || post.asked !== undefined || (ask.endedAt !== undefined && ask.endedAt <= acts.manualAt) ? [] : [{ post, why: 'tag' as const, at: ask.since }]
+  })
+  const reaches = [...tags, ...replies, ...blocks].sort((left, right) => left.at.localeCompare(right.at))
   const unread = reaches.filter((reach) => reach.at > lastAct).at(-1)
   const isPutBack = latest(acts.unreadAt) > lastAct
   const shown = unread ?? reaches.at(-1)
