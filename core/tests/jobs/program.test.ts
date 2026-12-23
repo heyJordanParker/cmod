@@ -236,7 +236,7 @@ test('a program that crashes six times in a session with long runs between stays
   await started.ready()
   await tested.settle()
 
-  expect(delays).toEqual([1000, 1000, 1000, 1000, 1000, 1000])
+  expect(delays.filter((ms) => ms > 0)).toEqual([1000, 1000, 1000, 1000, 1000, 1000])
   expect(starts).toBe(7)
   expect(started.state).toBe('running')
   expect(await started.ready()).toEqual({ url: 'http://localhost', socketPath: '/tmp/run-7.sock' })
@@ -249,8 +249,9 @@ test('a program that has not exited is in backoff between starts, and ready() wa
     starts += 1
     return starts === 1 ? written([], true) : written([{ stream: 'stdout', text: 'unix:/tmp/y.sock\n' }], false)
   })
-  tested.fakes.clock.after = (_ms, fn) => {
-    pending.push(fn)
+  tested.fakes.clock.after = (ms, fn) => {
+    if (ms === 0) fn()
+    else pending.push(fn)
     return { cancel: () => undefined }
   }
 

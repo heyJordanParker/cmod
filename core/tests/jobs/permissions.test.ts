@@ -152,7 +152,7 @@ test('a when check that passes the 2 s deadline gives the rule its own decision'
   const answer = await claudeCodeOf(tested).fire('tool.check', bashCheck('git commit -m x', 'toolu_1'), allowedInBypassMode)
 
   expect(answer).toEqual({ decision: 'deny', reason: 'Commit a clean tree. Its when check failed: it passed the 2 s deadline of permissions' })
-  expect(timers).toEqual([2000])
+  expect(timers.filter((ms) => ms > 0)).toEqual([2000])
   expect(tested.calls.find((call) => call.call === 'process.run')?.args[0]).toEqual(['git', 'status'])
 })
 
