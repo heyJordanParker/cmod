@@ -22,12 +22,14 @@
 - A person can start a session in any folder, on any computer.
 - A person can start a session from another one's conversation.
 - A person can send a session a message.
+- A person's message enters its session once, also when the session restarts, crashes, or ends. (not built)
 - A person can stop a session's turn, end the session, restart it, and delete it.
 - A person can restart a session and still have one of it.
 - A person can move a session to another computer.
 - A person can change a session's title, model, effort, agent, color, and tags.
 - A person can shorten a session's conversation.
 - A person can keep a session on screen in a terminal.
+- A person can keep a session open in any tab until they close it. (not built)
 - A person can read why a session ended.
 - A person can see which session started another.
 - A person can read what a session cost and did.
@@ -53,6 +55,8 @@
 - A person can post in a thread, and an agent gets it.
 - An agent can do all of this too.
 - An agent can ask a person, and is woken by the answer.
+- A person has an account, and no app or agent is taken for them. (not built)
+- An agent can test the Board and its apps as a test user. (not built)
 
 ## The Workspace
 
