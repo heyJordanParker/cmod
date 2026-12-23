@@ -131,14 +131,13 @@ None. Its tab draws this itself, in place of the error of today:
   The engine builder pushes it to master when the run is green.
 
   ◷ Jordans-Mac-Studio is offline. You see this session as it was at 17:20. A message waits until it is on.
-    Move here
   ─────────────────────────────────────────────
   › Is the run green?
 ```
 
 - **Its last 50 messages** come from `read messages`, and the tab scrolls through them.
 - **Enter sends,** with `send`. The message stands over the line as `◷ Is the run green?`, and the box is empty again. Closing the tab leaves it waiting.
-- **Move here** is a button, for the mouse and the keyboard. It opens the move window with this device chosen, and the tab becomes the live session here once he confirms.
+- **He moves it** with Herdr's Move to… menu, as today.
 - **The device comes back,** or the session moved: the tab becomes the live session, by itself, with his waiting messages in it in the order he sent them. A session that sleeps is opened first.
 - **He is typing at that moment:** the tab stays, and the line says `Jordans-Mac-Studio is on. Enter sends this and opens the session.` An emptied box opens it too.
 
@@ -158,8 +157,7 @@ Its own session page, as today.
 
 ### API changes
 
-None. While a session's device is off, its page keeps its message box, with the same line over it. Its button is **Move**, and opens the page's move window with no device chosen, because a phone is none that
-can run the session.
+None. While a session's device is off, its page keeps its message box, with the same line over it. He moves it with the page's move window, as today.
 
 - **A message he sends** stands in the chat with a clock until the device is back.
 - **He reads back to the first turn,** as in a live session.
