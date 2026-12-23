@@ -20,7 +20,7 @@ type ModelRequest = {
 
 type ModelMessage = {
   role: 'system' | 'user' | 'assistant' | 'tool'
-  content: ModelPart[]
+  content: ModelPart[]                // empty for a message that only sets something, such as an effort
   native?: JsonValue                  // what the harness put on the message itself, such as its effort
 }
 
@@ -54,7 +54,7 @@ type ModelUsage = { input: number; output: number; cacheRead: number; cacheCreat
 1. **An unchanged request goes out with the same bytes,** as `JSON.stringify` writes its body. Each part and each message keeps the words around it in `native`. A mod can drop a part, or move it to another message, and each tag still closes.
 2. **The same parts always give the same bytes,** so the model's cache holds. That includes a part of another request, also after a mod kept it as JSON. A part joins only parts of its own block, which its `native` names by the block's content.
 3. **A part that the adapter does not know** comes through whole, with the source `unknown`. The Log names it once for each version of the harness.
-4. **An adapter never guesses the purpose.** It says `turn` only when it knows the part that started the turn. Otherwise the purpose is `unknown`, and `turn` is where the last message stands.
+4. **An adapter never guesses the purpose.** It says `turn` only when it knows the part that started the turn. Otherwise the purpose is `unknown`, and `turn` is where the last message stands. The request of a tool that asks a model itself, such as a web search, is `other`.
 5. **A new part has no `native`.** It goes out as its text alone, as a block of its own where the mod put it. Only in the first system message does it go where the harness takes a mod's part.
 6. **A loaded tool stays where it was loaded** while the part that loaded it is in `prompt`, and its entry in `tools` goes out as it came. Once a mod drops that part, `isLoaded` decides.
 7. **An answer reads the same twice.** The text in a reply equals the text of it in the next request.
@@ -82,7 +82,7 @@ type ModelUsage = { input: number; output: number; cacheRead: number; cacheCreat
 | `tool` | what a tool returned | |
 | `unknown` | what the adapter does not know | |
 
-One message of a harness often holds several sources, such as three files and the date in one block. Each is a part of its own, and the adapter joins them again.
+One message of a harness often holds several sources, such as three files and the date in one block. Each is a part of its own, and the adapter joins them again. That holds inside the `output` of a tool too, where Claude Code puts a changed `list` in a request without system messages.
 
 `source` is for reading. The `text` of a part goes out, so a mod that shortens a `list` changes its `text`, and a change to `entries` alone does nothing.
 
