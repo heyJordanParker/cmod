@@ -28,8 +28,8 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Take the docs from the latest release, so the site matches what npm installs
-        run: git checkout "$(git describe --tags --abbrev=0 --match 'v*')" -- core/docs
+      - name: Take the docs from the newest version tag, which a release branch holds and main does not, so the site matches what npm installs
+        run: git checkout "$(git tag --list 'v*' --sort=-version:refname | head -1)" -- core/docs
 
       - uses: oven-sh/setup-bun@v2
         with:
