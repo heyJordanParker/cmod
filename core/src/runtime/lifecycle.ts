@@ -34,7 +34,7 @@ import type { BeforeEvent } from '../session/session.js'
 import { matches } from '../utils/matcher.js'
 import { createState } from './state.js'
 import { createToaster, type Failure, type ShownToast, type Toaster } from './toaster.js'
-import { createRedraw, type Pace, type Redraw } from './redraw.js'
+import { createRedraw, restMs, type Pace, type Redraw } from './redraw.js'
 import { toolCalls } from './tool-calls.js'
 import { createHotkeys } from './hotkeys.js'
 import { agentsInterface, boardInterface, createProviders, devicesInterface, filesInterface, sessionsInterface, telemetryInterface, type Registering, type SequencedChange } from './interfaces.js'
@@ -1158,11 +1158,11 @@ async function createMod<State extends object, Declared extends Options>(definit
       if (!repeats) isRunning = false
       if (isFiring) {
         void tellStall()
-        return
+        return undefined
       }
       isFiring = true
       isStallTold = false
-      void Promise.resolve()
+      return Promise.resolve()
         .then(async () => {
           firedAt = await claude.clock.now()
           bind(imports)
@@ -1174,7 +1174,7 @@ async function createMod<State extends object, Declared extends Options>(definit
         })
     }
     const checked = checkedMs(definition.name, `mod.${subject}`, ms)
-    const started = repeats ? claude.clock.every(checked, fire) : claude.clock.after(checked, fire)
+    const started = !repeats ? claude.clock.after(checked, fire) : checked >= restMs ? runtime.redraw.every(checked, fire) : claude.clock.every(checked, fire)
     return {
       get isRunning() {
         return isRunning

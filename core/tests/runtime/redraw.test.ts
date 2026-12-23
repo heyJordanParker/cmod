@@ -32,15 +32,18 @@ const resting = () => {
     timers.push(timer)
     return { cancel: () => void (timer.isCancelled = true) }
   }
+  tested.fakes.clock.every = (ms, fire) => {
+    const timer: Timer = { ms, fire, isCancelled: false }
+    timers.push(timer)
+    return { cancel: () => void (timer.isCancelled = true) }
+  }
   const redraws = () => tested.calls.filter((call) => call.call === 'ui.invalidate').length
   const tell = (isActive: boolean, inApps: readonly string[] = []) =>
     tested.fire('cmod.call', { to: 'demo', method: partMethods.shown, caller: 'cmod', input: { open: [], shown: null, isFocused: false, inApps, isActive } })
   const bump = () => void (held!.state.session.count += 1)
-  const pass = (ms: number) => {
-    for (const timer of timers.filter((each) => each.ms === ms && !each.isCancelled)) {
-      timer.isCancelled = true
-      timer.fire()
-    }
+  const pass = async (ms: number) => {
+    for (const timer of timers.filter((each) => each.ms === ms && !each.isCancelled)) timer.fire()
+    await tested.settle()
   }
   return { tested, redraws, tell, bump, pass, timers, mod: () => held }
 }
@@ -55,7 +58,7 @@ test('a session at rest keeps its redraws and makes one when the minute is over'
   for (let each = 0; each < 5; each += 1) bump()
   await tested.settle()
   const held = redraws()
-  pass(restMs)
+  await pass(restMs)
 
   expect(held).toBe(before)
   expect(redraws()).toBe(before + 1)
@@ -133,55 +136,144 @@ test('onActiveChange tells each change of isActive, and isActive reads the last 
   expect(reads).toEqual([true, false, true])
 })
 
-test('a held partial redraw of each component runs once, with the held full redraw, when the minute is over or the session becomes active', () => {
-  const timers: { fire: () => void }[] = []
-  const invalidated: string[] = []
-  const session = {
-    ui: { invalidate: (event: string) => void invalidated.push(event) },
-    clock: { after: (_ms: number, fire: () => void) => (timers.push({ fire }), { cancel: () => void timers.splice(0, timers.length, ...timers.filter((each) => each.fire !== fire)) }) },
+type Virtual = { readonly session: never; now(): number; advance(ms: number): Promise<void>; settle(): Promise<void> }
+
+const virtualClock = (): Virtual => {
+  let at = 0
+  const timers: { due: number; every?: number; fire: () => void; isCancelled: boolean }[] = []
+  const add = (ms: number, fire: () => void, every?: number) => {
+    const timer = { due: at + ms, ...(every === undefined ? {} : { every }), fire, isCancelled: false }
+    timers.push(timer)
+    return { cancel: () => void (timer.isCancelled = true) }
   }
-  const redraw = createRedraw(session as never)
-  const drawn: string[] = []
-  redraw.tell({ isActive: false, isOpen: false })
-
-  redraw.hold('part:AbovePrompt', () => void drawn.push('AbovePrompt'))
-  redraw.hold('part:AbovePrompt', () => void drawn.push('AbovePrompt'))
-  redraw.hold('part:Spinner', () => void drawn.push('Spinner'))
-  redraw()
-  redraw()
-  const held = [drawn.length, invalidated.length, timers.length]
-  timers[0]?.fire()
-  const afterMinute = [[...drawn], [...invalidated]]
-  redraw.hold('part:Pane', () => void drawn.push('Pane'))
-  redraw.tell({ isActive: true, isOpen: false })
-
-  expect(held).toEqual([0, 0, 1])
-  expect(afterMinute).toEqual([['AbovePrompt', 'Spinner'], ['ui.render']])
-  expect(drawn).toEqual(['AbovePrompt', 'Spinner', 'Pane'])
-})
-
-test('at rest, two redraws are a minute apart, and one after a quiet minute comes at once', () => {
-  const timers: { fire: () => void }[] = []
   const session = {
     ui: { invalidate: () => undefined },
-    clock: { after: (_ms: number, fire: () => void) => (timers.push({ fire }), { cancel: () => void timers.splice(0, timers.length, ...timers.filter((each) => each.fire !== fire)) }) },
+    clock: { now: () => Promise.resolve(at), after: (ms: number, fire: () => void) => add(ms, fire), every: (ms: number, fire: () => void) => add(ms, fire, ms) },
   }
-  const redraw = createRedraw(session as never)
-  const drawn: string[] = []
+  const settle = async () => {
+    for (let each = 0; each < 8; each += 1) await Promise.resolve()
+  }
+  return {
+    session: session as never,
+    now: () => at,
+    settle,
+    async advance(ms) {
+      for (let end = at + ms; at < end; ) {
+        at += 100
+        for (const timer of timers.filter((each) => !each.isCancelled && each.due <= at).toSorted((first, second) => first.due - second.due)) {
+          if (timer.every === undefined) timer.isCancelled = true
+          else timer.due += timer.every
+          timer.fire()
+        }
+        await settle()
+      }
+    },
+  }
+}
+
+const reading = (clock: Virtual, redraw: ReturnType<typeof createRedraw>, readMs: number) => {
+  const screen = { shownAt: 0, oldest: 0 }
+  let value = 0
+  const draw = () => void (screen.shownAt = value)
+  const sample = () => void (screen.oldest = Math.max(screen.oldest, clock.now() - screen.shownAt))
+  const read = async () => {
+    for (let each = 0; each < 4; each += 1) {
+      await new Promise<void>((resolve) => void (clock.session as { clock: { after(ms: number, fire: () => void): unknown } }).clock.after(readMs / 4, resolve))
+      value = clock.now()
+      redraw.hold('line', draw)
+    }
+  }
+  return { screen, read, sample, drawNow: () => redraw.hold('line', draw) }
+}
+
+test('a session at rest reads and redraws on one beat, so no number on its screen is older than 65 s', async () => {
+  const clock = virtualClock()
+  const redraw = createRedraw(clock.session)
+  const line = reading(clock, redraw, 500)
+  let other = 0
+  redraw.every(60_000, line.read)
   redraw.tell({ isActive: false, isOpen: false })
 
-  redraw.hold('a', () => void drawn.push('first'))
-  const waiting = [drawn.length, timers.length]
-  timers.shift()?.fire()
-  const afterMinute = [...drawn]
-  redraw.hold('a', () => void drawn.push('second'))
-  const waitsAgain = [drawn.length, timers.length]
-  timers.shift()?.fire()
-  timers.shift()?.fire()
-  redraw.hold('a', () => void drawn.push('third'))
+  for (let minute = 0; minute < 10; minute += 1) {
+    for (let second = 0; second < 60; second += 1) {
+      await clock.advance(1000)
+      line.sample()
+      if (second === 17 + minute) redraw.hold('other', () => void (other += 1))
+    }
+  }
 
-  expect(waiting).toEqual([0, 1])
-  expect(afterMinute).toEqual(['first'])
-  expect(waitsAgain).toEqual([1, 1])
-  expect(drawn).toEqual(['first', 'second', 'third'])
+  expect(line.screen.oldest).toBeLessThanOrEqual(65_000)
+  expect(other).toBeGreaterThan(0)
+})
+
+test('a timer of 90 s runs at least that often through rest and back, and an hourly one runs once an hour', async () => {
+  const clock = virtualClock()
+  const redraw = createRedraw(clock.session)
+  const ran: Record<string, number[]> = { ninety: [], hour: [] }
+  redraw.every(90_000, () => void ran['ninety']?.push(clock.now()))
+  redraw.every(3_600_000, () => void ran['hour']?.push(clock.now()))
+
+  await clock.advance(100_000)
+  redraw.tell({ isActive: false, isOpen: false })
+  await clock.advance(10_800_000)
+  redraw.tell({ isActive: true, isOpen: false })
+  await clock.settle()
+  await clock.advance(200_000)
+
+  const gaps = (times: number[]) => times.slice(1).map((time, at) => time - (times[at] as number))
+  expect(Math.max(...gaps(ran['ninety'] ?? []))).toBeLessThanOrEqual(90_000)
+  expect(Math.max(...gaps(ran['hour'] ?? []))).toBeLessThanOrEqual(3_600_000)
+  expect((ran['hour'] ?? []).length).toBe(3)
+})
+
+test('at rest the redraw waits for the beat, and for a read that never answers it goes 5 s after the beat', async () => {
+  const clock = virtualClock()
+  const redraw = createRedraw(clock.session)
+  const drawn: number[] = []
+  redraw.every(60_000, () => new Promise(() => undefined))
+  redraw.tell({ isActive: false, isOpen: false })
+  await clock.settle()
+
+  redraw.hold('line', () => void drawn.push(clock.now()))
+  await clock.advance(59_000)
+  const early = drawn.length
+  await clock.advance(6_000)
+
+  expect([early, drawn]).toEqual([0, [65_000]])
+})
+
+test('a session that becomes active draws what it held at once and its timers go on from their last run', async () => {
+  const clock = virtualClock()
+  const redraw = createRedraw(clock.session)
+  const ran: number[] = []
+  const drawn: number[] = []
+  redraw.every(60_000, () => void ran.push(clock.now()))
+  await clock.advance(60_000)
+  redraw.tell({ isActive: false, isOpen: false })
+  await clock.settle()
+  redraw.hold('line', () => void drawn.push(clock.now()))
+  await clock.advance(20_000)
+
+  redraw.tell({ isActive: true, isOpen: false })
+  await clock.settle()
+  await clock.advance(100_000)
+
+  expect(drawn).toEqual([80_000])
+  expect(ran).toEqual([60_000, 120_000, 180_000])
+})
+
+test('a timer of 60 s that last ran 40 s before the session rests runs as it comes to rest, and its line is drawn then', async () => {
+  const clock = virtualClock()
+  const redraw = createRedraw(clock.session)
+  const line = reading(clock, redraw, 500)
+  redraw.every(60_000, line.read)
+  await clock.advance(60_000)
+  await clock.advance(40_000)
+  const restedAt = clock.now()
+
+  redraw.tell({ isActive: false, isOpen: false })
+  await clock.advance(5_000)
+
+  expect(line.screen.shownAt - restedAt).toBeGreaterThan(0)
+  expect(line.screen.shownAt - restedAt).toBeLessThan(1_000)
 })
