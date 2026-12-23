@@ -45,7 +45,7 @@ const widgetSizes = { fit: { flexShrink: 0 }, fill: { flexGrow: 1, flexShrink: 1
 const separator = ''
 
 export type Widgets = {
-  update(mod: string, update: Pick<PartsUpdate, 'parts' | 'redraw' | 'changed'>): void
+  update(mod: string, update: Pick<PartsUpdate, 'parts' | 'redraw' | 'changed' | 'isPaced'>): void
   widgets(): readonly PlacedWidget[]
   layout(): WidgetLayout
   change(edit: (layout: WidgetLayout) => WidgetLayout): Promise<void>
@@ -330,7 +330,7 @@ export function serveWidgets({
   })
 
   return {
-    update(mod, { parts: listing, redraw: isRedrawn, changed }) {
+    update(mod, { parts: listing, redraw: isRedrawn, changed, isPaced }) {
       if (listing === undefined && isRedrawn !== true && changed === undefined) return
       parts.forget(mod, listing === undefined ? changed : undefined)
       if (listing !== undefined) {
@@ -341,7 +341,7 @@ export function serveWidgets({
         if (isNewList) return place()
       }
       const refill = () => void parts.refill(mod).then((drawn) => (drawn === 'everything' ? redraw() : drawn.length === 0 ? undefined : redrawParts({ components: drawn })), (error: unknown) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()))
-      if (rest === undefined) refill()
+      if (rest === undefined || isPaced === true) refill()
       else rest.hold(`refill:${mod}`, refill)
     },
     widgets: placed,
