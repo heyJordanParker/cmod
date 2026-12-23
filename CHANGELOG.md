@@ -13,6 +13,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Changed
 
+- A message that has reached no session of its agent files its thread for the Board after 1 hour, where it filed one after 5 minutes.
 - A thread shows an agent as thinking from the moment its session holds a post of a person that asks it, also while the session works in another thread, until the agent answers there, reacts, marks the thread done, or its turn ends. `thread.status` events and `statuses` of a thread say so, with no change to their shape.
 - A person's item stays in Unread until they mark it done with `cmod board inbox done` or `board.inbox.done`. It no longer leaves when they reply, when they react, or when an agent completes, fails, or cancels the thread or lifts its block, and a block on them reaches them at its post, also once it is over. A computer that updates keeps out what left before the first computer updated.
 - `cmod board inbox done` and `board.inbox.done` take an item with an open question, for a person's inbox, where they answered `needs_answer`. The question and its task stay open and its agent is not woken. The item leaves Unread and the count of questions, and comes back when a newer question, a block on the person, or a tag reaches them. The Unread act puts back an item in Done, a question or not.

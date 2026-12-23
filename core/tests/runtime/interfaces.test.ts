@@ -103,7 +103,7 @@ function manualClock() {
   }
 }
 
-function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, terminalRecords, board, hasExited = async () => false, onProvidersChange, onIntake, onTurn }: { readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly terminalRecords?: (session: SessionId) => TerminalRecord | undefined; readonly board?: Implementation; readonly hasExited?: ProgramReach['hasExited']; readonly onProvidersChange?: (name: string) => Promise<void>; readonly onIntake?: (mail: Mail) => void; readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void } = {}) {
+function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, terminalRecords, board, hasExited = async () => false, onProvidersChange, onIntake, onTurn, onStuck }: { readonly onStuck?: (mail: Mail) => Promise<void>; readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly terminalRecords?: (session: SessionId) => TerminalRecord | undefined; readonly board?: Implementation; readonly hasExited?: ProgramReach['hasExited']; readonly onProvidersChange?: (name: string) => Promise<void>; readonly onIntake?: (mail: Mail) => void; readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void } = {}) {
   const computer: SessionComputer = { ...memoryMail(), ...given }
   const files = {
     list: async (path: string) => {
@@ -123,7 +123,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
   const reportedTimes = (count: number) => new Promise<void>((resolve) => (reported.length >= count ? resolve() : waiting.push({ count, resolve })))
   const fetch: HttpFetch = (url, init) => fetchOf((socketPath) => (socketPath === '/store/serve.sock' ? serve.routes : programs[socketPath ?? '']))(url, init)
   const clock = manualClock()
-  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, note: (text) => void noted.push(text), programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(terminalRecords === undefined ? {} : { terminalRecords }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }), ...(onIntake === undefined ? {} : { onIntake }), ...(onTurn === undefined ? {} : { onTurn }) })
+  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, note: (text) => void noted.push(text), programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(terminalRecords === undefined ? {} : { terminalRecords }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }), ...(onIntake === undefined ? {} : { onIntake }), ...(onTurn === undefined ? {} : { onTurn }), ...(onStuck === undefined ? {} : { onStuck }) })
   const connect = (name: string, provider?: ProviderIdentity) => {
     const listeners = interfaceListeners({ report })
     let served: ServedProviders | undefined
@@ -5800,6 +5800,22 @@ test("a program's Connection.call to a provider that never answers rejects once 
 
   expect(passed).toEqual({ isReached: true, isSettled: true, isCancelled: true, message: 'demo/Echo.echo passed its 30 s deadline' })
   expect(computer.reported).toEqual([])
+})
+
+test('a message with no session for 59 minutes on the clock files nothing, and at 60 minutes it files one thread', async () => {
+  const filed: number[] = []
+  const computer = servedComputer({}, {}, { onStuck: async (mail) => void filed.push(Number(mail.id)) })
+  await computer.computer.queue({ session: SessionId.parse('6b0c2a0e-3f43-4d6c-9a43-3a1f5d2f1111'), type: 'prompt', text: 'Did this reach you?', asUser: false, sentAt: new Date(-58 * 60_000).toISOString() })
+  computer.clock.pass(60_000)
+  await isDoneWithin(() => filed.length > 0)
+  const at59 = [...filed]
+  computer.clock.pass(60_000)
+  await isDoneWithin(() => filed.length > 0)
+  computer.clock.pass(60_000)
+  await isDoneWithin(() => false)
+  computer.serve.close()
+
+  expect({ at59, at60: filed }).toEqual({ at59: [], at60: [1] })
 })
 
 test("cmod serve ends a call to a harness provider after 30 s, and a call to changePlugin, link, unlink, test, or types after 600 s", async () => {
