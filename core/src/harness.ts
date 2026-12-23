@@ -178,6 +178,13 @@ export interface CmodInterfaces {}
 
 export interface AgentSettings {}
 
+export type ByteRange = { readonly as: 'bytes'; readonly offset: number; readonly length: number }
+
+export type ReadFile = {
+  (path: string): Promise<string>
+  (path: string, range: ByteRange): Promise<{ readonly base64: string }>
+}
+
 export type HarnessSession = {
   readonly plugin: { readonly name: string; readonly root: string }
   readonly process: {
@@ -186,7 +193,7 @@ export type HarnessSession = {
     hookEnv(): Promise<Readonly<Record<string, string>>>
   }
   readonly fs: {
-    read(path: string): Promise<string>
+    read: ReadFile
     write(path: string, text: string): Promise<void>
     rename(from: string, to: string): Promise<void>
     list(path?: string): Promise<FsEntry[]>

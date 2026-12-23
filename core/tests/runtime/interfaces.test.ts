@@ -4166,6 +4166,59 @@ test('three mails queued for a session whose cmod plugin asks beforeMail reach i
   serve.close()
 })
 
+test('a mail the session was started with is not sent to it again when it connects with others waiting', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'sleeper' ? sessionNamed('sleeper', false) : undefined), unheld: async () => undefined } })
+  const { app, send } = appOn(fetch)
+  await send('sleeper', { type: 'prompt', text: 'Start the deploy' })
+  await watched.stated('starting')
+  await send('sleeper', { type: 'prompt', text: 'Then the tests' })
+  await send('sleeper', { type: 'prompt', text: 'Then the report' })
+  const sleeper = heldBy(fetch, 'sleeper', (input, action) => (action === 'askHeld' ? { 1: 'not here' } : action === 'askMails' ? (input as { readonly asks: unknown[] }).asks.map(() => ({ sent: true })) : null))
+
+  await sleeper.plugin.request('$/registerSession', { session: 'sleeper', project: '/work/app', cwd: '/work/app', acceptsMail: true, asksMail: true, tellsTook: true, tellsHeld: true })
+  await sleeper.actedTimes(2)
+
+  const asked = actedOf(sleeper).flatMap(([action, input]) => (action === 'askMails' ? (input as { readonly asks: { readonly mail: { readonly id: number } }[] }).asks.map((ask) => ask.mail.id) : []))
+  expect(asked).toEqual([2, 3])
+  expect(reported).toEqual([])
+  await app.close()
+  await sleeper.plugin.close()
+  serve.close()
+})
+
+test("a thread's posts reach a restarted session in order, and none passes one the old process had", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', false) : undefined) } })
+  const answer = (input: unknown, action: string) => (action === 'askMail' ? { sent: true } : action === 'askMails' ? (input as { readonly asks: unknown[] }).asks.map(() => ({ sent: true })) : null)
+  const registered = { session: 'worker', project: '/work/app', cwd: '/work/app', acceptsMail: true, asksMail: true, tellsTook: true, tellsHeld: true }
+  let heardBatch = () => {}
+  const batched = new Promise<void>((resolve) => (heardBatch = resolve))
+  const old = heldBy(fetch, 'worker', (input, action) => (action === 'askMails' && heardBatch(), action === 'askHeld' ? { 1: 'held' } : answer(input, action)))
+  await old.plugin.request('$/registerSession', { ...registered, pid: 1 })
+  const { app, send } = appOn(fetch)
+  await send('worker', { type: 'prompt', text: 'One', post: 'th_a-1' })
+  await watched.stated('held')
+  await send('worker', { type: 'prompt', text: 'Two', post: 'th_a-2' })
+  await send('worker', { type: 'prompt', text: 'Three', post: 'th_a-3' })
+  await batched
+  await old.plugin.close()
+  let handed = (_action: string) => {}
+  const first = new Promise<string>((resolve) => (handed = resolve))
+  const restarted = heldBy(fetch, 'worker', (input, action) => {
+    if (action === 'send' || action === 'askMails') handed(action)
+    return action === 'askHeld' ? { 1: 'not here' } : answer(input, action)
+  })
+
+  await restarted.plugin.request('$/registerSession', { ...registered, pid: 2 })
+
+  expect(await first).toBe('send')
+  expect(reported).toEqual([])
+  await app.close()
+  await restarted.plugin.close()
+  serve.close()
+})
+
 test('a refusal of a mail whose beforeSend set another from goes to the session that sent it, and Session.mail reads the mail by id', async () => {
   const watched = watchedMail()
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })

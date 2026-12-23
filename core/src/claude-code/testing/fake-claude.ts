@@ -9,7 +9,7 @@ import { conversationMethods } from '../../runtime/sessions.js'
 import { partMethods, type PartRequest } from '../../runtime/ui.js'
 import { untagged } from '../../session/context/turn/message/note.js'
 import { elements } from './fake-elements.js'
-import { fakeFiles } from '../../testing/fake-files.js'
+import { ranged, fakeFiles } from '../../testing/fake-files.js'
 import type { FileSystem } from '../../runtime/files.js'
 import { fakeHome, fakeServe, programSockets, type FakeServe } from '../../testing/fake-serve.js'
 import { harnessSessionInterface, type HarnessAct, type Implementation, type SessionComputer } from '../../runtime/interfaces.js'
@@ -22,7 +22,7 @@ export type TestCall = {
 
 export type Fakes = {
   process: { run?: ModSession['process']['run']; spawn?: ModSession['process']['spawn']; hookEnv?: ModSession['process']['hookEnv'] }
-  fs: { read?: ModSession['fs']['read']; write?: ModSession['fs']['write']; rename?: ModSession['fs']['rename']; list?: ModSession['fs']['list']; exists?: ModSession['fs']['exists']; stat?: ModSession['fs']['stat'] }
+  fs: { read?: (path: string) => Promise<string>; write?: ModSession['fs']['write']; rename?: ModSession['fs']['rename']; list?: ModSession['fs']['list']; exists?: ModSession['fs']['exists']; stat?: ModSession['fs']['stat'] }
   http: { fetch?: ModSession['http']['fetch'] }
   settings: { read?: ModSession['settings']['read'] }
   config: { list?: ModSession['config']['list'] }
@@ -253,7 +253,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
       hookEnv: rejected('process.hookEnv', () => fakes.process.hookEnv ?? (async () => ({}))),
     },
     fs: {
-      read: rejected('fs.read', () => fakes.fs.read ?? emptyDisk.read),
+      read: rejected('fs.read', () => ranged(fakes.fs.read ?? emptyDisk.read)) as ModSession['fs']['read'],
       write: rejected('fs.write', () => fakes.fs.write ?? emptyDisk.write),
       rename: rejected('fs.rename', () => fakes.fs.rename ?? emptyDisk.rename),
       list: rejected('fs.list', () => fakes.fs.list ?? emptyDisk.list),

@@ -1,6 +1,6 @@
 import type { Args, Caught, Chunk, EngineInterface, EventResult, Frozen, Next, On, PluginOptions, StreamNext, ToolCallArgs } from 'claude-code'
 import { hotkeyCommand } from '../records.js'
-import { createModRuntime, harnessEventOf, type HarnessSession, type HarnessUi, type ModRuntime } from '../harness.js'
+import { createModRuntime, harnessEventOf, type ByteRange, type HarnessSession, type HarnessUi, type ModRuntime, type ReadFile } from '../harness.js'
 import type { ModDefinition } from '../mod.js'
 import type { Options } from '../options.js'
 import type { RoutedEvent } from '../harness.js'
@@ -45,7 +45,7 @@ function claudeCodeOf($: EngineInterface, isInteractive: boolean | undefined): C
       hookEnv: () => $.process.hookEnv(),
     },
     fs: {
-      read: (path) => $.fs.read(path),
+      read: ((path: string, range?: ByteRange) => (range === undefined ? $.fs.read(path) : $.fs.read(path, range))) as ReadFile,
       write: (path, text) => $.fs.write(path, text),
       rename: (from, to) => $.fs.rename(from, to),
       list: (path) => $.fs.list(path),

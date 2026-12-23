@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
 import type { ModSession } from '@cmodjs/core/src/harness.js'
+import { mailLineOf } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { heldMail } from '@cmodjs/core/src/runtime/held-mail.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
@@ -71,24 +72,33 @@ const never: Entering = () => new Promise(() => undefined)
 
 function agentSession(home: string, index: number) {
   const session = sessionOf(index)
-  const rows: { readonly uuid: string; readonly role: 'user'; readonly text: string }[] = []
+  const transcript = `/transcripts/${session}.jsonl`
+  let conversation = ''
+  let written = 0
   const files = new Map<string, string>()
   const watchers = new Set<() => void>()
   const claude = {
     fs: {
-      read: async (path: string) => {
+      read: async (path: string, range?: { readonly offset: number; readonly length: number }) => {
+        if (range !== undefined) return { base64: Buffer.from(conversation).subarray(range.offset, range.offset + range.length).toString('base64') }
         const text = files.get(path)
         if (text === undefined) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
         return text
       },
       write: async (path: string, text: string) => void files.set(path, text),
+      stat: async () => ({ size: Buffer.byteLength(conversation) }),
     },
-    session: { messages: async () => [...rows] },
+    session: { info: async () => ({ transcriptPath: transcript }) },
+    clock: bunClock,
     ui: { warn: () => undefined },
   } as unknown as ModSession
-  const markers = () => rows.map(({ text }) => Number(/marker-(\d+)\b/.exec(text)?.[1]))
+  const said: string[] = []
+  const markers = () => said.map((text) => Number(/marker-(\d+)\b/.exec(text)?.[1]))
   const say = (text: string) => {
-    rows.push({ uuid: `${session}-${rows.length}`, role: 'user', text })
+    said.push(text)
+    written += 1
+    const content = mailLineOf(text) === undefined ? text : `The cmod plugin sent a message:\n${mailLineOf(text)}`
+    conversation += `${JSON.stringify({ uuid: `00000000-0000-4000-8000-${String(written).padStart(12, '0')}`, timestamp: new Date().toISOString(), type: 'user', message: { role: 'user', content } })}\n`
     for (const watcher of watchers) watcher()
   }
   let client: RpcClient | undefined
@@ -132,7 +142,7 @@ function agentSession(home: string, index: number) {
       watchers.add(watcher)
       watcher()
     })
-  return { session, mention: `@[person+${session}]`, rows, markers, start, connect, restart, entered }
+  return { session, mention: `@[person+${session}]`, markers, start, connect, restart, entered }
 }
 
 const statesOf = async (client: RpcClient, session: string) => ((await client.request('cmod/Sessions.read', [session, 'mail', {}])) as readonly { readonly state: string }[]).map((each) => each.state)

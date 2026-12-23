@@ -41,6 +41,30 @@ export function callSummary(input: Readonly<Record<string, unknown>>): string {
   return firstLine(typeof named === 'string' ? named : JSON.stringify(input)).slice(0, summaryChars)
 }
 
+export function leadingJson(text: string): unknown {
+  let depth = 0
+  let isInString = false
+  for (let at = 0; at < text.length; at += 1) {
+    const char = text[at]
+    if (isInString) {
+      if (char === '\\') at += 1
+      else if (char === '"') isInString = false
+    } else if (char === '"') isInString = true
+    else if (char === '{' || char === '[') depth += 1
+    else if ((char === '}' || char === ']') && --depth === 0) return parsedJson(text.slice(0, at + 1))
+  }
+  return undefined
+}
+
+export function parsedJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined
+    throw error
+  }
+}
+
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

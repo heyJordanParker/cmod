@@ -2096,7 +2096,12 @@ export function routeSessions({
 
   const askedTogether = async (queued: readonly Mail[], registration: Registration): Promise<Map<MailId, unknown>> => {
     const answers = new Map<MailId, unknown>()
-    const waiting = queued.filter((mail) => mail.handedAt === undefined && !asked.has(`${mail.id}@${mail.session}`))
+    const behind = new Set<string>()
+    const waiting = queued.filter((mail) => {
+      const isNew = mail.state !== 'starting' && mail.handedAt === undefined && !asked.has(`${mail.id}@${mail.session}`)
+      if (!isNew && !isWithProcess(mail, registration.pid)) behind.add(orderOf(mail))
+      return isNew && !behind.has(orderOf(mail))
+    })
     if (registration.asksMail !== true || waiting.length < 2) return answers
     try {
       await Promise.all(waiting.map(asking))
@@ -2169,6 +2174,8 @@ export function routeSessions({
 
   const orderOf = (mail: Mail) => mail.post?.split('-')[0] ?? `${mail.id}`
 
+  const isWithProcess = (mail: Mail, pid: number | undefined) => mail.state === 'starting' || (mail.state === 'held' && (pid === undefined || mail.handedTo === undefined || mail.handedTo === pid))
+
   const stated = (mail: Mail, state: MailState, change: MailChange = {}) => computer.stated(mail.id, { state, at: new Date(now()).toISOString(), ...change })
 
   const finish = async (mail: Mail) => {
@@ -2226,7 +2233,7 @@ export function routeSessions({
 
   const answersOf = async (registration: Registration, mails: readonly Mail[]): Promise<Readonly<Record<string, unknown>>> => {
     try {
-      const given = await accepted(registration, sessionActs.act, { action: 'askHeld', input: { mails: mails.map((mail) => ({ id: mail.id, text: labelledText(mail), ...(mail.state === 'starting' ? { isStarting: true } : {}) })) } })
+      const given = await accepted(registration, sessionActs.act, { action: 'askHeld', input: { mails: mails.map((mail) => ({ id: mail.id, text: labelledText(mail), ...(mail.state === 'starting' ? { isStarting: true } : {}), sentAt: mail.sentAt, type: mail.type })) } })
       return isObject(given) ? given : {}
     } catch (error) {
       if (!(error instanceof NotTaken || error instanceof Undelivered)) report(error)
@@ -2289,8 +2296,7 @@ export function routeSessions({
         const order = orderOf(mail)
         if (inFlight.has(order)) continue
         if (mail.state === 'held' || mail.state === 'starting') {
-          const pid = registrationOf(session)?.pid
-          if (mail.state === 'starting' || pid === undefined || mail.handedTo === undefined || mail.handedTo === pid) {
+          if (isWithProcess(mail, registrationOf(session)?.pid)) {
             if (mail.state === 'held' && !handing.has(mail.id)) hand(mail, session, Date.parse(mail.stateAt ?? mail.sentAt))
             watch(session)
             inFlight.add(order)
@@ -2345,7 +2351,7 @@ export function routeSessions({
             const sender = senderOf(mail)
             if (!sentWithAsk.delete(mail.id)) {
               if (sender !== undefined && (await messagedBySender(sender, mail))) isHanded = route.registration.tellsTook === true
-              else await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context, mail: mail.id })
+              else await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context, mail: mail.id, sentAt: mail.sentAt })
             }
           }
         } catch (error) {

@@ -8,7 +8,7 @@ import type { ModSession } from '../harness.js'
 import type { Implementation } from './interfaces.js'
 import { RpcError, rpcCodes } from './rpc.js'
 
-export type FileSystem = Pick<ModSession['fs'], 'read' | 'write' | 'list' | 'stat'>
+export type FileSystem = Pick<ModSession['fs'], 'write' | 'list' | 'stat'> & { read(path: string): Promise<string> }
 
 export type FoundFile = { readonly path: string; readonly name?: string; readonly description?: string; readonly body?: string; readonly metadata: Entries; readonly data: Entries; readonly error?: string; readonly errorLine?: number }
 

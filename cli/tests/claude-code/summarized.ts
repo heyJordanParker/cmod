@@ -1,8 +1,9 @@
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
+import { leadingJson } from '@cmodjs/core/src/utils/text.js'
 import { writeAtomically } from '../../src/files.js'
-import { leadingJson, readFileLines, readSummarized, segmentsOf, summarizedFolder, type Summarized, type SummarizedBoundary, type SummarizedSegment } from '../../src/history.js'
+import { readFileLines, readSummarized, segmentsOf, summarizedFolder, type Summarized, type SummarizedBoundary, type SummarizedSegment } from '../../src/history.js'
 
 type Range = { readonly offset: number; readonly length: number }
 

@@ -26,7 +26,7 @@ import { calledAnswer, fakeAgent, fakeClaude, harnessMod, testDevice, type FakeC
 import { BelowPrompt, Dashboard, TurnEnd, Working } from '../../src/ui/areas.js'
 import { Box, Button, Markdown, Text } from '../../src/ui/elements.js'
 import { Heading } from '../../src/ui/markdown.js'
-import { fakeFiles } from '../../src/testing/fake-files.js'
+import { fakeFiles, ranged } from '../../src/testing/fake-files.js'
 import { fakeServe, memoryMail, retriesAtOnce, type FakeServe } from '../../src/testing/fake-serve.js'
 import { ifMissing } from '../../src/utils/paths.js'
 import { messageOf } from '../../src/utils/text.js'
@@ -1379,7 +1379,7 @@ test("a cmod plugin that restarts after a mod listened again reads every saved l
   const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
   const claudeCodeDisk: typeof disk = {
     ...disk,
-    read: async (path) => (await tick(), disk.read(path)),
+    read: ranged(async (path) => (await tick(), disk.read(path))),
     write: async (path, text) => {
       await disk.write(path, '')
       await tick()
@@ -1611,7 +1611,7 @@ test('an end asked while a prompt enters, before its turn starts, waits for that
 test('an end asked while a prompt handed to the idle session is still on its way waits for that prompt and its turn, and then stops the session', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
-  fake.fakes.fs = fakeFiles({ '/store/data/cmod/mail/test-session.json': JSON.stringify({ held: { '1': { text: 'Review the Plan', pid: 4242 } }, taken: [] }) })
+  const write = transcriptOf(fake.fakes, { '/store/data/cmod/mail/test-session.json': JSON.stringify({ held: { '1': { text: 'Review the Plan', pid: 4242 } }, taken: [] }) })
   fake.fakes.process.hookEnv = async () => ({ CLAUDE_PID: '4242' })
   const stops: string[] = []
   fake.fakes.serve.stop = async (session) => (stops.push(session), true)
@@ -1629,7 +1629,7 @@ test('an end asked while a prompt handed to the idle session is still on its way
   const beforeTaken = [...stops]
   await router.dispatch('prompt.submit', { text: 'Review the Plan', origin: { kind: 'peer' }, wait: false } as never, async () => {
     await router.dispatch('turn.start', { text: 'Review the Plan', turnId: 'turn-1' }, async () => ({}) as never)
-    fake.fakes.session.messages = async () => [{ uuid: 'entered', role: 'user', text: 'Review the Plan' }] as never
+    write(userRow('Review the Plan'))
     await router.dispatch('turn.step', { turnId: 'turn-1' } as never, async () => ({}) as never)
     return { text: 'Review the Plan' }
   })
@@ -2399,7 +2399,7 @@ test('a messages or turns request that carries the reader reaches cmod serve wit
   expect(reads).toEqual([{ part: 'messages', reader: 'parent' }, { part: 'turns', reader: 'parent' }])
 })
 
-test("a session tells cmod serve the id of a peer's message once its row is in the conversation, and not while Claude Code holds it", async () => {
+test("a session tells cmod serve the id of a peer's message once its row is in the conversation, and again when cmod serve asks about it", async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const took: unknown[] = []
   const spy: FakeServe['fetch'] = (url, init) => {
@@ -2408,20 +2408,73 @@ test("a session tells cmod serve the id of a peer's message once its row is in t
     return serve.fetch(url, init)
   }
   const here = await connected({ ...serve, fetch: spy }, 'here')
-  const rows: { role: 'user'; text: string; toolUses: never[] }[] = []
-  here.fake.fakes.session.messages = async () => rows
+  const write = transcriptOf(here.fake.fakes)
   const text = '<cross-session-message from="uds:/tmp/cc-socks/1.sock">\n<cmod-message id="7">\nRerun the deploy\n</cmod-message>\n</cross-session-message>'
   const step = () => here.router.dispatch('turn.step', { turnId: 'turn-1', index: 0 }, async () => undefined)
 
+  const stamped = new Date((await here.fake.claude.clock.now()) - 10).toISOString()
   await here.router.dispatch('prompt.submit', { origin: { kind: 'peer' }, text, wait: false } as never, async () => ({ text }))
   await step()
   await settled(here)
   const held = [...took]
-  rows.push({ role: 'user', text, toolUses: [] })
+  write({ ...userRow(text), timestamp: stamped })
   await step()
   await settled(here)
+  await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: await here.fake.claude.session.id(), action: 'askMail', input: { mail: { ...arrivedMail, id: 7 }, send: { type: 'prompt', text } } }, caller: 'cmod' })
+  await settled(here)
 
-  expect({ held, took }).toEqual({ held: [], took: [{ session: 'here', ids: [7] }] })
+  expect({ held, took }).toEqual({ held: [], took: [{ session: 'here', ids: [7] }, { session: 'here', ids: [7] }] })
+})
+
+async function inTurnWith(id: number) {
+  const { tested, write, act, submitted } = await sessionHolding()
+  const text = tagged(id, 'Rerun the deploy')
+  await claudeCodeOf(tested).fire('turn.start', { text: 'Run the suite', turnId: 'turn-1' } as never, { turnId: 'turn-1' } as never)
+  await act('askMail', { mail: { ...arrivedMail, id }, send: { type: 'prompt', text } })
+  await tested.settle()
+  const ran = await claudeCodeOf(tested).fire('tool.call', { tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_1' } as never, {} as never)
+  await tested.settle()
+  const answered = async () => act('askHeld', { mails: [{ id, text }] })
+  return { tested, write, text, submitted, answered, context: (ran as { readonly context?: readonly string[] }).context }
+}
+
+test('a message handed into a turn is taken by the row the conversation gets, and not when its text is handed over', async () => {
+  const { tested, write, text, answered, context } = await inTurnWith(7)
+  const handed = await answered()
+  const uuid = write({ type: 'attachment', attachment: { type: 'hook_additional_context', content: [text] } })
+  const appended = { uuid, door: 'hook-context', origin: { kind: 'hook' }, message: { type: 'attachment', name: 'hook_additional_context', content: [text] } }
+
+  await claudeCodeOf(tested).fire('session.append', appended as never, appended as never)
+  await tested.settle()
+  tested.fakes.fs.stat = async () => ({ kind: 'file' as const, size: 0, mtimeMs: 0, isLink: false })
+
+  expect({ context, handed, after: await answered() }).toEqual({ context: [text], handed: { value: { 7: 'held' } }, after: { value: { 7: 'taken' } } })
+})
+
+test('a message that arrives as a turn stops enters after the one that waited for that turn', async () => {
+  const { tested, act, submitted } = await sessionHolding()
+  const send = (id: number, text: string) => act('askMail', { mail: { ...arrivedMail, id }, send: { type: 'prompt', text: tagged(id, text) } })
+  await claudeCodeOf(tested).fire('turn.start', { text: 'Run the suite', turnId: 'turn-1' } as never, { turnId: 'turn-1' } as never)
+  await send(7, 'Rerun the deploy')
+  await tested.settle()
+
+  await claudeCodeOf(tested).fire('classic.Stop', {} as never, {} as never)
+  await send(8, 'Then the tests')
+  await tested.settle()
+  await claudeCodeOf(tested).fire('turn.complete', { turnId: 'turn-1', reason: 'answer' } as never, {} as never)
+  await tested.settle()
+
+  expect(submitted()).toEqual(['Message 7 from builder (other-se): Rerun the deploy', 'Message 8 from builder (other-se): Then the tests'])
+})
+
+test('a message handed into a turn that ends with no row for it enters as a prompt', async () => {
+  const { tested, submitted } = await inTurnWith(7)
+  const before = submitted()
+
+  await claudeCodeOf(tested).fire('turn.complete', { turnId: 'turn-1', reason: 'aborted', isAborted: true } as never, {} as never)
+  await tested.settle()
+
+  expect({ before, after: submitted() }).toEqual({ before: [], after: ['Message 7 from builder (other-se): Rerun the deploy'] })
 })
 
 test("a session tells cmod serve its model answers, naming each message the request does not hold yet, and nothing for a subagent's request", async () => {
@@ -2437,6 +2490,7 @@ test("a session tells cmod serve its model answers, naming each message the requ
   await here.router.dispatch('turn.start', { text: 'Run the suite', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
 
   await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'here', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' })
+  await settled(here)
   await step(0)
   await step(1, 'agent-1')
   await here.router.dispatch('tool.call', { tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_1' }, async () => ({}) as never)
@@ -3678,6 +3732,91 @@ test('an ask about mail answers when the session heard it, how long each mod lis
 
   expect(first).toEqual({ value: { sent: true, times: { heardAt: expect.any(String), beforeMail: [{ mod: 'demo', ms: 31_000 }], turnAt: expect.any(String) } } })
   expect(second).toEqual(first)
+})
+
+const transcriptPath = '/test/transcripts/test-session.jsonl'
+
+function transcriptOf(fakes: FakeClaude['fakes'], files: Readonly<Record<string, string>> = {}) {
+  let text = ''
+  let written = 0
+  const disk = fakeFiles(files)
+  const read = ranged(async (path) => (path === transcriptPath ? text : disk.read(path)))
+  fakes.fs.read = read
+  fakes.fs.write = disk.write
+  fakes.fs.stat = async (path, options) => (path === transcriptPath ? { kind: 'file' as const, size: new TextEncoder().encode(text).length, mtimeMs: 0, isLink: false } : disk.stat(path, options))
+  return (row: { readonly type: string; readonly [field: string]: unknown }) => {
+    const uuid = `00000000-0000-4000-8000-${String((written += 1)).padStart(12, '0')}`
+    text += `${JSON.stringify({ uuid, timestamp: new Date().toISOString(), ...row })}\n`
+    return uuid
+  }
+}
+
+const userRow = (content: unknown) => ({ type: 'user', message: { role: 'user', content } })
+
+async function sessionHolding(files: Readonly<Record<string, string>> = {}) {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const write = transcriptOf(tested.fakes, files)
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  const act = (action: string, input: object) => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action, input }, caller: 'cmod' } as never)
+  const submitted = () => tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => (call.args[0] as { readonly text: string }).text)
+  return { tested, write, act, submitted }
+}
+
+const tagged = (id: number, body: string) => `<cmod-message id="${id}" from="other-session" title="builder">\n${body}\n</cmod-message>`
+
+test('a message whose row a compaction moved out of the conversation file is answered as taken', async () => {
+  const sentAt = new Date().toISOString()
+  const text = tagged(7, 'Rerun the deploy')
+  const moved = `${JSON.stringify({ uuid: '00000000-0000-4000-8000-0000000000aa', timestamp: sentAt, type: 'attachment', attachment: { type: 'hook_additional_context', content: [text] } })}\n`
+  const folder = transcriptPath.replace('.jsonl', '')
+  const { write, act } = await sessionHolding({
+    [`${folder}/summarized.json`]: JSON.stringify({ boundary: 'b2', segments: [{ file: 'summarized/1.jsonl' }, { file: 'summarized/2.jsonl' }] }),
+    [`${folder}/summarized/1.jsonl`]: moved,
+    [`${folder}/summarized/2.jsonl`]: `${JSON.stringify({ uuid: '00000000-0000-4000-8000-0000000000bb', timestamp: sentAt, type: 'assistant', message: { role: 'assistant', content: 'OK' } })}\n`,
+  })
+  write({ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted' })
+
+  const answer = await act('askHeld', { mails: [{ id: 7, text, sentAt }] })
+
+  expect(answer).toEqual({ value: { 7: 'taken' } })
+})
+
+test.each([
+  ['the one line its prompt left', (line: string) => userRow(`The cmod plugin sent a message:\n${line}`), 'taken'],
+  ["the queued prompt's line", (line: string) => ({ type: 'attachment', attachment: { type: 'queued_command', prompt: line } }), 'taken'],
+  ['the context a tool call got inside a turn', () => ({ type: 'attachment', attachment: { type: 'hook_additional_context', content: [tagged(7, 'Rerun the deploy')] } }), 'taken'],
+  ['the note beside its line', () => ({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'cmod', content: [tagged(7, 'Rerun the deploy')] } }), 'held'],
+  ["a tool's result that quotes it", (line: string) => userRow([{ type: 'tool_result', tool_use_id: 'toolu_1', content: line }]), 'held'],
+])('a message a session holds is answered as taken only by a row a turn answers: %s', async (_name, row, answered) => {
+  const { tested, write, act, submitted } = await sessionHolding()
+  const text = tagged(7, 'Rerun the deploy')
+  await act('askMail', { mail: arrivedMail, send: { type: 'prompt', text } })
+  await act('askMail', { mail: { ...arrivedMail, id: 7 }, send: { type: 'prompt', text } })
+  await tested.settle()
+  write(row(submitted().at(-1)!))
+
+  const answer = await act('askHeld', { mails: [{ id: 7, text }] })
+
+  expect(submitted().at(-1)).toBe('Message 7 from builder (other-se): Rerun the deploy')
+  expect(answer).toEqual({ value: { 7: answered } })
+})
+
+test('a note message that started no turn is answered as taken by the row of the note itself', async () => {
+  const { write, act } = await sessionHolding()
+  write({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'cmod', content: [`Note from the demo mod:\n${tagged(7, 'Tests pass.')}`] } })
+
+  const answer = await act('askHeld', { mails: [{ id: 7, text: tagged(7, 'Tests pass.'), type: 'note' }] })
+
+  expect(answer).toEqual({ value: { 7: 'taken' } })
+})
+
+test('message 28 with no subject is not found by the line of message 280', async () => {
+  const { write, act } = await sessionHolding()
+  write(userRow('The cmod plugin sent a message:\nMessage 280 from builder (other-se)'))
+
+  const answer = await act('askHeld', { mails: [{ id: 28, text: tagged(28, '') }] })
+
+  expect(answer).toEqual({ value: { 28: 'not here' } })
 })
 
 test("the cmod plugin answers the askSend act with what a mod's beforeSend answers, and with nothing when no mod listens", async () => {
