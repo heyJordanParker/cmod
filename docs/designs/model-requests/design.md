@@ -112,6 +112,9 @@ Docker Engine for the adapters, as in `cli/src/harness/Precedent.md`. Nothing de
 **`middleware` reads the parser's path once,** and again when the adapter's `Change` names a new one. An update of the adapter has a folder of its own, so the new path loads beside the old one, and no program
 restarts. A request in progress is written by the parser that read it.
 
+**The parser is the one installed on the device where the mod's program runs,** such as devbox beside the pool, while the session can run another version of the harness on the Mac. So a parser reads each version of
+its harness that a device of the person still runs, and names what it doesn't know as `unknown`. All devices get an adapter's update together, as today.
+
 **The carrier calls a middleware as it calls a filter today.** oneclaude's mod provides the transport with its own `addFilter`, and passes the session's harness beside the mod's metadata. Its pool changes in one
 place: it reads `cacheKey` from the answer. An adapter whose harness lets it change a request can provide the transport itself, with no pool.
 
