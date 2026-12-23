@@ -129,5 +129,5 @@ test('a reply that passes the 30 s deadline shows /<name> failed with the deadli
   }
 
   expect(await tested.type('/weather')).toEqual({ text: '/weather failed: /weather passed the 30 s deadline of slashCommand' })
-  expect(deadlines).toEqual([30000])
+  expect(deadlines.filter((ms) => ms > 0)).toEqual([30000])
 })

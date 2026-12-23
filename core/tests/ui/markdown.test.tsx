@@ -987,6 +987,7 @@ function loadsVendorMarkdown(render: string, place: string, props: string): stri
     const tested = testMod(defineMod({ name: 'probe', setup(mod) { ${render} } }))
     await tested.lines(${place}, ${props})
     console.log(Object.keys(require.cache).some((path) => path.endsWith('vendor-markdown.ts')))
+    process.exit(0)
   `
   const run = Bun.spawnSync([process.execPath, '-e', script])
   return `${run.stdout.toString().trim()}${run.stderr.toString().trim()}`
