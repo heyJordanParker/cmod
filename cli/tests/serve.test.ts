@@ -1031,6 +1031,23 @@ test.concurrent('cmod serve refuses an add with a level that is neither error no
   expect(refused).toEqual([expect.stringContaining('Its level is neither'), expect.stringContaining('It got no mod'), expect.stringContaining('It got no at')])
 })
 
+test.concurrent("on a real cmod serve, cmod board tasks block <thread> --by an agent's short id waits for it, and its next post in the thread makes the thread ready", async () => {
+  const { home, client, stopped } = await servedHome()
+  const agent = 'ag_testagentone'
+  await client.request('cmod/Board.post', [agent, 'work', 'hello'])
+  const { task } = await client.request<{ task: { id: string } }>('cmod/Board.tasksCreate', [null, 'work', { text: 'wait for the review' }])
+
+  const blocked = await cmod(home, 'board', 'tasks', 'block', task.id, '--by', 'ag_testa')
+  const waiting = await client.request<{ message: { labels: Record<string, string> } }>('cmod/Board.thread', [null, task.id])
+  await client.request('cmod/Board.reply', [agent, task.id, 'it holds'])
+  const ready = await client.request<{ message: { labels: Record<string, string> } }>('cmod/Board.thread', [null, task.id])
+  const refused = await cmod(home, 'board', 'tasks', 'block', task.id, '--by', 'nobody-has-this-name')
+  await stopped()
+
+  expect([blocked.exitCode, waiting.message.labels['board.task'], ready.message.labels['board.task'], refused.exitCode]).toEqual([0, 'waiting', 'ready', 1])
+  expect(refused.stderr).toContain('no agent of that id, short id, or name has posted on the Board')
+})
+
 test.concurrent('cmod serve sets aside a Log file a cut write left unreadable at its start, and leaves one still being written, so the Log reads every other file with no skip', async () => {
   const home = await servedFiles(await temporaryHome())
   const log = join(home, '.local/share/cmod/data/cmod/log')

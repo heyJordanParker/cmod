@@ -431,9 +431,9 @@ export function createLocalBoard(options: BoardOptions) {
     if (wanted === person) return person
     const posters = [...new Set([...place.log.messages.values()].map((message) => message.by.actor))].filter((actor) => actor !== person)
     if (posters.includes(`${person}+${wanted}`)) return `${person}+${wanted}`
-    if (agentIdShape.test(wanted)) return namedActor(wanted)
     const found = posters.filter((actor) => [authorOf(actor).handle, authorOf(actor).name].some((word) => word.toLowerCase() === wanted))
     if (found.length === 1) return found[0] as string
+    if (found.length === 0 && agentIdShape.test(wanted)) return namedActor(wanted)
     return refuse('invalid_request', 400, found.length === 0 ? `${typed}: no agent of that id, short id, or name has posted on the Board. Name its id, such as person+ag_...` : `${typed}: ${found.length} agents have that name. Name one by its id: ${found.join(', ')}`)
   }
 
