@@ -33,6 +33,7 @@
 - A person can keep a session open in any tab until they close it. (not built)
 - A person can read why a session ended.
 - A person can see which session started another.
+- A person can turn a subagent into a session of its own.
 - A person can read what a session cost and did.
 - A person can see what work cost by Board task, agent, project, or day.
 - An agent can do all of this too.
@@ -46,6 +47,7 @@
 ## The Board
 
 - A person can post, reply, react, and send files.
+- A person can open any picture of the Board.
 - A person can read a thread as a tree of its replies.
 - A person can group threads in channels, and save a view of them.
 - A person can hand a task to an agent, and see who has it.
