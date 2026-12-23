@@ -19,6 +19,13 @@ async function webHome(files: Record<string, string> = {}): Promise<string> {
   return home
 }
 
+const freePort = () => {
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() })
+  const { port } = server
+  void server.stop(true)
+  return String(port)
+}
+
 const store = (home: string) => join(home, '.local/share/cmod')
 
 const lines = (home: string, file: string) => (existsSync(join(home, file)) ? readFileSync(join(home, file), 'utf8').trim().split('\n') : [])
@@ -30,19 +37,20 @@ const tailnetRecord = (home: string) => JSON.parse(readFileSync(join(store(home)
 const instance = (home: string) => JSON.parse(readFileSync(join(store(home), 'instances/demo/web-server.json'), 'utf8')) as unknown
 
 test.concurrent('a web app listens on its target port, is on your tailnet at its declared port before its address is written, and comes off it when it stops', async () => {
+  const port = freePort()
   const home = await webHome()
-  const holder = startCmod(home, 'program', 'demo', '--web-app', '--port', '443', '--target-port', '47380', '--no-wait', '--', 'web-server')
+  const holder = startCmod(home, 'program', 'demo', '--web-app', '--port', '443', '--target-port', port, '--no-wait', '--', 'web-server')
 
-  await holder.waitForOutput('127.0.0.1:47380')
+  await holder.waitForOutput(`127.0.0.1:${port}`)
 
-  expect(lines(home, 'server-log')).toEqual([expect.stringMatching(/^start \d+ 47380 computer\.example\.ts\.net person@example\.com$/)])
-  expect(serveCalls(home)).toEqual(['tailscale serve --bg --https=443 http://127.0.0.1:47380'])
-  expect(instance(home)).toMatchObject({ address: '127.0.0.1:47380', tailnetUrl: 'https://computer.example.ts.net/' })
+  expect(lines(home, 'server-log')).toEqual([expect.stringMatching(new RegExp(`^start \\d+ ${port} computer\\.example\\.ts\\.net person@example\\.com$`))])
+  expect(serveCalls(home)).toEqual([`tailscale serve --bg --https=443 http://127.0.0.1:${port}`])
+  expect(instance(home)).toMatchObject({ address: `127.0.0.1:${port}`, tailnetUrl: 'https://computer.example.ts.net/' })
   expect(tailnetRecord(home)).toEqual({ port: 443, url: 'https://computer.example.ts.net/', reason: null })
 
   holder.child.kill('SIGTERM')
   expect((await holder.done).exitCode).toBe(0)
-  expect(serveCalls(home)).toEqual(['tailscale serve --bg --https=443 http://127.0.0.1:47380', 'tailscale serve --https=443 off'])
+  expect(serveCalls(home)).toEqual([`tailscale serve --bg --https=443 http://127.0.0.1:${port}`, 'tailscale serve --https=443 off'])
   expect(tailnetRecord(home)).toEqual({ port: 443, url: null, reason: null })
 })
 
@@ -59,10 +67,11 @@ test.concurrent('a web app with no target port listens on its declared port, and
 })
 
 test.concurrent('a web app keeps its tailnet address through a restart, a removed record, and a first start on a clean folder', async () => {
+  const port = freePort()
   const home = await webHome()
   const start = async () => {
-    const holder = startCmod(home, 'program', 'demo', '--web-app', '--port', '443', '--target-port', '47380', '--no-wait', '--', 'web-server')
-    await holder.waitForOutput('127.0.0.1:47380')
+    const holder = startCmod(home, 'program', 'demo', '--web-app', '--port', '443', '--target-port', port, '--no-wait', '--', 'web-server')
+    await holder.waitForOutput(`127.0.0.1:${port}`)
     const url = (instance(home) as { readonly tailnetUrl: string }).tailnetUrl
     holder.child.kill('SIGTERM')
     await holder.done
@@ -78,14 +87,15 @@ test.concurrent('a web app keeps its tailnet address through a restart, a remove
 })
 
 test.concurrent('a web app whose program prints another port than its target port is stopped and never put on your tailnet', async () => {
+  const port = freePort()
   const home = await webHome()
-  const holder = startCmodWith(home, { PRINTED_PORT: '1' }, 'program', 'demo', '--web-app', '--port', '443', '--target-port', '47380', '--no-wait', '--', 'web-server')
+  const holder = startCmodWith(home, { PRINTED_PORT: '1' }, 'program', 'demo', '--web-app', '--port', '443', '--target-port', port, '--no-wait', '--', 'web-server')
 
   const { stderr } = await holder.done
 
   expect(serveCalls(home)).toEqual([])
   expect(existsSync(join(store(home), 'instances/demo/web-server.json'))).toBe(false)
-  expect(stderr).toContain('web-server prints 127.0.0.1:1, and its target port is 47380')
+  expect(stderr).toContain(`web-server prints 127.0.0.1:1, and its target port is ${port}`)
 })
 
 test.concurrent('a web app whose port already serves something else on your tailnet stays local, and Settings reads why', async () => {
