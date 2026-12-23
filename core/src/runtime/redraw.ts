@@ -9,7 +9,7 @@ export type Pace = { readonly isActive: boolean; readonly isOpen: boolean }
 export type Redraw = {
   (): void
   now(): void
-  hold(key: string, action: () => unknown): void
+  hold(key: string, action: (wasHeld: boolean) => unknown): void
   isResting(): boolean
   touch(): void
   tell(pace: Pace): void
@@ -21,26 +21,44 @@ export function createRedraw(claude: ModSession, failed: (error: unknown) => voi
   let isActive = true
   let isOpen = false
   let isTouched = false
-  const held = new Map<string, () => unknown>()
-  let resting: Timer | undefined
+  const held = new Map<string, (wasHeld: boolean) => unknown>()
+  let cooling: Timer | undefined
   let touching: Timer | undefined
   const listeners = new Set<(isActive: boolean) => unknown>()
   const failures = new Map<(isActive: boolean) => unknown, (error: unknown) => void>()
 
-  const flush = () => {
-    resting?.cancel()
-    resting = undefined
-    const actions = [...held.values()]
-    held.clear()
-    for (const action of actions) void Promise.resolve(action()).catch(failed)
-  }
-
   const isFull = () => isActive || isOpen || isTouched
 
-  const hold = (key: string, action: () => unknown) => {
-    if (isFull()) return void Promise.resolve(action()).catch(failed)
+  const flush = () => {
+    const actions = [...held.values()]
+    held.clear()
+    for (const action of actions) void Promise.resolve(action(true)).catch(failed)
+  }
+
+  const cool = () => {
+    cooling?.cancel()
+    cooling = claude.clock.after(restMs, () => {
+      cooling = undefined
+      if (held.size === 0) return
+      flush()
+      cool()
+    })
+  }
+
+  const settled = (wasFull: boolean) => {
+    if (isFull()) {
+      cooling?.cancel()
+      cooling = undefined
+      flush()
+    } else if (wasFull) cool()
+  }
+
+  const hold = (key: string, action: (wasHeld: boolean) => unknown) => {
+    if (isFull()) return void Promise.resolve(action(false)).catch(failed)
     held.set(key, action)
-    resting ??= claude.clock.after(restMs, flush)
+    if (cooling !== undefined) return
+    flush()
+    cool()
   }
 
   const invalidate = () => claude.ui.invalidate('ui.render')
@@ -48,10 +66,6 @@ export function createRedraw(claude: ModSession, failed: (error: unknown) => voi
   const now = () => {
     held.delete('ui.render')
     invalidate()
-    if (held.size === 0) {
-      resting?.cancel()
-      resting = undefined
-    }
   }
 
   const redraw = () => hold('ui.render', invalidate)
@@ -61,16 +75,22 @@ export function createRedraw(claude: ModSession, failed: (error: unknown) => voi
     hold,
     isResting: () => !isFull(),
     touch() {
+      const wasFull = isFull()
       isTouched = true
       touching?.cancel()
-      touching = claude.clock.after(touchMs, () => void (isTouched = false))
-      if (isFull()) flush()
+      touching = claude.clock.after(touchMs, () => {
+        const wasFull = isFull()
+        isTouched = false
+        settled(wasFull)
+      })
+      settled(wasFull)
     },
     tell(pace: Pace) {
+      const wasFull = isFull()
       const before = isActive
       isActive = pace.isActive
       isOpen = pace.isOpen
-      if (isFull()) flush()
+      settled(wasFull)
       if (before === isActive) return
       for (const listener of listeners) {
         try {

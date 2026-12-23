@@ -92,7 +92,7 @@ export type PartRequest =
 
 export type SettingsTab = 'changelog' | 'permissions'
 
-export type PartsUpdate = { readonly parts?: PartList; readonly redraw?: true; readonly changed?: readonly string[]; readonly resources?: readonly string[]; readonly requests?: readonly PartRequest[]; readonly isAsked?: true; readonly isStart?: true }
+export type PartsUpdate = { readonly parts?: PartList; readonly redraw?: true; readonly changed?: readonly string[]; readonly isPaced?: true; readonly resources?: readonly string[]; readonly requests?: readonly PartRequest[]; readonly isAsked?: true; readonly isStart?: true }
 
 export type ShownParts = { readonly open: readonly { readonly id: string; readonly params: unknown }[]; readonly shown: string | null; readonly isFocused: boolean; readonly inApps?: readonly string[]; readonly isActive?: boolean }
 
@@ -206,7 +206,8 @@ export function merged(updates: readonly PartsUpdate[]): PartsUpdate {
   const changed = [...new Set(updates.flatMap((update) => update.changed ?? []))]
   const resources = [...new Set(updates.flatMap((update) => update.resources ?? []))]
   const isStart = updates.some((update) => update.isStart === true)
-  return { ...(parts === undefined ? {} : { parts }), ...(isRedrawn ? { redraw: true } : {}), ...(changed.length === 0 ? {} : { changed }), ...(resources.length === 0 ? {} : { resources }), ...(requests.length === 0 ? {} : { requests }), ...(isStart ? { isStart } : {}) }
+  const isPaced = isRedrawn && updates.every((update) => update.redraw !== true || update.isPaced === true)
+  return { ...(parts === undefined ? {} : { parts }), ...(isRedrawn ? { redraw: true } : {}), ...(isPaced ? { isPaced: true as const } : {}), ...(changed.length === 0 ? {} : { changed }), ...(resources.length === 0 ? {} : { resources }), ...(requests.length === 0 ? {} : { requests }), ...(isStart ? { isStart } : {}) }
 }
 
 type MarkdownRender = {
@@ -992,7 +993,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
       })
     },
     changed(key) {
-      if (widgets.size > 0 || parts.size > 0) rest.hold('parts:redraw', () => void send({ redraw: true }))
+      if (widgets.size > 0 || parts.size > 0) rest.hold('parts:redraw', (wasHeld) => void send({ redraw: true, ...(wasHeld ? { isPaced: true as const } : {}) }))
       const isDrawnFrom = key === undefined ? openPanes.size > 0 || styles.size > 0 : (openPanes.size > 0 && paneReads.has(key)) || (styles.size > 0 && styleReads.has(key))
       if (isDrawnFrom) claude.ui.invalidate('ui.render')
       if (openPanes.size === 0 || isResizeQueued) return

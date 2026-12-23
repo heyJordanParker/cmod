@@ -159,3 +159,29 @@ test('a held partial redraw of each component runs once, with the held full redr
   expect(afterMinute).toEqual([['AbovePrompt', 'Spinner'], ['ui.render']])
   expect(drawn).toEqual(['AbovePrompt', 'Spinner', 'Pane'])
 })
+
+test('at rest, two redraws are a minute apart, and one after a quiet minute comes at once', () => {
+  const timers: { fire: () => void }[] = []
+  const session = {
+    ui: { invalidate: () => undefined },
+    clock: { after: (_ms: number, fire: () => void) => (timers.push({ fire }), { cancel: () => void timers.splice(0, timers.length, ...timers.filter((each) => each.fire !== fire)) }) },
+  }
+  const redraw = createRedraw(session as never)
+  const drawn: string[] = []
+  redraw.tell({ isActive: false, isOpen: false })
+
+  redraw.hold('a', () => void drawn.push('first'))
+  const waiting = [drawn.length, timers.length]
+  timers.shift()?.fire()
+  const afterMinute = [...drawn]
+  redraw.hold('a', () => void drawn.push('second'))
+  const waitsAgain = [drawn.length, timers.length]
+  timers.shift()?.fire()
+  timers.shift()?.fire()
+  redraw.hold('a', () => void drawn.push('third'))
+
+  expect(waiting).toEqual([0, 1])
+  expect(afterMinute).toEqual(['first'])
+  expect(waitsAgain).toEqual([1, 1])
+  expect(drawn).toEqual(['first', 'second', 'third'])
+})

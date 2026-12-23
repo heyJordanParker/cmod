@@ -398,10 +398,14 @@ test("while the session is at rest, a mod's change draws its widget once when th
   widgets.update('demo', { changed: ['branch'] })
   await fake.settle()
   const heldAgain = draws
+  branch = 'e'
+  widgets.update('demo', { changed: ['branch'], isPaced: true })
+  await fake.settle()
+  const pacedAlready = draws
   rest.tell({ isActive: true, isOpen: false })
   await fake.settle()
 
-  expect([held, afterMinute, heldAgain, draws]).toEqual([[firstDraws, firstParts, 1], [firstDraws + 1, firstParts + 1], firstDraws + 1, firstDraws + 2])
+  expect([held, afterMinute, heldAgain, pacedAlready, draws]).toEqual([[firstDraws, firstParts, 1], [firstDraws + 1, firstParts + 1], firstDraws + 1, firstDraws + 2, firstDraws + 2])
 })
 
 test("a part a mod's change draws again, whose mod does not answer in time, reaches no Log and draws at the next render instead", async () => {

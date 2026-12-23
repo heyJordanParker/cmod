@@ -421,14 +421,14 @@ export function serveParts({
     return true
   }
 
-  const update = (mod: string, { parts: listing, redraw, changed, resources, requests, isAsked, isStart }: PartsUpdate) => {
+  const update = (mod: string, { parts: listing, redraw, changed, isPaced, resources, requests, isAsked, isStart }: PartsUpdate) => {
     if (isStart === true) started(mod)
     for (const uri of resources ?? []) tellUi('Change', { part: 'resources', uri })
     if (listing !== undefined) declare(mod, listing)
     if (listing !== undefined) provide(mod, providedBy(listing))
     const isWhole = redraw === true && changed === undefined
     const redrawn = [...new Set([...(changed ?? []), ...(requests ?? []).flatMap((request) => ('open' in request ? [request.open] : []))])]
-    if (listing !== undefined || isWhole || redrawn.length > 0) widgets.update(mod, { ...(listing === undefined ? {} : { parts: listing }), ...(isWhole ? { redraw: true } : {}), ...(redrawn.length === 0 ? {} : { changed: redrawn }) })
+    if (listing !== undefined || isWhole || redrawn.length > 0) widgets.update(mod, { ...(listing === undefined ? {} : { parts: listing }), ...(isWhole ? { redraw: true } : {}), ...(isPaced === true ? { isPaced: true as const } : {}), ...(redrawn.length === 0 ? {} : { changed: redrawn }) })
     for (const id of isWhole ? idsOf(mod) : (changed ?? [])) tellUi('Redraw', { mod, id })
     if (requests === undefined || requests.length === 0) return false
     tellRequested(mod, requests, isAsked === true)
