@@ -251,7 +251,7 @@ test("a session asked to restart during its turn asks cmod serve to restart it o
   const kept = new Map<string, unknown>()
   const pressed: string[][] = []
   const restarted: string[] = []
-  const serve = fakeServe(() => ({ restart: async (session) => void restarted.push(session) }), { device: async () => testDevice, terminals: { screen: async () => '', press: async (session, keys) => void pressed.push([session, keys]), show: async () => undefined } })
+  const serve = fakeServe(() => ({ restart: async (session) => void restarted.push(session) }), { device: async () => testDevice, terminals: { isIn: async () => true, screen: async () => '', press: async (session, keys) => void pressed.push([session, keys]), show: async () => undefined } })
   const sharedStore = (fake: FakeClaude) => void Object.assign(fake.claude.store, { get: async (key: string) => kept.get(key), set: async (key: string, value: unknown) => void kept.set(key, value), delete: async (key: string) => void kept.delete(key) })
   const prompted = (fake: FakeClaude) => fake.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])
   const before = await connected(serve, 'test-session', { configure: sharedStore })
