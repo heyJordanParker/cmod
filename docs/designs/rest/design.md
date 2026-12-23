@@ -84,7 +84,7 @@ The usage line of cmod-claude-code takes its pace from this: every 30 seconds in
   up to 30 seconds old today.
 - A toast draws and goes at once in every session, as today.
 - Accounts, Machines, Settings, and every other view that is open stays live, in an idle session too.
-- A message, a turn, a key, or a look at the session brings every line up to date at once.
+- A message, a turn, a press, a scroll, or a look at the session brings every line up to date at once. A typed key does not.
 
 ## Architecture
 
@@ -96,8 +96,8 @@ The usage line of cmod-claude-code takes its pace from this: every 30 seconds in
    mod is a call of `invalidate('ui.render')` in `core/src/runtime`.
 
 ```text
-active      =  the person can see the session, and in the last 30 seconds it came on the screen, a turn ran, or a key, message, or
-               press came
+active      =  the person can see the session, and in the last 30 seconds it came on the screen, a turn ran, or a message, press,
+               or scroll came
 at rest     =  not active
 can see it  =  an app reports this session
                or the session runs in no herdr-core terminal, so no app can report it
@@ -113,13 +113,13 @@ can see it  =  an app reports this session
 | --- | --- | --- | --- | --- |
 | Which app shows which session | `shownSets`, in memory of `cmod serve` | `show` of `cmod/UI` | each report | the app says so, or no report for 16 s |
 | The person can see this session | `cmod serve`, told to the cmod plugin of the session | `tellShown` | its registration, each report, and the first and last report on this computer | the same three events, or `cmod serve` is gone, which counts as seen until the session registers again |
-| A turn runs, and the last look, key, message, or press | the cmod plugin of the session | its hooks, and `shown` for a look | each event | 30 s after the last one |
+| A turn runs, and the last look, message, press, or scroll | the cmod plugin of the session | its hooks, and `shown` for a look | each event | 30 s after the last one |
 | `isActive` | each mod, from the cmod plugin | the cmod plugin | at once | 30 s after the last reason ends |
 
 - **Jordan works in his browser with Herdr beside it.** Herdr then reports nothing through anyhost, and Activity reports one session. The
   others rest, and draw at once when he returns to Herdr. His words name sessions that are not focused.
 - **A report comes late on a busy Mac.** It lapses after 16 s, and rest begins 30 s after that. So one late report changes nothing.
-- **He clicks an idle session.** Its report makes it visible, a look counts like a key, and every line draws at once. 30 seconds later
+- **He clicks an idle session.** Its report makes it visible, a look counts like a press, and every line draws at once. 30 seconds later
   it rests again.
 - **A session he never opened.** It runs in a herdr-core terminal, so `cmod serve` tells it at its registration that nobody sees it.
 - **A plain terminal beside Herdr.** The session runs in no herdr-core terminal, so it always counts as seen, and a turn there draws at
