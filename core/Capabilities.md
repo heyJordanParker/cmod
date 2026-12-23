@@ -1,29 +1,26 @@
 # Capabilities
 
-- A mod author can define a mod with its state, options, hotkeys, setup, and listeners (`defineMod`).
-- A mod author can register the mod as a Claude Code plugin's hooks module (`registerMod`).
-- A mod author can keep values per session, project, and computer (`mod.state`).
-- A mod author can keep a mod's secrets out of its files (`mod.secrets`).
-- A mod author can declare options a person sets in `/config` (`option`).
-- A mod author can draw views, pages, and widgets that every app shows (`mod.views.add`, `mod.pages.add`, `mod.widgets.add`).
-- A mod author can show one HTML page as a view or page, live in the browser app and as a card with an Open in browser button in Claude Code and Herdr (`mod.resources.add`, a view with `app`).
-- A mod author can change how Claude Code draws a reply's blocks (`mod.styles.add`).
-- A mod author can add a slash command, a tool, permission rules, a schedule, or a program (`slashCommand`, `tool`, `permissions`, `schedule`, `program`).
-- A mod author can read, search, and follow this conversation and every other session cmod reaches, and start a session for a Board task or as a subagent of one (`sessions`, `sessions.start`).
-- A mod author can keep a tool, a Skill, or an agent type from any agent of the session (`beforeOffer`).
-- A mod author can start a session in any folder on any device, empty or on a prompt, owned by no session or by the session it names (`sessions.start`).
-- A mod author can follow a session's changes as one ordered stream that resumes after a reconnect (`Session.subscribe`).
-- A mod author can address an agent by one id that outlives `/clear`, resumes, and restarts, and reach its newest session through it (`Session.agent`, `sessions.get`).
-- A mod author can keep a list of sessions current from each Change's own payload, with no read per change (`data` and `status` on a `cmod/Sessions` `Change`).
-- A mod author can wait until a session's process reaches a status or ends, with no polling, and end a session with a message the person sees in its terminal (`Session.wait`, `Session.end`).
-- A mod author can reach files, programs, the network, and a model from inside Claude Code (`fs`, `process`, `http`, `model`).
-- A mod author can post to channels with files, hand tasks to other sessions with claims, read an inbox, wake another session, and schedule posts and commands, as the session the mod runs in or, from a person's press, as the person, and hear or change each Board write (`board`, `board.upload`, `board.onEvent`, `board.beforePost`).
-- A mod can read why a person's inbox item is there and which post asks, and hear when an item changes (`board.inbox`).
-- A mod author can draw a Board file where a message's markdown names it, by its type (`Attachment` in `ui/markdown.js`).
-- A mod author can provide an interface, and call whichever mods or programs provide one (`provide`, `providers`).
-- A mod author can find the agents, threads, channels, and projects a text names, label each, and open one in whichever app opens it (`references`, `describe`, `open`, `cmod/Opener`).
-- A mod author can show a time as every app of cmod shows it, relative or as a 24-hour clock time in the reader's zone (`timeLabel`).
-- A mod author can connect a program to `cmod serve` and provide interfaces from it (`connect` in `rpc.js`).
-- A mod author can find the devices its program runs on and reach the copy on any of them by an address only that mod gets, with no public interface (`program(...).devices()`, `ready({ device })`).
-- A mod author can draw views from a service program, which the browser app shows with no session running, and tell the person something from one as a notification (`connect().views.add`, `notify`).
-- A mod author can test a mod without Claude Code (`testMod`).
+- A mod author can define a mod with its state, options, hotkeys, setup, and listeners.
+- A mod author can keep values for a session, a project, and a computer.
+- A mod author can keep a mod's secrets out of its files.
+- A mod author can give a person options to set.
+- A mod author can draw views, pages, and widgets that every app shows.
+- A mod author can show an HTML page.
+- A mod author can change how a reply is drawn.
+- A mod author can add a command, a tool, permission rules, a schedule, and a program.
+- A mod author can read, search, and follow every session.
+- A mod author can start a session, wait for one, and end one.
+- A mod author can keep a list of sessions current.
+- A mod author can reach the agent behind a session, whichever session it runs in now.
+- A mod author can keep a tool, a Skill, or an agent type from an agent.
+- A mod author can see what started a session.
+- A mod author can use files, programs, the network, and a model.
+- A mod author can do everything on the Board that a person can.
+- A mod author can hear and change what an agent does on the Board.
+- A mod author can draw a file of the Board where a text names it.
+- A mod author can offer an interface to other mods, and call theirs.
+- A mod author can find what a text names, such as an agent or a thread, and open it.
+- A mod author can show a time as every app shows it.
+- A mod author can reach the mod's program on another computer.
+- A mod author can draw a view with no session running, and notify the person.
+- A mod author can test a mod without Claude Code.
