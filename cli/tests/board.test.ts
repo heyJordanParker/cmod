@@ -1289,6 +1289,41 @@ test('poll with last n answers the last n events in order, however large n is, s
   expect(events.map((event) => event.createdAt)).toEqual(events.map((event) => event.createdAt).toSorted())
 })
 
+test('a read of the whole Board in pages gives each post once, also the post of another computer that arrives after later ones, and a post made meanwhile reaches the reader', async () => {
+  const { mac, devbox, clock, sync } = await linkedDevices()
+  await devbox.board.post(worker, 'dev', 'written first on the devbox')
+  await clock.advance(1000)
+  for (let each = 0; each < 250; each++) await mac.board.post(lead, 'dev', `post ${each}`)
+  sync()
+  const seen: string[] = []
+  let cursor = ''
+
+  for (;;) {
+    const page = await mac.board.poll(null, { after: cursor, wait: 0 })
+    if (page.events.length === 0) break
+    seen.push(...page.events.filter((event) => event.type === 'message.posted').map((event) => event.payload['id'] as string))
+    cursor = page.cursor
+  }
+  const late = await mac.board.post(lead, 'dev', 'made while the reader reads')
+  const next = await mac.board.poll(null, { after: cursor, wait: 0 })
+
+  expect([seen.length, new Set(seen).size]).toEqual([251, 251])
+  expect(next.events.map((event) => event.payload['id'])).toEqual([late.id])
+})
+
+test("an event shows its post in the channel the post was in at that moment, after the channel was renamed", async () => {
+  const { board } = await boardOn()
+  const first = await board.post(lead, 'dev', 'before the rename')
+  await board.createChannel(null, 'dev')
+  await board.renameChannel(null, 'dev', 'work')
+  await board.post(lead, 'work', 'after the rename')
+
+  const { events } = await board.poll(null, { after: '' })
+
+  expect(events.filter((event) => event.type === 'message.posted').map((event) => [event.payload['id'] === first.id, event.message?.channel])).toEqual([[true, 'dev'], [false, 'work']])
+  expect(events.some((event) => event.type === 'channel.renamed')).toBe(true)
+})
+
 test('an at-word whose reader cmod cannot name reaches no one, and the post still reaches every session it mentions', async () => {
   const reported: unknown[] = []
   const { board } = await boardOn({ report: (error) => void reported.push(error), sessions: { titleOf: (session) => (session === 'broken' ? ((): never => { throw new Error('"broken" is no session') })() : session === worker ? 'Fix the login bug' : undefined) } })
