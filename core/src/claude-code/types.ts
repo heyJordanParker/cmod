@@ -1,6 +1,7 @@
 import type { AgentSettings as ClaudeAgentSettings, CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
 import type { AgentDefinition, AgentRecord, File, Folder, Hook as HarnessHook, Listed, Project, SkillDefinition, Tool } from '../agent.js'
 import type { BoardAttachment, BoardBlockedBy, BoardCall, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
+import type { Contact } from '../records.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { BoundKey, LinkedRules, Plugin, PluginChange, Release, SettingChange, TextFile } from '../plugins.js'
 import type { Device } from '../session/context/turn/device.js'
@@ -179,6 +180,9 @@ declare module 'claude-code' {
         archived(): string[]
       }
       events: { Change: { readonly session: string; readonly isArchived: boolean } }
+    }
+    'cmod/Log': {
+      methods: { add(entry: { mod: string; id: string; level: 'error' | 'warning'; message: string; details: string; at: string; version?: string; contact?: Contact; session?: string }): null }
     }
     'cmod/Database': {
       methods: {

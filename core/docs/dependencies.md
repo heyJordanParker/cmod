@@ -106,6 +106,7 @@ An interface is named `<mod>/<Name>`, after the mod that defines it, such as `de
 - `cmod/HarnessSession` stops, compacts, and reloads one running session, and calls a tool in it. The harness's mod provides it from session code, so it answers for the session it runs in ([session.md](session.md#harnesses)).
 - `cmod/Store` tells a `Change { part }` each time a cmod command or session writes a file of the cmod store a session reads, where `part` is `plugins`, `widgets`, `buildFailures`, `preferences`, or `links`, and when Claude Code's `installed_plugins.json` changes. Its `changed(part)` is how a writer tells it. `cmod serve` provides it, so a reader reads the file again on each `Change` and each time it connects, and watches no file.
 - `cmod/Database` keeps named databases of documents on this device, each with its revision history, as CouchDB does, and gives a replicator the tools to copy them between devices. `cmod serve` provides it ([cmod/Database](#cmod-database-documents-on-this-device)).
+- `cmod/Log` adds a failure or a warning of a program that runs outside a session to the Log, as a mod's own entries are, which `cmod log` and Settings print. `cmod serve` provides it ([cmod/Log](#cmodlog-a-programs-failures-in-the-log)).
 - `cmod/Workspace` holds the spaces, tabs, and splits every app draws, one layout for all of a person's computers, as a tmux server holds its windows and panes. `cmod serve` provides it ([cmod/Workspace](#cmod-workspace-the-layout-every-app-draws)).
 - `cmod/Archive` archives and unarchives a session, and lists the archived ones. A mod provides it. `cmod serve` calls `archive` when the last pane that shows a session closes, and on each `Change { session, isArchived }` with `isArchived` true it takes that session out of every pane and ends it.
 - `cmod/Programs` tells a `Change { mod, program }` each time the holder of a `singleInstance` or `isService` program writes or deletes `instances/<mod>/<program>.json`, so a session reads that file again at once. `cmod serve` provides it.
@@ -372,6 +373,24 @@ type Change = { sequence: number; document: Document; leaves?: Revision[] }
 - `revsDiff`, `bulkGet`, and `bulkDocs` are CouchDB's replication steps: which offered revisions this device lacks, each revision with its history, and writing another device's revisions as they were, with no new revision. A document two devices changed apart keeps both, and every device picks the same winner by CouchDB's rule: a revision that is not a delete wins over one that is, then the most edits, then the highest hash. `conflicts` lists the losing revisions for the system that owns the document.
 - `getLocal` and `putLocal` keep a replicator's checkpoints, which never leave this device and never appear in `changes`.
 - `setRevisionLimit` keeps at most that many revisions of each document, 1000 by default.
+
+### cmod/Log: a program's failures in the Log
+
+A program outside a session, such as Herdr's session pane, writes its failures to the Log through `connect()`, as a mod in a session does, and `cmod log <mod>` and Settings print them beside the others. An extension of VS Code writes to its own log channel the same way.
+
+```ts
+'cmod/Log': {
+  methods: {
+    add(entry: { mod: string; id: string; level: 'error' | 'warning'; message: string; details: string; at: string; version?: string; contact?: Contact; session?: string }): null
+  }
+}
+type Contact = { kind: 'github'; repository: string } | { kind: 'email'; address: string }
+```
+
+- `at` is when it failed, by the program's clock. A program keeps an entry while `cmod serve` does not answer, and adds it again until `cmod serve` has, so an entry that says when it failed outlives the failure it records.
+- The same `mod` and `id` again counts up the one entry. A time inside the entry's first and newest times is a failure it counted, so a repeat of an add counts once.
+- `version` is the program's own, and `cmod serve` adds cmod's. An entry has no Claude Code version, because no session ran it. `contact` is where a person reports it, as in a mod's `package.json`.
+- A call with no `mod`, `id`, `message`, or `at`, a `level` that is neither, or a `mod` that is not a name, fails and says what is missing.
 
 ### cmod/Repository: files kept off this computer
 

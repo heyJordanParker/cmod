@@ -491,7 +491,7 @@ export type Contact = { readonly kind: 'github'; readonly repository: string } |
 
 export type LogLevel = 'error' | 'warning'
 
-export type LogVersions = { readonly mod?: string; readonly core?: string; readonly cmod: string; readonly program?: string; readonly claudeCode: string }
+export type LogVersions = { readonly mod?: string; readonly core?: string; readonly cmod: string; readonly program?: string; readonly claudeCode?: string }
 
 export type LogEntry = {
   readonly mod: string
@@ -556,8 +556,18 @@ export function countedLog(earlier: readonly LogEntry[], entry: Omit<LogEntry, '
   return [{ ...entry, count: (same?.count ?? 0) + 1, firstAt: same?.firstAt ?? same?.at ?? entry.at }, ...earlier.filter((each) => !isSame(each))].slice(0, loggedFailures)
 }
 
+// A program adds an entry again until cmod serve answers, so the same failure comes more than once. A time inside the entry's first and newest times is one it counted.
+export function addedLog(earlier: readonly LogEntry[], entry: Omit<LogEntry, 'count' | 'firstAt'>): LogEntry[] {
+  const same = earlier.find((each) => each.mod === entry.mod && each.id === entry.id)
+  if (same !== undefined && (same.firstAt ?? same.at) <= entry.at && entry.at <= same.at) return [...earlier]
+  const [counted, ...rest] = countedLog(earlier, entry)
+  if (same === undefined || counted === undefined) return [counted as LogEntry, ...rest]
+  const firstAt = [same.firstAt ?? same.at, entry.at].toSorted()[0] as string
+  return [same.at > entry.at ? { ...same, count: counted.count ?? 1, firstAt } : { ...counted, firstAt }, ...rest]
+}
+
 export function versionsLine({ mod, core, cmod, program, claudeCode }: LogVersions): string {
-  return [mod === undefined ? undefined : `mod ${mod}`, core === undefined ? undefined : `@cmodjs/core ${core}`, `cmod ${cmod}`, program === undefined ? undefined : `cmod program ${program}`, `Claude Code ${claudeCode}`].filter((part) => part !== undefined).join(' · ')
+  return [mod === undefined ? undefined : `mod ${mod}`, core === undefined ? undefined : `@cmodjs/core ${core}`, `cmod ${cmod}`, program === undefined ? undefined : `cmod program ${program}`, claudeCode === undefined ? undefined : `Claude Code ${claudeCode}`].filter((part) => part !== undefined).join(' · ')
 }
 
 export function logReport(entry: LogEntry): string {
