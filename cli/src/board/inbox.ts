@@ -70,6 +70,12 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
   const removedFollows = join(store, 'removed-follows.jsonl')
   const readers = new Map<string, Reader>()
 
+  type Taking = { readonly stamp: number; readonly handle: string; readonly isKept: boolean }
+
+  const takingHeld = new Map<string, Map<string, Taking>>()
+
+  const forgetTaking = (actor: string, root: string) => void takingHeld.get(actor)?.delete(root)
+
   const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, catchUp: { current: null, seen: [] }, threads: new Map(), items: new Map(), cleared: new Map(), saved: new Map(), levels: new Map(), done: new Map(), putBack: new Map(), snoozes: new Map(), order: 0, marks: new Map(), began: null })
 
   const personItems = new Map<string, Cached>()
@@ -101,9 +107,11 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
         reader.pause = entry.until === null ? null : { until: entry.until, from: reader.pause?.from ?? reader.lines.length }
         return
       case 'thread.followed':
+        forgetTaking(reader.actor, entry.thread)
         if (!reader.threads.has(entry.thread) || (reader.actor === person && entry.by === 'asked')) reader.threads.set(entry.thread, { by: entry.by, at: entry.at })
         return
       case 'thread.unfollowed':
+        forgetTaking(reader.actor, entry.thread)
         reader.threads.delete(entry.thread)
         return
       case 'item.arrived': {
@@ -159,9 +167,15 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
         return
       case 'posts.read':
       case 'posts.unread':
-        for (const post of entry.posts) if ((reader.marks.get(post)?.at ?? '') <= entry.at) reader.marks.set(post, { isRead: entry.type === 'posts.read', at: entry.at })
+        for (const post of entry.posts) {
+          if ((reader.marks.get(post)?.at ?? '') > entry.at) continue
+          reader.marks.set(post, { isRead: entry.type === 'posts.read', at: entry.at })
+          const found = located(post)
+          if (found !== undefined) forgetTaking(reader.actor, found.root.id)
+        }
         return
       case 'reading.began': {
+        takingHeld.delete(reader.actor)
         const held = reader.began
         const upTo = { ...held?.upTo }
         for (const [device, number] of Object.entries(entry.upTo)) upTo[device] = Math.min(number, upTo[device] ?? number)
@@ -365,6 +379,18 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
     return numberOfKey(key) <= (reader.began.upTo[deviceOfKey(key)] ?? 0)
   }
 
+  const unreadOf = (actor: string, thread: string): string[] => {
+    const reader = readerOf(actor)
+    return postsOf(thread).filter((message) => !isRead(reader, message)).map((message) => message.id)
+  }
+
+  const takesPart = (actor: string, thread: string): boolean => {
+    const reader = readerOf(actor)
+    if (reader.threads.has(thread)) return true
+    const handle = authorOf(reader.actor).handle.toLowerCase()
+    return postsOf(thread).some((message) => canon(message.by.actor) === reader.actor || [...mentionsOf(message.text)].some((named) => named === handle || (named.startsWith(person) && canon(named) === reader.actor)))
+  }
+
   const read = async (reader: Reader, posts: readonly string[]) => {
     const unread = posts.filter((post) => {
       const found = located(post)
@@ -525,17 +551,26 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       for (const thread of new Set(threads)) refresh(thread, true)
     },
 
-    unreadOf(actor: string, thread: string): string[] {
+    unreadOf: (actor: string, thread: string): string[] => unreadOf(actor, thread),
+
+    keepsUnread(actor: string): (thread: string) => boolean {
       const reader = readerOf(actor)
-      return postsOf(thread).filter((message) => !isRead(reader, message)).map((message) => message.id)
+      const handle = authorOf(reader.actor).handle.toLowerCase()
+      const held = takingHeld.get(reader.actor) ?? new Map<string, Taking>()
+      takingHeld.set(reader.actor, held)
+      return (thread) => {
+        const found = located(thread)
+        if (found === undefined) return false
+        const stamp = found.log.touched.get(found.root.id) ?? 0
+        const known = held.get(found.root.id)
+        if (known !== undefined && known.stamp === stamp && known.handle === handle) return known.isKept
+        const isKept = unreadOf(actor, thread).length > 0 && takesPart(actor, thread)
+        held.set(found.root.id, { stamp, handle, isKept })
+        return isKept
+      }
     },
 
-    takesPart(actor: string, thread: string): boolean {
-      const reader = readerOf(actor)
-      if (reader.threads.has(thread)) return true
-      const handle = authorOf(reader.actor).handle.toLowerCase()
-      return postsOf(thread).some((message) => canon(message.by.actor) === reader.actor || [...mentionsOf(message.text)].some((named) => named === handle || (named.startsWith(person) && canon(named) === reader.actor)))
-    },
+    takesPart: (actor: string, thread: string): boolean => takesPart(actor, thread),
 
     async read(actor: string, posts: readonly string[]): Promise<null> {
       await read(readerOf(actor), posts)

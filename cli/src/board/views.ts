@@ -1,5 +1,4 @@
 import type { BoardEvent, BoardMessage, BoardReference } from '@cmodjs/core/src/mod.js'
-import { aliasOfRoot } from './aliases.js'
 import { fallbackOf, references, threadLabel } from '@cmodjs/core/src/references.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { keyOf, viewOf } from './blockers.js'
@@ -40,18 +39,31 @@ export function parseCursor(text: string | undefined): Cursor {
 
 export type Titles = (id: string) => string | undefined
 
+const labelsHeld = new WeakMap<Message, { readonly text: string; readonly label: string }>()
+
+function labelOf(root: Message): string {
+  const held = labelsHeld.get(root)
+  if (held !== undefined && held.text === root.text) return held.label
+  const label = threadLabel(root.text)
+  labelsHeld.set(root, { text: root.text, label })
+  return label
+}
+
 export function titlesIn(logs: () => Iterable<Log>): Titles {
   return (id) => {
     for (const log of logs()) {
       const found = log.messages.get(id)
       if (found !== undefined) {
         const root = log.messages.get(found.re ?? found.id)
-        return root === undefined ? undefined : threadLabel(root.text)
+        return root === undefined ? undefined : labelOf(root)
       }
     }
     const aliased = /^(th_[a-z2-7]{12})(?:-[0-9a-z]+)?$/.exec(id)?.[1]
     if (aliased === undefined) return undefined
-    for (const log of logs()) for (const message of log.messages.values()) if (message.re === null && aliasOfRoot(message.id) === aliased) return threadLabel(message.text)
+    for (const log of logs()) {
+      const root = log.aliases.get(aliased)
+      if (root !== undefined) return labelOf(log.messages.get(root) as Message)
+    }
     return undefined
   }
 }

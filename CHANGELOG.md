@@ -9,6 +9,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod sessions read mail --json` shows where a message's time went: `askedAt`, `heardAt`, each `beforeMail` listener's `ms`, `turnAt`, and `deliveredAt`.
 - A session says which Agent call started it: `session.openedBy`, `cmod sessions list --json`, and `cmod/Sessions.session` give the `callId`, and leave it out for every other session.
 
+### Changed
+
+- `cmod serve` answers a Board thread read, and the unread threads, from what it keeps as the Board changes, where it read every post of the Board again for each. On a copy of the Board of one Mac, a thread with 2 replies reads in 0.4 ms, not 9.5 ms, the unread threads in 0.8 ms, not 214 ms, and a thread with 703 replies in 5 ms, not 44 ms. Every answer is the same.
+
 ### Fixed
 
 - `beforeToolCall`, `beforePrompt`, and `beforeOffer` name the agent a session runs in its own calls, prompts, and offered tools, as they already did for a subagent's.

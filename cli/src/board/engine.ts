@@ -344,12 +344,7 @@ export function createLocalBoard(options: BoardOptions) {
   const claimantOf = (task: Task) => (task.claim === null ? '' : `${authorOf(task.claim.actor).name} (${task.claim.actor.slice(task.claim.actor.indexOf('+') + 1)})`)
   const stateNow = (task: Task) => (lapsed(task) ? 'ready' : task.state)
 
-  const labelChangesOf = (log: Log, id: string): BoardLabelChange[] =>
-    log.entries.flatMap((entry) => {
-      if (entry.type === 'message.posted' && entry.payload.id === id) return Object.entries(entry.payload.labels).map(([label, value]) => ({ label, value, by: { ...entry.payload.by }, at: entry.at }))
-      if (entry.type === 'labels.changed' && entry.payload.id === id) return [...Object.entries(entry.payload.set).map(([label, value]) => ({ label, value, by: { ...entry.payload.by }, at: entry.at })), ...entry.payload.unset.map((label) => ({ label, value: null, by: { ...entry.payload.by }, at: entry.at }))]
-      return []
-    })
+  const labelChangesOf = (log: Log, id: string): BoardLabelChange[] => (log.labelChanges.get(id) ?? []).map((change) => ({ ...change, by: { ...change.by } }))
 
   const renewAheadMs = 10_000
 
@@ -435,9 +430,10 @@ export function createLocalBoard(options: BoardOptions) {
       return place.log.messages.has(named) || named.startsWith('th_') ? named : canonOf(namedActor(named))
     })
 
-  const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string }) =>
+  const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string }, keeps: (root: string) => boolean = () => true) =>
     [...held.values()].flatMap((place) =>
       [...place.log.threads.keys()].flatMap((rootId) => {
+        if (!keeps(rootId)) return []
         const thread = threadOf(place.log, place.log.messages.get(rootId) as Message)
         if (thread.root.deleted) return []
         const all = [thread.root, ...thread.replies]
@@ -760,9 +756,8 @@ export function createLocalBoard(options: BoardOptions) {
       const { limit: limitGiven, before } = query ?? {}
       const limit = limitGiven === undefined ? 50 : typeof limitGiven === 'number' && Number.isInteger(limitGiven) && limitGiven >= 1 && limitGiven <= 500 ? limitGiven : refuse('invalid_request', 400, 'limit: a page is 1 to 500 threads')
       const bound = typeof before === 'string' ? parsePage(before) : undefined
-      const found = allThreads(filtersFor(filtersOf(query)), filterCaller)
+      const found = allThreads(filtersFor(filtersOf(query)), filterCaller, keeps)
         .filter((each) => bound === undefined || byPlace({ at: each.at, id: each.thread.root.id }, { at: bound[0], id: bound[1] }) < 0)
-        .filter((each) => keeps(each.thread.root.id))
         .sort((left, right) => byPlace({ at: left.at, id: left.thread.root.id }, { at: right.at, id: right.thread.root.id }))
       const page = found.slice(-limit)
       const oldest = page[0]

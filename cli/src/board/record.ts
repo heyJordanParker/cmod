@@ -2,6 +2,8 @@ import { asks, isTag, questionsOf, taggedQuestionsOf } from './asks.js'
 import { isFinished, keyOf } from './blockers.js'
 import { person } from './identity.js'
 import { mappedActors } from './canon.js'
+import { aliasOfRoot } from './aliases.js'
+import type { BoardLabelChange } from '@cmodjs/core/src/mod.js'
 export const taskLabel = 'board.task'
 
 export type TaskState = 'waiting' | 'ready' | 'claimed' | 'blocked' | 'completed' | 'failed' | 'canceled'
@@ -118,15 +120,19 @@ export type Log = {
   readonly threads: Map<string, string[]>
   readonly entries: BoardEntry[]
   readonly adopted: Map<string, number>
+  readonly labelChanges: Map<string, BoardLabelChange[]>
+  readonly aliases: Map<string, string>
+  readonly touched: Map<string, number>
   readonly canon?: (actor: string) => string
   seq: number
 }
 
-export const emptyLog = (canon?: (actor: string) => string): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), ...(canon === undefined ? {} : { canon }), seq: 0 })
+export const emptyLog = (canon?: (actor: string) => string): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), ...(canon === undefined ? {} : { canon }), seq: 0 })
 
 export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
   log.entries.push(raw)
   log.seq = Math.max(log.seq, raw.seq)
+  noteLabelChanges(log, raw)
   const entry = log.canon === undefined ? raw : mappedActors(raw, log.canon)
   if (isChannelEntry(entry)) {
     foldChannel(log, entry)
@@ -138,10 +144,25 @@ export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
   }
   const changed = foldMessage(log, entry)
   if (changed === undefined) return undefined
+  log.touched.set(rootOf(log, changed.id)?.id ?? changed.re ?? changed.id, entry.seq)
+  if (entry.type === 'message.posted' && changed.re === null) {
+    const alias = aliasOfRoot(changed.id)
+    if (!log.aliases.has(alias)) log.aliases.set(alias, changed.id)
+  }
   noteActs(log, changed, entry)
   changed.version = entry.seq
   if (entry.type === 'message.posted' || entry.type === 'message.edited') changed.revision = entry.seq
   return changed
+}
+
+function noteLabelChanges(log: Log, entry: BoardEntry): void {
+  if (entry.type !== 'message.posted' && entry.type !== 'labels.changed') return
+  const { id, by } = entry.payload
+  const changes = log.labelChanges.get(id) ?? []
+  const made = (label: string, value: string | null): BoardLabelChange => ({ label, value, by: { ...by }, at: entry.at })
+  if (entry.type === 'message.posted') changes.push(...Object.entries(entry.payload.labels).map(([label, value]) => made(label, value)))
+  else changes.push(...Object.entries(entry.payload.set).map(([label, value]) => made(label, value)), ...entry.payload.unset.map((label) => made(label, null)))
+  if (changes.length > 0) log.labelChanges.set(id, changes)
 }
 
 function noteActs(log: Log, changed: Message, entry: Exclude<ThreadEntry, { readonly type: 'thread.adopted' }>): void {

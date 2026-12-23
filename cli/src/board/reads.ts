@@ -15,7 +15,7 @@ export function readsOf({ engine, inbox, scheduler }: { readonly engine: LocalBo
     threads: (as: string | null, query: Query) => {
       if (query?.['unread'] !== true) return engine.threads(as, query ?? {})
       const reader = byOf(as).actor
-      return engine.threads(as, query, (root) => inbox.unreadOf(reader, root).length > 0 && inbox.takesPart(reader, root))
+      return engine.threads(as, query, inbox.keepsUnread(reader))
     },
     channels: (as: string | null, query: Query) => engine.channels(as, query ?? {}),
     tasksList: (as: string | null, query: Query) => {
