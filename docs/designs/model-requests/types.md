@@ -6,13 +6,15 @@
 type SentRequest = { path: string; headers: Record<string, string>; body: JsonValue }
 
 type ModelRequest = {
+  id: string                          // its reply carries the same one
   harness: HarnessId
   session: SessionId
   subagent?: SubagentId
-  purpose: 'turn' | 'compaction' | 'count' | 'other'
+  purpose: 'turn' | 'compaction' | 'count' | 'other' | 'unknown'
   turn: number                        // where the running turn starts in `prompt`
   tools: ModelTool[]
   prompt: ModelMessage[]
+  cacheKey?: string                   // requests with the same key go where their shared text is cached
   native: Record<string, JsonValue>   // one key for each other setting, such as the model
 }
 
@@ -43,9 +45,20 @@ type ModelTool = {
   native: JsonValue
 }
 
-type ModelReply = { content: ModelPart[]; usage?: ModelUsage; isFinished: boolean }
+type ModelReply = { request: string; content: ModelPart[]; usage?: ModelUsage; isFinished: boolean }
 type ModelUsage = { input: number; output: number; cacheRead: number; cacheCreation: number }
 ```
+
+## What holds for every harness
+
+1. **An unchanged request goes out with the same bytes,** as `JSON.stringify` writes its body. Each part and each message keeps the words around it in `native`. A mod can drop a part, or move it to another message, and each tag still closes.
+2. **The same parts always give the same bytes,** so the model's cache holds. That includes a part of another request, also after a mod kept it as JSON. A part joins only parts of its own block, which its `native` names by the block's content.
+3. **A part that the adapter does not know** comes through whole, with the source `unknown`. The Log names it once for each version of the harness.
+4. **An adapter never guesses the purpose.** It says `turn` only when it knows the part that started the turn. Otherwise the purpose is `unknown`, and `turn` is where the last message stands.
+5. **A new part has no `native`.** It goes out as its text alone, as a block of its own where the mod put it. Only in the first system message does it go where the harness takes a mod's part.
+6. **A loaded tool stays where it was loaded** while the part that loaded it is in `prompt`, and its entry in `tools` goes out as it came. Once a mod drops that part, `isLoaded` decides.
+7. **An answer reads the same twice.** The text in a reply equals the text of it in the next request.
+8. **Nothing is kept between two calls.** So each call can be sent again, and a middleware can get one request twice, with the same `id`.
 
 ## The source of a part
 
@@ -69,9 +82,9 @@ type ModelUsage = { input: number; output: number; cacheRead: number; cacheCreat
 | `tool` | what a tool returned | |
 | `unknown` | what the adapter does not know | |
 
-One message of a harness often holds several sources, such as three files and the date in one block. Each is a part of its own, and `write` joins them again.
+One message of a harness often holds several sources, such as three files and the date in one block. Each is a part of its own, and the adapter joins them again.
 
-`source` is for reading. `write` sends the `text` of a part, so a mod that shortens a `list` changes its `text`, and a change to `entries` alone does nothing.
+`source` is for reading. The `text` of a part goes out, so a mod that shortens a `list` changes its `text`, and a change to `entries` alone does nothing.
 
 A `list` with `change` holds only the entries that came or went.
 
@@ -86,7 +99,7 @@ A mod can compare the keys of a request's `native` to name what changed since th
 | What it needs | Where it is |
 | --- | --- |
 | which session and subagent sent it | `session`, `subagent` |
-| a turn, a compaction, or another call | `purpose` |
+| a turn, a compaction, or another call, and when that is not known | `purpose` |
 | where the running turn starts | `turn` |
 | what each part is | `source.type` |
 | each instruction file, and whether it is new, changed, or gone | `instructions`, `path`, `change` |
@@ -96,6 +109,8 @@ A mod can compare the keys of a request's `native` to name what changed since th
 | which mail it already logged | `id` of `mail` |
 | why a turn missed the cache | the keys of the request's `native` |
 | the harness's own memory | `memory` |
-| where a mod's own prompt goes | a `system` part with the source `note`, which `write` puts in its place |
+| where a mod's own prompt goes | a `system` part with the source `note`, which the adapter puts in its place |
 | the name the model sees for a mod's tool | `shownAs` |
-| the way back | `write` |
+| the way back | what its `request` returns |
+| which sessions share a cache | `cacheKey` |
+| which filter a session has now | `middleware.list()` and `onChange` |
