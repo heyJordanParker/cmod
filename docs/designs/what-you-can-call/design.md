@@ -47,7 +47,7 @@ The whole list, what each old name becomes, and how long each call takes, is in 
 he changed it. That is Kubernetes' wanted state:
 
 - Every computer lays it over what it knows of the session.
-- Two changes of the same thing are two writes of one document, and the later time holds.
+- Two changes of the same thing are two writes of one document, and the later time holds. Each message is a document of its own, so none replaces another.
 - The computer the session lives on applies it, then deletes the document. After a move off a dead computer, that is the new one at once.
 - His marks, such as pinned and settled, need no computer. They are his documents, and hold at once.
 
@@ -64,7 +64,7 @@ None changes here. The list, whole, is "The Board" in `cli/Capabilities.md`. The
 ### Precedent
 
 - **What you call:** Vercel Board, as today. A name of it that does one thing stays, and each word that starts something keeps the word that ends it: `follow` and `unfollow`,
-  `snooze` and `unsnooze`, `pause` and `resume`. Three go: `inbox mark`, whose work `done` and `unread` do, and `wait` and `poll`, which `tail` covers. Its `inbox add` and `remove` are `save` and `unsave` here, as today.
+  `snooze` and `unsnooze`, `pause` and `resume`. The names that go are in calls.md, each with the call that does its work. Its `inbox add` and `remove` are `save` and `unsave` here, as today.
 - **How it is stored and copied:** CouchDB, as today. Each computer has the whole database, and asks another for its changes since the last one it saw. A Board change is a
   new document and never an edit, so two computers never disagree on one.
 
@@ -111,9 +111,8 @@ cmod's copier carries these, but for an agent's inbox and a session's own record
 
 anyhost, for the link. With cmod alone, the Board is this computer's.
 
-**After a move off a computer that is off,** the agent's inbox comes from the backup. `export` gives the backup the agent's inbox with its session, and the session's
-record counts its moves. A computer that comes back asks for that count before it wakes an agent, and the higher one wins, so one post wakes one agent. anyhost's design
-holds that step.
+**After a move off a computer that is off,** the agent's inbox comes from the backup, which holds it with the shared data. The inbox counts its own moves, one count for
+each agent. A computer that comes back compares that count before it wakes the agent, so one post wakes one agent.
 
 ## Overlaps
 
@@ -124,15 +123,15 @@ holds that step.
 
 ## UX changes
 
-One line is new in Herdr and in the web app. A session with a change that waits for a computer that is off says so under its title:
+Herdr and the web app show the computer above a session's title. When a change or a message waits for a computer that is off, that line says so, and nothing moves:
 
 ```diff
+- cmod · mac-studio
++ cmod · mac-studio · waits until it is on
   Fix the checkout                     you renamed it while the Mac Studio is off
-- mac-studio · 2h ago
-+ mac-studio · 2h ago · Waits for Mac Studio
 ```
 
-Pinning a session also keeps it from being put to sleep. In a terminal, the names above.
+Pinning a session also keeps it from being put to sleep.
 
 ## Architecture
 
