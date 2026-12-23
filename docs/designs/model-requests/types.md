@@ -13,7 +13,7 @@ type ModelRequest = {
   turn: number                        // where the running turn starts in `prompt`
   tools: ModelTool[]
   prompt: ModelMessage[]
-  native: JsonValue                   // the rest, such as the model. Only the adapter reads it
+  native: Record<string, JsonValue>   // one key for each other setting, such as the model
 }
 
 type ModelMessage = {
@@ -24,13 +24,14 @@ type ModelMessage = {
 
 type ModelPart = {
   source: PartSource
-  isCached?: true                     // the model's cache ends after this part
+  isCached?: true                     // the model's cache ends after this part, for as long as the harness chose
   native?: JsonValue                  // the words around it. A part without it is new
 } & (
   | { type: 'text' | 'reasoning'; text: string }
   | { type: 'file'; mediaType: string; data: string; filename?: string }
   | { type: 'tool-call'; toolCallId: string; toolName: string; input: JsonValue }
   | { type: 'tool-result'; toolCallId: string; toolName: string; output: ModelPart[]; isError?: true }
+  | { type: 'tool-change'; toolName: string; isLoaded: boolean; native: JsonValue }  // a tool was loaded or removed here
   | { type: 'other'; native: JsonValue }   // it has no text, and only the adapter reads it
 )
 
@@ -56,8 +57,8 @@ type ModelUsage = { input: number; output: number; cacheRead: number; cacheCreat
 | `skill` | the text of a Skill that was opened | `name` |
 | `note` | what a mod added | `mod` |
 | `hook` | what a hook printed that belongs to no mod | `event` |
-| `mail` | a message of another session | `from`, with its session, its agent, or its process |
-| `report` | what a subagent answered | `subagent`, `status` |
+| `mail` | a message of another session | `from`, with its session, its agent, or its process, and `id` where the harness has one |
+| `report` | what a subagent answered, later or as the result of the tool that started it | `subagent`, `status` with the values of `SubagentStatus`, such as `running` for one that only started, and `title`, the task's short name, where the harness gives it |
 | `instructions` | an instruction file | `path`, and `change`: `added`, `changed`, or `removed` |
 | `list` | the Skills, agents, tools to load, or MCP servers | `of`, `entries` with a name and a text each, and `change` |
 | `memory` | the harness's own memory | |
@@ -72,7 +73,13 @@ One message of a harness often holds several sources, such as three files and th
 
 `source` is for reading. `write` sends the `text` of a part, so a mod that shortens a `list` changes its `text`, and a change to `entries` alone does nothing.
 
-A `list` with `change` holds only the entries that came or went. A tool that was loaded in the middle of a session has `isLoaded: true` in `tools`, wherever the harness says so. `isLoaded` decides what the model gets: a tool stays loaded when a mod drops the message that loaded it.
+A `list` with `change` holds only the entries that came or went.
+
+A `tool-change` stands where the harness loaded or removed a tool, also inside the `output` of a search for tools. `isLoaded` in `tools` says what the model has at the end of the request. A mod that takes a tool out drops it from `tools`, with each `tool-change` that names it.
+
+`toolName` is the name the model sees, as in `shownAs`, in a request and in a reply.
+
+A mod can compare the keys of a request's `native` to name what changed since the last one, and never needs to know them. A line that the harness adds for its own billing is in there, and not in `prompt`.
 
 ## Where each need of total recall stands
 
@@ -84,7 +91,10 @@ A `list` with `change` holds only the entries that came or went. A tool that was
 | what each part is | `source.type` |
 | each instruction file, and whether it is new, changed, or gone | `instructions`, `path`, `change` |
 | each list, its entries, and each later change | `list`, `entries`, `change` |
-| the tools loaded since the start | `tools`, `isLoaded` |
+| the tools loaded since the start, and where | `isLoaded` in `tools`, and `tool-change` |
+| a subagent's answer, or that it started | `report`, `status`, `title` |
+| which mail it already logged | `id` of `mail` |
+| why a turn missed the cache | the keys of the request's `native` |
 | the harness's own memory | `memory` |
 | where a mod's own prompt goes | a `system` part with the source `note`, which `write` puts in its place |
 | the name the model sees for a mod's tool | `shownAs` |
