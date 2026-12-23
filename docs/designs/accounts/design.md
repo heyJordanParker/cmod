@@ -130,7 +130,7 @@ The Board's accounts.
 ### Capabilities
 
 ```diff
-+ I sign in once on each browser.
++ I sign in to the web app once.
 ```
 
 ### Precedent
