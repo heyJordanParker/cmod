@@ -149,6 +149,13 @@ export const cmodPlugin = defineMod({
     const { claude, router, report, widgets, parts } = engineOf(mod)
     if (widgets === undefined) throw new Error('cmod draws no widgets, because the cmod plugin started without them.')
     toldParts = parts
+    // Registered first, so a typed command counts as activity before its own handler runs.
+    for (const event of ['turn.start', 'turn.step', 'turn.complete', 'prompt.submit', 'session.receive', 'command.run', 'ui.press', 'ui.scroll'] as const) {
+      router.add(event, async (e, next) => {
+        parts?.touch()
+        return next(e)
+      })
+    }
     provide('cmod/Opener', {
       kinds: () => ['agent'],
       open: async (reference) => {
@@ -438,12 +445,6 @@ export const cmodPlugin = defineMod({
       if (isBuildCheckDue) void followBuildFailures()
     }
     sessions.current.onTurnEnd(stopWorking)
-    for (const event of ['turn.start', 'turn.step', 'turn.complete', 'prompt.submit', 'session.receive', 'ui.press', 'ui.scroll'] as const) {
-      router.add(event, async (e, next) => {
-        parts?.touch()
-        return next(e)
-      })
-    }
     router.add('turn.start', async (e, next) => {
       if ((e as typeof e & { readonly agentId?: string }).agentId === undefined) {
         isWorking = true
