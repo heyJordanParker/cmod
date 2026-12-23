@@ -1,5 +1,14 @@
-import type { ModSession } from '../harness.js'
+import type { ByteRange, ModSession, ReadFile } from '../harness.js'
 import { resolve } from '../vendor.js'
+
+export function ranged(read: (path: string) => Promise<string>): ReadFile {
+  return (async (path: string, range?: ByteRange) => {
+    const text = await read(path)
+    if (range === undefined) return text
+    const bytes = new TextEncoder().encode(text).subarray(range.offset, range.offset + range.length)
+    return { base64: btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')) }
+  }) as ReadFile
+}
 
 export function fakeFiles(files: Readonly<Record<string, string>>, links: Readonly<Record<string, string>> = {}): ModSession['fs'] {
   const contents = new Map(Object.entries(files).map(([path, text]) => [resolve('/', path), text]))
@@ -24,11 +33,11 @@ export function fakeFiles(files: Readonly<Record<string, string>>, links: Readon
   const mtimeOf = (path: string) => modified.get(path) ?? 0
 
   return {
-    read: async (path) => {
+    read: ranged(async (path) => {
       const text = contents.get(realPathOf(path))
       if (text === undefined) throw new Error(`ENOENT: no such file, read '${path}'. Give it contents with testMod(mod, { files: { '${path}': '…' } }).`)
       return text
-    },
+    }),
     write: async (path, text) => {
       const realPath = realPathOf(path)
       contents.set(realPath, text)

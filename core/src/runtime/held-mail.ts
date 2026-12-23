@@ -1,15 +1,34 @@
 import type { ModSession } from '../harness.js'
-import { isObject, mailIdsIn, mailTag } from '../records.js'
+import { isObject, mailIdsIn, mailLineOf, mailTag } from '../records.js'
+import { isNoteRow, rowOfLine, saidIn, textOf, type Row } from '../session/context/turn/message/message.js'
+import { Note } from '../session/context/turn/message/note.js'
 import { ifMissing } from '../utils/paths.js'
-import { messageOf } from '../utils/text.js'
+import { leadingJson, messageOf, parsedJson } from '../utils/text.js'
 
-type Held = { readonly text: string; readonly after?: string; readonly pid?: number }
+export type Sent = { readonly sentAt?: string; readonly type?: string }
+
+type Held = Sent & { readonly text: string; readonly after?: string; readonly pid?: number }
 
 type Kept = { readonly held: Readonly<Record<string, Held>>; readonly taken: readonly number[] }
 
 export type HeldAnswer = 'taken' | 'held' | 'not here'
 
 const takenKept = 1000
+
+const chunkBytes = 262_144
+
+const unsentBytes = 4_194_304
+
+const fileTries = 100
+
+const fileRetryMs = 50
+
+const stampSkewMs = 60_000
+
+const parsed = (line: string): Row | undefined => {
+  const row = parsedJson(line)
+  return isObject(row) ? rowOfLine(row) : undefined
+}
 
 const bodyOf = (labelled: string) => labelled.slice(labelled.indexOf('>') + 1).replace(new RegExp(`</${mailTag}>[^]*$`), '').trim()
 
@@ -21,6 +40,7 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
   const stored = new Map<number, Held>()
   const storedTaken = new Set<number>()
   const taken = new Set<number>()
+  const seen = new Set<number>()
   let writing: Promise<unknown> = Promise.resolve()
 
   const save = () => {
@@ -29,16 +49,6 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
     const next = writing.then(() => claude.fs.write(at, JSON.stringify(kept)))
     writing = next.catch((error: unknown) => claude.ui.warn('mail:held', `cmod: could not record which messages this session holds: ${messageOf(error)}`))
     return writing
-  }
-
-  const rows = async (range: { readonly after?: string; readonly last?: number }) => {
-    try {
-      const read = await claude.session.messages(range)
-      return Array.isArray(read) ? read : undefined
-    } catch (error) {
-      claude.ui.warn('mail:held', `cmod: could not read the conversation to see which messages entered it: ${messageOf(error)}`)
-      return undefined
-    }
   }
 
   const load = async (id: string) => {
@@ -57,11 +67,72 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
 
   const isPlain = (mail: number, text: string) => !mailIdsIn(text).includes(mail)
 
-  const isShown = async (mail: number, { text, after }: Held) => {
-    const read = (after === undefined ? undefined : await rows({ after })) ?? (await rows({ last: 4096 })) ?? []
-    if (isPlain(mail, text)) return read.some((row) => row.role === 'user' && row.text === text)
+  const fileTail = async (path: string, since: number | undefined, most: number, found: Row[]): Promise<boolean> => {
+    const decoder = new TextDecoder()
+    let end = (await claude.fs.stat(path).catch(ifMissing(undefined)))?.size ?? 0
+    const floor = since === undefined ? Math.max(0, end - unsentBytes) : 0
+    let carry = new Uint8Array()
+    while (end > floor) {
+      const start = Math.max(floor, end - chunkBytes)
+      const chunk = Uint8Array.from(atob((await claude.fs.read(path, { as: 'bytes', offset: start, length: end - start })).base64), (char) => char.charCodeAt(0))
+      const bytes = new Uint8Array(chunk.length + carry.length)
+      bytes.set(chunk)
+      bytes.set(carry, chunk.length)
+      end = start
+      const first = start === 0 ? 0 : bytes.indexOf(10) + 1
+      if (start > 0 && first === 0) {
+        carry = bytes
+        continue
+      }
+      carry = bytes.slice(0, first)
+      for (const line of decoder.decode(bytes.subarray(first)).split('\n').reverse()) {
+        const row = parsed(line)
+        if (row === undefined) continue
+        if (since !== undefined && (row.type === 'user' || row.type === 'assistant') && Date.parse(row.at) < since) return true
+        if (found.push(row) === most) return true
+      }
+    }
+    return false
+  }
+
+  const movedFiles = async (transcript: string): Promise<readonly string[]> => {
+    const folder = transcript.replace(/\.jsonl$/, '')
+    const kept = leadingJson(await claude.fs.read(`${folder}/summarized.json`).catch(ifMissing('')))
+    if (!isObject(kept)) return []
+    const segments: readonly unknown[] = Array.isArray(kept['segments']) ? kept['segments'] : [{ file: 'summarized.jsonl' }]
+    return segments.flatMap((segment) => (isObject(segment) && typeof segment['file'] === 'string' ? [`${folder}/${segment['file']}`] : [])).reverse()
+  }
+
+  const fileRows = async (since: number | undefined, most: number): Promise<readonly Row[]> => {
+    const found: Row[] = []
+    const transcript = (await claude.session.info()).transcriptPath
+    if ((await fileTail(transcript, since, most, found)) || since === undefined) return found
+    for (const moved of await movedFiles(transcript)) if (await fileTail(moved, since, most, found)) break
+    return found
+  }
+
+  const readRows = async (held: readonly Sent[], most = Number.POSITIVE_INFINITY) => {
+    const times = held.map(({ sentAt }) => (sentAt === undefined ? undefined : Date.parse(sentAt)))
+    const since = times.every((time) => time !== undefined) ? Math.min(...times) - stampSkewMs : undefined
+    try {
+      return await fileRows(since, most)
+    } catch (error) {
+      claude.ui.warn('mail:held', `cmod: could not read the conversation to see which messages entered it: ${messageOf(error)}`)
+      return []
+    }
+  }
+
+  const holds = (row: Row, mail: number, { text, type }: Held) => {
+    if (type === Note && isNoteRow(row)) return textOf(row.content).includes(text)
+    if (isPlain(mail, text)) return saidIn(row).includes(text)
+    const line = mailLineOf(text)
     const body = bodyOf(text)
-    return read.some((row) => row.role === 'user' && mailIdsIn(row.text).includes(mail) && row.text.includes(body))
+    return saidIn(row).some((said) => (line !== undefined && said.split('\n').includes(line)) || (mailIdsIn(said).includes(mail) && said.includes(body)))
+  }
+
+  const isIn = (read: readonly Row[], mail: number, held: Held) => {
+    const anchored = held.after === undefined ? -1 : read.findIndex((row) => row.id === held.after)
+    return (anchored < 0 ? read : read.slice(0, anchored)).some((row) => holds(row, mail, held))
   }
 
   const forgetOldest = (ids: Set<number>) => {
@@ -87,12 +158,12 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
     if (ids.length > 0) tookInto(session, ids)
   }
 
-  const anchor = async () => (await rows({ last: 1 }))?.at(-1)?.uuid
+  const anchor = async () => (await readRows([{}], 1))[0]?.id
 
-  const keep = async (mail: number, text: string) => {
-    if (!isPlain(mail, text)) return void waiting.set(mail, { text })
+  const keep = async (mail: number, text: string, sent: Sent) => {
+    if (!isPlain(mail, text)) return void waiting.set(mail, { ...sent, text })
     const [after, pid] = await Promise.all([anchor(), processId()])
-    const held: Held = { text, ...(after === undefined ? {} : { after }), ...(pid === undefined ? {} : { pid }) }
+    const held: Held = { ...sent, text, ...(after === undefined ? {} : { after }), ...(pid === undefined ? {} : { pid }) }
     waiting.set(mail, held)
     stored.set(mail, held)
     await save()
@@ -101,6 +172,13 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
   const drop = async (mail: number) => {
     waiting.delete(mail)
     if (stored.delete(mail)) await save()
+  }
+
+  const written = async (ids: readonly number[], uuid: string, tries = 0): Promise<void> => {
+    const held = ids.flatMap((id) => waiting.get(id) ?? expected.get(id) ?? [])
+    if (held.length === 0) return
+    if ((await readRows(held)).some((row) => row.id === uuid)) return mark(ids)
+    if (tries < fileTries) claude.clock.after(fileRetryMs, () => void written(ids, uuid, tries + 1).catch((error: unknown) => claude.ui.warn('mail:held', `cmod: could not see whether a message entered the conversation: ${messageOf(error)}`)))
   }
 
   return {
@@ -112,18 +190,30 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
       stored.clear()
       storedTaken.clear()
       taken.clear()
+      seen.clear()
       loading = load(id).catch((error: unknown) => claude.ui.warn('mail:held', `cmod: could not read which messages this session holds: ${messageOf(error)}`))
       return loading
     },
-    isAccepted: (mail: number) => taken.has(mail) || waiting.has(mail),
+    answeredAgain(mail: number): boolean {
+      if (taken.has(mail)) tookInto(session, [mail])
+      return taken.has(mail) || waiting.has(mail)
+    },
+    isSeen: (mail: number) => taken.has(mail) || seen.has(mail),
     mark,
-    async enter(mail: number, text: string, deliver: () => Promise<unknown>): Promise<void> {
+    written,
+    async appended(row: Row): Promise<void> {
+      const ids = [...waiting, ...expected].filter(([mail, held]) => holds(row, mail, held)).map(([mail]) => mail)
+      for (const id of ids) seen.add(id)
+      forgetOldest(seen)
+      if (ids.length > 0) await written(ids, row.id)
+    },
+    async enter(mail: number, text: string, deliver: () => Promise<unknown>, sent: Sent = {}): Promise<void> {
       await loading
       if (taken.has(mail)) return tookInto(session, [mail])
       if (waiting.has(mail)) return
-      const before = stored.get(mail) ?? (isPlain(mail, text) ? undefined : { text })
-      if (before !== undefined && (await isShown(mail, before))) return mark([mail])
-      await keep(mail, text)
+      const before = stored.get(mail) ?? (isPlain(mail, text) ? undefined : { ...sent, text })
+      if (before !== undefined && isIn(await readRows([before]), mail, before)) return mark([mail])
+      await keep(mail, text, sent)
       try {
         await deliver()
       } catch (error) {
@@ -135,25 +225,30 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
       await loading
       const ids = mailIdsIn(text)
       if (ids.length > 0 && ids.every((id) => taken.has(id) || waiting.has(id))) return false
-      for (const id of ids) await keep(id, text)
+      const sentAt = new Date(await claude.clock.now()).toISOString()
+      for (const id of ids) await keep(id, text, { sentAt })
       return true
     },
     async check(): Promise<void> {
-      if (waiting.size === 0 && expected.size === 0) return
-      const shown: number[] = []
-      for (const [mail, held] of [...waiting, ...expected]) if (await isShown(mail, held)) shown.push(mail)
+      const open = [...waiting, ...expected]
+      if (open.length === 0) return
+      const read = await readRows(open.map(([, held]) => held))
+      const shown = open.filter(([mail, held]) => isIn(read, mail, held)).map(([mail]) => mail)
       if (shown.length > 0) await mark(shown)
     },
-    async answer(mails: readonly { readonly id: number; readonly text: string; readonly isStarting?: true }[]): Promise<Readonly<Record<number, HeldAnswer>>> {
+    async answer(mails: readonly (Sent & { readonly id: number; readonly text: string; readonly isStarting?: true })[]): Promise<Readonly<Record<number, HeldAnswer>>> {
       await loading
       const answers: Record<number, HeldAnswer> = {}
-      for (const { id, text, isStarting } of mails) {
+      const asked = mails.map(({ id, isStarting, ...sent }) => ({ id, isStarting, held: stored.get(id) ?? sent }))
+      const open = asked.filter(({ id }) => !taken.has(id))
+      const read = open.length === 0 ? [] : await readRows(open.map(({ held }) => held))
+      for (const { id, isStarting, held } of asked) {
         if (taken.has(id)) answers[id] = 'taken'
-        else if (await isShown(id, stored.get(id) ?? { text })) {
+        else if (isIn(read, id, held)) {
           await mark([id])
           answers[id] = 'taken'
         } else {
-          if (isStarting === true) expected.set(id, { text })
+          if (isStarting === true) expected.set(id, held)
           answers[id] = waiting.has(id) ? 'held' : 'not here'
         }
       }

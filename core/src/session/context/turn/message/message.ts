@@ -128,6 +128,17 @@ export function rowOfAppend(append: { readonly uuid: string; readonly door: stri
   }
 }
 
+export function saidIn(row: Row): readonly string[] {
+  if (row.type === 'user') return row.isSummary ? [] : [textOf(row.content)]
+  if (row.type !== 'attachment') return []
+  if (row.name === queuedCommand) return [textOf(row.content)]
+  return row.name === 'hook_additional_context' ? row.content.map((entry) => (typeof entry === 'string' ? entry : textOf([entry]))) : []
+}
+
+export function isNoteRow(row: Row): boolean {
+  return row.name === pluginNote
+}
+
 export const noFiles: CallFiles = { read: [], changed: [] }
 
 export function messagesOf(row: Row, isInTask: boolean): Unplaced[] {

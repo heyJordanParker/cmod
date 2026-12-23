@@ -20,7 +20,7 @@ import { TurnEnd, TurnStart } from '@cmodjs/core/src/session/context/turn/turn.j
 import { SubagentEnd, SubagentStart, type SubagentStatus } from '@cmodjs/core/src/session/subagent.js'
 import { UsageChange, type Usage } from '@cmodjs/core/src/session/session.js'
 import { createConversation, emptyConversation, metadataOf, ownerOfSpawn, searchLimit, type ContextData, type Conversation, type ConversationState, type GoalData, type SessionChange, type SessionData, type TaskData, type TurnData } from '@cmodjs/core/src/session/conversation.js'
-import { firstLine } from '@cmodjs/core/src/utils/text.js'
+import { firstLine, leadingJson } from '@cmodjs/core/src/utils/text.js'
 import { AgentId, DeviceId, MessageId, noSession, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import type { IndexReads, IndexWrites } from './history-worker.js'
 import { configRoot } from './settings.js'
@@ -420,21 +420,6 @@ export function folderOf(project: string): string {
 export function foldersIn(scope: Pick<Scope, 'project' | 'everyProject'>): string[] {
   if (!scope.everyProject) return [folderOf(scope.project)]
   return existsSync(projectsFolder()) ? readdirSync(projectsFolder(), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(projectsFolder(), entry.name)) : []
-}
-
-export function leadingJson(text: string): unknown {
-  let depth = 0
-  let isInString = false
-  for (let at = 0; at < text.length; at += 1) {
-    const char = text[at]
-    if (isInString) {
-      if (char === '\\') at += 1
-      else if (char === '"') isInString = false
-    } else if (char === '"') isInString = true
-    else if (char === '{' || char === '[') depth += 1
-    else if ((char === '}' || char === ']') && --depth === 0) return parsedRow(text.slice(0, at + 1))
-  }
-  return undefined
 }
 
 function mainTranscripts(folder: string, only?: ReadonlySet<string>): { readonly main: Transcript; readonly stat: Stats }[] {

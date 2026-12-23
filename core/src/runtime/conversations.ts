@@ -273,6 +273,7 @@ export function serveConversations({
   let permissionMode: string | undefined
   const openCalls = new Map<string, ToolCallArgs>()
   const intoTurn: (SessionSend & { readonly mail?: number })[] = []
+  const handed: typeof intoTurn = []
   const undelivered = (error: unknown) => report('send', 'Could not deliver a message to this session', error)
   let enteringPrompts = 0
   const whileEntering = async <Entered>(entered: () => Promise<Entered>): Promise<Entered> => {
@@ -436,7 +437,8 @@ export function serveConversations({
     endedTurn = { reason, at: new Date().toISOString(), ...(reason === 'failed' && failure !== undefined ? { failure } : {}), ...(reason === 'answered' && repliedWith !== undefined ? { reply: repliedWith } : {}) }
     turnMoved(false)
     if (engineTurns.has('')) endTurn({ reason: 'stopped' })({}, true)
-    for (const message of intoTurn.splice(0)) void promptWith(message)
+    const unseen = handed.splice(0).filter(({ mail: id }) => id !== undefined && !mail.isSeen(id))
+    for (const message of [...unseen, ...intoTurn.splice(0)]) void promptWith(message)
     return completed
   })
   router.add('tool.call', async (e, next) => {
@@ -448,7 +450,7 @@ export function serveConversations({
       const result = await next(e)
       if (result.deny !== undefined || intoTurn.length === 0) return result
       const taken = intoTurn.splice(0)
-      await mail.mark(taken.flatMap((each) => each.mail ?? []))
+      handed.push(...taken)
       return { ...result, context: [...(result.context ?? []), ...taken.map(({ text }) => text)] }
     } finally {
       openCalls.delete(e.tool_use_id)
@@ -606,11 +608,12 @@ export function serveConversations({
       return null
     }
     if (method === sessionActs.act) {
-      const { action, input, caller, task, mail: id } = params as { readonly action: string; readonly input: unknown; readonly caller?: string; readonly task?: string; readonly mail?: number }
+      const { action, input, caller, task, mail: id, sentAt } = params as { readonly action: string; readonly input: unknown; readonly caller?: string; readonly task?: string; readonly mail?: number; readonly sentAt?: string }
       if (!isAct(action)) throw new RpcError(rpcCodes.methodNotFound, (await unknownTo(`"${action}" action`)).message)
       if (action === 'update' && caller === undefined && isObject(input) && input['metadata'] !== undefined) throw new RpcError(rpcCodes.invalidParams, 'update takes the calling mod as its caller, the name of the metadata entry it sets.')
       if (id === undefined) return perform(caller ?? cmodPluginName, action, input, task)
-      await whileEntering(() => mail.enter(id, isObject(input) && typeof input['text'] === 'string' ? input['text'] : '', () => perform(caller ?? cmodPluginName, action, input, task, id)))
+      const { text = '', type } = (isObject(input) ? input : {}) as Partial<SessionSend>
+      await whileEntering(() => mail.enter(id, text, () => perform(caller ?? cmodPluginName, action, input, task, id), { ...(sentAt === undefined ? {} : { sentAt }), ...(type === undefined ? {} : { type }) }))
       return null
     }
     if (method === sessionActs.ui) {
@@ -1287,7 +1290,9 @@ export function serveConversations({
     const kept = await next(e)
     if (kept.deny !== undefined || session === '' || e.door === 'queue') return kept
     const cwd = e.message.type === 'assistant' ? await claude.session.cwd() : ''
-    void take(rowOfAppend({ uuid: kept.uuid, door: e.door, origin: e.origin, message: kept.message }, new Date().toISOString(), cwd), agentOf(e.agentId)).catch((error: unknown) => report('append', 'Missed a message', error))
+    const row = rowOfAppend({ uuid: kept.uuid, door: e.door, origin: e.origin, message: kept.message }, new Date().toISOString(), cwd)
+    if (e.door !== 'note' && e.agentId === undefined) void mail.appended(row).catch((error: unknown) => report('mail', 'Could not check which messages entered the conversation', error))
+    void take(row, agentOf(e.agentId)).catch((error: unknown) => report('append', 'Missed a message', error))
     return kept
   }
   router.add('session.append', recordAppend, (e, _error, next) => recordAppend(e, next))
@@ -1441,7 +1446,7 @@ export function serveConversations({
       if (type === Note) {
         const appended = await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text: modNote(caller, text) }] } })
         if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the note: ${appended.deny}`)
-        if (id !== undefined) await mail.mark([id])
+        if (id !== undefined) void mail.written([id], appended.uuid).catch((error: unknown) => report('mail', 'Could not check which messages entered the conversation', error))
         return null
       }
       const entering: SessionSend = { type, text, ...(as === Person ? { as } : {}) }
@@ -1450,21 +1455,22 @@ export function serveConversations({
         void whileEntering(() => claude.command.run(typed)).catch(undelivered)
         if (id !== undefined) await mail.mark([id])
       } else if (as === Person) void promptWith(entering)
-      else if (engineTurns.has('')) intoTurn.push({ ...entering, ...(id === undefined ? {} : { mail: id }) })
+      else if (engineTurns.has('') || intoTurn.length > 0) intoTurn.push({ ...entering, ...(id === undefined ? {} : { mail: id }) })
       else void whileEntering(() => isReady.then(async () => modsStarted(await mailDeciders())).then(() => promptWith(entering), undelivered))
       return null
     }
     if (action === 'askMail' || action === 'askMails') {
       const heardAt = new Date().toISOString()
       const answerAsk = async ({ mail: asked, process, send }: { readonly mail: Mail; readonly process?: SessionData['process']; readonly send?: unknown }) => {
-        if (send !== undefined && mail.isAccepted(asked.id)) return { sent: true, times: mailTimes.get(asked.id) }
+        if (send !== undefined && mail.answeredAgain(asked.id)) return { sent: true, times: mailTimes.get(asked.id) }
         const beforeMail: DeliveryTimes['beforeMail'][number][] = []
         const answer = await askMail(asked, process, (mod, ms) => beforeMail.push({ mod, ms }))
         const times = mailTimes.get(asked.id) ?? { heardAt, beforeMail, turnAt: new Date().toISOString() }
         mailTimes.set(asked.id, times)
         if (mailTimes.size > keptTimes) mailTimes.delete(mailTimes.keys().next().value!)
         if (send === undefined || (answer !== null && Object.keys(answer).length > 0)) return { ...answer, times }
-        await whileEntering(() => mail.enter(asked.id, (send as SessionSend).text, () => perform(caller, 'send', send, task, asked.id)))
+        const { text, type } = send as SessionSend
+        await whileEntering(() => mail.enter(asked.id, text, () => perform(caller, 'send', send, task, asked.id), { sentAt: asked.sentAt, type }))
         return { sent: true, times }
       }
       const answerOnce = (ask: Parameters<typeof answerAsk>[0]) => {
