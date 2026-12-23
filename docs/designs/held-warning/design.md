@@ -1,33 +1,33 @@
-# The Log names a mod as slow only when it usually is
+# The Log says what held a session, and that waiting is part of the time
 
 ## Problem
 
 An agent that looks for what makes typing slow reads the Log. The Log warns when one piece of a mod's work holds a session for more than 200 ms. It counts
-the time that passed, so on a full Mac it also names work that waited for a processor. Source: #th_j6rqccbntvep.
+the time that passed, so on a full Mac that time includes the wait for a processor, and the warning does not say so. Source: #th_j6rqccbntvep.
 
 - One warning named 390 ms for a line that takes 0.3 ms of processor time.
-- At #time:2026-12-23T08:04Z, 31 of the 100 entries in the Log of Jordan's Mac are this warning, seen 5,065 times. They name every mod he uses.
+- The same warning found two real faults of cmod-claude-code. Both were quick in most runs: a reply parsed on every draw, and a copy of 16,020 Board titles.
 
 > my input is still not exactly smooth inside here & is progressively worse in other sessions
 > <cite>Jordan, in #th_2dvc6yekgv24</cite>
 
-The thread asks for the mod's own processor time in the warning. **A mod can not read it.** I asked in a session of Claude Code 2.1.357: a mod has
-`performance.now` and no `process`, and Claude Code's API gives no processor time.
+**Nothing inside a session can tell the two apart.** I asked in a session of Claude Code 2.1.357: a mod has `performance.now` and no `process`, and Claude
+Code's API gives no processor time. The usual time of the work does not tell either, because both real faults were quick in most runs.
 
-What the library does see is every run of the same work. Work that is slow is slow in most runs. Work that waited is slow in a few.
+An agent can tell them apart in a minute, by running the same work on the same input alone and measuring its processor time. Today it can not, because the
+warning names only `ui.render ToolUse`, which draws every tool call there is.
 
 ## The mod library, `core`
 
 ### Capabilities
 
 ```diff
-+ - An agent reads in the Log whether a mod is usually slow at a piece of work, or was slow once.
++ - An agent reads in the Log what a mod worked on when it held a session, so it can run that work alone and see whether the mod is slow.
 ```
 
 ### Precedent
 
-hyperfine. It times a command many times, and says `Statistical outliers were detected` when a few runs took far longer, because other programs on the
-computer can cause them.
+Chrome's `[Violation] 'click' handler took 390ms`. It states the time that passed, names the handler, and blames nobody.
 
 ### API changes
 
@@ -35,9 +35,7 @@ No signature changes. The warning's text changes:
 
 ```diff
 - cmod-claude-code: held the hooks worker 390 ms in ui.render ToolGroup without yielding, which delays every mod's hooks in this session
-+ cmod-claude-code: ui.render ToolGroup held the hooks worker 390 ms, and usually takes 0.3 ms. The computer was busy, or this run had more to do
-+ cmod-claude-code: ui.render ToolGroup usually holds the hooks worker 250 ms without yielding, which delays every mod's hooks in this session
-+ cmod-claude-code: ui.render ToolGroup held the hooks worker 390 ms in one of its first 5 runs, too early to say why
++ cmod-claude-code: ui.render ToolGroup took 390 ms, any wait for a busy processor included, and every mod's hooks in this session waited. It drew toolu_01AbC, 5,120 characters. 3 of its 412 runs took over 200 ms.
 ```
 
 ### Depends on
@@ -46,49 +44,36 @@ none
 
 ## Overlaps
 
-- #th_xgqydsaojyaz makes cmod itself lighter, so fewer runs wait for a processor. This design shortens no wait.
+- #th_jwvgm3ofem45 measures from outside how much later a key shows with our mods. It finds that there is a wait. This names what to look at.
 
 ## UX changes
 
-The Log in Settings and `cmod log` show the three texts above. The two kinds of a mod's work are separate entries, so a run that waited never replaces the
-entry of work that is slow.
+The Log in Settings and `cmod log` show the new text. The same warnings appear as today, and none is left out.
 
 ## Architecture
 
-1. **One Precedent?** hyperfine.
-2. **Does it hold for the Module?** Yes. The library runs the same work again and again, as hyperfine does.
-3. **From first principles:** one time can not tell work from waiting. Many times of the same work can.
+1. **One Precedent?** Chrome's long-handler violations.
+2. **Does it hold for the Module?** Yes. The library calls each hook of a mod, as Chrome calls a page's handlers.
+3. **From first principles:** the library states what it knows, and leaves the judgment to a run that can measure it.
 4. **Does today's Architecture support it?** Yes. Every piece of a mod's work already runs through `heldFor` in `core/src/runtime/holds.ts`.
 
-- **`heldFor` keeps the times of the last 20 runs** of each piece of work, by its name, in the memory of the session.
-- **A run over 200 ms is compared with the median of the runs before it.** Over 200 ms, the work is slow. Under it, this run was the exception. With fewer
-  than 5 runs before it, the text says it is too early.
-- **Nothing is computed for a run under 200 ms** beyond keeping its time.
-
-I ran the rule on Jordan's Mac at a load of 56 to 62, in 3 processes at once:
-
-| Work | Runs | Longest | Over 200 ms | Named as slow |
-| --- | --- | --- | --- | --- |
-| 0.3 ms | 12,000 | 75 ms | 0 | 0 |
-| 5 ms | 4,500 | 233 ms | 2 | 0 |
-| 250 ms | 90 | 1,332 ms | 75 | 75 |
-
-**What it can not tell:** work of 150 ms that a full Mac always stretches past 200 ms is named as slow. It is close to the limit by itself, so the name is
-fair. A single long run with more to do, such as one very long reply, reads as an exception, and its text says so.
+- **`heldFor` gets what the work ran on from its caller,** and reads it only for a run over 200 ms: the id of the drawn message or tool call and the length
+  of its props, or the kind of Board event a listener heard. The text itself never goes in the Log.
+- **It counts the runs of each piece of work,** and those over 200 ms, in the memory of the session.
+- **It judges nothing.** Revision 1 did, by the usual time of the work, and would have cleared both real faults.
 
 ## Verification
 
-- A listener that works 250 ms in each of 10 runs: the text says it usually holds the worker.
-- A listener that takes 1 ms in 10 runs and 390 ms in the next: the text gives both numbers and calls it no fault of the mod.
-- Both in one session: the Log holds two entries.
-- A listener whose second run takes 390 ms: the text says it is too early.
-- On Jordan's Mac, a day after the release: each piece of work the Log calls slow is run alone, and takes over 100 ms there. This check is posted in
-  #th_2dvc6yekgv24, because it needs the release.
+- A draw that works 250 ms on one tool call: the text names that call, its length, and the two counts.
+- A listener of Board events that works 250 ms on one kind of event: the text names that kind.
+- 50 runs with the times of the reply fault, 3 of them over 200 ms: the Log holds the warning, with 3 of 50.
+- On Jordan's Mac: the call of one warning is read with `cmod sessions read`, drawn alone in the test kit, and its processor time is posted.
 
 ## Done when
 
-The first four checks pass as tests, and `cmod log` shows the new texts.
+The first three checks pass as tests, and the last is posted in the thread.
 
 ## Revisions
 
-1. First version.
+1. The usual time of the work decides whether the Log calls a mod slow.
+2. It decides nothing. It names what the work ran on and says the wait is included, because the usual time would have cleared two real faults.
