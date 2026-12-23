@@ -59,8 +59,9 @@ none
 
 ## Overlaps
 
-The rulebook asks `Sessions.session` for the agent on each call that changes something, 9 ms each, only because the call does not say it. It can
-read the call instead once this ships.
+The rulebook asks `Sessions.session` on each call that changes something, 9 ms each, for the agent and for who started the session. Once
+this ships, a call of an agent with nothing to check needs no question. A write by a read-only agent, an `ssh`, and a branch change still
+do, because the call does not say who started the session.
 
 ## UX changes
 
