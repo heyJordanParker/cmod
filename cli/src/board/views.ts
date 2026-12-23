@@ -196,7 +196,7 @@ export function matches(message: Message, root: Message, filters: Filters, calle
     const wanted = filters.by === 'me' ? caller.actor : filters.by.toLowerCase()
     const author = authorOf(message.by.actor)
     const under = wanted.endsWith('/') ? wanted : undefined
-    if (!(message.by.actor === wanted || author.handle.toLowerCase() === wanted || message.by.principal === wanted || (under !== undefined && (message.by.actor.startsWith(under.slice(0, -1)) || author.handle.toLowerCase().startsWith(under))))) return false
+    if (!(message.by.actor === wanted || author.handle.toLowerCase() === wanted || author.name.toLowerCase() === wanted || message.by.principal === wanted || (under !== undefined && (message.by.actor.startsWith(under.slice(0, -1)) || author.handle.toLowerCase().startsWith(under))))) return false
   }
   if (filters.mentions !== undefined) {
     const mentioned = mentionsOf(message.text)

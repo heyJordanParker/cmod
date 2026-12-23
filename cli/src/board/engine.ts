@@ -423,9 +423,23 @@ export function createLocalBoard(options: BoardOptions) {
 
   const assignedTo = (task: Task, by: By) => task.for !== null && (canonOf(by.actor) === canonOf(task.for) || canonOf(by.actor).startsWith(`${canonOf(task.for)}/`))
 
-  const actorIdOf = (value: string | null): string | null => (value === null ? null : namedActor(value))
+  const agentIdShape = /^(?:ag_[a-z0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/.+)?$/
 
-  const causesFor = (value: unknown, self: string | null): Cause[] => causesOf(value, self, { log: place.log, device: device.device, authorOf, actorOf: (named) => namedActor(named), endOf })
+  // What a caller typed to name an agent: its whole id, even before its first post, or its short id or its name, in any case, as the agents that posted here hold it.
+  const agentNamed = (typed: string): string => {
+    const wanted = (typed.startsWith(`${person}+`) ? typed.slice(person.length + 1) : typed).trim().toLowerCase()
+    if (wanted === person) return person
+    const posters = [...new Set([...place.log.messages.values()].map((message) => message.by.actor))].filter((actor) => actor !== person)
+    if (posters.includes(`${person}+${wanted}`)) return `${person}+${wanted}`
+    if (agentIdShape.test(wanted)) return namedActor(wanted)
+    const found = posters.filter((actor) => [authorOf(actor).handle, authorOf(actor).name].some((word) => word.toLowerCase() === wanted))
+    if (found.length === 1) return found[0] as string
+    return refuse('invalid_request', 400, found.length === 0 ? `${typed}: no agent of that id, short id, or name has posted on the Board. Name its id, such as person+ag_...` : `${typed}: ${found.length} agents have that name. Name one by its id: ${found.join(', ')}`)
+  }
+
+  const actorIdOf = (value: string | null): string | null => (value === null ? null : agentNamed(value))
+
+  const causesFor = (value: unknown, self: string | null): Cause[] => causesOf(value, self, { log: place.log, device: device.device, authorOf, actorOf: agentNamed, endOf })
 
   const blockerKeysOf = (value: unknown): string[] =>
     (Array.isArray(value) ? value : [value]).map((each) => {
@@ -433,7 +447,7 @@ export function createLocalBoard(options: BoardOptions) {
       if (typeof each !== 'string' || each.trim() === '') return refuse('invalid_request', 400, 'by: name a person, an agent, a thread, a reply, or a check')
       const named = each.trim().replace(/^[#@]/, '')
       if (named === person || named.toLowerCase() === authorOf(person).handle.toLowerCase()) return person
-      return place.log.messages.has(named) || named.startsWith('th_') ? named : canonOf(namedActor(named))
+      return place.log.messages.has(named) || named.startsWith('th_') ? named : canonOf(agentNamed(named))
     })
 
   const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string }, keeps: (root: string) => boolean = () => true) =>
