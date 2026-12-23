@@ -3658,6 +3658,29 @@ test("a turn that ends into the next one at once keeps the mark of a post it too
   expect([between, next, rested, await shownIn(board, post.id)]).toEqual([[mine(worker)], [mine(worker)], [], []])
 })
 
+test('a post a session took before cmod serve restarted keeps its mark while that session works, and a session at rest has none after the restart', async () => {
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-'))
+  folders.push(store)
+  const clock = fakeClock()
+  const queue = queueOf(clock)
+  const first = await boardOn({ store, clock, sessions: queue.sessions })
+  const working = await first.board.post(null, 'dev', `@[${mine(worker)}] one`)
+  const resting = await first.board.post(null, 'dev', `@[${mine(lead)}] two`)
+  queue.run(worker)
+  queue.run(lead)
+  queue.hold(working.id, worker)
+  queue.hold(resting.id, lead)
+  queue.mails[0] = { ...(queue.mails[0] as { post: string; session: string; at: string }), state: 'taken', at: new Date(clock.now()).toISOString() }
+  queue.mails[1] = { ...(queue.mails[1] as { post: string; session: string; at: string }), state: 'taken', at: new Date(clock.now()).toISOString() }
+  await clock.advance(1_000)
+
+  queue.turns.set(lead, { isOpen: false, endedAt: clock.now() })
+  const again = await boardOn({ store, clock, sessions: queue.sessions })
+  await clock.advance(1_000)
+
+  expect([await shownIn(again.board, working.id), await shownIn(again.board, resting.id)]).toEqual([[mine(worker)], []])
+})
+
 test('a thread shows no agent for a post that still waits in the queue, or whose session is gone', async () => {
   const clock = fakeClock()
   const queue = queueOf(clock)
