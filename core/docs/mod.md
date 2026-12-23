@@ -313,7 +313,26 @@ With a `level`, the line is a failure the mod works around and goes on past, and
 mod.log(`The rule ${name} did not load, so ${mod.name} skips it: ${messageOf(error)}`, { level: 'error' })
 ```
 
-Every mod of a session runs its hooks in one worker, and Claude Code restarts that worker, every mod in it, when it answers no heartbeat for 20 s. So cmod times each listener, hook, slash command, tool, draw, and provider call from its start to its first `await`, as Chrome's Long Tasks time a script, and writes a warning to the Log for each one that holds the worker past 200 ms, a `ui.render` hook named with its component: `<mod>: held the hooks worker <ms> ms in <listener> without yielding, which delays every mod's hooks in this session`. Work after an `await` is not timed, so split a long loop with `await` between its parts.
+Every mod of a session runs its hooks in one worker, and Claude Code restarts that worker, every mod in it, when it answers no heartbeat for 20 s. So cmod times each listener, hook, slash command, tool, draw, and provider call from its start to its first `await`, as Chrome's Long Tasks time a script, and writes a warning to the Log for each one that holds the worker past 200 ms, a `ui.render` hook named with its component: `<mod>: <listener> took <ms> ms, any wait for a busy processor included, and every mod's hooks in this session waited. This time does not show that the mod is slow. To find out, run this work alone on every input this session gave it, with the data the mod holds, and measure its processor time.` Work after an `await` is not timed, so split a long loop with `await` between its parts.
+
+To find out whether a mod is slow, draw each message of a session in the test kit and read the processor time the draw used. The first draw loads code, so each message is drawn four times and the quickest of the last three counts:
+
+```ts
+const tested = testMod(myMod)
+const used: number[] = []
+const draw = async () => {
+  const before = process.cpuUsage()
+  await tested.lines(BelowPrompt)
+  const { user, system } = process.cpuUsage(before)
+  return (user + system) / 1000
+}
+for (const message of messages) {
+  await tested.add(message)
+  await draw()
+  used.push(Math.min(await draw(), await draw(), await draw()))
+}
+console.log(`the slowest draw used ${Math.max(...used)} ms of processor time`)
+```
 
 ### Hotkeys
 
