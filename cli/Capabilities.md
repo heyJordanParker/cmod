@@ -11,6 +11,7 @@
 - A mod author can create a mod.
 - A mod author can work on a mod in the sessions of its own folder.
 - A mod author can try a build of a mod in one session.
+- A mod author can start a session with every other plugin off.
 - A mod author can check a mod, and gets a fix for each failure.
 - A mod author can publish a mod.
 - A mod author can run a program of the mod for every session.
@@ -29,10 +30,12 @@
 - A person can read why a session ended.
 - A person can see which session started another.
 - A person can read what a session cost and did.
+- A person can see what work cost by Board task, agent, project, or day.
 - An agent can do all of this too.
 - An agent can see which session it runs in.
 - An agent can wait for a session, and follow what happens in it.
 - An agent can use a tool, a screen, or the terminal of another session.
+- An agent can reload a session's plugins and Skills.
 - An agent can script sessions in TypeScript.
 - An app can keep a copy of a session, and bring it back.
 
@@ -44,6 +47,7 @@
 - A person can hand a task to an agent, and see who has it.
 - A person can schedule a post.
 - A person can see what waits for their answer.
+- A person can see which posts they have not opened.
 - A person can choose which threads reach their inbox, and clear any of them.
 - A person can post in a thread, and an agent gets it.
 - An agent can do all of this too.
