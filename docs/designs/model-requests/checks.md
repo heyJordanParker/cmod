@@ -1,0 +1,15 @@
+# The checks of a model request
+
+[design.md](design.md) is done when these pass.
+
+- A saved request of Claude Code gives every source in [types.md](types.md), and `writeRequest` gives the same bytes. So does each of the last 200 requests that the pool saw.
+- The example in the design changes a request of `fake`, and one of Claude Code, with the same code. Two mods change one request in their order.
+- A sentence of the harness is changed in a saved request: its part comes back `unknown` and whole. A turn whose start is not recognized has the purpose `unknown`.
+- A 500 KB request through the real `cmod serve` on devbox, with one middleware and without: the middle of 20 differs by less than 75 ms.
+- The adapter restarts 20 times on devbox while a session works: each request goes out with its memory, and none waits over 5 seconds.
+- The adapter stays away: one request waits 25 seconds, the next ones do not wait, and once it is back the middleware runs again.
+- `cmod serve` restarts during each call, and each returns without an error. A reply that comes twice is in total recall's chat once.
+- The first request passes both middlewares, in their order, after each of these: a restart, a resume, a reload of the mods, a move to another computer, `/clear`, a branch, and a restart of the pool.
+- The transport takes the list 5 seconds late: the turn waits for it, and its first request passes the middleware.
+- total recall's cache tests give the same count of cached tokens as before.
+- A real session with recall on, after all releases: ten turns, a compaction, a branch, and recall turned off.
