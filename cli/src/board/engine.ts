@@ -22,7 +22,7 @@ export type Acting = { readonly by: By; readonly author: Author }
 export type BoardOptions = {
   readonly store: string
   readonly database: Database
-  readonly runs?: (session: string) => Promise<boolean>
+  readonly works?: (session: string) => Promise<boolean>
   readonly device: string
   readonly now: () => number
   readonly after: (ms: number, run: () => unknown) => void
@@ -362,14 +362,15 @@ export function createLocalBoard(options: BoardOptions) {
     const expire = () => {
       const claim = current()
       if (claim === undefined || Date.parse(claim.until) + graceMs - now() > 1000) return
-      return write(target, [{ type: 'task.expired', payload: { id, thread: id, epoch } }])
+      const assignee = target.log.messages.get(id)?.task?.for ?? claim.actor
+      return write(target, [{ type: 'task.expired', payload: { id, thread: id, epoch } }, { type: 'task.ready', payload: { id, thread: id, for: assignee } }])
     }
     after(Math.max(Date.parse(until) - now() - renewAheadMs, 0), async () => {
       const claim = current()
       if (claim === undefined || Date.parse(claim.until) !== Date.parse(until)) return undefined
       after(Math.max(Date.parse(until) + graceMs - now(), 0), expire)
       const profile = claim.actor.startsWith(`${person}+`) ? claim.actor.slice(person.length + 1) : undefined
-      if (profile !== undefined && (await options.runs?.(profile)) === true) {
+      if (profile !== undefined && (await options.works?.(profile)) === true) {
         await write(target, [{ type: 'task.renewed', payload: { id, thread: id, epoch, until: new Date(now() + leaseMs).toISOString(), by: byOf(profile) } }])
       }
       return undefined

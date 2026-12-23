@@ -472,6 +472,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         const session = instanceOf(given)
         return SessionId.is(session) && (runs(session) || routing.registeredSession(session) !== undefined)
       },
+      works: async (given) => {
+        const sessions = agentIdPattern.test(given) ? mail.computer.agentSessions(given) : [given]
+        return (await Promise.all(sessions.map(async (session) => SessionId.is(session) && (await routing.works(session))))).includes(true)
+      },
       wake: ({ session, text, post, key, byPerson }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${routing.agentOf(SessionId.parse(session))}` }), ...(byPerson === undefined ? {} : { byPerson }) }),
       holds: async (given) => {
         const session = routing.resolvedSession(SessionId.parse(given))

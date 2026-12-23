@@ -42,6 +42,7 @@ export type BoardSessions = {
   readonly agentRecords?: (sinceMs: number) => readonly (readonly [session: string, agent: string, atMs: number])[]
   readonly actingAs?: (session: string) => string
   readonly runs?: (session: string) => Promise<boolean>
+  readonly works?: (session: string) => Promise<boolean>
   readonly projects?: () => Promise<readonly string[]>
   readonly mailsOf?: (post: string) => readonly { readonly session: string; readonly state: string; readonly at: string }[]
   readonly turnOf?: (session: string) => { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined
@@ -296,7 +297,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let hasScheduler = false
   const closing = new AbortController()
   const opened = (async () => {
-    engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(sessions.runs === undefined ? {} : { runs: sessions.runs }) })
+    engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(sessions.works === undefined ? {} : { works: sessions.works }) })
     isEngineSet = true
     inbox = createInbox({ stream: engine.stream, store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), postKeys: engine.postKeys, authorOf, canon, report, changed: (reader, thread, change) => options.told?.(aliases.out({ cursor: cursorText({}), type: 'inbox.changed', createdAt: new Date(now()).toISOString(), payload: { thread, change, reader }, actor: boardActor })) })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: sessions.holds, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })

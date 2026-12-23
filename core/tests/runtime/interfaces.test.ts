@@ -8178,3 +8178,18 @@ test('turns read from outside close a turn the running session ended, also when 
 
   expect(await connect().request<unknown>(methodName(sessionsInterface, 'read'), ['worker', 'turns', {}])).toEqual([{ ...stopped, closedAt: '2026-12-23T10:01:00.000Z', reason: 'stopped' }, running])
 })
+
+test('a session works while its turn runs, waits at a question, or has a background command, and not once it is idle', async () => {
+  const { fetch, serve } = servedComputer({}, {}, { computer: { ...noSessions, status: () => ({ process: { pid: 7, startedAt: '2026-12-23T10:00:00.000Z' } }) } })
+  const plugin = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  await plugin.request('$/registerSession', { session: 'worker', project: '/work/app', cwd: '/work/app' })
+  const told = [{ status: 'busy' }, { status: 'waiting', waitingFor: { dialog: 'permission_prompt' } }, { status: 'idle', hasBackgroundWork: true }, { status: 'idle', hasBackgroundWork: false }]
+
+  const works: boolean[] = []
+  for (const status of told) {
+    await plugin.request('$/status', { session: 'worker', ...status })
+    works.push(await serve.works(SessionId.parse('worker')))
+  }
+
+  expect(works).toEqual([true, true, true, false])
+})
