@@ -51,13 +51,13 @@ its work is done, and it stays while a pane shows it or it holds text the person
   message still waits.
 - **The computer comes back:** the tab becomes the live session, by itself. The session gets the waiting messages in the order he sent them, so he sees them there and it
   answers. A session that sleeps is opened first.
-- **He is typing at that moment:** the text he has not sent stands in the message box of the live session, unsent, as keys typed while a pane wakes its session do today.
+- **He is typing at that moment:** the tab stays, and the line says `Jordans-Mac-Studio is on. Enter sends this and opens the session.` An emptied box opens it too.
 - **It was moved while he looked:** the tab becomes the live session on its new computer in the same way.
 
 `follow` in `cli/src/attach.ts` already draws an ended session and attaches once it runs. It gets the box and the backup's messages.
 
 **Checks,** red first, in `cli/tests/attach.test.ts`: the tab of an offline session shows its messages, the line, and the box, with no error. A message sent there waits
-once. When the computer is back, the tab attaches, that message is in the session, and text not sent yet is in its message box, unsent.
+once. When the computer is back, the tab attaches with that message in the session, and with text in the box it attaches only after Enter.
 
 **What anyhost's session commands become:**
 
