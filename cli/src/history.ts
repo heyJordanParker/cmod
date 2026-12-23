@@ -422,6 +422,19 @@ export function foldersIn(scope: Pick<Scope, 'project' | 'everyProject'>): strin
   return existsSync(projectsFolder()) ? readdirSync(projectsFolder(), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(projectsFolder(), entry.name)) : []
 }
 
+export function sessionRootOf({ transcriptPath, cwd, project }: Pick<IndexedSession, 'transcriptPath' | 'cwd' | 'project'>): string {
+  const folder = dirname(transcriptPath)
+  const isRoot = (each: unknown): each is string => typeof each === 'string' && folderOf(each) === folder
+  const roots = [cwd, project].filter(isRoot)
+  if (roots.length === 0)
+    readLines(transcriptPath, 0, sizeOf(transcriptPath), (line) => {
+      const each = line.bytes.includes('"cwd"') ? parsedRow(line.bytes.toString('utf8'))?.['cwd'] : undefined
+      if (isRoot(each)) roots.push(each)
+      return true
+    })
+  return roots.at(-1) ?? (cwd || project)
+}
+
 function mainTranscripts(folder: string, only?: ReadonlySet<string>): { readonly main: Transcript; readonly stat: Stats }[] {
   if (!existsSync(folder)) return []
   return (only === undefined ? readdirSync(folder) : [...only].map((session) => `${session}.jsonl`).filter((name) => existsSync(join(folder, name))))
