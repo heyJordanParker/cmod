@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     branches: ['release-*']
+    paths-ignore: ['.claude-plugin/marketplace.json']
 
 permissions:
   contents: write
