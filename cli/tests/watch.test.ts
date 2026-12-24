@@ -69,7 +69,7 @@ test.concurrent("cmod watch starts no Claude Code for a change to a file Claude 
   const root = join(home, 'Developer/demo-checkout')
   await writeFiles(root, { ...demoHooks, 'src/other.ts': 'export const other = 1\n' })
   await writeLinked(home, root)
-  await writeFiles(home, { 'bin/claude': '#!/bin/sh\necho "$@" >> "$HOME/claude-ran"\nexit 0\n' })
+  await writeFiles(home, { 'bin/claude': '#!/bin/sh\n[ "$1 $2" = "plugin list" ] && echo "[]" && exit 0\necho "$@" >> "$HOME/claude-ran"\nexit 0\n' })
   const pluginsChanged = await storeChanges(home, 'plugins')
   const watching = await watchingFolders(home, root)
 

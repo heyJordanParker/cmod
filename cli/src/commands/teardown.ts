@@ -9,9 +9,8 @@ import { removeHerdrMod } from '../herdr.js'
 import { runStep } from '../process.js'
 import { removeData, removeProgram } from '../program.js'
 import { startProgress, type Progress } from '../progress.js'
-import { unlinkRules } from '../rules.js'
 import { removeServices } from '../service.js'
-import { modBindings, restoreSettings, unbindKeys } from '../settings.js'
+import { withHarness } from '../harness-client.js'
 import { modLock, revokeApprovals, storePath, takeLock } from '../store.js'
 import { removeTailnet } from '../tailnet.js'
 import { holdSignals, printEvent, printFailure, stepEnvironment, uninterruptible } from './setup.js'
@@ -103,11 +102,12 @@ async function removeSetup(record: InstallRecord, emit: (event: RunnerEvent) => 
       return 1
     }
   }
-  await unbindKeys(await modBindings(record.name, record.keys))
-  await restoreSettings(record.name)
+  await withHarness('cmod teardown', async (harness) => {
+    await harness.bindKeys({ name: record.name }, [])
+    await harness.changeSettings({ name: record.name }, [])
+  })
   if (record.program !== null) await removeProgram(record.program)
   await removeData(record.name)
-  await unlinkRules(record.name)
   await revokeApprovals(record.name)
   await rm(recordPath(store, record.name))
   await rm(folder, { recursive: true, force: true })

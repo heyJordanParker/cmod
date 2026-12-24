@@ -1,11 +1,9 @@
 import { parseArgs } from 'node:util'
-import { parse } from 'jsonc-parser'
 import { isCombo } from '@cmodjs/core/src/hotkeys.js'
-import { boundCombos, hotkeyCommand, readRecord, storeFolder, writeRecord } from '@cmodjs/core/src/records.js'
-import { installedPlugins } from '../harness-client.js'
-import { readText, tilde, writeAtomically } from '../files.js'
+import { hotkeyCommand, readRecord, storeFolder, writeRecord } from '@cmodjs/core/src/records.js'
+import { installedPlugins, modHotkeys, withHarness } from '../harness-client.js'
+import { readText, writeAtomically } from '../files.js'
 import { readPlugin, type Plugin } from '../plugin.js'
-import { bindKeys, keybindingsPath, unbindKeys } from '../settings.js'
 import { modLock, takeLock } from '../store.js'
 
 export const summary = "List a mod's hotkeys, bind one to another combo, or put one back on its default, as Settings does."
@@ -36,7 +34,7 @@ export async function run(argv: string[]): Promise<number> {
   if (action === 'set' && !isCombo(combo)) throw new Error(`${combo} is not a combo. Give one or two of ctrl, alt, shift, meta in that order, then a key, such as ctrl+q or ctrl+shift+k.`)
   const plugin = await readPlugin(argument.includes('/') ? argument : await installedRoot(argument))
   if (action === 'list') {
-    const bound = boundCombos(parse((await readText(keybindingsPath())) ?? '{}'))
+    const bound = new Map((await withHarness('cmod hotkeys', (harness) => harness.hotkeys())).map(({ combo, command }) => [command, combo]))
     for (const [name, { title, default: initial }] of Object.entries(plugin.steps.hotkeys ?? {})) process.stdout.write(`${name}  ${bound.get(hotkeyCommand(plugin.name, name)) ?? 'none'}  ${title}${initial === undefined ? '' : `  (default ${initial})`}\n`)
     return 0
   }
@@ -63,8 +61,10 @@ async function reset(plugin: Plugin, hotkey: string): Promise<void> {
   if (initial.default !== undefined) return rebind(plugin, hotkey, initial.default)
   const store = storeFolder(process.env)
   const command = hotkeyCommand(plugin.name, hotkey)
-  const current = boundCombos(parse((await readText(keybindingsPath())) ?? '{}')).get(command)
-  if (current !== undefined) await unbindKeys({ [current]: command })
+  await withHarness('cmod hotkeys', async (harness) => {
+    const before = await modHotkeys(harness, plugin.name)
+    await harness.bindKeys({ name: plugin.name }, before.filter((key) => key.command !== command))
+  })
   const record = await readRecord(readText, store, plugin.name)
   if (record !== undefined) await writeRecord(writeAtomically, store, { ...record, keys: Object.fromEntries(Object.entries(record.keys).filter(([, each]) => each !== command)) })
   process.stdout.write(`Unbound ${initial.title} for ${plugin.name}.\n`)
@@ -77,17 +77,18 @@ async function rebind(plugin: Plugin, hotkey: string, combo: string): Promise<vo
   const title = declared[hotkey]?.title
   if (title === undefined) throw new Error(`${plugin.name} has no hotkey ${hotkey}. Its hotkeys are: ${Object.keys(declared).join(', ') || 'none'}.`)
   const command = hotkeyCommand(plugin.name, hotkey)
-  const current = boundCombos(parse((await readText(keybindingsPath())) ?? '{}')).get(command)
-  const old: Record<string, string> = current === undefined ? {} : { [current]: command }
-  await unbindKeys(old)
-  const { bound, kept } = await bindKeys({ [combo]: command })
-  if (kept.length > 0) {
-    await bindKeys(old)
-    throw new Error(`${combo} already runs something else in ${tilde(keybindingsPath())}. Pick another combo.`)
-  }
+  const bound = await withHarness('cmod hotkeys', async (harness) => {
+    const before = await modHotkeys(harness, plugin.name)
+    const result = await harness.bindKeys({ name: plugin.name }, [...before.filter((key) => key.command !== command), { combo, command }])
+    if (result.kept.some((key) => key.command === command)) {
+      await harness.bindKeys({ name: plugin.name }, before)
+      throw new Error(`${combo} already runs something else. Pick another combo.`)
+    }
+    return result.bound
+  })
   if (record !== undefined) {
     const others = Object.fromEntries(Object.entries(record.keys).filter(([, each]) => each !== command))
-    await writeRecord(writeAtomically, store, { ...record, keys: { ...others, ...bound } })
+    await writeRecord(writeAtomically, store, { ...record, keys: { ...others, ...Object.fromEntries(bound.filter((key) => key.command === command).map((key) => [key.combo, key.command])) } })
   }
   process.stdout.write(`Bound ${combo} to ${title} for ${plugin.name}.\n`)
 }

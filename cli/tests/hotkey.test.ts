@@ -35,7 +35,7 @@ test('setup binds the mod hotkeys in the Chat bindings, keeps a combo the person
 
   const result = await cmod(home, 'setup', root, '--events')
 
-  expect(result.stdout).toBe('log ~/.claude/keybindings.json binds ctrl+k to "chat:clearInput", so it stays, and the demo hotkey clear has no combo. Pick one for it in Settings.\ndone demo 0.1.0\n')
+  expect(result.stdout).toBe('log ctrl+k already runs something else, so it stays, and the demo hotkey clear has no combo. Pick one for it in Settings.\ndone demo 0.1.0\n')
   expect(JSON.parse(await readFile(keybindings(home), 'utf8'))).toEqual({ bindings: [{ context: 'Chat', bindings: { 'ctrl+k': 'chat:clearInput', 'shift+tab': 'command:demo--cycle', 'alt+m': 'command:demo--review' } }] })
   expect((await readRecord(readText, join(home, '.local/share/cmod'), 'demo'))?.keys).toEqual({ 'shift+tab': 'demo--cycle', 'alt+m': 'demo--review' })
 
@@ -80,21 +80,6 @@ test('setup of a folder Claude Code does not list binds none of its hotkeys, bec
   expect(await readFile(keybindings(home), 'utf8')).toBe(before)
 })
 
-test('an update from cmod 3 moves the key its record bound to a slash command onto the hotkey that declares that combo', async () => {
-  const home = await temporaryHome()
-  const root = await createHotkeysMod(home, { review })
-  await cmod(home, 'setup', root, '--events')
-  const recordFile = join(home, '.local/share/cmod/records/demo.json')
-  const record = JSON.parse(await readFile(recordFile, 'utf8'))
-  await writeFiles(home, { '.local/share/cmod/records/demo.json': JSON.stringify({ ...record, keys: { 'alt+m': 'review-demo' } }), '.claude/keybindings.json': '{ "bindings": [{ "context": "Chat", "bindings": { "alt+m": "command:review-demo" } }] }\n' })
-  await writeFiles(root, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0' }) })
-
-  const result = await cmod(home, 'setup', root, '--events')
-
-  expect(result.stdout).toBe('done demo 0.2.0\n')
-  expect(JSON.parse(await readFile(keybindings(home), 'utf8'))).toEqual({ bindings: [{ context: 'Chat', bindings: { 'alt+m': 'command:demo--review' } }] })
-})
-
 test('cmod hotkeys set moves a hotkey to another combo, an update keeps it, and a combo taken by something else fails', async () => {
   const home = await temporaryHome()
   const root = await createHotkeysMod(home, { cycle, review })
@@ -107,7 +92,7 @@ test('cmod hotkeys set moves a hotkey to another combo, an update keeps it, and 
   await cmod(home, 'setup', root, '--events')
 
   expect(moved.stdout).toBe('Bound ctrl+e to Switch mode for demo.\n')
-  expect(taken.stderr).toBe('cmod hotkeys: ctrl+k already runs something else in ~/.claude/keybindings.json. Pick another combo.\n')
+  expect(taken.stderr).toBe('cmod hotkeys: ctrl+k already runs something else. Pick another combo.\n')
   expect(JSON.parse(await readFile(keybindings(home), 'utf8'))).toEqual({ bindings: [{ context: 'Chat', bindings: { 'ctrl+k': 'chat:clearInput', 'alt+m': 'command:demo--review', 'ctrl+e': 'command:demo--cycle' } }] })
   expect((await readRecord(readText, join(home, '.local/share/cmod'), 'demo'))?.keys).toEqual({ 'ctrl+e': 'demo--cycle', 'alt+m': 'demo--review' })
 })

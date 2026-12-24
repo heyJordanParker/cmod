@@ -90,8 +90,8 @@ if (name === '--version' || name === '-v') {
   } else {
     try {
       process.exitCode = await command.run(argv)
-      if (process.exitCode === 0 && changesRules.includes(name)) {
-        const { syncRules } = await import('./rules.js')
+      if (process.exitCode === 0 && changesRules.includes(name) && (await import('./adapters.js')).isAdapterInstalled()) {
+        const { syncRules } = await import('./harness-client.js')
         const { placed, removed } = await syncRules(process.cwd())
         if (!changesPlugins.includes(name) && placed.length + removed.length > 0) await (await import('./store.js')).markStoreChanged('plugins')
       }

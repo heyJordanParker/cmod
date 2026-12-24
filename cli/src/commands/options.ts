@@ -1,17 +1,13 @@
 import { existsSync, realpathSync } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { applyEdits, modify } from 'jsonc-parser'
-import { configFolders, isObject } from '@cmodjs/core/src/records.js'
-import { optionsOf, projectOptionsOf, type Options } from '@cmodjs/core/src/options.js'
-import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
-import { messageOf } from '@cmodjs/core/src/utils/text.js'
+import { configFolders } from '@cmodjs/core/src/records.js'
+import { optionsOf, projectOptionsOf } from '@cmodjs/core/src/options.js'
 import { configurePlugin, installedPlugins, type InstalledPlugin } from '../harness-client.js'
 import { indexedProjects, openHistory } from '../history.js'
 import { isGuarded } from '../repository.js'
 import { capture } from '../process.js'
-import { indentation, settingsPath } from '../settings.js'
 import { manifestOptions } from './install.js'
 
 export const summary = "Print a mod's option values at each level, or set one of yours."
@@ -78,39 +74,19 @@ async function unsetOption(name: string, key: string): Promise<number> {
   const declared = await manifestOptions(installed.installPath)
   if (!Object.hasOwn(declared, key)) throw new Error(`${installed.name} has no option ${key}. Its options are: ${Object.keys(declared).join(', ') || 'none'}.`)
   if (optionsOf(declared)[key]?.type === 'secret') throw new Error(`${key} is a secret option, which Claude Code keeps in the system keychain, so cmod options unset leaves it.`)
-  const text = await readFile(settingsPath(), 'utf8').catch(ifMissing(undefined))
-  const configured = text === undefined ? undefined : readJsonText(text)
-  const given = isObject(configured) && isObject(configured['pluginConfigs']) ? configured['pluginConfigs'][installed.id] : undefined
-  if (text !== undefined && isObject(given) && isObject(given['options']) && Object.hasOwn(given['options'], key)) {
-    await writeFile(settingsPath(), applyEdits(text, modify(text, ['pluginConfigs', installed.id, 'options', key], undefined, { formattingOptions: indentation(text) })))
-  }
+  await configurePlugin(installed.id, installed.installPath, { [key]: null })
   process.stdout.write(`Unset ${key} for ${installed.name}.\n`)
   return 0
 }
 
-function readJsonText(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch (error) {
-    throw new Error(`${settingsPath()} is not JSON (${messageOf(error)}). Fix it, then run cmod options again.`)
-  }
-}
-
-async function personOptionsOf(installed: InstalledPlugin, declared: Options): Promise<Record<string, unknown>> {
-  const settings = await readJson(settingsPath())
-  const configs = isObject(settings) && isObject(settings['pluginConfigs']) ? settings['pluginConfigs'][installed.id] : undefined
-  const given = isObject(configs) ? configs['options'] : undefined
-  return isObject(given) ? Object.fromEntries(Object.entries(given).filter(([key]) => declared[key] !== undefined && declared[key].type !== 'secret')) : {}
-}
-
-export async function personOptions(installed: InstalledPlugin): Promise<Record<string, unknown>> {
-  return personOptionsOf(installed, optionsOf(await manifestOptions(installed.installPath)))
+export function personOptions(installed: InstalledPlugin): Record<string, unknown> {
+  return installed.options
 }
 
 async function printOptions(name: string, values: { readonly project?: readonly string[]; readonly json: boolean }): Promise<number> {
   const installed = await installedPlugin(name)
   const declared = optionsOf(await manifestOptions(installed.installPath))
-  const person = await personOptionsOf(installed, declared)
+  const person = personOptions(installed)
   const named = values.project?.map((folder) => resolve(folder))
   const indexed = named === undefined ? indexedProjects(openHistory()) : []
   const roots = named ?? indexed.filter((root) => !isGuarded(root))
@@ -147,16 +123,6 @@ function hasOptionsAbove(name: string, folder: string): boolean {
 async function gitRootOf(folder: string): Promise<string> {
   const { exitCode, stdout } = await capture(['git', '-C', folder, 'rev-parse', '--show-toplevel'])
   return exitCode === 0 && stdout.trim() !== '' ? stdout.trim() : folder
-}
-
-async function readJson(path: string): Promise<unknown> {
-  const text = await readFile(path, 'utf8').catch(ifMissing(undefined))
-  if (text === undefined) return undefined
-  try {
-    return JSON.parse(text)
-  } catch (error) {
-    throw new Error(`${path} is not JSON (${messageOf(error)}). Fix it, then run cmod options again.`)
-  }
 }
 
 function levelLines(person: Readonly<Record<string, unknown>>, projects: Readonly<Record<string, Readonly<Record<string, unknown>>>>): string {

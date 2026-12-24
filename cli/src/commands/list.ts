@@ -7,7 +7,6 @@ import { withHarness } from '../harness-client.js'
 import { readText } from '../files.js'
 import { readPlugin, usesCmod, type Plugin } from '../plugin.js'
 import { serviceNames, stoppedServices } from '../service.js'
-import { linkedFolders } from '../settings.js'
 import { recordNames } from '../store.js'
 
 export const summary = 'List every plugin Claude Code has, and what cmod set up.'
@@ -81,17 +80,6 @@ export async function listRows(held: readonly HarnessPlugin[]): Promise<Row[]> {
     const stopped = mod === undefined ? [] : await stoppedServices(mod.name)
     const stopping = stopped.map(({ program, reason }) => `, stopped ${program}: ${reason}`).join('')
     rows.push({ name: installed.id, version: mod?.version ?? installed.version, state: `${origin}${state}${serving}${stopping}`, unsatisfied: installed.unsatisfied, ...(installed.projectPath === undefined ? {} : { projectPath: installed.projectPath }), ...foldersOf(root, mod), ...(services.length === 0 ? {} : { services }), ...(stopped.length === 0 ? {} : { stopped }) })
-  }
-  for (const folder of await linkedFolders()) {
-    if (!existsSync(`${folder}/.claude-plugin/plugin.json`)) {
-      rows.push({ name: folder, version: '', state: 'linked, but the folder holds no plugin: run cmod unlink on it', unsatisfied: [] })
-      continue
-    }
-    const plugin = await readPlugin(folder)
-    if (loadedRoots.has(plugin.root)) continue
-    shown.add(plugin.name)
-    const mod = (await usesCmod(plugin.root, plugin.name)) ? plugin : undefined
-    rows.push({ name: plugin.name, version: plugin.version, state: `linked from ${plugin.root}, but claude plugin list does not show it`, unsatisfied: [], ...foldersOf(plugin.root, mod) })
   }
   for (const name of await recordNames()) {
     if (shown.has(name)) continue

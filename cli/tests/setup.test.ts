@@ -562,6 +562,7 @@ async function createMarketplaceMod(home: string, settings: Record<string, unkno
     '.claude/plugins/cache/demo-market/demo/0.1.0/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
     '.claude/plugins/cache/demo-market/demo/0.1.0/package.json': JSON.stringify({ name: 'demo', cmod: { install: './setup/install.sh' } }),
     '.claude/plugins/cache/demo-market/demo/0.1.0/setup/install.sh': '#!/bin/sh\n',
+    '.claude/plugins/installed_plugins.json': JSON.stringify({ version: 2, plugins: { 'demo@demo-market': [{ scope: 'user', installPath: root, version: '0.1.0' }] } }),
     '.claude/plugins/known_marketplaces.json': JSON.stringify(known),
     '.claude/settings.json': `${JSON.stringify(settings, null, 2)}\n`,
   })
