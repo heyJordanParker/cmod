@@ -761,6 +761,17 @@ test.concurrent("a service whose program was ready and exits with 0, as for an u
   expect([exits, existsSync(starts), (await cmod(home, 'log')).stdout.includes('failed to start')]).toEqual([[0, 0, 0, 0, 0], false, false])
 })
 
+test.concurrent('a service whose program exits with 0 before it is ready while a newer cmod is installed is never a failed start, and its holder does not wait for the next start', async () => {
+  const { home, starts } = await heldHome('#!/bin/sh\nexit 0\n')
+  await writeExecutables(home, { '.local/share/cmod/bin/cmod/999.0.0/cmod': cmodExecutable })
+
+  const startedAt = Date.now()
+  const exits: number[] = []
+  for (let run = 0; run < failedStarts; run += 1) exits.push((await cmod(home, 'program', 'demo', '--', 'fake-server')).exitCode)
+
+  expect([exits, existsSync(starts), (await cmod(home, 'log')).stdout.includes('failed to start'), Date.now() - startedAt < failedRunMs]).toEqual([[0, 0, 0, 0, 0], false, false, true])
+}, spawningTestLimitMs)
+
 test.concurrent("a service's holder stays after a failed start, so the next one comes 10 seconds after it, and a stop signal ends that wait at once", async () => {
   const { home, starts } = await heldHome(crashServer)
   const holder = startCmod(home, 'program', 'demo', '--', 'fake-server')

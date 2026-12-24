@@ -15,7 +15,7 @@ import { observe, type Observer } from '../observer.js'
 import { capture, readLines, spawn, whenParentEnds } from '../process.js'
 import { folderEnvironment, killMs, programsFolder, stopCopy } from '../program.js'
 import { holdsPort, removeService, serviceNames, startService } from '../service.js'
-import { modLock, startTime, takeLock } from '../store.js'
+import { isNewerCmodInstalled, modLock, startTime, takeLock } from '../store.js'
 import { telemetryPort } from '../telemetry.js'
 import { hasTailnetChanged, readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
 
@@ -246,7 +246,7 @@ export async function run(argv: string[]): Promise<number> {
       const lock = await takeLock(lockPath, AbortSignal.abort())
       if (lock !== undefined) {
         const isService = development === undefined && (await serviceNames(mod)).includes(basename(executable))
-        const run = { isReady: false }
+        const run = { isReady: false, isForUpdate: false }
         const startedAtMs = Date.now()
         let code = 1
         try {
@@ -254,7 +254,7 @@ export async function run(argv: string[]): Promise<number> {
         } finally {
           await lock[Symbol.asyncDispose]()
           await tells({ mod, program: basename(executable) })
-          if (isService && !(run.isReady && code === 0))
+          if (isService && !((run.isReady && code === 0) || run.isForUpdate))
             await after(Math.max(startedAtMs + failedRunMs - Date.now(), 0), undefined, { signal: ending.signal }).catch((error: unknown) => {
               if (!ending.signal.aborted) throw error
               code = 0
@@ -293,7 +293,7 @@ export async function run(argv: string[]): Promise<number> {
   }
 }
 
-async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { ports, provides, session, socket, tells, asksServe, startTimeoutMs, isService, run }: { readonly ports: Ports | undefined; readonly provides: readonly string[]; readonly session: string | undefined; readonly socket: string | undefined; readonly tells: (change: ProgramsChange) => Promise<void>; readonly asksServe: boolean; readonly startTimeoutMs: number | undefined; readonly isService: boolean; readonly run: { isReady: boolean } }, ending: AbortSignal): Promise<number> {
+async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { ports, provides, session, socket, tells, asksServe, startTimeoutMs, isService, run }: { readonly ports: Ports | undefined; readonly provides: readonly string[]; readonly session: string | undefined; readonly socket: string | undefined; readonly tells: (change: ProgramsChange) => Promise<void>; readonly asksServe: boolean; readonly startTimeoutMs: number | undefined; readonly isService: boolean; readonly run: { isReady: boolean; isForUpdate: boolean } }, ending: AbortSignal): Promise<number> {
   const change: ProgramsChange = { mod, program: basename(executable) }
   const left = (await readJson(file)) as ProgramInstance | undefined
   if (left !== undefined) {
@@ -376,7 +376,8 @@ async function hold(mod: string, file: string, log: string, executable: string, 
     const code = await child.exited
     asking.abort()
     await provided
-    if (isService && !ending.aborted) await judgeRun(mod, file, log, executable, !run.isReady || (code !== 0 && Date.now() - startedAtMs < failedRunMs))
+    run.isForUpdate = code === 0 && (await isNewerCmodInstalled())
+    if (isService && !ending.aborted) await judgeRun(mod, file, log, executable, !run.isForUpdate && (!run.isReady || (code !== 0 && Date.now() - startedAtMs < failedRunMs)))
     return ending.aborted ? 0 : code
   } catch (error) {
     stopping()
