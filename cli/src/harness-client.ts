@@ -1,16 +1,25 @@
 import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { Plugin } from '@cmodjs/core/src/plugins.js'
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { ifMissing } from './files.js'
 import { cmodArgv } from './process.js'
 import { reachServe, waitForServe, withScript } from './script.js'
+
+export class NoHarness extends Error {}
 
 export type HarnessClient = InterfaceProvider<'cmod/Harness'>
 
 const serveStartMs = 15_000
 const adapterStartMs = 15_000
+const serveRestarts = 3
+const serveEndMs = 8000
 
 // A command that finds no cmod serve starts one that outlives it, as docker starts dockerd, and returns once serve listens.
 async function startedServe(name: string): Promise<boolean> {
   if ((await waitForServe(100, () => undefined, 0)) === undefined) return false
-  Bun.spawn([...cmodArgv(), 'serve'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true }).unref()
+  // cmod serve ends when the process that started it ends, so a shell that waits on it starts it, and the command may end.
+  Bun.spawn(['/bin/sh', '-c', '"$@" & wait', 'cmod', ...cmodArgv(), 'serve'], { env: process.env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true }).unref()
   await waitForServe(100, () => undefined, serveStartMs)
   await reachServe(name)
   return true
@@ -19,6 +28,18 @@ async function startedServe(name: string): Promise<boolean> {
 // A command asks cmod serve, which holds each adapter, as docker asks dockerd and dockerd asks its runtime. With
 // several adapters, `harness` names the one to ask, by the harness it answers for.
 export async function withHarness<Answer>(name: string, use: (harness: HarnessClient) => Promise<Answer>, harness?: string): Promise<Answer> {
+  for (let attempt = 1; ; attempt += 1) {
+    const asked = { isAsking: false }
+    try {
+      return await askedOnce(name, (adapter) => ((asked.isAsking = true), use(adapter)), harness)
+    } catch (error) {
+      // A cmod serve that restarts, as it does when the cmod plugin updates, drops a connection before the command asks anything, so it asks the next serve.
+      if (asked.isAsking || attempt >= serveRestarts) throw error
+    }
+  }
+}
+
+async function askedOnce<Answer>(name: string, use: (harness: HarnessClient) => Promise<Answer>, harness: string | undefined): Promise<Answer> {
   const isStarted = await startedServe(name)
   const until = performance.now() + adapterStartMs
   return withScript(name, process.cwd(), async (script) => {
@@ -28,9 +49,53 @@ export async function withHarness<Answer>(name: string, use: (harness: HarnessCl
       const found = harness === undefined ? named[0] : named.find((each) => each.harness === harness)
       if (found !== undefined) return use(found.adapter)
       if (!isStarted || performance.now() >= until) {
-        throw new Error(named.length === 0 ? `No harness is set up here. Install its cmod adapter with the harness's own plugin command.` : `No adapter on this computer runs the harness ${harness}. It runs ${named.map((each) => each.harness).join(', ')}.`)
+        if (named.length === 0) throw new NoHarness(`No harness is set up here. Install its cmod adapter with the harness's own plugin command.`)
+        throw new Error(`No adapter on this computer runs the harness ${harness}. It runs ${named.map((each) => each.harness).join(', ')}.`)
       }
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
+  })
+}
+
+// Ends the cmod serve of a store, which a command started there, and returns once it has gone.
+export async function endServe(store: string): Promise<void> {
+  const lock = join(store, 'serve.lock')
+  const holders = await readdir(lock).catch(ifMissing([] as string[]))
+  for (const holder of holders) {
+    try {
+      process.kill(Number(holder), 'SIGTERM')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    }
+  }
+  const until = performance.now() + serveEndMs
+  while (holders.length > 0 && performance.now() < until && (await readdir(lock).catch(ifMissing([] as string[]))).length > 0) await new Promise((resolve) => setTimeout(resolve, 50))
+}
+
+export type InstalledPlugin = { id: string; name: string; version: string; origin: Plugin['origin']; projectPath?: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
+
+export const installedFrom = (plugin: Plugin): InstalledPlugin => ({
+  id: plugin.id,
+  name: plugin.name,
+  version: plugin.version,
+  origin: plugin.origin,
+  ...(plugin.project === null ? {} : { projectPath: plugin.project.path }),
+  enabled: plugin.isEnabled,
+  isLinked: plugin.origin === 'linked' || plugin.origin === 'session',
+  installPath: plugin.folder?.path ?? '',
+  errors: [...plugin.errors],
+  unsatisfied: [...plugin.unsatisfied],
+})
+
+// The plugins Claude Code holds, built in ones left out, as the adapter lists them for the folder.
+export const installedPlugins = (folder?: string): Promise<InstalledPlugin[]> =>
+  withHarness('cmod', async (harness) => (await harness.plugins(folder === undefined ? undefined : { path: folder })).filter((plugin) => plugin.origin !== 'builtIn').map(installedFrom))
+
+// Sets options of a plugin Claude Code holds, or of one a session loads from a folder, which no list shows.
+export function configurePlugin(id: string, installPath: string, values: Readonly<Record<string, string | null>>): Promise<void> {
+  return withHarness('cmod', async (harness) => {
+    const held = (await harness.plugins()).find((plugin) => plugin.id === id && plugin.origin !== 'builtIn')
+    const plugin: Plugin = held ?? { id, name: id.slice(0, id.lastIndexOf('@')), version: '', origin: id.endsWith('@inline') ? 'session' : 'installed', source: id.endsWith('@inline') ? { type: 'folder', folder: { path: installPath } } : null, folder: { path: installPath }, project: null, isEnabled: true, isAutoUpdated: false, errors: [], unsatisfied: [], options: {} }
+    await harness.configurePlugin(plugin, values)
   })
 }

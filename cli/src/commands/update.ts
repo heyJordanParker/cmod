@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { changePlugin, listPlugins, releasesMarketplace, removeRelease, type InstalledPlugin } from '../claude.js'
+import { installedFrom, withHarness, type InstalledPlugin } from '../harness-client.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { version as ownVersion } from '../../package.json'
 import { usesCmod } from '../plugin.js'
@@ -12,6 +12,8 @@ import { startProgress, type Progress } from '../progress.js'
 import { modLock, storePath, takeLock } from '../store.js'
 import { followUpdates, installCmodPlugin, installMod } from './install.js'
 import { releaseHeldCmod } from '../hold.js'
+
+const releasesMarketplace = 'cmod-releases'
 
 export const summary = 'Update any plugin through Claude Code, and rerun changed install steps.'
 
@@ -37,53 +39,57 @@ export async function run(argv: string[]): Promise<number> {
   const name = positionals[0]
   if (name === cmodPluginName || name === `${cmodPluginName}@cmod`) await releaseHeldCmod()
   const progress = startProgress()
-  let current = await listPlugins()
-  const pinned = name === undefined ? undefined : current.find((plugin) => plugin.id.endsWith(`@${releasesMarketplace}`) && (plugin.name === name || plugin.id === name))
-  if (pinned !== undefined) {
-    progress.step(`Returning ${pinned.name} to its newest release`)
-    await removeRelease(pinned.name)
-    progress.succeed(`Removed the pinned ${pinned.name} ${pinned.version}`)
-    current = await listPlugins()
-  }
-  const plugins = current.filter((plugin) => name === undefined || plugin.name === name || plugin.id === name)
-  if (plugins.length === 0) throw new Error(name === undefined ? 'Claude Code has no plugins installed.' : `No installed plugin is named ${name}. cmod list shows the installed plugins.`)
+  const harnessed = await withHarness('cmod update', async (harness) => {
+    const held = async () => (await harness.plugins()).filter((plugin) => plugin.origin !== 'builtIn')
+    let current = await held()
+    const pinned = name === undefined ? undefined : current.find((plugin) => plugin.id.endsWith(`@${releasesMarketplace}`) && (plugin.name === name || plugin.id === name))
+    if (pinned !== undefined) {
+      progress.step(`Returning ${pinned.name} to its newest release`)
+      await harness.changePlugin({ type: 'update', plugin: pinned })
+      progress.succeed(`Removed the pinned ${pinned.name} ${pinned.version}`)
+      current = await held()
+    }
+    const plugins = current.filter((plugin) => name === undefined || plugin.name === name || plugin.id === name)
+    if (plugins.length === 0) throw new Error(name === undefined ? 'Claude Code has no plugins installed.' : `No installed plugin is named ${name}. cmod list shows the installed plugins.`)
 
-  let exitCode = 0
-  const updated: InstalledPlugin[] = []
-  for (const install of plugins) {
-    const { id, name: pluginName, isLinked, installPath, scope, projectPath } = install
-    if (isLinked) {
-      progress.skip(`${id} is linked from ${installPath}, so saving its files updates it.`)
-      continue
+    let failed = 0
+    const done: InstalledPlugin[] = []
+    for (const install of plugins) {
+      const { id, name: pluginName, folder, project } = install
+      if (install.origin === 'linked' || install.origin === 'session') {
+        progress.skip(`${id} is linked from ${folder?.path}, so saving its files updates it.`)
+        continue
+      }
+      if (project !== null && !existsSync(project.path)) {
+        progress.skip(`${id} is installed for ${project.path}, a folder this computer no longer has, so Claude Code cannot update it from there.`)
+        continue
+      }
+      progress.step(`Updating ${id}${project === null ? '' : ` for ${project.path}`}`)
+      try {
+        const lock = existsSync(storePath()) ? await takeLock(modLock(pluginName)) : undefined
+        await harness.changePlugin({ type: 'update', plugin: install }).finally(() => lock?.[Symbol.asyncDispose]())
+        progress.succeed(`Updated ${id} through Claude Code`)
+        done.push(installedFrom(install))
+      } catch (error) {
+        progress.fail(messageOf(error))
+        failed = 1
+      }
     }
-    const folderScope = scope === 'project' ? 'project' : scope === 'local' ? 'local' : undefined
-    const where: Parameters<typeof changePlugin>[2] = scope === 'user' ? 'user' : folderScope !== undefined && projectPath !== undefined ? { folder: projectPath, scope: folderScope } : undefined
-    if (typeof where === 'object' && !existsSync(where.folder)) {
-      progress.skip(`${id} is installed for ${where.folder}, a folder this computer no longer has, so Claude Code cannot update it from there.`)
-      continue
-    }
-    progress.step(`Updating ${id}${scope === 'user' ? '' : ` for ${projectPath ?? scope}`}`)
-    try {
-      const lock = existsSync(storePath()) ? await takeLock(modLock(pluginName)) : undefined
-      await changePlugin('update', id, where).finally(() => lock?.[Symbol.asyncDispose]())
-      progress.succeed(`Updated ${id} through Claude Code`)
-      updated.push(install)
-    } catch (error) {
-      progress.fail(messageOf(error))
-      exitCode = 1
-    }
-  }
+    return { exitCode: failed, updated: done, listed: done.length === 0 ? [] : (await held()).map(installedFrom) }
+  })
+  let exitCode = harnessed.exitCode
+  const updated = harnessed.updated
   if (updated.length === 0) return exitCode
   if (updated.some(({ id }) => id === 'cmod@cmod')) await followUpdates(progress)
 
-  const listed = await listPlugins()
+  const listed = harnessed.listed
   const mods: InstalledPlugin[] = []
   const cmodCopies = new Set<string>()
-  for (const { id, scope, projectPath } of updated) {
-    const plugin = listed.find((entry) => entry.id === id && entry.scope === scope && entry.projectPath === projectPath)
+  for (const { id, projectPath } of updated) {
+    const plugin = listed.find((entry) => entry.id === id && entry.projectPath === projectPath)
     if (plugin === undefined) throw new Error(`Claude Code updated ${id} but claude plugin list no longer shows it.`)
     if (isBehind(plugin, listed)) {
-      progress.skip(`${id} ${plugin.version} for ${plugin.projectPath ?? plugin.scope} stays on its version, because Claude Code reads the newest one from its repository, so it runs no install step.`)
+      progress.skip(`${id} ${plugin.version} for ${plugin.projectPath ?? 'every project'} stays on its version, because Claude Code reads the newest one from its repository, so it runs no install step.`)
       continue
     }
     if (plugin.name === 'cmod') cmodCopies.add(plugin.installPath)

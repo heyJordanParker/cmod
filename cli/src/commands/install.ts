@@ -3,7 +3,8 @@ import { parseArgs } from 'node:util'
 import { isObject } from '@cmodjs/core/src/records.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { addMarketplace, changePlugin, configurePlugin, installRelease as pinRelease, listMarketplaces, listPlugins, optionValues, type InstalledPlugin } from '../claude.js'
+import { addMarketplace, changePlugin, installRelease as pinRelease, listMarketplaces, optionValues } from '../claude.js'
+import { configurePlugin, installedPlugins, type InstalledPlugin } from '../harness-client.js'
 import { readJson, tilde } from '../files.js'
 import { holdCmod } from '../hold.js'
 import { readDeclared, readPlugin, sourceOf, usesCmod } from '../plugin.js'
@@ -73,7 +74,7 @@ export async function run(argv: string[]): Promise<number> {
 }
 
 async function installByName(argument: string, options: readonly string[], progress: Progress): Promise<number> {
-  const installed = (await listPlugins()).find((plugin) => plugin.name === argument || plugin.id === argument)
+  const installed = (await installedPlugins()).find((plugin) => plugin.name === argument || plugin.id === argument)
   if (installed !== undefined) {
     if (await usesCmod(installed.installPath, installed.name)) return installMod(installed, options, progress, await installCmodPlugin(progress))
     if (!installed.isLinked) return installPlugin(installed.id, options, progress)
@@ -105,7 +106,7 @@ async function installPlugin(id: string, options: readonly string[], progress: P
 }
 
 async function installedPlugin(id: string, options: readonly string[], progress: Progress): Promise<number> {
-  const installed = (await listPlugins()).find((plugin) => plugin.id === id)
+  const installed = (await installedPlugins()).find((plugin) => plugin.id === id)
   if (installed === undefined) throw new Error(`Claude Code installed ${id} but claude plugin list does not show it.`)
   progress.succeed(`Installed ${id} into Claude Code`)
   if (!(await usesCmod(installed.installPath, installed.name))) {
@@ -123,13 +124,13 @@ export async function installMod(installed: InstalledPlugin, options: readonly s
   return code
 }
 
-export async function setOptions(installed: Pick<InstalledPlugin, 'id' | 'installPath'>, given: readonly string[], progress: Progress, pluginDirs: readonly string[] = []): Promise<void> {
+export async function setOptions(installed: Pick<InstalledPlugin, 'id' | 'installPath'>, given: readonly string[], progress: Progress): Promise<void> {
   if (given.length === 0) return
   const { id, installPath } = installed
   const declared = await readDeclared(installPath)
   const values = optionValues(given, declared.type === 'declared' ? declared.userConfig : await manifestOptions(installPath), id)
   progress.step(`Setting the options of ${id}`)
-  await configurePlugin(id, values, pluginDirs)
+  await configurePlugin(id, installPath, values)
   progress.succeed(`Set ${Object.keys(values).join(', ')} for ${id}`)
 }
 
@@ -139,7 +140,7 @@ export async function manifestOptions(root: string): Promise<Record<string, unkn
 }
 
 export async function installCmodPlugin(progress: Progress): Promise<boolean> {
-  const cmods = (await listPlugins()).filter((plugin) => plugin.name === 'cmod')
+  const cmods = (await installedPlugins()).filter((plugin) => plugin.name === 'cmod')
   if (cmods.some((plugin) => plugin.isLinked)) return false
   const [cmod] = cmods
   if (cmod !== undefined) {

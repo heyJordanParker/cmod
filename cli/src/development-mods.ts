@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { developmentPath, readRecord, storeFolder } from '@cmodjs/core/src/records.js'
-import { listPlugins } from './claude.js'
+import { installedPlugins } from './harness-client.js'
 import { ifMissing, readJson, readText } from './files.js'
 import { capture, cmodArgv } from './process.js'
 import { linkedFolders } from './settings.js'
@@ -30,7 +30,7 @@ export async function tearDownEndedDevelopmentMods(isRunning: (session: string) 
     const dirs = await pluginDirsOf(session)
     const root = realOf(record.root)
     if (dirs === undefined || !dirs.includes(root) || isRunning(session) || running.some((each) => each.includes(root))) continue
-    guard ??= { kept: (await listPlugins()).filter((copy) => copy.scope !== 'session').map((copy) => copy.name), linked: (await linkedFolders()).map(realOf) }
+    guard ??= { kept: (await installedPlugins()).filter((copy) => copy.origin !== 'session').map((copy) => copy.name), linked: (await linkedFolders()).map(realOf) }
     if (guard.kept.includes(name) || guard.linked.includes(root)) continue
     const { exitCode } = await capture([...cmodArgv(), 'teardown', name])
     if (exitCode === 0) removed.push(name)

@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { formatEvent, hotkeyBindings, hotkeyCommand, isAtLeast, isProgramNewer, marketplaceOf, programModifiedMs, readRecord, recordPath, scriptPaths, scriptsSha256, storeFolder, writeRecord, type RunnerEvent } from '@cmodjs/core/src/records.js'
 import type { Hotkeys } from '@cmodjs/core/src/hotkeys.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
-import { listPlugins, relinkPluginFolders, type InstalledPlugin } from '../claude.js'
+import { installedPlugins, type InstalledPlugin } from '../harness-client.js'
 import { readPlugin, type Plugin } from '../plugin.js'
 import { runStep } from '../process.js'
 import { DownloadFailed, fetchProgram, folderEnvironment, moveDownloads, programOf, programsFolder, programSteps, refuseThisMachine, removeData, removeProgram, restoreProgram } from '../program.js'
@@ -66,7 +66,6 @@ export async function run(argv: string[]): Promise<number> {
     options: { events: { type: 'boolean', default: false }, consent: { type: 'string' } },
   })
   if (positionals.length !== 1) throw new Error(`cmod setup takes one plugin root.\n\n${help}`)
-  await relinkPluginFolders()
   const folder = positionals[0] as string
   if (values.events) return setupWithEvents(folder)
   const plugin = await copyToSetUp(folder)
@@ -78,21 +77,21 @@ export async function run(argv: string[]): Promise<number> {
 
 async function copyToSetUp(folder: string): Promise<Plugin> {
   const given = await readPlugin(folder)
-  const copies = await listPlugins(home())
+  const copies = await installedPlugins(home())
   const root = installedOf(copies, given.name)
   if (root !== undefined) return readPlugin(root)
-  const bindsForSession = copies.some((copy) => copy.name === given.name && copy.scope === 'session') && !isAccountsOwn(keybindingsPath())
+  const bindsForSession = copies.some((copy) => copy.name === given.name && copy.origin === 'session') && !isAccountsOwn(keybindingsPath())
   return given.steps.hotkeys === undefined || bindsForSession ? given : { ...given, steps: { ...given.steps, hotkeys: {} } }
 }
 
 export async function installedCopyOf(name: string): Promise<string | undefined> {
-  return installedOf(await listPlugins(home()), name)
+  return installedOf(await installedPlugins(home()), name)
 }
 
 const newestThenLinked = (one: InstalledPlugin, other: InstalledPlugin) => (one.version === other.version ? Number(other.isLinked) - Number(one.isLinked) : isAtLeast(one.version, other.version) ? -1 : 1)
 
 function installedOf(copies: readonly InstalledPlugin[], name: string): string | undefined {
-  const installed = copies.filter((copy) => copy.name === name && copy.scope !== 'session')
+  const installed = copies.filter((copy) => copy.name === name && copy.origin !== 'session')
   const used = installed.filter((copy) => copy.enabled || copy.projectPath !== undefined)
   return (used.length === 0 ? installed : used).toSorted(newestThenLinked)[0]?.installPath
 }

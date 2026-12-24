@@ -1,9 +1,9 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { existsSync, realpathSync } from 'node:fs'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readText } from '../src/files.js'
-import { cmod, cmodInTerminal, cmodOfStep, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodInTerminal, cmodOfStep, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -234,7 +234,8 @@ echo "$ANTHROPIC_CONFIG_DIR $CLAUDE_SECURESTORAGE_CONFIG_DIR" > "${home}/session
 
 test('cmod try --home keeps the folder, with the cmod plugin and no mod left set up', async () => {
   const home = await temporaryHome()
-  const kept = join(home, 'try-home')
+  // A home's serve socket path must stay under the 104 bytes macOS allows, so the kept home sits in /tmp.
+  const kept = realpathSync(await mkdtemp('/tmp/cmod-kept-'))
   await writeFiles(home, { 'bin/claude': claudeAnswering([], recordingSession(home)) })
   await writeFiles(join(home, 'demo'), demoMod(home))
 
@@ -246,6 +247,7 @@ test('cmod try --home keeps the folder, with the cmod plugin and no mod left set
   expect(await readFile(join(kept, 'claude-calls'), 'utf8')).toContain('plugin install cmod@cmod --json\n')
   expect(await readFile(join(home, 'uninstalls'), 'utf8')).toBe('uninstalled\n')
   expect(existsSync(join(kept, '.local/share/cmod/records/demo.json'))).toBe(false)
+  await rm(kept, { recursive: true, force: true })
 })
 
 test('cmod try loads a fresh cmod new mod in a home without the cmod plugin', async () => {
@@ -321,7 +323,7 @@ test('Ctrl+C before the session starts skips the session and sets nothing up', a
     'bin/claude': `#!/bin/sh
 echo "$*" >> "$HOME/claude-calls"
 case "$*" in
-  "plugin list --json") kill -INT $PPID; sleep 1; echo '${JSON.stringify(cmodPluginListed)}' ;;
+  "plugin list --json") touch "$HOME/listing"; sleep 2; echo '${JSON.stringify(cmodPluginListed)}' ;;
   "plugin "*) exit 1 ;;
   *) echo "$*" >> "$HOME/claude-sessions" ;;
 esac
@@ -330,7 +332,10 @@ esac
   await writeFiles(store, { 'bin/hello/0.2.0/hello': '#!/bin/sh\necho hello\n' })
   await writeFiles(root, helloMod)
 
-  const result = await cmod(home, 'try', '--home', '~', root)
+  const trying = startCmod(home, 'try', '--home', '~', root)
+  while (!existsSync(join(home, 'listing'))) await Bun.sleep(50)
+  trying.child.kill('SIGINT')
+  const result = await trying.done
 
   expect(result.exitCode).toBe(130)
   expect(existsSync(join(home, 'claude-sessions'))).toBe(false)

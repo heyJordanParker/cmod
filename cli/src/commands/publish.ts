@@ -7,7 +7,8 @@ import { version as coreVersion } from '@cmodjs/core/package.json'
 import { bundleOptions, isObject, scriptPaths } from '@cmodjs/core/src/records.js'
 import { changelogSections } from '@cmodjs/core/src/utils/changelog.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { cmodPluginEntry, listPlugins, validatePlugin } from '../claude.js'
+import { cmodPluginEntry, validatePlugin } from '../claude.js'
+import { installedPlugins } from '../harness-client.js'
 import { readJson, tilde, writeAtomically } from '../files.js'
 import { readPlugin, type Plugin } from '../plugin.js'
 import { capture, run as runCommand } from '../process.js'
@@ -102,7 +103,7 @@ export async function run(argv: string[]): Promise<number> {
       .map((dependency: unknown) => (isObject(dependency) ? dependency['name'] : dependency))
       .filter((name): name is string => typeof name === 'string')
   const pending = [...dependedOn(written), ...(plugin.name === cmodPluginEntry.name ? [] : [cmodPluginEntry.name])]
-  const installed = pending.length === 0 ? [] : await listPlugins()
+  const installed = pending.length === 0 ? [] : await installedPlugins()
   const dependencies: { name: string; repo: string; description: string | undefined }[] = []
   const unlisted: string[] = []
   const seen = new Set([plugin.name])

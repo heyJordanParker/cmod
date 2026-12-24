@@ -28,8 +28,9 @@ export const cmodOfStep = 'cmod=$PPID; [ "$(ps -o comm= -p $cmod)" = sh ] && cmo
 
 export async function deleteTemporaryHomes(): Promise<void> {
   const made = homes.splice(0)
-  await Promise.all([...started.splice(0).map((stop) => stop()), ...made.map(stopFakeService)])
+  await Promise.all(started.splice(0).map((stop) => stop()))
   await endServesIn(made)
+  await Promise.all(made.map(stopFakeService))
   const left = await stopLeftIn(made)
   for (const home of made) await removeTemporary(home)
   if (left.length > 0) throw new Error(`These processes still ran in a test home after their tests ended, so cmod's tests killed them:\n${left.join('\n')}`)
@@ -371,10 +372,22 @@ export async function servedChanges(home: string) {
 
 // A cmod serve whose adapter, the test program cmod-claude-code, answers, so a command that asks the adapter has one to ask.
 export async function servedAdapter(home: string, env: Record<string, string> = {}) {
+  const socket = serveSocketPath(storeFolder({ HOME: home }))
+  const isServing = await fetch('http://localhost/', { unix: socket }).then(
+    () => true,
+    (error: Error & { readonly code?: string }) => error.code !== 'ENOENT' && error.code !== 'ConnectionRefused' && error.code !== 'FailedToOpenSocket',
+  )
+  if (isServing) return undefined
   const serving = startCmodWith(home, env, 'serve')
   await serving.waitForOutput('unix:')
   await cmod(home, 'sessions', 'list', '--running', '--json')
   return serving
+}
+
+// A cmod serve that finds another cmod in the store ends, so the next command starts the one that runs.
+export async function endedServe(home: string, forMs = 10_000): Promise<void> {
+  const until = Date.now() + forMs
+  while (Date.now() < until && (await readdir(join(storeFolder({ HOME: home }), 'serve.lock')).catch(ifMissing([]))).length > 0) await Bun.sleep(100)
 }
 
 export function serveChanges(home: string) {

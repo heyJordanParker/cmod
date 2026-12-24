@@ -209,21 +209,6 @@ test.concurrent("cmod watch builds a linked mod's program only for a change to a
   watching.child.kill()
 })
 
-test.concurrent('cmod watch links a folder an older cmod put in CLAUDE_CODE_PLUGIN_DIRS as a marketplace, so it watches it, and takes it out of the list', async () => {
-  const home = await temporaryHome()
-  await writeFiles(home, {
-    '.claude/settings.json': JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: '~/Developer/demo', CLAUDE_CODE_PLUGIN_DIR_WATCH: 'false' } }),
-    'Developer/demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
-    '.local/share/cmod/records/.keep': '',
-  })
-  const watching = await watchingFolders(home, join(home, 'Developer/demo'))
-
-  expect(JSON.parse(await readFile(join(home, '.claude/settings.json'), 'utf8'))).toEqual({})
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain(`plugin marketplace add ${join(home, 'Developer')} --scope local\nplugin list --json\nplugin install demo@Developer-linked --scope local --json\n`)
-  expect(JSON.parse(await readFile(store(home, 'links.json'), 'utf8'))).toMatchObject({ marketplaces: { 'Developer-linked': join(home, 'Developer') } })
-  watching.child.kill()
-})
-
 test.concurrent('a second cmod watch exits at once while the first one watches, and the first keeps its lock', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { '.local/share/cmod/records/.keep': '' })

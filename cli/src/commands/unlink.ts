@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
 import { readRecord, storeFolder } from '@cmodjs/core/src/records.js'
-import { unlinkPlugin } from '../claude.js'
+import { withHarness } from '../harness-client.js'
 import { readText, tilde } from '../files.js'
 import { readPlugin } from '../plugin.js'
 import { readProgram, removeLinkedBuilds, removeProgram } from '../program.js'
@@ -31,7 +31,7 @@ export async function run(argv: string[]): Promise<number> {
   const plugin = await readPlugin(positionals[0] ?? '.')
   const progress = startProgress()
 
-  if (!(await unlinkPlugin(plugin))) throw new Error(`${tilde(plugin.root)} is not linked. cmod link links it.`)
+  if (!(await withHarness('cmod unlink', (harness) => harness.unlink({ path: plugin.root })))) throw new Error(`${tilde(plugin.root)} is not linked. cmod link links it.`)
   progress.succeed(`Unlinked ${tilde(plugin.root)}`)
 
   const hold = holdSignals()

@@ -362,22 +362,6 @@ test('link keeps the checkout\'s own committed marketplace.json as it was', asyn
   expect(existsSync(linkedMarketplace(home))).toBe(true)
 })
 
-test('cmod setup links each folder an older cmod put in CLAUDE_CODE_PLUGIN_DIRS as a marketplace, takes it out of the list, and keeps a folder it cannot link with its error', async () => {
-  const home = await temporaryHome()
-  await writeFiles(home, {
-    '.claude/settings.json': JSON.stringify({ env: { FOO: '1', CLAUDE_CODE_PLUGIN_DIRS: '~/Developer/demo:~/Developer/missing', CLAUDE_CODE_PLUGIN_DIR_WATCH: 'false' } }),
-    'Developer/demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
-  })
-
-  const setUp = await cmod(home, 'setup', join(home, 'Developer/demo'))
-
-  expect(setUp.exitCode).toBe(0)
-  expect(JSON.parse(await readFile(join(home, '.claude/settings.json'), 'utf8'))).toEqual({ env: { FOO: '1', CLAUDE_CODE_PLUGIN_DIRS: '~/Developer/missing', CLAUDE_CODE_PLUGIN_DIR_WATCH: 'false' } })
-  expect(setUp.stderr).toBe(`cmod kept ~/Developer/missing in CLAUDE_CODE_PLUGIN_DIRS, because linking it as a marketplace failed: ${join(home, 'Developer/missing')} does not exist.\n`)
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain(`plugin marketplace add ${join(home, 'Developer')} --scope local\nplugin list --json\nplugin install demo@Developer-linked --scope local --json\n`)
-  expect(JSON.parse(await readFile(linkedMarketplace(home), 'utf8')).plugins[0]).toEqual({ name: 'demo', source: './demo', description: 'demo' })
-})
-
 test('link builds the program cli/ declares into the store and points ~/.local/bin at it, and unlink removes both', async () => {
   const home = await temporaryHome()
   const checkout = join(home, 'Developer', 'hello-mod')
