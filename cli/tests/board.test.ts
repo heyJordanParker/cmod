@@ -16,7 +16,7 @@ import type { Wake } from '../src/board/wake.js'
 import { retriedAfterDeadline } from '../src/board/retry.js'
 import { ifMissing } from '../src/files.js'
 import { storeFolder } from '@cmodjs/core/src/records.js'
-import { cmod, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, killProgramsIn, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 import { transcript } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -3323,6 +3323,7 @@ test('a SIGKILL right after a post that asks the person keeps the question and t
     return async () => {
       serving.child.kill('SIGKILL')
       await serving.child.exited
+      await killProgramsIn(home)
     }
   }
   const read = async <Value>(...args: string[]) => JSON.parse((await run('', ...args, '--json')).stdout) as Value

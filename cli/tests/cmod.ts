@@ -37,26 +37,36 @@ export async function deleteTemporaryHomes(): Promise<void> {
 // A program's holder sends SIGKILL 5 s after SIGTERM, so a program serve stopped is gone within this.
 const exitGraceMs = 8000
 
-async function stopLeftIn(made: readonly string[]): Promise<string[]> {
-  if (made.length === 0) return []
-  const running = async () =>
-    (await capture(['ps', '-axo', 'pid=,command='])).stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => made.some((home) => line.includes(home)))
-  const until = Date.now() + exitGraceMs
-  let left = await running()
-  while (left.length > 0 && Date.now() < until) {
-    await Bun.sleep(100)
-    left = await running()
-  }
-  for (const line of left) {
+const runningIn = async (made: readonly string[]): Promise<string[]> =>
+  (await capture(['ps', '-axo', 'pid=,command='])).stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => made.some((home) => line.includes(home)))
+
+function killLines(lines: readonly string[]): void {
+  for (const line of lines) {
     try {
       process.kill(Number(line.split(' ')[0]), 'SIGKILL')
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
     }
   }
+}
+
+// A cmod serve that was killed leaves the programs it started to end themselves, which takes about 3 s, so a test that kills one ends them itself.
+export async function killProgramsIn(home: string): Promise<void> {
+  killLines(await runningIn([home]))
+}
+
+async function stopLeftIn(made: readonly string[]): Promise<string[]> {
+  if (made.length === 0) return []
+  const until = Date.now() + exitGraceMs
+  let left = await runningIn(made)
+  while (left.length > 0 && Date.now() < until) {
+    await Bun.sleep(100)
+    left = await runningIn(made)
+  }
+  killLines(left)
   return left
 }
 
