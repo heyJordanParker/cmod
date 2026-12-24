@@ -77,7 +77,7 @@ cmod records what each agent ran and what started its turns, for every computer 
 1. He opens Usage, then Changes. One line shows what all agents cost an hour, another what a finished task cost, with a mark for each change.
 2. The first line jumps at 01:00. He presses there, and gets the 4 changes of that hour.
 3. He opens the one on the inbox. Jarvis rose most: $2.57 to $6.13 for each finished task. $2.10 of it came from posts that don't tag it. None of Jarvis's 23 moves before was as big, and about one agent does that in any hours, so this is where to look.
-4. He takes it back, and opens the change that did. Jarvis fell to $1.98, which confirms it.
+4. He has it fixed, and opens the fix. Jarvis fell to $1.98, which confirms it.
 
 Datadog marks each deploy on a graph this way. [The page's `UX.md`](ux.md) holds every interaction.
 
@@ -109,7 +109,7 @@ flowchart TB
 - **Only agents that ran the change count,** from the turn that first ran it. A turn with no record counts by its time, and the answer says how many there are.
 - **Every number is for each task finished in those hours,** so a busy day moves none of them.
 - **Each cost says how many of its own moves before were as big,** and the answer says how many agents reach 0 by chance. A 0 says where to look.
-- **The proof is to take the change back and compare again.**
+- **What confirms it is to take the change back, or fix it, and compare again.**
 
 ### What is stored
 
@@ -445,7 +445,7 @@ VS Code's extension API, as the whole library.
 
 ### Precedent
 
-T3 Code's web app. Deviation: Changes copies Datadog's graphs with a mark for each deploy, because T3 Code's Usage page has no changes.
+T3 Code's web app. Deviation: Changes copies Datadog's graphs with a mark for each deploy, so a person sees what a change did.
 
 ### API
 
