@@ -121,7 +121,7 @@ type Board = {
   deleteChannel(as: string | null, path: string): Promise<{ ok: true }>
 }
 
-async function boardOn(options: { readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly compact?: () => void; readonly watched?: (database: Database) => Database; readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
+async function boardOn(options: { readonly deviceName?: string; readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly compact?: () => void; readonly watched?: (database: Database) => Database; readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
   const store = options.store ?? (await mkdtemp(join(tmpdir(), 'cmod-board-')))
   if (options.store === undefined) folders.push(store)
   const clock = options.clock ?? fakeClock()
@@ -155,6 +155,7 @@ async function boardOn(options: { readonly repository?: BoardRepository; readonl
     ...(options.ask === undefined ? {} : { ask: options.ask }),
     ...(options.repository === undefined ? {} : { repository: options.repository }),
     ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }),
+    ...(options.deviceName === undefined ? {} : { deviceName: options.deviceName }),
     ...(options.compact === undefined ? {} : { compact: options.compact }),
   })
   await served.opened
@@ -181,7 +182,7 @@ const linesOf = (database: Database) =>
 
 const devboxDevice = '0a1b2c3d4e5f40718293a4b5c6d7e8f9'
 
-type PictureStores = { readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull'] }
+type PictureStores = { readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly deviceName?: string }
 
 async function linkedDevices(macSessions: Partial<BoardSessions> = {}, devboxSessions: Partial<BoardSessions> = {}, files: { readonly mac?: PictureStores; readonly devbox?: PictureStores } = {}) {
   const clock = fakeClock()
@@ -255,16 +256,28 @@ test('a post that places an artifact carries its title and newest version, and a
   expect(plain['artifacts']).toBeUndefined()
 })
 
-test('a second device reads both versions of an artifact the first published', async () => {
-  const { mac, devbox, sync, told } = await linkedDevices()
+test('a page stays a file on the computer that made it: the second device reads both versions from it, and names it when it is off', async () => {
+  const isOn = { mac: true }
+  let mac: Awaited<ReturnType<typeof boardOn>> | undefined
+  const fetched: string[] = []
+  const linked = await linkedDevices({}, {}, { mac: { deviceName: 'Mac Studio' }, devbox: { deviceName: 'devbox', fetchFull: async (key, id) => (fetched.push(`${key} ${id}`), isOn.mac && mac !== undefined ? Buffer.from((await mac.board.download(null, id)).data, 'base64') : undefined) } })
+  mac = linked.mac
+  const { devbox, sync, told } = linked
   const first = await mac.board.artifactPublish(worker, { ...pageOf('<p>one</p>'), title: 'Tests' })
   await mac.board.artifactPublish(worker, { ...pageOf('<p>two</p>'), to: first['id'] })
   sync()
+  const stored = [...(await mac.board.artifactVersions(null, first['id'] as string))]
+
   expect(told.mac.filter((event) => event.type === 'artifact.published').map((event) => event.payload['version'])).toEqual([1, 2])
   expect((await devbox.board.inboxItems(worker)).items).toEqual([])
-
+  expect(stored).toHaveLength(2)
   expect((await devbox.board.artifactRead(null, first['id'] as string, { version: 1 }))['text']).toBe('<p>one</p>')
   expect((await devbox.board.artifactRead(null, first['id'] as string))['text']).toBe('<p>two</p>')
+  expect(fetched).toHaveLength(2)
+  expect(devbox.database.changes({ since: 0, limit: 1000, prefix: 'a/' })).toEqual([])
+  isOn.mac = false
+  await expect(devbox.board.artifactRead(null, first['id'] as string)).rejects.toThrow('Mac Studio is off, and it holds version 2')
+  expect((await devbox.board.artifacts(null)).map((each) => each['version'])).toEqual([2])
 })
 
 test('a search for a word of an artifact finds the post that places it, on every device', async () => {

@@ -70,6 +70,7 @@ export type BoardOptions = {
   readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>
   readonly repository?: BoardRepository
   readonly fetchFull?: (device: string, id: string) => Promise<Buffer | undefined>
+  readonly deviceName?: string
   readonly compact?: () => void
 }
 
@@ -358,7 +359,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let hasScheduler = false
   const closing = new AbortController()
   const opened = (async () => {
-    engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, resolve: resolved, ready, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(sessions.works === undefined ? {} : { works: sessions.works }) })
+    engine = createLocalBoard({ store, database: options.database, device: await options.device, ...(options.deviceName === undefined ? {} : { deviceName: options.deviceName }), now, after, authorOf, canon, resolve: resolved, ready, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(sessions.works === undefined ? {} : { works: sessions.works }) })
     isEngineSet = true
     inbox = createInbox({ stream: engine.stream, store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), postKeys: engine.postKeys, authorOf, canon, report, changed: (reader, thread, change) => options.told?.(aliases.out({ cursor: cursorText({}), type: 'inbox.changed', createdAt: new Date(now()).toISOString(), payload: { thread, change, reader }, actor: boardActor })) })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: sessions.holds, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })

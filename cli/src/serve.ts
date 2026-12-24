@@ -458,6 +458,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     store: storeFolder(process.env),
     database: store.create({ name: boardDatabase, isReplicated: true }),
     device: Promise.resolve(device.device?.id ?? noDevice),
+    ...(device.device === undefined ? {} : { deviceName: device.device.name }),
     now: () => Date.now(),
     after: (ms, run) => void setTimeout(run, ms).unref(),
     report: reportBoard,
