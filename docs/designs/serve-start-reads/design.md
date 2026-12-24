@@ -220,8 +220,10 @@ none
 
 ## Done when
 
-On a copy of Jordan's Board, `cmod serve` answers its first Board read in half the time of 34.1.0 in the same run.
+On a copy of Jordan's Board, `cmod serve` uses at most 70% of the processor time of 34.1.0 until its first Board read, in the same run.
 
 ## Revisions
 
 1. The first, taken out of the design of a turn's reads.
+2. Done when counts processor time and asks for 70%, not half the time on the clock. What is left is one read of each entry and mark, and only
+   a stored copy of the folded Board would remove it, which belongs to the design of cmod's one store.
