@@ -2,7 +2,7 @@ name: Test
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'land/**']
     paths-ignore: ['.claude-plugin/marketplace.json']
   workflow_call:
     inputs:
@@ -10,6 +10,10 @@ on:
         description: The Claude Code version to write types/ from before the suites run, or none to test the committed types
         type: string
         default: ''
+
+concurrency:
+  group: test-${{ github.workflow }}-${{ startsWith(github.ref, 'refs/heads/land/') && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   static:
