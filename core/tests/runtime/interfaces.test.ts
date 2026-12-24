@@ -2897,14 +2897,14 @@ test('a session started with a task holds the claim on it while it runs, and the
 test("a session list shows the task its agent holds a claim on, asking the Board once for every session, and shows none once the claim lapses or is released", async () => {
   const asked: unknown[][] = []
   let claims: { readonly id: string; readonly task: { readonly claim: { readonly actor: string; readonly until: string } } }[] = []
-  const thread = { message: { id: 'task-9' }, replies: [], cursor: 'c1' }
+  const replies = [{ id: 'task-9-1' }, { id: 'task-9-2' }, { id: 'task-9-3' }]
   const board = {
     tasksList: async (...args: unknown[]) => (asked.push(args), { tasks: claims, cursor: null }),
-    thread: async () => thread,
+    thread: async (_as: unknown, _id: unknown, range?: { readonly limit?: number }) => ({ message: { id: 'task-9' }, replies: range?.limit === undefined ? replies : replies.slice(-range.limit), cursor: 'c1' }),
   } satisfies Implementation
   const { serve, fetch } = servedComputer({}, {}, { board, computer: { ...noSessions, sessions: () => [sessionNamed('worker', true), sessionNamed('other', true)] } })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
-  const list = async () => (await app.request<readonly SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}])).map((row) => [row.id, row.task === undefined ? null : 'task'])
+  const list = async () => (await app.request<readonly SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}])).map((row) => [row.id, row.task === undefined ? null : `task of ${row.task.replies.map((reply) => reply.id).join(' ')}`])
   const agent = (await app.request<readonly SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}]))[0]?.agent
   asked.length = 0
   const claim = (until: number) => [{ id: 'task-9', task: { claim: { actor: `person+${agent}`, until: new Date(until).toISOString() } } }]
@@ -2919,7 +2919,7 @@ test("a session list shows the task its agent holds a claim on, asking the Board
 
   expect([before, holding, lapsed, released]).toEqual([
     [['worker', null], ['other', null]],
-    [['worker', 'task'], ['other', null]],
+    [['worker', 'task of task-9-3'], ['other', null]],
     [['worker', null], ['other', null]],
     [['worker', null], ['other', null]],
   ])

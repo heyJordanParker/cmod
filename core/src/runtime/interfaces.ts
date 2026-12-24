@@ -1932,7 +1932,7 @@ export function routeSessions({
     const claimed = data.agent === undefined || computer.isBranch(data.id) ? undefined : [data.agent, data.id].flatMap((each) => claims.get(`person+${each}`) ?? [])[0]
     const task = claimed ?? held.get(data.id)?.task
     if (task === undefined || board === undefined) return data
-    return askBoard<BoardThread>('thread', data.id, task).then(
+    return askBoard<BoardThread>('thread', data.id, task, { limit: 1 }).then(
       (thread) => ({ ...data, task: thread }),
       (error: unknown) => {
         report(error)
