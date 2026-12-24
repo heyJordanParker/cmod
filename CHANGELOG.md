@@ -15,6 +15,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- The name of a link to a thread no longer starts with the `&` or `and` that joined the tag it follows, so a post that opens with a tag and `&` is linked by its first word.
 - On Linux, an update of cmod while sessions run no longer leaves it without its Board and sessions for 90 seconds.
 - Several updates of cmod in a row no longer remove the `cmod serve` service, and each new one starts at once.
 - A session list shows in `task` the task its agent holds a claim on, newest claim first, whether the session started with it or its agent claimed it with `cmod board tasks claim`, and the task it was started with when its agent holds none. Only the agent's own session shows it, a lapsed claim is no claim, and the list asks the Board once for every session and reads each task's first post and newest reply, so the list stays small.
