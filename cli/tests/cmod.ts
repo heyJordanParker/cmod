@@ -377,7 +377,7 @@ export function serveChanges(home: string) {
       heard.set(id, answer)
       await client.request(listenMethod, { id, interface: name, event, kind: 'before' })
     },
-    async listen(name: string, matcher?: Readonly<Record<string, unknown>>): Promise<() => Promise<unknown>> {
+    async listen(name: string, matcher?: Readonly<Record<string, unknown>>, event = 'Change'): Promise<() => Promise<unknown>> {
       const id = String((next += 1))
       const told: unknown[] = []
       let wake = () => undefined as void
@@ -385,7 +385,7 @@ export function serveChanges(home: string) {
         told.push(payload)
         wake()
       })
-      await client.request(listenMethod, { id, interface: name, event: 'Change', kind: 'on', ...(matcher === undefined ? {} : { matcher }) })
+      await client.request(listenMethod, { id, interface: name, event, kind: 'on', ...(matcher === undefined ? {} : { matcher }) })
       return () =>
         new Promise((resolve) => {
           if (told.length > 0) return resolve(told.shift())

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { providers, sessions } from '@cmodjs/core/src/mod.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
@@ -148,6 +148,43 @@ test('two devices that list each other carry a call one hop, because each offers
   expect(carriedByDevbox.map((each) => each.device.name)).toEqual(['devbox', 'mac'])
   expect(offeredByDevbox).toEqual([{ mod: 'demo', program: 'echo-provider', device: devbox.device }])
   expect(offeredAsMac).toEqual([])
+})
+
+test("a page published on one device is read in both versions on a linked one from the file on the first, the second hears one artifact.published, and with the first stopped it names the first", async () => {
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
+  await listsDevices(mac, devbox)
+  await listsDevices(devbox, mac)
+  const person = { CLAUDE_CODE_SESSION_ID: '' }
+  const from = connect(mac.address).client
+  const to = connect(devbox.address).client
+  const replicate = async () => {
+    const changes = await from.request<readonly { readonly document: Document }[]>('cmod/Database.changes', ['board', { since: 0 }])
+    const missing = await to.request<readonly RevisionsMissing[]>('cmod/Database.revsDiff', ['board', changes.map(({ document }) => ({ id: document.id, revisions: [document.revision] }))])
+    const documents = await from.request<readonly Document[]>('cmod/Database.bulkGet', ['board', missing.flatMap(({ id, missing: revisions }) => revisions.map((revision) => ({ id, revision })))])
+    await to.request('cmod/Database.bulkDocs', ['board', documents])
+  }
+  const nextPublish = await serveChanges(devbox.home).listen('cmod/Board', { type: 'artifact.published' }, 'Event')
+  const page = join(mac.home, 'tests.html')
+  writeFileSync(page, '<h1>12 passed</h1>')
+
+  const first = JSON.parse((await cmodWith(mac.home, person, 'artifacts', 'publish', page, '--title', 'Tests', '--json')).stdout) as { readonly id: string }
+  writeFileSync(page, '<h1>14 passed</h1>')
+  await cmodWith(mac.home, person, 'artifacts', 'publish', page, '--to', first.id)
+  await replicate()
+  const heard = await Promise.race([nextPublish(), Bun.sleep(5000).then(() => 'nothing in 5 s')])
+  const old = await cmodWith(devbox.home, person, 'artifacts', 'read', first.id, '--version', '1')
+  const newest = await cmodWith(devbox.home, person, 'artifacts', 'read', first.id)
+  const published = await serveChanges(devbox.home).request('cmod/Database.changes', ['board', { since: 0 }]).then((changes) => (changes as readonly { readonly document: Document }[]).filter(({ document }) => document.id.startsWith('a/')))
+  mac.serving.child.kill('SIGTERM')
+  await mac.serving.done
+  const off = await cmodWith(devbox.home, person, 'artifacts', 'read', first.id)
+
+  expect(heard).toMatchObject({ type: 'artifact.published', payload: { id: first.id, version: 1 } })
+  expect([old.stdout, old.stderr]).toEqual(['<h1>12 passed</h1>\n', ''])
+  expect([newest.stdout, newest.stderr]).toEqual(['<h1>14 passed</h1>\n', ''])
+  expect(published).toEqual([])
+  expect(off.stderr).toContain('mac is off, and it holds version 2')
 })
 
 test('a device leaves providers once its cmod/Devices provider tells it is gone', async () => {

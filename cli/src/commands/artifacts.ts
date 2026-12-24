@@ -120,12 +120,6 @@ export async function run(argv: string[]): Promise<number> {
         out(all, all.map(artifactLine).join('\n') || 'no artifacts')
         return 0
       }
-      case 'versions': {
-        if (first === undefined) throw new Error('cmod artifacts versions takes the id of an artifact.')
-        const all = await board.artifactVersions(as, first)
-        out(all, all.map((each) => `v${each.version}  ${each.by.name}  ${each.createdAt}`).join('\n'))
-        return 0
-      }
       case 'delete': {
         if (first === undefined) throw new Error('cmod artifacts delete takes the id of an artifact.')
         await board.artifactDelete(as, first)

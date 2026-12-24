@@ -114,7 +114,7 @@ export type PersonEntry = Of<'person.named', ByWhom & { readonly name: string }>
 export type ArtifactType = 'text/markdown' | 'text/html'
 
 export type ArtifactEntry =
-  | Of<'artifact.published', ByWhom & { readonly id: string; readonly version: number; readonly title: string; readonly type: ArtifactType; readonly file: string; readonly text: string }>
+  | Of<'artifact.published', ByWhom & { readonly id: string; readonly version: number; readonly title: string; readonly type: ArtifactType; readonly file: string; readonly on: string; readonly text: string }>
   | Of<'artifact.deleted', ByWhom & { readonly id: string }>
 
 export type BoardEntry = ThreadEntry | ChannelEntry | PersonEntry | ArtifactEntry
@@ -129,7 +129,7 @@ export type Thread = { readonly root: Message; readonly replies: Message[] }
 
 export type ChannelState = { readonly rules: readonly ChannelRule[] | null; archived: boolean }
 
-export type ArtifactState = { readonly id: string; title: string; kind: ArtifactType; text: string; readonly by: By; readonly createdAt: string; updatedAt: string; readonly versions: Map<number, { readonly file: string; readonly by: By; readonly at: string }>; isDeleted: boolean }
+export type ArtifactState = { readonly id: string; title: string; kind: ArtifactType; text: string; readonly by: By; readonly createdAt: string; updatedAt: string; readonly versions: Map<number, { readonly file: string; readonly on: string; readonly by: By; readonly at: string }>; isDeleted: boolean }
 
 export type Log = {
   readonly artifacts: Map<string, ArtifactState>
@@ -163,11 +163,11 @@ export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
     return undefined
   }
   if (entry.type === 'artifact.published') {
-    const { id, version, title, type: kind, file, text, by } = entry.payload
+    const { id, version, title, type: kind, file, on, text, by } = entry.payload
     const held = log.artifacts.get(id)
-    if (held === undefined) log.artifacts.set(id, { id, title, kind, text, by, createdAt: entry.at, updatedAt: entry.at, versions: new Map([[version, { file, by, at: entry.at }]]), isDeleted: false })
+    if (held === undefined) log.artifacts.set(id, { id, title, kind, text, by, createdAt: entry.at, updatedAt: entry.at, versions: new Map([[version, { file, on, by, at: entry.at }]]), isDeleted: false })
     else {
-      held.versions.set(version, { file, by, at: entry.at })
+      held.versions.set(version, { file, on, by, at: entry.at })
       if (version >= Math.max(...held.versions.keys())) Object.assign(held, { title, kind, text, updatedAt: entry.at })
     }
     return undefined

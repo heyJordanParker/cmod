@@ -131,7 +131,7 @@ export function messageView(message: Message, authorOf: AuthorOf, titleOf: Title
 }
 
 export function eventView(entry: BoardEntry, cursor: string, message: BoardMessage | undefined, authorOf: (actor: string) => Author): BoardEvent {
-  const payload = Object.fromEntries(Object.entries(entry.payload).filter(([key]) => key !== 'token' && !(entry.type === 'artifact.published' && (key === 'text' || key === 'file'))))
+  const payload = Object.fromEntries(Object.entries(entry.payload).filter(([key]) => key !== 'token' && !(entry.type === 'artifact.published' && (key === 'text' || key === 'file' || key === 'on'))))
   const by = 'by' in entry.payload ? entry.payload.by : undefined
   return {
     cursor,

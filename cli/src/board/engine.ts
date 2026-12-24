@@ -1,7 +1,7 @@
 import type { ThreadStatus } from './status.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { join } from 'node:path'
-import { readdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import type { BoardAttachment, BoardLabelChange, BoardChannel, BoardChannels, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks, BoardVersion } from '@cmodjs/core/src/mod.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { listLineFiles, readLines } from './files.js'
@@ -36,6 +36,7 @@ export type BoardOptions = {
   readonly report?: (error: unknown) => void
   readonly repository?: BoardRepository
   readonly fetchFull?: (device: string, id: string) => Promise<Buffer | undefined>
+  readonly deviceName?: string
   readonly compact?: () => void
 }
 
@@ -61,6 +62,7 @@ const labelKeyShape = /^[a-z0-9][a-z0-9_.-]{0,63}$/
 const holdKindShape = /^[a-z0-9][a-z0-9_.-]{0,63}$/
 const emojiShape = /^[a-z0-9_+-]{1,64}$/
 const attachmentBytesMax = 4 * 1024 * 1024
+const artifactWaitMs = 3000
 const attachmentsPerMessageMax = 10
 export const attachmentShape = /^[0-9a-z]+-f[0-9a-f]{32}$/
 const invisible = /[\p{Cf}\u2028\u2029]/u
@@ -636,6 +638,15 @@ export function createLocalBoard(options: BoardOptions) {
     return stored
   }
 
+  const artifactsFolder = join(store, 'artifacts')
+  const artifactFileShape = /^[0-9a-z]+-a[0-9a-f]{32}$/
+  const artifactBytes = async (id: string, version: number, found: { readonly file: string; readonly on: string }): Promise<Buffer> => {
+    const here = await readFile(join(artifactsFolder, found.file)).catch(ifMissing(undefined))
+    if (here !== undefined) return here
+    const key = found.file.slice(0, found.file.indexOf('-'))
+    const answered = options.fetchFull === undefined ? undefined : await Promise.race([options.fetchFull(key, found.file).catch((error: unknown) => (options.report?.(new Error(`version ${version} of ${id} was not fetched from ${found.on}`, { cause: error })), undefined)), new Promise<undefined>((done) => after(artifactWaitMs, () => done(undefined)))])
+    return answered ?? refuse('artifact_unreachable', 503, `${found.on} is off, and it holds version ${version} of ${id}. Read it again once ${found.on} is on.`)
+  }
   const artifactMediaOf = (name: string): ArtifactType => (/\.html?$/i.test(name) ? 'text/html' : /\.(?:md|markdown)$/i.test(name) ? 'text/markdown' : refuse('invalid_request', 400, `name: an artifact is an .html or .md file, not ${JSON.stringify(name)}`))
   const artifactHeld = (id: unknown): ArtifactState => {
     const found = typeof id === 'string' ? place.log.artifacts.get(id) : undefined
@@ -664,11 +675,16 @@ export function createLocalBoard(options: BoardOptions) {
       const from = given['from']
       if (from !== undefined && (held === undefined || typeof from !== 'number' || !Number.isInteger(from))) return refuse('invalid_request', 400, 'from: the version a publish builds on, and it needs to')
       if (held !== undefined && from !== undefined && from !== artifactNewest(held)) return refuse('artifact_stale', 409, `${held.id} is at version ${artifactNewest(held)}, so a publish built on version ${String(from)} is refused. Read version ${artifactNewest(held)} and publish again from it.`)
-      const stored = await upload(as, { data: given['data'], name, type: kind })
-      const text = artifactText(kind, Buffer.from(given['data'] as string, 'base64').toString('utf8'))
+      if (typeof given['data'] !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(given['data'])) return refuse('invalid_request', 400, 'data: a file is its bytes in base64')
+      const bytes = Buffer.from(given['data'], 'base64')
+      if (bytes.length > attachmentBytesMax) return refuse('file_too_large', 413, `data: a page is at most ${attachmentBytesMax / 1024 / 1024} MB`)
+      const file = `${device.device}-a${randomBytes(16).toString('hex')}`
+      await mkdir(artifactsFolder, { recursive: true })
+      await writeFile(join(artifactsFolder, file), bytes)
+      const text = artifactText(kind, bytes.toString('utf8'))
       const id = held?.id ?? newArtifactId()
       const version = held === undefined ? 1 : artifactNewest(held) + 1
-      await channelWrite({ type: 'artifact.published', payload: { id, version, title: title ?? held?.title ?? name.replace(/\.[^.]+$/, ''), type: kind, file: stored.id, text, by: acting.by } })
+      await channelWrite({ type: 'artifact.published', payload: { id, version, title: title ?? held?.title ?? name.replace(/\.[^.]+$/, ''), type: kind, file, on: options.deviceName ?? 'this computer', text, by: acting.by } })
       return artifactRow(artifactHeld(id))
     },
     async artifactRead(as: string | null, id: string, options?: unknown) {
@@ -679,7 +695,7 @@ export function createLocalBoard(options: BoardOptions) {
       const version = asked === undefined ? artifactNewest(held) : asked
       const found = held.versions.get(version) ?? refuse('artifact_not_found', 404, `${id} has no version ${version}`)
       const row = artifactRow(held)
-      return { id, title: row.title, type: held.kind, version, text: Buffer.from(storedOf(found.file).data ?? '', 'base64').toString('utf8') }
+      return { id, title: row.title, type: held.kind, version, text: (await artifactBytes(id, version, found)).toString('utf8') }
     },
     async artifactVersions(as: string | null, id: string) {
       actorOf(as)
@@ -694,6 +710,7 @@ export function createLocalBoard(options: BoardOptions) {
       const held = artifactHeld(id)
       if (acting.by.actor !== acting.by.principal && acting.by.actor !== held.by.actor) return refuse('forbidden', 403, "only the artifact's author or the person deletes it")
       await channelWrite({ type: 'artifact.deleted', payload: { id, by: acting.by } })
+      for (const { file } of held.versions.values()) if (file.startsWith(`${device.device}-`)) await rm(join(artifactsFolder, file), { force: true })
       return { ok: true as const }
     },
     async attachment(as: string | null, id: string): Promise<BoardAttachment> {
@@ -702,6 +719,10 @@ export function createLocalBoard(options: BoardOptions) {
     },
     async download(as: string | null, id: string): Promise<BoardAttachment & { data: string }> {
       actorOf(as)
+      if (artifactFileShape.test(id)) {
+        const bytes = await readFile(join(artifactsFolder, id)).catch(ifMissing(undefined))
+        return bytes === undefined ? refuse('attachment_not_found', 404, `attachment not found: ${id}`) : { id, name: id, type: 'application/octet-stream', size: bytes.length, data: bytes.toString('base64') }
+      }
       const { attachment, data } = storedOf(id)
       if (data !== undefined) return { ...attachment, data }
       const opened = await pictures.open(id)
