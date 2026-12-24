@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod check` type-checks a mod that depends on a second plugin. It skipped the type check and still ended with 0. It now ends with 1 when it cannot type-check a mod that has a `tsconfig.json`, and names a plugin the mod depends on that this computer does not have.
+- A message reaches a running session sooner. `cmod serve` read the session's whole record before it asked the session's mods about the message. It now takes the running state it already holds.
+
+## [34.6.0] - 2026-12-24
+
 ### Added
 
 - `cmod artifacts preview <file> --scale <n>` draws `n` pixels for each point of the page, so a picture stays sharp on a high-resolution screen. The layout and the height stay the same.
@@ -12,8 +19,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `cmod artifacts preview` no longer puts a macOS keychain dialog on the screen when it runs in a home folder with no keychain. It draws the page with `agent-browser` in place of Google Chrome, so `agent-browser` has to be on PATH.
 - `cmod update` updates every install of a plugin. A plugin installed for the user and for a project used to leave one of them on its old version, because Claude Code picked the install from the folder `cmod update` ran in. Each install now updates in its own scope, from its own project folder, and an install whose folder is gone is named and skipped, and an install Claude Code leaves on an old version, such as one in a worktree, runs no install step and hands the update to no old program.
-- `cmod check` type-checks a mod that depends on a second plugin. It skipped the type check and still ended with 0. It now ends with 1 when it cannot type-check a mod that has a `tsconfig.json`, and names a plugin the mod depends on that this computer does not have.
-- A message reaches a running session sooner. `cmod serve` read the session's whole record before it asked the session's mods about the message. It now takes the running state it already holds.
 - A session an agent starts from a script lists under that agent, also when the script unset `CLAUDE_CODE_SESSION_ID` or Claude Code runs with its mods off. `cmod serve` now finds the starter of every session, so `cmod sessions start` and `cmod task start` read no variable of Claude Code for it, and a command a person types into a terminal an agent opened stays the person's.
 
 ## [34.5.0] - 2026-12-24
