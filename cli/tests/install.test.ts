@@ -3,6 +3,8 @@ import { existsSync, readFileSync, watch } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
+import { indexVersion } from '../src/history.js'
+import { shardVersion } from '../src/shards.js'
 import { cmod, cmodWith, deleteTemporaryHomes, environment, servedChanges, spawned, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
@@ -864,4 +866,87 @@ test('cmod install <mod>@<marketplace> still names a marketplace, because only d
 
   expect(installed.exitCode).toBe(1)
   expect(installed.stderr).toContain('Claude Code holds no plugin named demo@claude-modes')
+})
+
+const releasedCmod = (version: string, history: number) => `#!/bin/sh
+case "$1" in
+  --version) echo ${version} ;;
+  index-version) echo '{"history":${history},"shards":${shardVersion}}' ;;
+  *) echo "cmod ${version} ran $*" ;;
+esac
+`
+
+function serveCmodRelease(version: string, history = indexVersion) {
+  const build = `cmod-${process.platform}-${process.arch}`
+  const program = releasedCmod(version, history)
+  const files: Record<string, string> = { [`/v${version}/${build}`]: program, [`/v${version}/SHA256SUMS`]: `${new Bun.CryptoHasher('sha256').update(program).digest('hex')}  ${build}\n` }
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: (request) => {
+      const file = files[new URL(request.url).pathname]
+      return file === undefined ? new Response('Not Found', { status: 404 }) : new Response(file)
+    },
+  })
+  return { env: { CMOD_DIST_SERVER: server.url.origin }, [Symbol.dispose]: () => server.stop(true) }
+}
+
+async function homeWithNewerCmod(): Promise<{ home: string; runs: () => string; held: string }> {
+  const home = await marketplaceHome({})
+  const bin = join(storeOf(home), 'bin/cmod')
+  await writeFiles(bin, { '99.0.0/cmod': releasedCmod('99.0.0', indexVersion), cmod: await readFile(join(import.meta.dir, '..', 'bin', 'cmod'), 'utf8') })
+  for (const path of ['99.0.0/cmod', 'cmod']) await chmod(join(bin, path), 0o755)
+  await mkdir(join(storeOf(home), 'programs'), { recursive: true })
+  await symlink(join(bin, 'cmod'), join(storeOf(home), 'programs/cmod'))
+  const runs = () => Bun.spawnSync([join(storeOf(home), 'programs/cmod'), '--version'], { env: { HOME: home, PATH: '/usr/bin:/bin' } }).stdout.toString().trim()
+  return { home, runs, held: join(bin, 'held') }
+}
+
+test('cmod install cmod@<version> downloads that version and holds the computer on it, though a newer cmod is in the store, until cmod update cmod', async () => {
+  const { home, runs } = await homeWithNewerCmod()
+  using release = serveCmodRelease('34.2.0')
+
+  const held = await cmodWith(home, release.env, 'install', 'cmod@34.2.0')
+
+  expect(held.stdout).toContain('✔ cmod 34.2.0 runs on this computer until cmod update cmod.\n')
+  expect([held.exitCode, runs()]).toEqual([0, '34.2.0'])
+  expect((await cmod(home, 'update', 'cmod')).exitCode).toBe(0)
+  expect(runs()).toBe('99.0.0')
+})
+
+test('cmod install cmod@<version> of a version that cannot be held, or that cannot read the conversation index, changes nothing and names why', async () => {
+  const { home, runs, held } = await homeWithNewerCmod()
+  using release = serveCmodRelease('34.2.0', indexVersion - 1)
+
+  const tooOld = await cmodWith(home, release.env, 'install', 'cmod@34.0.0')
+  const olderIndex = await cmodWith(home, release.env, 'install', 'cmod@34.2.0')
+
+  expect([tooOld.exitCode, tooOld.stderr]).toEqual([1, expect.stringContaining('cmod 34.0.0 ends itself when it sees a newer cmod, so this computer cannot run it. The oldest version it can go back to is 34.2.0.')])
+  expect([olderIndex.exitCode, `${olderIndex.stdout}${olderIndex.stderr}`]).toEqual([1, expect.stringContaining(`cmod 34.2.0 reads conversation index version ${indexVersion - 1}, and cmod ${cmodVersion} writes version ${indexVersion}`)])
+  expect([existsSync(held), runs()]).toEqual([false, '99.0.0'])
+})
+
+test('cmod serve updates no cmod on a computer that holds one, because an update would end the hold, and updates the other plugins', async () => {
+  const home = await marketplaceHome({})
+  const copy = (id: string, version: string) => JSON.stringify({ id, version, scope: 'user', enabled: true, installPath: join(home, id) })
+  await writeFiles(home, {
+    ...Object.fromEntries(['cmod@other', 'plain@market', 'plain@other'].flatMap((id) => {
+      const [name, market] = id.split('@') as [string, string]
+      const version = market === 'other' ? '0.2.0' : '0.1.0'
+      return [
+        [`${id}/.claude-plugin/plugin.json`, JSON.stringify({ name, version })],
+        [`available/${id}`, copy(id, version)],
+        [`installed/${id}`, copy(id, version)],
+      ]
+    })),
+    '.local/share/cmod/bin/cmod/held': '34.2.0\n',
+  })
+  await mkdir(join(home, '.claude/plugins'), { recursive: true })
+  const serve = await servedChanges(home)
+  const offChanged = await serve.listen('cmod/Store', { part: 'pluginsOff' })
+  await writeFiles(home, { '.claude/plugins/installed_plugins.json': '{}' })
+
+  expect(await offChanged()).toEqual({ part: 'pluginsOff' })
+  expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update plain@market --json', 'plugin update plain@other --json'])
+  expect(existsSync(join(storeOf(home), 'bin/cmod/held'))).toBe(true)
 })

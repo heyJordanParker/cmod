@@ -14,7 +14,7 @@ import { capture } from '../process.js'
 import { buildReadsAny, installProgram, readProgram } from '../program.js'
 import { startProgress } from '../progress.js'
 import { linkedFolders } from '../settings.js'
-import { isNewerCmodInstalled, markPluginsChanged, markStoreChanged, storePath, takeLock } from '../store.js'
+import { markPluginsChanged, markStoreChanged, replacingCmod, storePath, takeLock } from '../store.js'
 import { bundledHooks } from './publish.js'
 
 export const summary = 'Build each linked mod after a change, so every session running the old build offers Reload.'
@@ -243,19 +243,19 @@ export async function run(argv: string[]): Promise<number> {
     watched = now
   }
 
-  let isNewer = false
+  let isReplaced = false
   let checking = Promise.resolve()
   const check = () =>
     void (checking = checking
       .then(async () => {
-        if (await isNewerCmodInstalled()) isNewer = true
+        if ((await replacingCmod()) !== undefined) isReplaced = true
         else await follow()
       })
       .catch((error: unknown) => void process.stderr.write(`cmod watch: kept the folders it watches: ${messageOf(error)}\n`)))
   const serve = hearServe([listeningOf(storeInterface, 'on', 'Change', [], { part: ['links', 'plugins'] })], check, (error) => void process.stderr.write(`cmod watch: hears no change of the linked mods from cmod serve: ${messageOf(error)}\n`))
   try {
     await pollWhile(
-      async () => process.ppid === parent && !isNewer,
+      async () => process.ppid === parent && !isReplaced,
       async () => {
         const now = new Date()
         await utimes(heartbeat, now, now)

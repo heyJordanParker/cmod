@@ -15,7 +15,7 @@ import { openIndex } from '../history.js'
 import { cmodArgv, whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, readHere, serveApps, serveSessions } from '../serve.js'
 import { rewriteServices } from '../service.js'
-import { isNewerCmodInstalled, markStoreChanged, readSecret, storeSecret, takeLock } from '../store.js'
+import { replacingCmod, markStoreChanged, readSecret, storeSecret, takeLock } from '../store.js'
 import { readTailnet, serveOnTailnet, stopServing } from '../tailnet.js'
 
 const apiProgram = 'api'
@@ -271,7 +271,8 @@ export async function serve(): Promise<number> {
   const check = () =>
     void (checking = checking.then(async () => {
       if (ending.signal.aborted) return
-      if (await isNewerCmodInstalled()) return ending.abort('a newer cmod is installed')
+      const replacement = await replacingCmod()
+      if (replacement !== undefined) return ending.abort(replacement)
       const preferences = parsePreferences(await readJson(preferencesPath(store)), preferencesPath(store))
       keepProfile(preferences.profileServeUntil)
       const isApiWanted = preferences.servesApi && preferences.servesTailnet

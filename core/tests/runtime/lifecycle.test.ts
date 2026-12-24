@@ -1792,6 +1792,27 @@ test('a mod whose cmod stays older than the library it bundles for a minute upda
   expect(spawned).toEqual([{ argv: [cmodProgram, 'update', 'cmod'] }, { argv: [cmodProgram, 'setup', root, '--events'], env: { CLAUDE_CODE_SESSION_ID: 'test-session' } }])
 })
 
+test('a mod that needs a newer cmod than this computer holds updates nothing, because an update would end the hold, and says so', async () => {
+  const fake = fakeClaude({ name: 'demo', root })
+  installCmod(fake, '3.1.0')
+  const read = fake.fakes.fs.read ?? fakeFiles({}).read
+  fake.fakes.fs.read = (path) => (path === `${cmodStore}/bin/cmod/held` ? Promise.resolve('3.1.0\n') : read(path))
+  const spawned: string[] = []
+  fake.fakes.process.spawn = (request) => (spawned.push(request.argv.slice(1).join(' ')), finished([], 0))
+  const timers: { ms: number; fire: () => void }[] = []
+  fake.fakes.clock.after = (ms, fire) => (timers.push({ ms, fire }), { cancel: () => {} })
+  fake.fakes.clock.every = fake.fakes.clock.after
+  const lifecycle = createLifecycle(defineMod({ name: 'demo', setup() {} }))
+
+  await lifecycle.start(fake.claude, given({ ...pending, name: 'demo' }))
+  await fake.settle()
+  timers.find((made) => made.ms === 60_000)?.fire()
+  await fake.settle()
+
+  expect(spawned).toEqual([])
+  expect(lifecycle.toasts).toEqual(failed(`demo needs cmod ${oldestCmodVersion} or later, and this computer holds cmod 3.1.0 until cmod update cmod.`))
+})
+
 test('a mod runs one update for an older cmod, and when the update leaves it older, the next wait shows why with Retry instead of updating again', async () => {
   const fake = fakeClaude({ name: 'demo', root })
   installCmod(fake, '3.1.0')
@@ -2264,6 +2285,20 @@ test('the cmod plugin counts as installed when the cmod program is its version o
   expect(await installedWith('0.2.0')).toBe(true)
   expect(await installedWith('0.1.9')).toBe(false)
   expect(await installedWith('0.1.9-rc.1')).toBe(false)
+})
+
+test("the cmod plugin counts as installed on a computer that holds an older cmod once the plugin's own version is downloaded, so no session runs the bootstrap again", async () => {
+  const fake = fakeClaude({ name: 'cmod', root })
+  const installedWith = async (files: Record<string, string>) => {
+    Object.assign(
+      fake.fakes.fs,
+      fakeFiles({ [`${root}/.claude-plugin/plugin.json`]: '{ "name": "cmod", "version": "0.2.0" }', [cmodProgram]: '', [`${cmodStore}/bin/cmod/held`]: '0.1.0\n', [`${cmodStore}/bin/cmod/0.1.0/cmod`]: '', ...files }),
+    )
+    return (await readPlugin(fake.claude)).isInstalled
+  }
+
+  expect(await installedWith({ [`${cmodStore}/bin/cmod/0.2.0/cmod`]: '' })).toBe(true)
+  expect(await installedWith({})).toBe(false)
 })
 
 test("the cmod plugin counts as installed when the cmod program at its version is a linked checkout's build", async () => {

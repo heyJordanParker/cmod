@@ -21,6 +21,7 @@ newer() {
 }
 
 store="${XDG_DATA_HOME:-$HOME/.local/share}/cmod/bin/cmod"
+held=$(sed -n 1p "$store/held" 2>/dev/null || true)
 installed=
 self=$(readlink -f -- "$0")
 package=${self%/*/*}
@@ -68,13 +69,14 @@ if [ -f "$package/package.json" ]; then
     for older in "$store"/*/; do
       name=${older%/}
       name=${name##*/}
-      if newer "$version" "$name" && [ -x "${older}cmod" ]; then
+      if newer "$version" "$name" && [ "$name" != "$held" ] && [ -x "${older}cmod" ]; then
         { printf '#!/bin/sh\nexec "%s" "$@"\n' "$folder/cmod" > "${older}.stub.$$" && chmod +x "${older}.stub.$$" && mv -f "${older}.stub.$$" "${older}cmod"; } 2>/dev/null || rm -f "${older}.stub.$$"
       fi
     done
   fi
 fi
 
+if [ -n "$held" ] && [ -x "$store/$held/cmod" ]; then exec "$store/$held/cmod" "$@"; fi
 newest=$(ls -1 "$store" | sort -t. -k1,1nr -k2,2nr -k3,3nr | while read -r name; do [ -x "$store/$name/cmod" ] && { echo "$name"; break; }; done)
 [ -n "$newest" ] || fail "no cmod is installed in $store. Run npm i -g @cmodjs/cli, or install the cmod plugin in Claude Code."
 if [ -n "$installed" ]; then

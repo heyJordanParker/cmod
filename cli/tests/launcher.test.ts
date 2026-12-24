@@ -167,6 +167,20 @@ test('the cmod launcher shrinks the older builds to a stub that runs the new one
   expect(Bun.file(join(storeOf(home), '0.3.0/cmod')).size).toBe(program('0.3.0').length)
 })
 
+test('the cmod launcher runs the version this computer holds, though a newer one is in the store and a newer plugin downloads another, and keeps the held build whole', async () => {
+  const home = await temporaryHome()
+  using release = serveRelease('0.3.0')
+  await writeFiles(storeOf(home), { '0.1.0/cmod': program('0.1.0'), '0.2.0/cmod': program('0.2.0'), held: '0.1.0\n' })
+  for (const version of ['0.1.0', '0.2.0']) await chmod(join(storeOf(home), `${version}/cmod`), 0o755)
+  const launcher = await installPackage(join(home, 'npm/cmod'), '0.3.0')
+
+  const result = await run([launcher, 'list'], home, release.origin)
+
+  expect(result.stdout).toBe('cmod 0.1.0 ran list\n')
+  expect(existsSync(join(storeOf(home), '0.3.0/cmod'))).toBe(true)
+  expect(await readFile(join(storeOf(home), '0.1.0/cmod'), 'utf8')).toBe(program('0.1.0'))
+})
+
 test('the cmod launcher still runs the command when it cannot shrink an older build it may not write', async () => {
   const home = await temporaryHome()
   using release = serveRelease('0.2.0')

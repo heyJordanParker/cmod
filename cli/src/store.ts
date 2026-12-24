@@ -2,7 +2,7 @@ import { createDecipheriv } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { consentPath, isAtLeast, isObject, linksPath, parseConsent, parseLinks, parsePluginsChanged, pluginsChangedPath, pluginsChangedText, readCmodVersion, recordPath, storeChangedPath, storeFolder, type Links } from '@cmodjs/core/src/records.js'
+import { consentPath, isAtLeast, isObject, linksPath, parseConsent, parseLinks, parsePluginsChanged, pluginsChangedPath, pluginsChangedText, readCmodVersion, readHeldCmodVersion, recordPath, storeChangedPath, storeFolder, type Links } from '@cmodjs/core/src/records.js'
 import type { StorePart } from '@cmodjs/core/src/runtime/interfaces.js'
 import { version } from '../package.json'
 import { home, ifMissing, readJson, readText, tilde, writeAtomically } from './files.js'
@@ -30,9 +30,15 @@ export async function markPluginsChanged(linked?: { readonly mod: string; readon
   await markStoreChanged('plugins')
 }
 
-export async function isNewerCmodInstalled(): Promise<boolean> {
-  const installed = await readCmodVersion({ list: (folder) => readdir(folder).catch(ifMissing([])), exists: async (path) => existsSync(path) }, storeFolder(process.env))
-  return installed !== undefined && !isAtLeast(version, installed)
+export async function heldCmodVersion(): Promise<string | undefined> {
+  return readHeldCmodVersion(readText, storeFolder(process.env))
+}
+
+export async function replacingCmod(): Promise<string | undefined> {
+  const toRun = await readCmodVersion({ read: readText, list: (folder) => readdir(folder).catch(ifMissing([])), exists: async (path) => existsSync(path) }, storeFolder(process.env))
+  if (toRun === undefined || toRun === version) return undefined
+  if ((await heldCmodVersion()) === toRun) return `this computer holds cmod ${toRun}`
+  return isAtLeast(version, toRun) ? undefined : 'a newer cmod is installed'
 }
 
 export async function markStoreChanged(part: StorePart): Promise<void> {

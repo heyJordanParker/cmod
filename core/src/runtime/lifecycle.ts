@@ -6,7 +6,7 @@ import type { Step } from '../installer.js'
 
 import type { Imports, InterfaceProvider, Mod, ModDefinition, Reservation, SettingsFile, SettingsFileChange, Subscription, Timer as ModTimer } from '../mod.js'
 import type { Options, OptionValues } from '../options.js'
-import { cacheFolder, claudeCodeHarness, dataFolder, finishStepsMethod, hookTimesMethod, isAtLeast, isNerdFontTerminal, parsePreferences, preferencesPath, isProgramNewer, oldestCmodVersion, pendingStepsMethod, parseEvent, programModifiedMs, readRecord, readSteps, recordPath, isObject, scriptsSha256, serviceFolder, type ReadFile, type RunnerEvent, type Steps } from '../records.js'
+import { cacheFolder, claudeCodeHarness, dataFolder, finishStepsMethod, hookTimesMethod, isAtLeast, isNerdFontTerminal, parsePreferences, preferencesPath, programPath, isProgramNewer, oldestCmodVersion, pendingStepsMethod, parseEvent, programModifiedMs, readRecord, readSteps, recordPath, isObject, scriptsSha256, serviceFolder, type ReadFile, type RunnerEvent, type Steps } from '../records.js'
 import { homePrefix, ifMissing, relativePath } from '../utils/paths.js'
 import { firstLine, formatExit, messageOf } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
@@ -20,7 +20,7 @@ import type { Device } from '../session/context/turn/device.js'
 import { keepEngine } from './engine.js'
 import { classicFailure, classicHook, userSkillHook, type Hook, type HookFields, type HookListener, type RoutedEvent } from './hooks.js'
 import type { PermissionRoutes } from './permission-check.js'
-import { cmodError, cmodStore, locatingPrograms, newestCmodVersion, readLines, runCmod, spawnCmod, type Programs } from './programs.js'
+import { cmodError, cmodStore, heldCmodVersion, locatingPrograms, newestCmodVersion, readLines, runCmod, spawnCmod, type Programs } from './programs.js'
 import { createListing } from './listing.js'
 import { createModBoard } from './board.js'
 import { createModFiles, resolvedPath, type Places } from './metadata.js'
@@ -213,7 +213,8 @@ export async function readPlugin(claude: ModSession): Promise<Plugin> {
   const steps = readSteps(packageJson) ?? {}
   if (name === cmodPluginName) {
     const installed = await newestCmodVersion(claude)
-    return { name, root, version, store, steps, isInstalled: version !== undefined && installed !== undefined && isAtLeast(installed, version), shouldRecord: false }
+    const isDownloaded = async (own: string) => installed !== undefined && (isAtLeast(installed, own) || (await claude.fs.stat(programPath(store, cmodPluginName, own)).catch(ifMissing(undefined))) !== undefined)
+    return { name, root, version, store, steps, isInstalled: version !== undefined && (await isDownloaded(version)), shouldRecord: false }
   }
   const plugin = { name, root, version, store, steps }
   const record = await readRecord(read, store, name)
@@ -593,6 +594,11 @@ export function createLifecycle<State extends object, Declared extends Options =
       return claude()
         .store.get(cmodUpdatedKey)
         .then(async (updated) => {
+          const held = await heldCmodVersion(claude())
+          if (held !== undefined) {
+            stop()
+            return fail(`${definition.name} needs cmod ${oldestCmodVersion} or later, and this computer holds cmod ${held} until cmod update cmod.`, undefined, installAgain)
+          }
           if (updated === tried) {
             stop()
             return fail(`${definition.name} needs cmod ${oldestCmodVersion} or later, and the newest cmod is ${found}.`, undefined, updateAgain)

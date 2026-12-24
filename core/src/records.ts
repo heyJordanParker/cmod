@@ -102,8 +102,19 @@ export function isProgramNewer(record: InstallRecord, programModifiedMs: number 
   return record.program !== null && (programModifiedMs === undefined || programModifiedMs > Date.parse(record.installedAt))
 }
 
-export async function readCmodVersion(files: { list: (folder: string) => Promise<readonly string[]>; exists: (path: string) => Promise<boolean> }, store: string): Promise<string | undefined> {
+export function heldCmodPath(store: string): string {
+  return `${store}/bin/cmod/held`
+}
+
+export async function readHeldCmodVersion(read: ReadFile, store: string): Promise<string | undefined> {
+  const held = (await read(heldCmodPath(store)))?.split('\n')[0] ?? ''
+  return releaseVersion.test(held) ? held : undefined
+}
+
+export async function readCmodVersion(files: { read: ReadFile; list: (folder: string) => Promise<readonly string[]>; exists: (path: string) => Promise<boolean> }, store: string): Promise<string | undefined> {
   if (!(await files.exists(`${store}/programs/cmod`))) return undefined
+  const held = await readHeldCmodVersion(files.read, store)
+  if (held !== undefined && (await files.exists(programPath(store, 'cmod', held)))) return held
   const newestFirst = (await files.list(`${store}/bin/cmod`)).filter((name) => releaseVersion.test(name)).toSorted((one, other) => (isAtLeast(one, other) ? -1 : 1))
   for (const version of newestFirst) if ((await files.exists(programPath(store, 'cmod', version))) || (await files.exists(linkedProgramPath(store, 'cmod', version)))) return version
   return undefined

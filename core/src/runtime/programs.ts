@@ -1,5 +1,5 @@
 import type { HookStream, ProcessSpawnChunk, ProcessSpawnResult } from '../harness.js'
-import { readCmodVersion, storeFolder } from '../records.js'
+import { readCmodVersion, readHeldCmodVersion, storeFolder, type ReadFile } from '../records.js'
 import { ifMissing } from '../utils/paths.js'
 import { formatExit, messageOf } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
@@ -65,12 +65,19 @@ export async function newestCmodVersion(claude: ModSession): Promise<string | un
   const store = await cmodStore(claude)
   return readCmodVersion(
     {
+      read: cmodStoreFile(claude),
       list: async (folder) => (await claude.fs.list(folder).catch(ifMissing([]))).map((entry) => entry.name),
       exists: async (path) => (await claude.fs.stat(path).catch(ifMissing(undefined))) !== undefined,
     },
     store,
   )
 }
+
+export async function heldCmodVersion(claude: ModSession): Promise<string | undefined> {
+  return readHeldCmodVersion(cmodStoreFile(claude), await cmodStore(claude))
+}
+
+const cmodStoreFile = (claude: ModSession): ReadFile => (path) => claude.fs.read(path).catch(ifMissing(undefined))
 
 export async function runCmod(claude: ModSession, args: readonly string[], session: string): Promise<string> {
   const lines: string[] = []

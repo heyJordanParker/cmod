@@ -1,9 +1,11 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { isObject } from '@cmodjs/core/src/records.js'
+import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { addMarketplace, changePlugin, configurePlugin, installRelease as pinRelease, listMarketplaces, listPlugins, optionValues, type InstalledPlugin } from '../claude.js'
 import { readJson, tilde } from '../files.js'
+import { holdCmod } from '../hold.js'
 import { readDeclared, readPlugin, sourceOf, usesCmod } from '../plugin.js'
 import { startProgress, type Progress } from '../progress.js'
 import { turnOnUpdates, updatesToTurnOnFor } from '../settings.js'
@@ -34,6 +36,10 @@ share between computers holds no path of this one, and the folder's
 settings.json. Given <name>@<version>, such as modes@1.3.1, installs that
 release of an installed mod from its git tag <name>--v<version> for every
 project, and turns its other copies off until cmod update <name>.
+
+cmod install cmod@<version> holds this computer's cmod program on that version,
+and downloads it first, until cmod update cmod. The cmod plugin stays on its own
+version.
 
 Options:
   --option key=value    Set one of the plugin's options, as /config does. Repeat it for each option`
@@ -83,6 +89,10 @@ async function installByName(argument: string, options: readonly string[], progr
 }
 
 async function installRelease(mod: string, version: string, options: readonly string[], progress: Progress): Promise<number> {
+  if (mod === cmodPluginName) {
+    if (options.length > 0) throw new Error(`cmod install cmod@${version} holds the cmod program, so it takes no --option.`)
+    return holdCmod(version, progress)
+  }
   progress.step(`Installing ${mod} ${version} into Claude Code`)
   const id = await pinRelease(mod, version)
   return installedPlugin(id, options, progress)

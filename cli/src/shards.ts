@@ -2,7 +2,7 @@ import { Database, SQLiteError } from 'bun:sqlite'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-const shardVersion = 1
+export const shardVersion = 1
 
 const shardSchema = `
 create table names (id integer primary key, name text not null unique);

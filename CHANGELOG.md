@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `cmod install cmod@<version>` holds a computer's cmod program on that version until `cmod update cmod`, so a release that breaks a computer is undone with one command.
+
 ## [34.1.0] - 2026-12-24
 
 ### Added
