@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.21.1] - 2026-12-24
+
+### Fixed
+
+- A service on Linux runs again at once after it stops or exits for an update, where it waited 10 seconds. A program that fails at each start still starts once in 10 seconds. An exit with code 0 of a program that was ready is no longer a failed start, so updates in a row no longer take a service off.
+- On Linux, cmod takes off a service that fails 5 times in a row, where the service stayed enabled and went on restarting.
+- An agent's answer to another agent that tags nobody starts no turn of that agent. The post stays unread in its inbox.
+- A thread whose agent stopped working reaches it again. A claim renews only while its session is in a turn, waits at a question, or has a background command or subagent running. Once the claim lapses, the task is ready and its assignee hears it, where the claim renewed for as long as the session was open and told nobody.
+- A background command that ends in the middle of a turn leaves its session's job list, where it stayed and made an idle session look busy. A job that subagents also report is listed once, and a monitor stays listed after each event it reports.
+
 ## [33.21.0] - 2026-12-23
 
 ### Changed

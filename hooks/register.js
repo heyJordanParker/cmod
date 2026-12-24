@@ -605,7 +605,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.21.0";
+var coreVersion = "33.21.1";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -3468,6 +3468,7 @@ function attachedContentOf(attachment) {
 function rowOfAppend(append, at, cwd) {
   const { message, origin } = append;
   const text = textOf(message.content);
+  const note = message.name === queuedCommand && isObject(origin) && origin["kind"] === "task-notification" ? /<task-notification>[\s\S]*<\/task-notification>/.exec(text)?.[0] : undefined;
   const path = message.type === "attachment" ? (attachmentTypeOf(message.name) !== undefined ? attachedPathOf(text) : instructionPathOf(text)) || undefined : undefined;
   const model = isObject(origin) && origin["kind"] === "model" && typeof origin["model"] === "string" ? origin["model"] : undefined;
   return {
@@ -3477,7 +3478,7 @@ function rowOfAppend(append, at, cwd) {
     ...message.name === undefined ? {} : { name: message.name },
     isMeta: message.isMeta === true,
     isSummary: append.door === "compaction",
-    content: message.content,
+    content: note === undefined ? message.content : [{ type: "text", text: note }],
     origin,
     cwd,
     ...path === undefined ? {} : { path },
@@ -11742,7 +11743,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       throw new RpcError(rpcCodes.refused, `session ${session} has no command /${command}, and a prompt that opens with / runs one.`);
     return { command, args };
   };
-  const reportedJobs = new Map;
+  let reportedJobs = [];
   const heldJobs = new Map;
   const jobOf = (summary) => ({
     id: summary.id,
@@ -11756,15 +11757,15 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     ...summary.name === undefined ? {} : { name: summary.name }
   });
   const jobsNow = () => {
-    const reported = [...[...reportedJobs.values()].flat(), ...heldJobs.values()];
+    const reported = [...reportedJobs, ...heldJobs.values()];
     const known = new Set(reported.map((job) => job.id));
     const tracked = openTasks().filter((task) => !known.has(task.id)).map((task) => ({ id: task.id, type: "subagent", status: "running", description: task.title, ...task.agentType === undefined ? {} : { agentType: task.agentType }, startedAt: task.openedAt }));
     return [...reported, ...tracked];
   };
-  const reportJobs = (agent, summaries) => {
+  const reportJobs = (summaries) => {
     if (summaries === undefined)
       return;
-    reportedJobs.set(agent, summaries.map(jobOf));
+    reportedJobs = summaries.map(jobOf);
     tellStatus();
   };
   const endJobOf = (row) => {
@@ -11772,11 +11773,9 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     if (!text.startsWith("<task-notification"))
       return;
     const id = tagOf(text, "task-id");
-    if (id === undefined)
+    if (id === undefined || tagOf(text, "status") === undefined)
       return;
-    for (const [agent, jobs] of reportedJobs)
-      if (jobs.some((job) => job.id === id))
-        reportedJobs.set(agent, jobs.filter((job) => job.id !== id));
+    reportedJobs = reportedJobs.filter((job) => job.id !== id);
     tellStatus();
   };
   const tellStatus = () => {
@@ -12008,7 +12007,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       await runCommand(command).catch((error) => report(command, unrun(command), error));
   };
   router.add("classic.Stop", async (e, next) => {
-    reportJobs("", e.background_tasks);
+    reportJobs(e.background_tasks);
     return endTurn({ reason: "answered", ...e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message } })(await next(e), next.signal.aborted);
   });
   router.add("classic.StopFailure", async (e, next) => {
@@ -12021,7 +12020,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     return endTurn({ reason: "failed", failure: text })(await next(e));
   });
   router.add("classic.SubagentStop", async (e, next) => {
-    reportJobs(e.agent_id, e.background_tasks);
+    reportJobs(e.background_tasks);
     return endTurn({ reason: "answered", ...e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message } }, AgentId.parse(e.agent_id))(await next(e), next.signal.aborted);
   });
   router.add("classic.Stop", async (e, next) => {
@@ -14131,7 +14130,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-c7C3J8/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-9HhY46/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14566,7 +14565,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-c7C3J8/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-9HhY46/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14756,7 +14755,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-c7C3J8/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-9HhY46/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15105,7 +15104,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-c7C3J8/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-9HhY46/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15800,7 +15799,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-c7C3J8/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-9HhY46/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
