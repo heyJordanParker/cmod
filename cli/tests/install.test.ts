@@ -514,6 +514,28 @@ test('cmod update cmod hands the update to the cmod program it just downloaded, 
   expect(await readFile(join(home, 'handed'), 'utf8')).toBe('update cmod handed=1\n')
 })
 
+test('cmod update cmod downloads the program of the newest cmod install only, and hands the update to it, when Claude Code leaves another install on an old version', async () => {
+  const home = await marketplaceHome({})
+  const install = (version: string, folder: string, scope: string, projectPath?: string) => ({ id: 'cmod@cmod', version, scope, ...(projectPath === undefined ? {} : { projectPath }), enabled: true, installPath: join(home, folder) })
+  const before = [install('3.0.0', 'old', 'project', join(home, 'work')), install('4.0.0', 'new', 'user')]
+  const after = [before[0]!, install('5.0.0', 'new', 'user')]
+  const files: Record<string, string> = { 'work/.keep': '', 'bin/claude': claudeAnswering(before, 'exit 1', after) }
+  for (const folder of ['old', 'new']) {
+    files[`${folder}/.claude-plugin/plugin.json`] = JSON.stringify({ name: 'cmod', version: folder === 'old' ? '3.0.0' : '5.0.0' })
+    files[`${folder}/setup/bootstrap.sh`] = `#!/bin/sh\necho "${folder}" >> "$HOME/bootstraps"\necho "progress 1 1 cmod is installed"\n`
+    files[`${folder}/cli/bin/cmod`] = `#!/bin/sh\necho "${folder}" >> "$HOME/handed"\n`
+  }
+  await writeFiles(home, files)
+  await chmod(join(home, 'old/cli/bin/cmod'), 0o755)
+  await chmod(join(home, 'new/cli/bin/cmod'), 0o755)
+
+  const result = await cmod(home, 'update', 'cmod')
+
+  expect([result.exitCode, result.stderr]).toEqual([0, ''])
+  expect(await readFile(join(home, 'bootstraps'), 'utf8')).toBe('new\n')
+  expect(await readFile(join(home, 'handed'), 'utf8')).toBe('new\n')
+})
+
 test('cmod update cmod downloads the cmod program of the updated plugin, so cmod serve moves to it without a session start', async () => {
   const home = await marketplaceHome({})
 
@@ -596,7 +618,8 @@ test('cmod update updates a plugin installed for the user and for a project in b
 
   const result = await cmod(home, 'update', 'plain')
 
-  expect(result.exitCode).toBe(0)
+  expect([result.exitCode, result.stderr]).toEqual([0, ''])
+  expect(result.stdout).not.toContain('not on PATH')
   expect(result.stdout).toContain(`✔ Updated plain@market through Claude Code\n`)
   expect(result.stdout).toContain(`plain@market is installed for ${join(home, 'gone')}, a folder this computer no longer has`)
   expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update plain@market --scope user --json', 'plugin update plain@market --scope project --json'])
