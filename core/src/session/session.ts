@@ -21,7 +21,7 @@ import type { ConversationState, SessionChange } from './conversation.js'
 import type { Request } from '../telemetry.js'
 import type { Subagent, SubagentEnd, SubagentStart } from './subagent.js'
 import type { BoardThread, Role, RolePermissions } from '../mod.js'
-import type { JsonValue, Metadata, SessionUpdate } from '../records.js'
+import type { JsonValue, Metadata, SessionMetadata, SessionUpdate } from '../records.js'
 import type { HarnessId, HarnessRef, MailId, NativeId, ProcessId, Sequence, SessionId, SubagentId } from '../ids.js'
 
 export type { JsonValue, SessionUpdate } from '../records.js'
@@ -302,15 +302,20 @@ export type SessionFacts = {
   readonly cwd: string | null
   readonly forkedFrom: NativeId | null
   readonly effort: string | null
+  readonly metadata: SessionMetadata
+  readonly goal: string | null
 }
 
-export type PlacedChange = { readonly change: SessionChange; readonly place: string | null; readonly request?: Request & { readonly cacheCreationHour?: number; readonly isFast?: boolean } }
+export type PlacedChange = { readonly change: SessionChange; readonly place: string | null }
+
+// A request to the model, priced, as a page lists it. The same `id` can come again on a later page with newer counts.
+export type PageRequest = Request & { readonly id: string; readonly task?: SubagentId; readonly at: string; readonly cacheCreationHour?: number; readonly isFast?: boolean }
 
 export type ChangePage = {
   readonly changes: readonly PlacedChange[]
+  readonly requests: readonly PageRequest[]
   readonly places?: string
   readonly session: SessionFacts
-  readonly state: ConversationState
   readonly cursor: string
   readonly isRestart: boolean
   readonly isLast: boolean

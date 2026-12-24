@@ -7,6 +7,7 @@ import type { BoundKey, LinkedRules, Plugin, PluginChange, Release, SettingChang
 import type { Device } from '../session/context/turn/device.js'
 import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, HarnessQuestion, QuestionAnswer, HeldSession, ChangePage, ProcessStatus, Refusal } from '../session/session.js'
 import type { Unplaced } from '../session/context/turn/message/message.js'
+import type { ConversationState } from '../session/conversation.js'
 import type { Attributes, Request } from '../telemetry.js'
 import type { Workspace, WorkspaceAnswer, WorkspaceChange, WorkspaceChanged } from '../workspace.js'
 
@@ -127,6 +128,7 @@ declare module 'claude-code' {
         sessions(): HeldSession[]
         changes(native: string, options: { after: string | null }): ChangePage
         messages(native: string, places: string[]): (Unplaced | null)[]
+        state(native: string): ConversationState | null
         update(native: string, changes: { title?: string; metadata?: SessionMetadata; model?: string; effort?: string; agentType?: string }): null
         delete(native: string): null
         launch(intent: LaunchIntent): { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
