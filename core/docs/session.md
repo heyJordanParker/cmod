@@ -99,6 +99,8 @@ type Harness = {
   sessions(): HeldSession[]
   changes(native: string, options: { after: string | null }): ChangePage
   messages(native: string, places: string[]): (Unplaced | null)[]
+  update(native: string, changes: { title?: string; metadata?: SessionMetadata; model?: string; effort?: string; agentType?: string }): null
+  delete(native: string): null
   plugins(folder?: Folder): Plugin[]
   changePlugin(change: PluginChange): Plugin | null
   configurePlugin(plugin: Plugin, options: Record<string, string | null>): null
