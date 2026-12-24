@@ -24,9 +24,9 @@ The inbox change, `e3af4b2` in dotfiles, until its fix, `3e2b4a6`: 5.5 hours aft
 - **How turns were split:** 309 by the text they ran, 2,066 by time, because their conversations did not hold it yet. In the last 6 hours before this trial, all 1,485 turns came from a session with its texts recorded.
 - **Other changes:** 9 more after it and 3 before it.
 
-## The change taken back
+## The fix
 
-`3e2b4a6`, 5.5 hours on each side, by time alone. 67 tasks finished before and 58 after.
+`3e2b4a6` stops a cleared inbox item from waking its reader. 5.5 hours on each side, by time alone. 67 tasks finished before and 58 after.
 
 | Cost | Before | After | Moves before as big |
 | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ The inbox change, `e3af4b2` in dotfiles, until its fix, `3e2b4a6`: 5.5 hours aft
 | project manager | $2.11 | $0.95 | 3 of 23 |
 | a finished task, all agents | $17.92 | $9.56 | 8 of 24 |
 
-Jarvis's cost from posts that don't tag it fell from $2.48 to $0.85. The same number went up with the change and down without it, which one comparison can't show.
+Jarvis's cost from posts that don't tag it fell from $2.48 to $0.85. The same number went up with the change and down with its fix, which one comparison can't show.
 
 ## Why only costs have a count
 
