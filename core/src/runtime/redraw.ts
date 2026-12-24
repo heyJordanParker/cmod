@@ -6,7 +6,7 @@ export const touchMs = 30_000
 
 export const settleMs = 5000
 
-export type Pace = { readonly isActive: boolean; readonly isOpen: boolean }
+export type Pace = { readonly isActive: boolean; readonly isOpen: boolean; readonly isVisible?: boolean }
 
 export type Redraw = {
   (): void
@@ -17,7 +17,28 @@ export type Redraw = {
   touch(): void
   tell(pace: Pace): void
   readonly isActive: boolean
+  readonly isVisible: boolean
   onActiveChange(listener: (isActive: boolean) => unknown, failed: (error: unknown) => void): { remove(): void }
+  onVisibleChange(listener: (isVisible: boolean) => unknown, failed: (error: unknown) => void): { remove(): void }
+}
+
+function listening() {
+  const failures = new Map<(value: boolean) => unknown, (error: unknown) => void>()
+  return {
+    add(listener: (value: boolean) => unknown, failed: (error: unknown) => void) {
+      failures.set(listener, failed)
+      return { remove: () => void failures.delete(listener) }
+    },
+    tell(value: boolean) {
+      for (const [listener, failed] of failures) {
+        try {
+          void Promise.resolve(listener(value)).catch(failed)
+        } catch (error) {
+          failed(error)
+        }
+      }
+    },
+  }
 }
 
 export function createRedraw(claude: ModSession, failed: (error: unknown) => void = () => undefined): Redraw {
@@ -29,8 +50,9 @@ export function createRedraw(claude: ModSession, failed: (error: unknown) => voi
   const repeats = new Set<Repeat>()
   let beating: Timer | undefined
   let touching: Timer | undefined
-  const listeners = new Set<(isActive: boolean) => unknown>()
-  const failures = new Map<(isActive: boolean) => unknown, (error: unknown) => void>()
+  let isVisible = true
+  const activeListeners = listening()
+  const visibleListeners = listening()
 
   const isFull = () => isActive || isOpen || isTouched
 
@@ -123,28 +145,16 @@ export function createRedraw(claude: ModSession, failed: (error: unknown) => voi
     tell(pace: Pace) {
       const wasFull = isFull()
       const before = isActive
+      const wasVisible = isVisible
       isActive = pace.isActive
+      isVisible = pace.isVisible !== false
       isOpen = pace.isOpen
       settled(wasFull)
-      if (before === isActive) return
-      for (const listener of listeners) {
-        try {
-          void Promise.resolve(listener(isActive)).catch(failures.get(listener))
-        } catch (error) {
-          failures.get(listener)?.(error)
-        }
-      }
+      if (before !== isActive) activeListeners.tell(isActive)
+      if (wasVisible !== isVisible) visibleListeners.tell(isVisible)
     },
-    onActiveChange(listener: (isActive: boolean) => unknown, failed: (error: unknown) => void) {
-      listeners.add(listener)
-      failures.set(listener, failed)
-      return {
-        remove() {
-          listeners.delete(listener)
-          failures.delete(listener)
-        },
-      }
-    },
+    onActiveChange: activeListeners.add,
+    onVisibleChange: visibleListeners.add,
   }
-  return Object.defineProperty(Object.assign(redraw, methods), 'isActive', { get: () => isActive, enumerable: true }) as Redraw
+  return Object.defineProperties(Object.assign(redraw, methods), { isActive: { get: () => isActive, enumerable: true }, isVisible: { get: () => isVisible, enumerable: true } }) as Redraw
 }

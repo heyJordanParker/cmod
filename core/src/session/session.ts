@@ -597,6 +597,8 @@ export type CurrentSession = Session & OnMethods & BeforeMethods & ProcessOnMeth
   waitUntil(promise: Promise<unknown>): void
   readonly isActive: boolean
   onActiveChange(listener: (isActive: boolean) => unknown): Subscription
+  readonly isVisible: boolean
+  onVisibleChange(listener: (isVisible: boolean) => unknown): Subscription
 }
 
 export type ListOptions = {

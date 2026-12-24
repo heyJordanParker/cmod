@@ -780,6 +780,8 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
     },
     onActiveChange: (listener: (isActive: boolean) => unknown): Subscription =>
       pace?.onActiveChange(listener, (error) => report('session:onActiveChange', 'The onActiveChange listener failed', error)) ?? { remove: () => undefined },
+    onVisibleChange: (listener: (isVisible: boolean) => unknown): Subscription =>
+      pace?.onVisibleChange(listener, (error) => report('session:onVisibleChange', 'The onVisibleChange listener failed', error)) ?? { remove: () => undefined },
     waitUntil(promise: Promise<unknown>) {
       const id = globalThis.crypto.randomUUID()
       const hold = (isHeld: boolean) => call(conversationMethods.hold, { id, isHeld }).catch((error: unknown) => report(`session:hold`, isHeld ? 'Cannot hold its session awake' : 'Cannot let its session go', error))
@@ -788,7 +790,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       promise.then(letGo, letGo)
     },
   })
-  Object.defineProperty(currentSession, 'isActive', { get: () => pace?.isActive ?? true, enumerable: true })
+  Object.defineProperties(currentSession, { isActive: { get: () => pace?.isActive ?? true, enumerable: true }, isVisible: { get: () => pace?.isVisible ?? true, enumerable: true } })
   const failedBefore = (session: SessionId, event: BeforeEvent, change: SessionChange, error: Error) => {
     const asked = decidersOf(session, event).filter((entry) => isInScope(entry.scope, session, change, isUnderIn(parents.get(session))) && (entry.matcher === undefined || matches(payloadOf(change), entry.matcher)))
     return asked.map((entry) => refusalOf(entry.options, beforeAnswerKeys[event], error)).find((answer) => answer !== undefined)

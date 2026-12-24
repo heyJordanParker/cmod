@@ -843,8 +843,12 @@ test('the cmod plugin tells each mod it lists whether the session is active: not
   }
   const paces: boolean[] = []
   const told: boolean[] = []
+  const seenTold: boolean[] = []
   fake.fakes.cmod.call = async (call) => {
-    if (call.method === partMethods.shown) told.push((call.input as { readonly isActive: boolean }).isActive)
+    if (call.method === partMethods.shown) {
+      told.push((call.input as { readonly isActive: boolean }).isActive)
+      seenTold.push((call.input as { readonly isVisible: boolean }).isVisible)
+    }
     return null
   }
   const parts = drawnParts({ claude: fake.claude, report: () => undefined, press: () => undefined })
@@ -867,11 +871,12 @@ test('the cmod plugin tells each mod it lists whether the session is active: not
   expect(unseen).toEqual([false])
   expect(seen).toEqual([false, true])
   expect(resting).toEqual([false, true, false])
-  expect(told).toEqual([false, true, false, true])
+  expect(told).toEqual([false, true, false, false, true])
+  expect(seenTold).toEqual([false, true, true, false, true])
   shown('s1', [], false, false, false)
   const whenRest = told.length
   served.update('later', { parts: { widgets: [], pages: [] } })
-  expect([whenRest, told.length, told.at(-1)]).toEqual([5, 6, false])
+  expect([whenRest, told.length, told.at(-1)]).toEqual([6, 7, false])
   expect(paces.at(-1)).toBe(false)
   expect(paces).toContain(true)
 })

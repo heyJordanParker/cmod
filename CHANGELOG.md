@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- `sessions.current.isVisible` says whether a person can see the session, and `sessions.current.onVisibleChange(listener)` hears each change. It stays true while a person reads and touches nothing, where `isActive` turns false after 30 seconds, so a mod can keep a page moving for as long as it is on the screen.
 - `open({ kind: 'artifact', id })` opens an artifact in the app whose `cmod/Opener` lists `artifact`, and `describe` names an artifact by its title.
 
 ### Fixed

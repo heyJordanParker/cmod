@@ -136,6 +136,40 @@ test('onActiveChange tells each change of isActive, and isActive reads the last 
   expect(reads).toEqual([true, false, true])
 })
 
+test('onVisibleChange tells each change of isVisible, and isVisible reads the last one told, apart from isActive', async () => {
+  const heard: boolean[] = []
+  const active: boolean[] = []
+  let reads: [boolean, boolean][] = []
+  let read = () => undefined
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.onVisibleChange((isVisible) => void heard.push(isVisible))
+        sessions.current.onActiveChange((isActive) => void active.push(isActive))
+        reads = [[sessions.current.isVisible, sessions.current.isActive]]
+        read = () => void reads.push([sessions.current.isVisible, sessions.current.isActive])
+      },
+    }),
+  )
+  await tested.start()
+  const tell = (isActive: boolean, isVisible?: boolean) =>
+    tested.fire('cmod.call', { to: 'demo', method: partMethods.shown, caller: 'cmod', input: { open: [], shown: null, isFocused: false, isActive, ...(isVisible === undefined ? {} : { isVisible }) } })
+
+  await tell(false, true)
+  read()
+  await tell(false, false)
+  await tell(false, false)
+  read()
+  await tell(true, true)
+  read()
+  await tell(true)
+
+  expect(heard).toEqual([false, true])
+  expect(active).toEqual([false, true])
+  expect(reads).toEqual([[true, true], [true, false], [false, false], [true, true]])
+})
+
 type Virtual = { readonly session: never; now(): number; advance(ms: number): Promise<void>; settle(): Promise<void> }
 
 const virtualClock = (): Virtual => {

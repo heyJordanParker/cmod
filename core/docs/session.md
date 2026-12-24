@@ -487,6 +487,12 @@ sessions.current.waitUntil(afterDelay(10 * 60_000, () => sessions.current.end())
 sessions.current.onActiveChange((isActive) => (isActive ? refreshUsage() : undefined))
 ```
 
+`sessions.current.isVisible` says only whether a person can see the session, as VS Code's `WebviewView.visible` does for a view, and `sessions.current.onVisibleChange(listener)` hears each change. It stays true while a person reads and touches nothing, and turns false when the session is hidden, such as behind another tab in Herdr or the web app. Where nothing can tell, it is true. Ask `isActive` whether to keep reading fresh numbers, and `isVisible` whether to keep something moving in front of a person.
+
+```ts
+sessions.current.onVisibleChange((isVisible) => (isVisible ? startPage() : stopPage()))
+```
+
 When a mod's answers change mid-session, such as at a mode switch, `sessions.current.invalidateOffers(options?)` has Claude Code ask the main agent and each running subagent for its tool list again. With `{ breakPromptCache: true }`, each of those lists answers at once with the change, and Claude Code rewrites the agent's whole prompt cache and drops its earlier thinking. cmod adds `breakPromptCache` to every list answer of an agent until that agent's turn completes.
 
 ```ts

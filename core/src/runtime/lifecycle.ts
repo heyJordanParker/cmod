@@ -165,7 +165,7 @@ const shellTools: readonly string[] = ['Bash', 'PowerShell']
 
 const factsMs = 2000
 
-const paceOf = (shown: ShownParts): Pace => ({ isActive: shown.isActive !== false, isOpen: (shown.inApps?.length ?? 0) > 0 })
+const paceOf = (shown: ShownParts): Pace => ({ isActive: shown.isActive !== false, isVisible: shown.isVisible !== false, isOpen: (shown.inApps?.length ?? 0) > 0 })
 
 async function roundsBarEnds(claude: ModSession): Promise<boolean> {
   const path = preferencesPath(await cmodStore(claude))
