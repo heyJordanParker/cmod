@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A session on another Claude Code profile keeps it: the agents it starts run on it, with its roles and agents, also after a restart and on another computer. It takes a cmod-claude-code release that tells the profile.
+
 ### Removed
 
 - **Breaking:** cmod and its mods no longer run on Intel Macs. A mod needs no program for one, and a release leaves out one that its build still writes. On an Intel Mac, the installer and `cmod update` say that cmod runs on Macs with Apple silicon.

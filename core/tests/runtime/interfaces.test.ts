@@ -43,6 +43,8 @@ const noSessions: Computer = {
   ran: async () => undefined,
   dropClaims: async () => undefined,
   starter: async () => undefined,
+  profileOf: () => undefined,
+  keepProfile: async () => {},
   adoptAgent: () => undefined,
   sessions: () => [],
   session: () => undefined,
@@ -7387,6 +7389,33 @@ test("a move hands the session and the device it names to the cmod/Move provider
   await app.close()
   await anyhost.client.close()
   serve.close()
+})
+
+test("a move of a session on a profile is refused by name when the other computer has no folder for it, before the cmod/Move provider hears of it", async () => {
+  const devices = linkedDevices(noSessions, { ...noSessions, profileOf: () => '.claude/profiles/next' })
+  const asked: unknown[] = []
+  const adapter = devices.devbox.connect('cmod-claude-code', { mod: 'cmod-claude-code', program: 'harness' })
+  adapter.served.provide('cmod/Harness', { list: (profile?: string) => {
+    asked.push(profile)
+    throw new Error(`devbox has no profile ${profile}.`)
+  } })
+  await adapter.client.request('$/providers', { interface: 'cmod/Harness' })
+  const moves: unknown[] = []
+  const anyhost = devices.mac.connect('anyhost', { mod: 'anyhost', program: 'anyhost' })
+  anyhost.served.provide('cmod/Move', { move: (session: string) => (moves.push(session), null) })
+  await anyhost.client.request('$/providers', { interface: 'cmod/Move' })
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  const refused = await app.request(methodName(sessionsInterface, 'move'), ['origin', { to: 'devbox' }]).catch((error: unknown) => (error as Error).message)
+
+  expect(refused).toContain('devbox has no profile .claude/profiles/next.')
+  expect([asked, moves]).toEqual([['.claude/profiles/next'], []])
+  await app.close()
+  await adapter.client.close()
+  await anyhost.client.close()
+  await devices.close()
 })
 
 test("a fork whose source no device holds, but a third provider answers for, starts with that provider's messages up to the message it names", async () => {

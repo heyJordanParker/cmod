@@ -1,5 +1,5 @@
 import { catalogOf, catalogPatterns, type CatalogFile, type Registered } from '../runtime/agents.js'
-import { serveAgents } from '../runtime/serve-agents.js'
+import { keptAs, registeredOn, serveAgents } from '../runtime/serve-agents.js'
 import { agentIdOfName, MailId, mintAgentId, type SessionId } from '../ids.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { withContext } from '../runtime/mail-context.js'
@@ -256,6 +256,8 @@ export function memoryMail(): Mailbox {
 
 const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   starter: async () => undefined,
+  profileOf: () => undefined,
+  keepProfile: async () => {},
   ranOn: () => undefined,
   ran: async () => undefined,
   sessions: () => [],
@@ -358,9 +360,11 @@ export function fakeServe(
     ...(servedFiles === undefined ? {} : { files: servedFiles }),
     ...(board === undefined ? {} : { board }),
     agents: serveAgents({
-      async catalog(project) {
+      async catalog(project, profile) {
         const find = servedFiles?.['find'] as ((patterns: string[]) => Promise<CatalogFile[]>) | undefined
-        return catalogOf({ found: (await find?.(catalogPatterns(fakeHome, project))) ?? [], home: fakeHome, root: project, registered: [...registered.values()] })
+        const home = profile === undefined ? fakeHome : `${fakeHome}/${profile}`
+        const all = [...registered.values()]
+        return catalogOf({ found: (await find?.(catalogPatterns(home, project))) ?? [], home, root: project, registered: profile === undefined ? all : registeredOn(all, keptAs(project, profile), project) })
       },
       keep(each) {
         const place = JSON.stringify([each.mod, each.kind, each.project])
@@ -368,7 +372,7 @@ export function fakeServe(
         registered.set(place, each)
         return isChanged
       },
-      ask: (project) => routing.ask(agentsInterface, 'List', { project }, timers.after),
+      ask: (project, profile) => routing.ask(agentsInterface, 'List', { project, ...(profile === undefined ? {} : { profile }) }, timers.after),
       changed: () => routing.interfaces.emit(agentsInterface, 'Change', {}),
       now: () => Date.now(),
       report,
@@ -385,6 +389,8 @@ export function fakeServe(
     report,
     computer: {
       starter: (...args) => answer('starter')(...args),
+      profileOf: (...args) => answer('profileOf')(...args),
+      keepProfile: (...args) => answer('keepProfile')(...args),
       ranOn: (...args) => answer('ranOn')(...args),
       ran: (...args) => answer('ran')(...args),
       sessions: (...args) => answer('sessions')(...args),

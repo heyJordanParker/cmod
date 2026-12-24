@@ -377,6 +377,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly agentType?: string
   readonly roles: readonly Role[]
   readonly effort?: string
+  readonly profile?: string
   readonly contextPercent?: number
   readonly model: string
   readonly parent?: SessionId

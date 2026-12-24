@@ -455,6 +455,7 @@ Roles copy Ansible's roles: an agent lists its roles in order, as a playbook doe
 - `instructions.read()` reads the files again at each call, so an edit shows with no new `list`.
 - A role an agent lists that no file holds is skipped, and the Log names it.
 - `onChange` runs when a role file or an agent changes, is added, or goes.
+- A session on a [profile](session.md) reads `.agents` in the profile's folder in place of `~/.agents`. A named agent that only the usual folder holds, and a role an agent lists that the profile and the project lack, refuse its start by name.
 - `cmod roles` prints the roles and agents a session in a folder reads.
 
 ## skills, hooks, and instructions: what a harness reads
@@ -491,6 +492,7 @@ catalog?.beforeList(async ({ project }) => ({ mod: 'my-harness', agents: await a
 
 - The answer is a `CatalogAnswer`, `{ mod, agents?, defaultAgent?, skills?, hooks?, instructions? }`, with the mod's own name. `defaultAgent` is `{ name }`, or `null` when a session with no agent named runs none. It replaces the mod's last answer for that project.
 - A listener that answers nothing, fails, or passes its `timeoutMs` leaves its last answer in place.
+- For a session on a [profile](session.md), the listener's event also holds `profile`. The answer is then the whole lists that session reads, the project's and the person's, and cmod leaves out of them what the mod registered for every project.
 - `onChange` runs only when an answer differs from the last one. A mod that sees its files change calls `catalog.changed('<its name>')`, and each reader lists again.
 - A list of sessions asks nothing. It reads the answers cmod holds.
 - One mod answers from one place, its program or one session, because every listener is asked.
