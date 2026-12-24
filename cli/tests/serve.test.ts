@@ -800,6 +800,7 @@ esac
         const plugin = connectRpc({ call: addressCall(bunFetch, `unix:${join(home, '.local/share/cmod/serve.sock')}`), handle: async () => null, clock: bunClock(true) })
         await plugin.request('$/registerSession', { session: 'moved', project: given, cwd: shell })
         await plugin.close()
+        while (((await act('session', 'moved')) as { readonly isRunning?: boolean }).isRunning === true) await Bun.sleep(20)
       }
       if (stuck !== undefined) await writeFiles(home, { '.claude/sessions/3.json': JSON.stringify({ pid: stuck.pid, sessionId: 'moved', cwd: shell, procStart: await procStartOf(stuck.pid), kind: 'interactive', status: 'idle' }) })
 
