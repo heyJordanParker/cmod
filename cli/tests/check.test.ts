@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, symlink } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
 import { captured, cmod, cmodOnPath, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
@@ -131,6 +131,40 @@ test('cmod check has Claude Code write .claude-plugin/types/ for a fresh clone, 
   const env = await readFile(join(home, 'claude-env'), 'utf8')
   expect(env).toContain('ANTHROPIC_BASE_URL=http://127.0.0.1:9\n')
   expect(env).toMatch(/^CLAUDE_CONFIG_DIR=.*cmod-claude-/m)
+})
+
+test('cmod check type-checks a mod that depends on a second plugin beside a stand-in that holds only its types, and fails naming a plugin this computer does not have', async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  const helper = join(home, 'helper')
+  const writeTypes = 'if [ -f "$4/types/index.d.ts" ]; then cp -R "$4" "$HOME/stand-in"; mkdir -p "$6/.claude-plugin/types" && echo "{}" > "$6/.claude-plugin/types/tsconfig.json"; fi'
+  await writeFiles(home, {
+    'bin/claude': claudeAnswering(cmodPluginListed, writeTypes),
+    '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n',
+    '.local/share/cmod/tools/tsc/7.0.2/node_modules/.bin/tsc': 'process.exit(0)\n',
+    '.claude/plugins/installed_plugins.json': JSON.stringify({ plugins: { 'helper@helper': [{ installPath: helper }] } }),
+  })
+  await writeFiles(helper, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'helper', version: '0.3.0', types: './types/index.d.ts', dependencies: ['cmod'] }),
+    'types/index.d.ts': 'export type Helper = string\n',
+    'hooks/register.ts': 'export const register = () => {}\n',
+  })
+  await writeFiles(root, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0', dependencies: ['cmod', { name: 'helper', version: '>=0.3.0' }] }),
+    'package.json': JSON.stringify({ name: 'demo' }),
+    'tsconfig.json': '{}\n',
+  })
+
+  const checked = await cmod(home, 'check', root)
+  await rm(join(root, '.claude-plugin/types'), { recursive: true })
+  await rm(join(home, '.claude/plugins/installed_plugins.json'))
+  const missing = await cmod(home, 'check', root)
+
+  expect(checked.stdout).toContain('✔ tsc 7.0.2 found no type errors with tsconfig.json\n')
+  expect(JSON.parse(await readFile(join(home, 'stand-in/.claude-plugin/plugin.json'), 'utf8'))).toEqual({ name: 'helper', version: '0.3.0', types: './types/index.d.ts' })
+  expect(existsSync(join(home, 'stand-in/hooks'))).toBe(false)
+  expect(missing.stdout).toContain('✘ demo depends on helper, which this computer does not have\n    fix: Install helper with cmod install <owner/repo>, then run cmod check again.\n')
+  expect(missing.exitCode).toBe(1)
 })
 
 test('cmod check keeps the cmod types Claude Code links beside a fresh clone once the scratch cmod plugin it loaded is gone', async () => {
