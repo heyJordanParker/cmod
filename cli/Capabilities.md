@@ -49,6 +49,7 @@
 ## The Board
 
 - A person can post, reply, react, and send files.
+- A person can correct a post they sent, and the agent that got it hears the correction. (not built)
 - A person can open any picture of the Board.
 - A person can read a thread as a tree of its replies.
 - A person can group threads in channels, and save a view of them.
