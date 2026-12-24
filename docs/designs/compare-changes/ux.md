@@ -13,7 +13,7 @@ Sees: that time marked on the line, and only its changes in the list, with "Show
 Goes to: stays
 
 ## Press a change (not built)
-Sees: its name, its age, and how many hours are compared on each side. Two sentences name the agent whose cost for each finished task moved most, up or down, what started those turns, how many of its moves before were as big, and how many agents do that by chance. Then the other changes of those hours, a finished task, that agent with all its numbers, the other agents as a list with the largest move first, how turns were split, and the files it changed. Each cost shows Before, After, and how many moves before were as big, or "Too few hours before it to compare".
+Sees: its name, its age, and how many hours are compared on each side. Two sentences name the agent whose cost for each finished task moved most, up or down, what started those turns, how many of its moves before rose or fell as much, the same way as this one, and how many agents do that by chance. Then the other changes of those hours, a finished task, that agent with all its numbers, the other agents as a list with the largest move first, how turns were split, and the files it changed. Each cost shows Before, After, and how many moves before rose or fell as much, or "Too few hours before it to compare".
 Goes to: the change
 
 ## Press an agent in "The other agents" (not built)
