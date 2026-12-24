@@ -135,6 +135,12 @@ function routeToMod<N extends RoutedEvent>(_$: EngineInterface, eventInput: Froz
   return recordHook(passOn.event, () => performance.now(), (timed) => handlerOf(passOn.event)(passOn.event, eventInput, timed(passOn))) as Promise<EventResult<N>>
 }
 
+/** The hook above that names no plugin hears only the presses on what this plugin drew, so this one hears every mod's and only marks the session touched. */
+function touchedByPress(_$: EngineInterface, eventInput: Frozen<Args<'ui.press'>>, passOn: PassOn<'ui.press'>): Promise<EventResult<'ui.press'>> {
+  runtime.touch()
+  return passOn(eventInput as never)
+}
+
 function routeFailure<N extends RoutedEvent>(_$: EngineInterface, eventInput: Frozen<Args<N>>, passOn: PassOn<N> & Caught): Promise<EventResult<N>> {
   return handlerOf(passOn.event).failed(passOn.event, eventInput, passOn) as Promise<EventResult<N>>
 }
@@ -184,6 +190,7 @@ export function registerCmodPlugin<State extends object, Declared extends Option
   addHook('turn.start', routeToMod).catch(routeFailure)
   addHook('turn.step', hearStep)
   addHook('turn.complete', routeToMod).catch(routeFailure)
+  addHook('ui.press', { plugin: '*' }, touchedByPress)
 }
 
 function registerHooks<State extends object, Declared extends Options>(addHook: On, definition: ModDefinition<State, string, Declared>, options: PluginOptions, serve?: ServeCmodPlugin): void {

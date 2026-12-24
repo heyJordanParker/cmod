@@ -17,7 +17,7 @@ import type { Conversations, Replies } from './conversations.js'
 import { hookTimes } from './hook-times.js'
 import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, noMethod, overranHook, stillInstalling, timingCalls, whileCmodInstalls, withBareRefusals } from './dependencies.js'
 import type { Device } from '../session/context/turn/device.js'
-import { keepEngine } from './engine.js'
+import { engineOf, keepEngine } from './engine.js'
 import { classicFailure, classicHook, userSkillHook, type Hook, type HookFields, type HookListener, type RoutedEvent } from './hooks.js'
 import type { PermissionRoutes } from './permission-check.js'
 import { cmodError, cmodStore, heldCmodVersion, locatingPrograms, newestCmodVersion, readLines, runCmod, spawnCmod, type Programs } from './programs.js'
@@ -72,6 +72,8 @@ export type Lifecycle<State extends object> = {
   raise(method: string, payload: Readonly<Record<string, unknown>>): Promise<unknown>
   settingsLoaded(): Promise<void>
   told(): Promise<void>
+  /** A person pressed something in this session, so the mod counts the session as in use for 30 seconds. */
+  touch(): void
 }
 
 export type CmodPlugin = { readonly conversations: Conversations; readonly widgets: Widgets; readonly parts: Parts }
@@ -843,6 +845,10 @@ export function createLifecycle<State extends object, Declared extends Options =
     },
     async told() {
       await told?.()
+    },
+    touch() {
+      runtime?.redraw.touch()
+      if (mod !== undefined) engineOf(mod).parts?.touch()
     },
     async start(claudeCalls, read) {
       if (runtime !== undefined) return

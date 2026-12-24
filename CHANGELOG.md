@@ -22,6 +22,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A press on something another mod drew counts as use of the session, so its lines keep their pace while a person only presses, such as to open a block in a reply.
 - An update of cmod no longer moves `cmod serve` or a mod's program to the Claude Code profile of the session that ran it.
 - The name of a link to a thread no longer starts with the `&` or `and` that joined the tag it follows, so a post that opens with a tag and `&` is linked by its first word.
 
