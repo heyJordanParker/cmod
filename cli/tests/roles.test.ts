@@ -17,11 +17,16 @@ afterEach(() => {
 })
 
 const roleFiles = {
-  '.agents/roles/default.md': '---\ndescription: Every session\nmetadata:\n  anyhost:\n    backup: { keep: 30d }\n---\nBe brief.\n',
-  '.agents/roles/engineer.md': '---\ndescription: Writes code\ncolor: green\npermissions:\n  deny: ["Bash(git push --force:*)"]\nmetadata:\n  anyhost:\n    backup: { keep: 7d }\n---\nYou write code.\n',
+  '.agents/roles/default.md': '---\ndescription: Every session\nbackup: { keep: 30d }\n---\nBe brief.\n',
+  '.agents/roles/engineer.md': '---\ndescription: Writes code\ncolor: green\npermissions:\n  deny: ["Bash(git push --force:*)"]\nbackup: { keep: 7d }\n---\nYou write code.\n',
   '.agents/agents/builder/AGENT.md': '---\ndescription: Builds\nroles: [engineer]\nmodel: sonnet\n---\n',
   '.agents/agents/builder/INSTRUCTIONS.md': 'Build from the brief.\n',
 }
+
+const declaringBackup = (home: string) => ({
+  'mods/anyhost/package.json': JSON.stringify({ name: 'anyhost', cmod: { agentSettings: { backup: { type: 'object' } } } }),
+  '.local/share/cmod/records/anyhost.json': JSON.stringify({ name: 'anyhost', root: join(home, 'mods/anyhost') }),
+})
 
 const { withAgent, withRoles } = agentCatalogs({ registered: () => [], definedFor: () => undefined })
 
@@ -59,7 +64,7 @@ test("a launch hands the harness its agent, the composed instructions, its roles
 
 test("a session's record carries its agent type's roles and their settings, and a session with no agent type the default role", async () => {
   const home = await temporaryHome()
-  await writeFiles(home, { ...roleFiles, 'app/.git/HEAD': 'ref: refs/heads/main\n' })
+  await writeFiles(home, { ...roleFiles, ...declaringBackup(home), 'app/.git/HEAD': 'ref: refs/heads/main\n' })
   process.env['HOME'] = home
   const app = join(home, 'app')
 
@@ -105,6 +110,7 @@ test("an agent's own frontmatter key reaches the mod whose package.json declares
   const home = await temporaryHome()
   await writeFiles(home, {
     ...roleFiles,
+    ...declaringBackup(home),
     '.agents/agents/lead.md': '---\ndescription: Leads\nmemory: project\n---\nLead the app.\n',
     'mods/recall/package.json': JSON.stringify({ name: 'recall', cmod: { agentSettings: { memory: { type: 'string' } } } }),
     '.local/share/cmod/records/recall.json': JSON.stringify({ name: 'recall', root: join(home, 'mods/recall') }),

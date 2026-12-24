@@ -9,14 +9,14 @@ const roleFile = (path: string, data: Record<string, JsonValue>, body: string): 
 
 const catalog = catalogOf({
   found: [
-    roleFile('/home/.agents/roles/default.md', { description: 'Every session', metadata: { anyhost: { backup: { keep: '30d' } }, cmod: { mail: { keep: '1d' } } } }, 'Be brief.'),
-    roleFile('/home/.agents/roles/orchestrator.md', { description: 'Owns triage', permissions: { deny: ['Bash(git push --force:*)'] }, metadata: { anyhost: { backup: { keep: '90d' } } } }, 'You orchestrate.'),
-    roleFile('/home/.agents/roles/reviewer.md', { description: 'Reviews', permissions: { deny: ['Bash(git push --force:*)'], ask: ['Edit'] }, metadata: { cmod: { telemetry: { keep: '14d' } } } }, 'You review.'),
+    roleFile('/home/.agents/roles/default.md', { description: 'Every session', backup: { keep: '30d', to: 'r2' }, telemetry: { keep: '1d' } }, 'Be brief.'),
+    roleFile('/home/.agents/roles/orchestrator.md', { description: 'Owns triage', permissions: { deny: ['Bash(git push --force:*)'] }, backup: { keep: '90d' } }, 'You orchestrate.'),
+    roleFile('/home/.agents/roles/reviewer.md', { description: 'Reviews', permissions: { deny: ['Bash(git push --force:*)'], ask: ['Edit'] }, backup: { keep: '7d' }, telemetry: { keep: '14d' } }, 'You review.'),
     roleFile('/home/.agents/agents/lead.md', { description: 'Leads', roles: ['orchestrator', 'reviewer'], backup: { keep: '60d' }, icon: 'star' }, 'Lead the app.'),
   ],
   home: '/home',
   root: '/work/app',
-  declared: [{ mod: 'anyhost', keys: ['backup'] }],
+  declared: [{ mod: 'anyhost', keys: ['backup'] }, { mod: 'cmod', keys: ['telemetry'] }],
 })
 
 const settings = {} as const
@@ -26,13 +26,27 @@ test("an agent's settings layer the default role, then each of its roles in orde
   const resolved = resolve(catalog, 'lead')
 
   expect(resolved.roles.map((role) => role.name)).toEqual(['orchestrator', 'reviewer'])
-  expect(resolved.settings).toEqual({ anyhost: { backup: { keep: '60d' } }, cmod: { mail: { keep: '1d' }, telemetry: { keep: '14d' } } })
+  expect(resolved.settings).toEqual({ anyhost: { backup: { keep: '60d', to: 'r2' } }, cmod: { telemetry: { keep: '14d' } } })
+})
+
+test('a setting at the top of a role file reaches every agent with that role, and the later role wins one value of a map', () => {
+  const lead = resolve(catalog, 'lead').agent!
+
+  const resolved = resolve(catalog, undefined, { ...lead, settings: {} })
+
+  expect([resolved.settings['anyhost'], resolved.roles.map((role) => role.settings)]).toEqual([{ backup: { keep: '7d', to: 'r2' } }, [{ backup: { keep: '90d' } }, { backup: { keep: '7d' }, telemetry: { keep: '14d' } }]])
+})
+
+test('a role that keeps settings under metadata is named with the line to write', () => {
+  const old = catalogOf({ found: [roleFile('/home/.agents/roles/old.md', { metadata: { anyhost: { backup: { keep: '30d' } } } }, '')], home: '/home' })
+
+  expect([old.roles.map((role) => role.name), old.errors]).toEqual([['old'], ['/home/.agents/roles/old.md keeps settings under metadata, which no mod reads. Write each one at the top level, such as history: linear.']])
 })
 
 test('a session with no agent gets the default role, its instructions, and its settings', () => {
   const resolved = resolve(catalog, undefined)
 
-  expect([resolved.agent, resolved.roles.map((role) => role.name), instructionsOf(resolved.roles, ''), resolved.settings['anyhost']]).toEqual([null, ['default'], 'Be brief.', { backup: { keep: '30d' } }])
+  expect([resolved.agent, resolved.roles.map((role) => role.name), instructionsOf(resolved.roles, ''), resolved.settings['anyhost']]).toEqual([null, ['default'], 'Be brief.', { backup: { keep: '30d', to: 'r2' } }])
 })
 
 test("a session's instructions are its roles' in order, then its agent's own, and its permissions join every role's", () => {
@@ -68,7 +82,7 @@ test("an agent's tools read as names, each with the pattern it is limited to", (
 })
 
 test("a session reads the roles and settings cmod serve resolved for it", async () => {
-  const orchestrator = { name: 'orchestrator', description: 'Owns triage', color: 'blue', instructions: 'You orchestrate.', permissions: { deny: [], ask: [] }, metadata: {} }
+  const orchestrator = { name: 'orchestrator', description: 'Owns triage', color: 'blue', instructions: 'You orchestrate.', permissions: { deny: [], ask: [] }, settings: {} }
   const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [{ id: 'lead', agentType: 'lead', roles: [orchestrator], roleSettings: { anyhost: { backup: { keep: '60d' } } } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
 
@@ -78,7 +92,7 @@ test("a session reads the roles and settings cmod serve resolved for it", async 
 })
 
 test("the session a mod runs in reads the roles and settings the cmod plugin tells it, so a rule can hold for one role", async () => {
-  const engineer = { name: 'engineer', description: 'Writes code', color: 'green', instructions: 'You write code.', permissions: { deny: [], ask: [] }, metadata: {} }
+  const engineer = { name: 'engineer', description: 'Writes code', color: 'green', instructions: 'You write code.', permissions: { deny: [], ask: [] }, settings: {} }
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
 

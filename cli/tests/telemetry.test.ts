@@ -98,7 +98,7 @@ test('cmod telemetry query --every-device answers the spans of each device cmod 
 test("a session's spans older than the telemetry keep of its roles are deleted as new ones arrive, and --role answers only sessions with that role", async () => {
   const port = freePort()
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', (home) => ({
-    '.agents/roles/default.md': '---\ndescription: Every session\nmetadata:\n  cmod:\n    telemetry:\n      keep: 1d\n---\n',
+    '.agents/roles/default.md': '---\ndescription: Every session\ntelemetry: { keep: 1d }\n---\n',
     [`.claude/projects/${join(home, 'work').replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'u1', sessionId: 'worker', timestamp: '2026-12-20T10:00:00.000Z', cwd: join(home, 'work'), message: { role: 'user', content: 'Go' } })}\n`,
   }), { CMOD_TELEMETRY_PORT: port })
   await writeFiles(mac.home, { 'work/.keep': '' })
