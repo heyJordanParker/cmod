@@ -13,7 +13,7 @@ import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newThreadId,
 import { emptyLog, foldEntry, isChannelEntry, rootOf, threadOf, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { hashtagChanges } from './asks.js'
-import { causesOf, isAnswer, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
+import { causesOf, isAnswer, isClosed, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
 import { actorIdOf as namedActor, byOf, person } from './identity.js'
 import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, refuse, type Author, type Cursor, type Filters } from './views.js'
 
@@ -346,6 +346,14 @@ export function createLocalBoard(options: BoardOptions) {
     return message as Message & { task: Task }
   }
 
+  // A thread to close or reopen: a task, or a plain post. A reply and a deleted thread are neither.
+  const closable = (log: Log, id: string): Message => {
+    const message = messageIn(log, id)
+    if (message.re !== null) return refuse('not_a_thread', 400, `#${id} is a reply, and only a thread closes`)
+    if (message.deleted) return refuse('message_not_found', 404, `message not found: #${id}`)
+    return message
+  }
+
   const lapsed = (task: Task) => task.state === 'claimed' && task.claim !== null && Date.parse(task.claim.until) <= now()
   const claimantOf = (task: Task) => (task.claim === null ? '' : `${authorOf(task.claim.actor).name} (${task.claim.actor.slice(task.claim.actor.indexOf('+') + 1)})`)
   const stateNow = (task: Task) => (lapsed(task) ? 'ready' : task.state)
@@ -384,6 +392,7 @@ export function createLocalBoard(options: BoardOptions) {
   const endOf = (thread: string): string | undefined => {
     const root = place.log.messages.get(thread)
     if (root?.deleted === true) return 'was deleted'
+    if (root?.closed !== undefined) return root.closed.as === 'completed' ? 'is completed' : 'was canceled'
     if (root?.task === undefined || !finished(root.task.state)) return undefined
     return root.task.state === 'completed' ? 'is completed' : `${root.task.state === 'failed' ? 'failed' : 'was canceled'}${root.task.reason === null ? '' : `: ${root.task.reason}`}`
   }
@@ -1074,13 +1083,22 @@ export function createLocalBoard(options: BoardOptions) {
       return view(task)
     },
 
-    async tasksComplete(as: string | null, id: string, proof: Proof, result?: string): Promise<BoardMessage> {
+    async tasksComplete(as: string | null, id: string, proof?: Proof, result?: string): Promise<BoardMessage> {
       const { acting } = caller(as)
       const place = heldFor(id)
-      const task = ownTask(place.log, id)
-      fenced(task.task, id, proof)
+      const message = closable(place.log, id)
       const note = result === undefined ? null : noteOf(result, 'result')
-      await write(place, [{ type: 'task.completed', payload: { id, thread: id, epoch: proof.epoch, result: note, by: acting.by } }, ...endedBlockers(acting, id)])
+      if (message.task === undefined) {
+        if (proof !== undefined) return refuse('not_a_task', 404, `#${id} isn't a task`)
+        if (note !== null) return refuse('invalid_request', 400, `result: a post has no result. Reply to #${id}, then close it`)
+        if (message.closed !== undefined) return refuse('task_finished', 409, `#${id} is closed as ${message.closed.as}`)
+        await write(place, [{ type: 'task.completed', payload: { id, thread: id, epoch: null, result: null, by: acting.by } }, ...endedBlockers(acting, id)])
+        return view(message)
+      }
+      const task = message as Message & { task: Task }
+      if (proof !== undefined) fenced(task.task, id, proof)
+      else if (finished(task.task.state)) return refuse('task_finished', 409, `#${id} is ${task.task.state}`)
+      await write(place, [{ type: 'task.completed', payload: { id, thread: id, epoch: proof?.epoch ?? null, result: note, by: acting.by } }, ...endedBlockers(acting, id)])
       return view(task)
     },
 
@@ -1158,25 +1176,27 @@ export function createLocalBoard(options: BoardOptions) {
       return view(task)
     },
 
-    async tasksCancel(as: string | null, id: string, reason: string): Promise<BoardMessage> {
+    async tasksCancel(as: string | null, id: string, reason?: string): Promise<BoardMessage> {
       const { acting } = caller(as)
       const place = heldFor(id)
-      const task = ownTask(place.log, id)
-      if (task.task.state === 'completed' || task.task.state === 'canceled') return refuse('task_finished', 409, `#${id} is ${task.task.state}`)
-      const note = noteOf(reason, 'reason')
-      await write(place, [{ type: 'task.canceled', payload: { id, thread: id, reason: note, by: acting.by } }, ...endedBlockers(acting, id, `#${id} was canceled: ${note}`)])
-      return view(task)
+      const message = closable(place.log, id)
+      const note = reason === undefined ? null : noteOf(reason, 'reason')
+      if (message.task === undefined && note !== null) return refuse('invalid_request', 400, `reason: a post has no reason. Reply to #${id}, then close it`)
+      if (message.task === undefined && message.closed !== undefined) return refuse('task_finished', 409, `#${id} is closed as ${message.closed.as}`)
+      if (message.task?.state === 'completed' || message.task?.state === 'canceled') return refuse('task_finished', 409, `#${id} is ${message.task.state}`)
+      await write(place, [{ type: 'task.canceled', payload: { id, thread: id, reason: note, by: acting.by } }, ...endedBlockers(acting, id, `#${id} was canceled${note === null ? '' : `: ${note}`}`)])
+      return view(message)
     },
 
-    async tasksReopen(as: string | null, id: string, reason: string): Promise<BoardMessage> {
+    async tasksReopen(as: string | null, id: string, reason?: string): Promise<BoardMessage> {
       const { acting } = caller(as)
       const place = heldFor(id)
-      const task = ownTask(place.log, id)
-      if (!finished(task.task.state)) return refuse('task_open', 409, `#${id} is ${stateNow(task.task)}`)
-      const note = noteOf(reason, 'reason')
+      const message = closable(place.log, id)
+      if (!isClosed(message)) return refuse('task_open', 409, `#${id} is ${message.task === undefined ? 'open' : stateNow(message.task)}`)
+      const note = reason === undefined ? null : noteOf(reason, 'reason')
       await write(place, [{ type: 'task.reopened', payload: { id, thread: id, reason: note, by: acting.by } }])
-      await send(acting, { re: id }, postInputOf(`Reopened: ${note}`, true))
-      return view(task)
+      if (note !== null) await send(acting, { re: id }, postInputOf(`Reopened: ${note}`, true))
+      return view(message)
     },
 
     async tasksAssign(as: string | null, id: string, actor: string | null): Promise<BoardMessage> {

@@ -43,3 +43,4 @@
 - An agent can read what sessions' model requests cost, by Board task, commit, agent, project, model, or day, on every device cmod reaches (`cmod telemetry sum`).
 - An agent can read each turn, tool call, model request, and commit of a session as OpenTelemetry spans (`cmod telemetry query`).
 - A person can keep reading a session that has finished its work.
+- A person can close any thread, as completed or as not planned, and open it again.

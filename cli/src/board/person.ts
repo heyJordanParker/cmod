@@ -37,7 +37,7 @@ export function personItemOf(log: Log, root: Message, acts: PersonActs): PersonI
   const posts = postsIn(log, root)
   const isHeard = (at: string) => acts.silencedAt === undefined || at <= acts.silencedAt
   const questions = questionsOf(log, root).filter((each) => isHeard(each.since)).sort((left, right) => left.since.localeCompare(right.since))
-  const closedAt = root.task?.closed?.at
+  const closedAt = root.task?.closed?.at ?? root.closed?.at
   const before = (at: string | undefined) => (at !== undefined && at <= acts.manualAt ? at : undefined)
   const settledAt = latest(acts.doneAt, before(closedAt))
   const lastAct = latest(settledAt, before(root.acted?.findLast((at) => at <= acts.manualAt)))

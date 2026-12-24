@@ -11,6 +11,8 @@ export type Canon = (actor: string) => string
 
 export const isFinished = (state: Task['state']) => state === 'completed' || state === 'failed' || state === 'canceled'
 
+export const isClosed = (root: Message) => root.closed !== undefined || (root.task !== undefined && isFinished(root.task.state))
+
 export const keyOf = (cause: Cause): string => {
   switch (cause.kind) {
     case 'person':
