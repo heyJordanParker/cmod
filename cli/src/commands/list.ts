@@ -2,7 +2,8 @@ import { existsSync, realpathSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { version as cmodVersion } from '../../package.json'
 import { dataFolder, isAtLeast, readRecord, storeFolder } from '@cmodjs/core/src/records.js'
-import { readPluginList } from '../claude.js'
+import type { Plugin as HarnessPlugin } from '@cmodjs/core/src/plugins.js'
+import { withHarness } from '../harness-client.js'
 import { readText } from '../files.js'
 import { readPlugin, usesCmod, type Plugin } from '../plugin.js'
 import { serviceNames, stoppedServices } from '../service.js'
@@ -35,7 +36,7 @@ export type Row = { name: string; version: string; state: string; unsatisfied: r
 
 export async function run(argv: string[]): Promise<number> {
   const { values } = parseArgs({ args: argv, allowPositionals: false, options: { json: { type: 'boolean', default: false } } })
-  const rows = await listRows()
+  const rows = await listRows(await withHarness('cmod list', (harness) => harness.plugins()))
 
   if (values.json) {
     process.stdout.write(`${JSON.stringify(rows)}\n`)
@@ -52,15 +53,16 @@ export async function run(argv: string[]): Promise<number> {
   return 0
 }
 
-export async function listRows(): Promise<Row[]> {
+export async function listRows(held: readonly HarnessPlugin[]): Promise<Row[]> {
   const store = storeFolder(process.env)
   const foldersOf = (folder: string, mod: Plugin | undefined) => (mod === undefined ? { folder } : { folder, dataFolder: dataFolder(store, mod.name) })
   const rows: Row[] = []
   const shown = new Set<string>()
   const loadedRoots = new Set<string>()
 
-  const { installed: plugins, builtIn } = await readPluginList()
-  for (const plugin of builtIn) rows.push({ name: plugin.id, version: '', state: plugin.enabled ? 'built into Claude Code' : 'built into Claude Code, disabled', unsatisfied: [] })
+  const builtIn = held.filter((plugin) => plugin.origin === 'builtIn')
+  const plugins = held.filter((plugin) => plugin.origin !== 'builtIn').map((plugin) => ({ id: plugin.id, name: plugin.name, version: plugin.version, installPath: plugin.folder?.path ?? '', ...(plugin.project === null ? {} : { projectPath: plugin.project.path }), isLinked: plugin.origin === 'linked', enabled: plugin.isEnabled, errors: plugin.errors, unsatisfied: plugin.unsatisfied }))
+  for (const plugin of builtIn) rows.push({ name: plugin.id, version: '', state: plugin.isEnabled ? 'built into Claude Code' : 'built into Claude Code, disabled', unsatisfied: [] })
   for (const installed of plugins) {
     if (!existsSync(installed.installPath)) {
       rows.push({ name: installed.id, version: installed.version, state: `${installed.installPath} is missing: run claude plugin update ${installed.id}`, unsatisfied: installed.unsatisfied, ...(installed.projectPath === undefined ? {} : { projectPath: installed.projectPath }) })

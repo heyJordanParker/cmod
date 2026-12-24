@@ -1,14 +1,15 @@
 import { parsePluginsOff, pluginsOffPath, storeFolder, type PluginsOff } from '@cmodjs/core/src/records.js'
+import type { Plugin } from '@cmodjs/core/src/plugins.js'
 import { listRows, type Row } from './commands/list.js'
 import { readJson, writeAtomically } from './files.js'
 
 const nameOf = (id: string) => id.replace(/@[^@]*$/, '')
 
-export async function keepPluginsCurrent(update: (name: string) => Promise<void>): Promise<boolean> {
+export async function keepPluginsCurrent(update: (name: string) => Promise<void>, plugins: () => Promise<readonly Plugin[]>): Promise<boolean> {
   const path = pluginsOffPath(storeFolder(process.env))
   const kept = parsePluginsOff(await readJson(path))
   const needing = (rows: readonly Row[]) => rows.filter((row) => row.unsatisfied.some((id) => nameOf(id) === 'cmod'))
-  const everywhere = async () => (await listRows()).filter((row) => row.projectPath === undefined)
+  const everywhere = async () => (await listRows(await plugins())).filter((row) => row.projectPath === undefined)
   const before = await everywhere()
   const versionsOf = (name: string) => [...new Set(before.filter((row) => nameOf(row.name) === name).map((row) => row.version))].toSorted()
   const hasDifferingCopies = (name: string) => versionsOf(name).length > 1

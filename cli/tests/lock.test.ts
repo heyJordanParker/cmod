@@ -6,7 +6,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { readRecord } from '@cmodjs/core/src/records.js'
 import { readText } from '../src/files.js'
 import { takeLock } from '../src/store.js'
-import { cmod, createMod, deleteTemporaryHomes, goneProcessId, hashOf, isGone, lockNotice, spawned, spawningTestLimitMs, startCmod, startCmodInTerminal, startOf, temporaryHome, waitFor, writeFiles } from './cmod.js'
+import { cmod, createMod, deleteTemporaryHomes, goneProcessId, hashOf, isGone, lockNotice, servedAdapter, spawned, spawningTestLimitMs, startCmod, startCmodInTerminal, startOf, temporaryHome, waitFor, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -211,6 +211,7 @@ test.concurrent('Ctrl+C while cmod remove waits for the lock prints a cancel lin
   expect((await cmod(home, 'setup', root)).exitCode).toBe(0)
   const holder = spawned(['tail', '-f', '/dev/null'])
   await writeFiles(join(store, 'records/demo.json.lock'), { [String(holder.pid)]: await startOf(holder.pid) })
+  await servedAdapter(home)
   const removal = startCmod(home, 'remove', 'demo')
   await removal.waitForOutput(lockNotice)
 

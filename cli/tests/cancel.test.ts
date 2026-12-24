@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, readlink, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { ifMissing, listFiles } from '../src/files.js'
-import { cmod, cmodInTerminal, cmodOfStep, createMod, createProgramMod, deleteTemporaryHomes, hashOf, helloBuild, isGone, temporaryHome, serveRelease, sha256Sums, startCmod, waitFor, writeFiles, spawningTestLimitMs } from './cmod.js'
+import { cmod, cmodInTerminal, cmodOfStep, createMod, createProgramMod, deleteTemporaryHomes, hashOf, helloBuild, isGone, temporaryHome, serveRelease, servedAdapter, sha256Sums, startCmod, waitFor, writeFiles, spawningTestLimitMs } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -185,6 +185,7 @@ test("Ctrl+C during cmod remove's uninstall step still removes the mod", async (
     'setup/uninstall.sh': '#!/bin/sh\nkill -INT 0\nsleep 1\necho uninstalled >> "$HOME/uninstalls"\n',
   })
   expect((await cmod(home, 'setup', root)).exitCode).toBe(0)
+  await servedAdapter(home)
 
   const result = await cmodInTerminal(home, 'remove', 'hello-mod')
 

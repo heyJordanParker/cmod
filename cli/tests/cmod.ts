@@ -357,8 +357,8 @@ export async function servedChanges(home: string) {
 }
 
 // A cmod serve whose adapter, the test program cmod-claude-code, answers, so a command that asks the adapter has one to ask.
-export async function servedAdapter(home: string) {
-  const serving = startCmod(home, 'serve')
+export async function servedAdapter(home: string, env: Record<string, string> = {}) {
+  const serving = startCmodWith(home, env, 'serve')
   await serving.waitForOutput('unix:')
   await cmod(home, 'sessions', 'list', '--running', '--json')
   return serving

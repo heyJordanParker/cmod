@@ -278,6 +278,7 @@ test('cmod update and cmod list name a linked install by its checkout, not the c
   await writeLinked(home, checkout)
 
   const updated = await cmod(home, 'update', 'demo')
+  await servedAdapter(home)
   const listed = await cmod(home, 'list', '--json')
 
   expect(updated.exitCode).toBe(0)
@@ -311,6 +312,7 @@ test('cmod list --json names the folder each plugin runs from, and for each mod 
   })
   await writeLinked(home, checkout)
 
+  await servedAdapter(home)
   const listed = await cmod(home, 'list', '--json')
 
   expect(listed.exitCode).toBe(0)
