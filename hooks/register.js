@@ -605,7 +605,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.22.1";
+var coreVersion = "34.0.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4511,7 +4511,7 @@ var conversationMethods = {
   start: "cmod:start"
 };
 var resetColors = ["default", "reset", "none", "gray", "grey"];
-var sessionFields = { id: true, agent: true, branches: true, instance: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, startedBy: true, openedBy: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, pinned: true, resting: true, activity: true, agentType: true, repository: true, repositoryUrl: true, root: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true };
+var sessionFields = { id: true, agent: true, instance: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, startedBy: true, openedBy: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, pinned: true, resting: true, activity: true, agentType: true, repository: true, repositoryUrl: true, root: true, effort: true, profile: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true };
 function pickedColor(args) {
   const picked = args.trim().toLowerCase();
   return resetColors.includes(picked) ? undefined : picked;
@@ -5478,6 +5478,7 @@ class RpcError extends Error {
 }
 var cancelMethod = "$/cancelRequest";
 var partMethod = "$/part";
+var notTakenMethod = "$/notTaken";
 var pollChars = 1e6;
 function partOf(message) {
   if (typeof message !== "object" || message === null)
@@ -5485,6 +5486,10 @@ function partOf(message) {
   const fields = message;
   const params = fields["params"];
   return fields["method"] === partMethod && typeof params === "object" && params !== null ? params : undefined;
+}
+function notTakenIds(message) {
+  const fields = typeof message === "object" && message !== null ? message : {};
+  return fields["method"] === notTakenMethod ? fields["params"].ids : [];
 }
 function createPeer({ send, handle }) {
   const closing = new AbortController;
@@ -5537,6 +5542,7 @@ function createPeer({ send, handle }) {
   };
   return {
     signal: closing.signal,
+    isAnswering: () => running.size > 0,
     request(method, params, signal) {
       if (closing.signal.aborted)
         return Promise.reject(closedError(closing.signal.reason));
@@ -5608,6 +5614,7 @@ var longestPollMs = 240000;
 class RpcUnreached extends Error {
 }
 var goneStatus = 410;
+var goodbyeMs = 1000;
 function isConnectionGone(error) {
   return error instanceof RpcUnreached || error instanceof RpcError && error.code === rpcCodes.closed;
 }
@@ -5645,7 +5652,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, beacon
         lane.queued = [];
         lane.queuedAt = [];
         const postedAt = performance.now();
-        const answer = await answered(`${rpcPath}/${link.id}`, { method: "POST", body: JSON.stringify(batch) });
+        const answer = await answered(`${rpcPath}/${link.id}`, { method: "POST", body: JSON.stringify(batch), signal: closing.signal });
         onPosted?.({ waitedMs: postedAt - oldest, postMs: performance.now() - postedAt });
         if (answer.status !== 204) {
           if (answer.status === goneStatus)
@@ -5657,8 +5664,8 @@ function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, beacon
       }
     })().finally(() => {
       lane.flushing = undefined;
-      if (lane.queued.length > 0 && current === link)
-        flush(link, lane);
+      if (lane.queued.length > 0 && current !== undefined)
+        flush(current, lane);
     });
   };
   const lose = (link, reason) => {
@@ -5680,7 +5687,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, beacon
   };
   const pollLoop = async (link) => {
     while (current === link && !isClosed) {
-      const answer = await answered(`${rpcPath}/${link.id}?chars=${pollChars}${pollWaitMs === undefined ? "" : `&wait=${pollWaitMs}`}`, { method: "GET", ...pollWaitMs === undefined ? {} : { timeoutMs: pollWaitMs } });
+      const answer = await answered(`${rpcPath}/${link.id}?chars=${pollChars}${pollWaitMs === undefined ? "" : `&wait=${pollWaitMs}`}`, { method: "GET", signal: closing.signal, ...pollWaitMs === undefined ? {} : { timeoutMs: pollWaitMs } });
       if (current !== link)
         return;
       if (answer.status !== 200)
@@ -5688,6 +5695,8 @@ function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, beacon
       for (const message of [JSON.parse(answer.text)].flat()) {
         const part = partOf(message);
         if (part === undefined) {
+          for (const id of notTakenIds(message))
+            link.undelivered.add(id);
           link.peer.receive(message);
           continue;
         }
@@ -5835,9 +5844,9 @@ function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, beacon
       if (was === undefined)
         return;
       was.peer.close(new Error("the client closed it"));
-      call(`${rpcPath}/${was.id}`, { method: "DELETE" }).catch(() => {
-        return;
-      });
+      const givingUp = new AbortController;
+      const timer = fetchClock.after(goodbyeMs, () => givingUp.abort());
+      answered(`${rpcPath}/${was.id}`, { method: "DELETE", signal: givingUp.signal }).finally(() => timer.cancel());
     }
   };
   if (keepsConnecting)
@@ -12314,13 +12323,13 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   const askOthers = async (timeoutMs, others, ask, failed) => {
     const skipped = [];
     const items = await Promise.all(others.map(async ({ identity, peer }) => {
-      const asked = ask(peer).catch(async (error) => {
+      const asked = within(timeoutMs, ask(peer)).catch(async (error) => {
         if (!isConnectionGone(error) || local.client.isConnected)
           throw error;
         await providedAgain(identity)();
-        return ask(peer);
+        return within(timeoutMs, ask(peer));
       });
-      const answered = await within(timeoutMs, asked).catch((error) => {
+      const answered = await asked.catch((error) => {
         if (error instanceof RpcError && error.code === rpcCodes.unreached)
           return late;
         failed(error);
@@ -14157,7 +14166,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-HltFVc/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-I9xQ12/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14592,7 +14601,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-HltFVc/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-I9xQ12/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14782,7 +14791,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-HltFVc/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-I9xQ12/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15131,7 +15140,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-HltFVc/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-I9xQ12/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15826,7 +15835,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-HltFVc/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-I9xQ12/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

@@ -5,8 +5,8 @@ Its word picks the color: green for Done, Passed, Fixed, Verified, Shipped, Read
 Example: `The parser <mark>Passed 12/12</mark>, and the deploy is <mark>Blocked</mark> on the key.`
 Never: a tag in a heading, a code span, a path, a command, or text the person copies.
 
-### Mark a key with `<kbd>`, a change with `<ins>` or `<del>`, an aside with `<small>`, and progress with `<progress>`
-Example: `Press <kbd>ctrl+o</kbd>. The flag is <del>--all</del> <ins>--every-project</ins>. <small>Older builds still read both.</small> Tests <progress value="12" max="40" class="warning"></progress> 12/40`
+### Mark a key with `<kbd>`, a change with `<ins>` or `<del>`, and an aside with `<small>`
+Example: `Press <kbd>ctrl+o</kbd>. The flag is <del>--all</del> <ins>--every-project</ins>. <small>Older builds still read both.</small>`
 
 ### Name a Board thread, message, agent, channel, project, or time in the Board's form
 Each draws as a chip with its name, and a time in the reader's own zone, in Claude Code, the browser app, and Herdr, as it does on the Board.
