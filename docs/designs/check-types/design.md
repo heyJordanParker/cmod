@@ -6,7 +6,7 @@ An orchestrator runs `cmod check` before a release. For totalrecall it skips the
 no type check, and nothing fails. It happens on every run that has to write `.claude-plugin/types/`, such as in a fresh clone.
 Source: #th_nee36c7y253q, hit in the release of #th_f5n5cwzg7dzq.
 
-`tsc` needs the types that Claude Code writes into the mod's `.claude-plugin/types/`. `addClaudeApi` in `cli/src/claude.ts` starts Claude Code
+`tsc` needs the types that Claude Code writes into the mod's `.claude-plugin/types/`. `addClaudeApi` in `cli/tests/claude-code/claude.ts` starts Claude Code
 once in a scratch home to have them written. It loads the mod beside a stand-in cmod plugin and no other plugin.
 
 Claude Code writes no types for a mod whose listed dependency is not loaded. totalrecall lists cmod and oneclaude. Two starts of Claude Code
@@ -37,7 +37,7 @@ none
 
 ## Overlaps
 
-`installedCopyFromFiles` in `cli/src/claude.ts` finds the copy of a plugin that this computer uses: the linked checkout first, then the enabled
+`installedCopyFromFiles` in `cli/tests/claude-code/claude.ts` finds the copy of a plugin that this computer uses: the linked checkout first, then the enabled
 one. `addClaudeApi` will call it, so no second search is added.
 
 ## UX changes
