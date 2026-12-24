@@ -140,7 +140,9 @@ function holdsDesignation(pid: number): boolean {
   }
 }
 
-const isOrphanAtStart = Number.isInteger(designatedParent) && designatedParent > 1 && !isAlive(designatedParent) && !holdsDesignation(startedUnder)
+const isRunning = (pid: number) => /^[^Z]/.test(Bun.spawnSync(['/bin/ps', '-o', 'stat=', '-p', String(pid)]).stdout.toString().trim())
+
+const isOrphanAtStart = Number.isInteger(designatedParent) && designatedParent > 1 && designatedParent !== startedUnder && !holdsDesignation(startedUnder) && !isRunning(designatedParent)
 
 export function whenParentEnds(end: () => void): () => void {
   if (isOrphanAtStart) setImmediate(end)

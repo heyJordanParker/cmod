@@ -6,7 +6,7 @@ import { spawningTestLimitMs } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 
-test('a process whose designated parent ended before it loaded, so Bun reports the init process as its parent from the start, ends at its first parent check', async () => {
+async function adoptedByInit(): Promise<(designatedParent: number) => Promise<string>> {
   const folder = await mkdtemp(join(tmpdir(), 'cmod-parent-'))
   const helper = join(folder, 'helper.ts')
   await writeFile(
@@ -23,11 +23,29 @@ setTimeout(() => {
 }, 4000)
 `,
   )
+  return async (designatedParent) => {
+    const started = Bun.spawn(['/bin/sh', '-c', `${JSON.stringify(process.execPath)} ${JSON.stringify(helper)} &`], { env: { ...process.env, CMOD_PARENT_PID: String(designatedParent) }, stdout: 'pipe' })
+    return (await new Response(started.stdout).text()).trim()
+  }
+}
+
+test('a process whose designated parent ended before it loaded, so Bun reports the init process as its parent from the start, ends at its first parent check', async () => {
+  const under = await adoptedByInit()
   const gone = Bun.spawn(['/bin/sh', '-c', 'exit 0'])
   await gone.exited
-  const started = Bun.spawn(['/bin/sh', '-c', `${JSON.stringify(process.execPath)} ${JSON.stringify(helper)} &`], { env: { ...process.env, CMOD_PARENT_PID: String(gone.pid) }, stdout: 'pipe' })
 
-  expect((await new Response(started.stdout).text()).trim()).toBe('ended')
+  expect(await under(gone.pid)).toBe('ended')
+})
+
+test('a process whose designated parent ended and is not yet collected ends too, and one whose designated parent still runs stays', async () => {
+  const under = await adoptedByInit()
+  const holder = Bun.spawn(['/bin/sh', '-c', 'true & echo $!; exec cat'], { stdin: 'pipe', stdout: 'pipe' })
+  const uncollected = Number(new TextDecoder().decode((await holder.stdout.getReader().read()).value).trim())
+
+  const outcomes = await Promise.all([under(uncollected), under(holder.pid)])
+  holder.kill()
+
+  expect(outcomes).toEqual(['ended', 'stayed'])
 })
 
 const subreaper = `import { dlopen } from 'bun:ffi'
