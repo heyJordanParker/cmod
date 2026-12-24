@@ -1,4 +1,4 @@
-import { closeSync, constants, openSync, writeSync } from 'node:fs'
+import { closeSync, constants, openSync, readFileSync, writeSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { parseEvent, type RunnerEvent } from '@cmodjs/core/src/records.js'
@@ -127,7 +127,18 @@ const startedUnder = process.ppid
 
 const designatedParent = Number(process.env[parentVariable])
 
-const isOrphanAtStart = startedUnder === 1 && Number.isInteger(designatedParent) && designatedParent > 1 && !isAlive(designatedParent)
+function holdsDesignation(pid: number): boolean {
+  if (pid === 1) return false
+  if (process.platform !== 'linux') return true
+  try {
+    return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`${parentVariable}=${designatedParent}`)
+  } catch (error) {
+    if (!['ENOENT', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    return false
+  }
+}
+
+const isOrphanAtStart = Number.isInteger(designatedParent) && designatedParent > 1 && !isAlive(designatedParent) && !holdsDesignation(startedUnder)
 
 export function whenParentEnds(end: () => void): () => void {
   if (isOrphanAtStart) setImmediate(end)

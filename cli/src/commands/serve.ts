@@ -224,6 +224,8 @@ export async function serve(): Promise<number> {
   const bound = `${socket}.${process.pid}`
   await rm(bound, { force: true })
   const ending = new AbortController()
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => ending.abort(`it got ${signal}`))
+  const stopParentCheck = whenParentEnds(() => ending.abort('the process that started it ended'))
   const server = Bun.serve({
     unix: bound,
     async fetch(request) {
@@ -244,8 +246,6 @@ export async function serve(): Promise<number> {
   const writeApps = () => writeAtomically(serveAppsPath(store), `${JSON.stringify({ url: apps.url, token: apps.token, ...(api === undefined ? {} : { api }) } satisfies ServeApps, null, 2)}\n`, { mode: 0o600 })
   await writeApps()
   let step = 'answered the calls it took'
-  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => ending.abort(`it got ${signal}`))
-  const stopParentCheck = whenParentEnds(() => ending.abort('the process that started it ended'))
   const profile: { startedAt: string | undefined; timer?: Timer } = { startedAt: undefined }
   const writeProfile = async (startedAt: string) => {
     const path = join(store, 'profiles', `serve-${startedAt.replaceAll(':', '-')}.txt`)

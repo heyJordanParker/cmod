@@ -1,12 +1,13 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, watch } from 'node:fs'
 import { appendFile, mkdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
 import { openMail } from '../src/serve.js'
 import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
+import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { version } from '../package.json'
@@ -48,6 +49,22 @@ test.concurrent("cmod serve keeps a program's database on this device: a write i
   const stale = await client.request('cmod/Database.put', ['mod:demo', { id: 'pins', body: { pinned: [] }, base: null }]).catch((error: unknown) => (error as Error).message)
 
   expect([written.revision.edits, await heard(), (await client.request<{ body: unknown }>('cmod/Database.get', ['mod:demo', 'pins'])).body, stale]).toEqual([1, { database: 'mod:demo', sequence: 1 }, { pinned: ['s1'] }, expect.stringContaining('pins changed since the revision this write names')])
+})
+
+test.concurrent('a SIGTERM that reaches cmod serve as soon as it listens stops it as one that runs, so it leaves no program running', async () => {
+  const home = await temporaryHome()
+  const socket = serveSocketPath(storeFolder({ HOME: home }))
+  await mkdir(dirname(socket), { recursive: true })
+  const listening = Promise.withResolvers<void>()
+  const watching = watch(dirname(socket), () => void (existsSync(socket) && listening.resolve()))
+  const serving = startCmod(home, 'serve')
+  await listening.promise
+  watching.close()
+  serving.child.kill('SIGTERM')
+
+  await serving.child.exited
+
+  expect([serving.child.signalCode, (await serving.done).stderr]).toEqual([null, expect.stringMatching(/exits, because it got SIGTERM\n/)])
 })
 
 test.concurrent('a cmod serve that gets SIGTERM writes that it exits because of it', async () => {
