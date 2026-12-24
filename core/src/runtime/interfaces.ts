@@ -767,7 +767,7 @@ export type SessionComputer = {
   boardListeners(session: SessionId): readonly BoardListener[]
   keepBoardListeners(branch: SessionId, listeners: readonly BoardListener[]): void
   ranOn(session: SessionId): SessionDevice | undefined
-  ran(session: SessionId): Promise<void>
+  ran(session: SessionId, root: string): Promise<void>
   queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via' | 'context'> & { readonly context?: MailContext }): Promise<MailId>
   amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string; readonly type?: Mail['type'] }): Promise<void>
   queued(session: SessionId): Promise<readonly Mail[]>
@@ -2990,7 +2990,7 @@ export function routeSessions({
           for (const other of await computer.queuedSessions()) if (other !== session && computer.agentOf(other) === agent) void deliver(other).catch(report)
         })().catch(report)
         void (async () => {
-          await computer.ran(session)
+          await computer.ran(session, project)
           if (pid !== undefined) await adoptStarted(session, pid, replaces)
           if (isHeadless !== true) await computer.keepSession(session, new Date(now()).toISOString())
           await computer.moveSession(session, { pausedWith: null })

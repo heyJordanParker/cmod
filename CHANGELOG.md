@@ -12,7 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - In a session an app hosts, such as Herdr, each view and page the app does not name in its `cmod/UI.show` list opens in Claude Code's own Sidebar, where every one of them opened nowhere. History, Roles, Accounts, and Machines open again, and Settings opens in the app. `cmod/UI.show` with `isHost` now says what the host draws, and an app that names none leaves all views to Claude Code.
-- A restart, an open, or a message to an ended session starts it in the folder it was started in or the one its last `/cd` took it to, where it started in the folder of its last shell command.
+- A restart, an open, or a message to an ended session starts it in the folder it was started in or the one its last `/cd` took it to, a git worktree included, where it started in the folder of its last shell command.
 - A page you open with a typed command, such as `/accounts`, no longer stays on "Drawing …" after 30 quiet seconds until you resize the window. A typed command, and a mod's request to open a page, count as activity, so the page draws when its mod answers.
 - A service on Linux runs again at once after it stops or exits for an update, where it waited 10 seconds. A program that fails at each start still starts once in 10 seconds. An exit with code 0 of a program that was ready is no longer a failed start, so updates in a row no longer take a service off.
 - On Linux, cmod takes off a service that fails 5 times in a row, where the service stayed enabled and went on restarting.

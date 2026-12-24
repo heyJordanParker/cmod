@@ -1,6 +1,6 @@
 import { Database, SQLiteError } from 'bun:sqlite'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, type Stats } from 'node:fs'
-import { basename, dirname, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { SHARE_ENV } from 'node:worker_threads'
 import { devicePath } from '@cmodjs/core/src/records.js'
 import { dataFolder, holdsMetadata, isAtLeast, isObject, sessionMetadataFrom, settingsRow, storeFolder, type Metadata, type SessionMetadata } from '@cmodjs/core/src/records.js'
@@ -26,7 +26,7 @@ import type { IndexReads, IndexWrites } from './history-worker.js'
 import { configRoot } from './settings.js'
 import { isIn, type Running } from './running.js'
 import { boundWal, busyTimeoutMs, forgetNames, nameId, openShards, switchToWal, walLimitBytes, weekEndMs, weekOf, type Shards } from './shards.js'
-import { cachedRepository, type Repository } from './repository.js'
+import { cachedRepository, isGuarded, type Repository } from './repository.js'
 import { storePath } from './store.js'
 import { stepNotes, type StepNote } from './worklog.js'
 
@@ -423,16 +423,9 @@ export function foldersIn(scope: Pick<Scope, 'project' | 'everyProject'>): strin
 }
 
 export function sessionRootOf({ transcriptPath, cwd, project }: Pick<IndexedSession, 'transcriptPath' | 'cwd' | 'project'>): string {
-  const folder = dirname(transcriptPath)
-  const isRoot = (each: unknown): each is string => typeof each === 'string' && folderOf(each) === folder
-  const roots = [cwd, project].filter(isRoot)
-  if (roots.length === 0)
-    readLines(transcriptPath, 0, sizeOf(transcriptPath), (line) => {
-      const each = line.bytes.includes('"cwd"') ? parsedRow(line.bytes.toString('utf8'))?.['cwd'] : undefined
-      if (isRoot(each)) roots.push(each)
-      return true
-    })
-  return roots.at(-1) ?? (cwd || project)
+  const isStart = (folder: string) => folderOf(folder) === dirname(transcriptPath) || (!isGuarded(folder) && existsSync(join(folder, '.git')))
+  for (let folder = cwd; isAbsolute(folder) && folder !== dirname(folder); folder = dirname(folder)) if (isStart(folder)) return folder
+  return project || cwd
 }
 
 function mainTranscripts(folder: string, only?: ReadonlySet<string>): { readonly main: Transcript; readonly stat: Stats }[] {

@@ -17,6 +17,7 @@ export type SessionRecord = {
   readonly agentType?: string
   readonly harness?: string
   readonly cwd?: string
+  readonly root?: string
   readonly state?: RecordState
   readonly openedAt?: string
   readonly listedAt?: string
@@ -83,8 +84,13 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
 
   return {
     ranOn: (session: SessionId): SessionDevice | undefined => recordOf(session).device,
-    ran(session: SessionId, device: SessionDevice): void {
-      if (recordOf(session).device?.id !== device.id) change(session, (record) => ({ ...record, device: { id: device.id, name: device.name } }))
+    rootOf(session: SessionId): string | undefined {
+      const record = recordOf(session)
+      return isHome(record) ? record.root : undefined
+    },
+    ran(session: SessionId, device: SessionDevice, root: string): void {
+      const found = recordOf(session)
+      if (found.device?.id !== device.id || found.root !== root) change(session, (record) => ({ ...record, device: { id: device.id, name: device.name }, root }))
     },
     agentTypeOf: (session: SessionId): string | undefined => recordOf(session).agentType,
     chooseAgentType(session: SessionId, agentType: string): void {
