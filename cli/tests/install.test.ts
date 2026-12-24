@@ -424,7 +424,7 @@ test('cmod update <name> of a plain plugin updates it through Claude Code, nothi
 
   expect(result.exitCode).toBe(0)
   expect(result.stdout).toContain('✔ Updated plain@market through Claude Code\n')
-  expect(await claudeCalls(home)).toBe('plugin list --json\nplugin update plain@market --json\nplugin list --json\n')
+  expect(await claudeCalls(home)).toBe('plugin list --json\nplugin update plain@market --scope user --json\nplugin list --json\n')
   expect(existsSync(storeOf(home))).toBe(false)
 })
 
@@ -472,7 +472,7 @@ test('one cmod serve updates a plugin two marketplaces hold at different version
   await writeFiles(home, { '.claude/plugins/installed_plugins.json': '{}' })
 
   expect(await offChanged()).toEqual({ part: 'pluginsOff' })
-  expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update plain@market --json', 'plugin update plain@other --json'])
+  expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update plain@market --scope user --json', 'plugin update plain@other --scope user --json'])
   expect(JSON.parse(await readFile(join(home, '.local/share/cmod/plugins-off.json'), 'utf8'))).toEqual({ reason: '[[],[["plain",["0.1.0","0.2.0"]]]]', off: [] })
 })
 
@@ -492,7 +492,7 @@ test('cmod update cmod updates every copy of the cmod plugin, and sets up no hot
   const result = await cmod(home, 'update', 'cmod')
 
   expect(result.exitCode).toBe(0)
-  expect(await claudeCalls(home)).toBe('plugin list --json\nplugin update cmod@cmod --json\nplugin update cmod@market --json\nplugin list --json\n')
+  expect(await claudeCalls(home)).toBe('plugin list --json\nplugin update cmod@cmod --scope user --json\nplugin update cmod@market --scope user --json\nplugin list --json\n')
   expect(existsSync(storeOf(home))).toBe(false)
 })
 
@@ -562,7 +562,7 @@ test('cmod update updates every plugin Claude Code holds, and checks the setup o
   expect(result.stdout).toContain('✔ demo 0.1.0 is already set up\n')
   expect(result.stdout).not.toContain('plain 0.1.0')
   expect(await claudeCalls(home)).toBe(
-    'plugin list --json\nplugin update cmod@cmod --json\nplugin update demo@market --json\nplugin update plain@market --json\nplugin list --json\nplugin list --json\nplugin install cmod@cmod --json\n',
+    'plugin list --json\nplugin update cmod@cmod --scope user --json\nplugin update demo@market --scope user --json\nplugin update plain@market --scope user --json\nplugin list --json\nplugin list --json\nplugin install cmod@cmod --json\n',
   )
   expect(existsSync(join(storeOf(home), 'records/plain.json'))).toBe(false)
 })
@@ -579,8 +579,30 @@ test('cmod update of two mods installs the cmod plugin once', async () => {
   expect(result.stdout).toContain('✔ demo 0.1.0 is already set up\n')
   expect(result.stdout).toContain('✔ other 0.1.0 is already set up\n')
   expect(await claudeCalls(home)).toBe(
-    'plugin list --json\nplugin update cmod@cmod --json\nplugin update demo@market --json\nplugin update other@market --json\nplugin list --json\nplugin list --json\nplugin install cmod@cmod --json\n',
+    'plugin list --json\nplugin update cmod@cmod --scope user --json\nplugin update demo@market --scope user --json\nplugin update other@market --scope user --json\nplugin list --json\nplugin list --json\nplugin install cmod@cmod --json\n',
   )
+})
+
+test('cmod update updates a plugin installed for the user and for a project in both, from its own folder, and names an install whose folder is gone', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'project')
+  const install = (version: string, scope: string, projectPath?: string) => ({ id: 'plain@market', version, scope, ...(projectPath === undefined ? {} : { projectPath }), enabled: true, installPath: join(home, `cache/plain/${version}`) })
+  const before = [install('1.0.0', 'user'), install('1.0.0', 'project', project), install('1.0.0', 'local', join(home, 'gone'))]
+  const after = [install('2.0.0', 'user'), install('2.0.0', 'project', project), before[2]!]
+  await writeFiles(home, {
+    'project/.keep': '',
+    'bin/claude': claudeAnswering(before, 'exit 1', after).replace('echo "$*" >> "$HOME/claude-calls"', 'echo "$*" >> "$HOME/claude-calls"\ncase "$1" in plugin) [ "$2" = update ] && echo "$PWD" >> "$HOME/claude-folders" ;; esac'),
+  })
+
+  const result = await cmod(home, 'update', 'plain')
+
+  expect(result.exitCode).toBe(0)
+  expect(result.stdout).toContain(`✔ Updated plain@market through Claude Code\n`)
+  expect(result.stdout).toContain(`plain@market is installed for ${join(home, 'gone')}, a folder this computer no longer has`)
+  expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update plain@market --scope user --json', 'plugin update plain@market --scope project --json'])
+  const folders = (await readFile(join(home, 'claude-folders'), 'utf8')).trimEnd().split('\n')
+  expect(folders[0]).not.toEndWith('/project')
+  expect(folders[1]).toEndWith('/project')
 })
 
 test('cmod update with no name updates the mods after a plugin whose update fails, and exits 1', async () => {
@@ -597,7 +619,7 @@ test('cmod update with no name updates the mods after a plugin whose update fail
   expect(result.stdout).toContain('✔ Updated demo@market through Claude Code\n')
   expect(result.stdout).toContain('✔ demo 0.1.0 is already set up\n')
   expect(await claudeCalls(home)).toBe(
-    'plugin list --json\nplugin update archived@market --json\nplugin update cmod@cmod --json\nplugin update demo@market --json\nplugin list --json\nplugin list --json\nplugin install cmod@cmod --json\n',
+    'plugin list --json\nplugin update archived@market --scope user --json\nplugin update cmod@cmod --scope user --json\nplugin update demo@market --scope user --json\nplugin list --json\nplugin list --json\nplugin install cmod@cmod --json\n',
   )
 })
 
@@ -620,7 +642,7 @@ test('cmod update of a plugin whose new version adds steps installs the cmod plu
   expect(result.stdout).toContain('✔ demo 0.2.0 is ready\n  Start Claude Code to use demo. In a session that is already open, run /reload-plugins once, so it loads the cmod plugin and demo.\n')
   expect(await readFile(join(storeOf(home), 'data/demo/runs'), 'utf8')).toBe('ran\n')
   expect(await claudeCalls(home)).toBe(
-    'plugin list --json\nplugin update demo@market --json\nplugin list --json\nplugin list --json\nplugin marketplace list --json\nplugin marketplace add heyJordanParker/cmod\nplugin install cmod@cmod --json\n',
+    'plugin list --json\nplugin update demo@market --scope user --json\nplugin list --json\nplugin list --json\nplugin marketplace list --json\nplugin marketplace add heyJordanParker/cmod\nplugin install cmod@cmod --json\n',
   )
 })
 
@@ -672,7 +694,7 @@ test('cmod update with no name skips linked plugins', async () => {
 
   expect(all.exitCode).toBe(0)
   expect(all.stdout).toContain(linkedLine)
-  expect(await claudeCalls(home)).toBe('plugin list --json\nplugin update cmod@cmod --json\nplugin update plain@market --json\nplugin list --json\n')
+  expect(await claudeCalls(home)).toBe('plugin list --json\nplugin update cmod@cmod --scope user --json\nplugin update plain@market --scope user --json\nplugin list --json\n')
 
   const named = await cmod(home, 'update', 'linked')
 
@@ -831,7 +853,7 @@ test('cmod update <mod> uninstalls the pinned release, removes the cmod-releases
   expect(calls).toContain('plugin uninstall demo@cmod-releases --json\n')
   expect(calls).toContain('plugin marketplace remove cmod-releases\n')
   expect(calls).toContain('plugin enable demo@market --json\n')
-  expect(calls).toContain('plugin update demo@market --json\n')
+  expect(calls).toContain('plugin update demo@market --scope user --json\n')
   expect(calls.indexOf('plugin enable demo@market')).toBeLessThan(calls.indexOf('plugin update demo@market'))
   expect(existsSync(releases)).toBe(false)
   expect(existsSync(join(home, '.local/share/cmod/links.json'))).toBe(false)
@@ -947,6 +969,6 @@ test('cmod serve updates no cmod on a computer that holds one, because an update
   await writeFiles(home, { '.claude/plugins/installed_plugins.json': '{}' })
 
   expect(await offChanged()).toEqual({ part: 'pluginsOff' })
-  expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update plain@market --json', 'plugin update plain@other --json'])
+  expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update plain@market --scope user --json', 'plugin update plain@other --scope user --json'])
   expect(existsSync(join(storeOf(home), 'bin/cmod/held'))).toBe(true)
 })

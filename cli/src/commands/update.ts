@@ -49,31 +49,38 @@ export async function run(argv: string[]): Promise<number> {
   if (plugins.length === 0) throw new Error(name === undefined ? 'Claude Code has no plugins installed.' : `No installed plugin is named ${name}. cmod list shows the installed plugins.`)
 
   let exitCode = 0
-  const updated: string[] = []
-  for (const { id, name: pluginName, isLinked, installPath, scope, projectPath } of plugins) {
+  const updated: InstalledPlugin[] = []
+  for (const install of plugins) {
+    const { id, name: pluginName, isLinked, installPath, scope, projectPath } = install
     if (isLinked) {
       progress.skip(`${id} is linked from ${installPath}, so saving its files updates it.`)
       continue
     }
-    progress.step(`Updating ${id}`)
+    const folderScope = scope === 'project' ? 'project' : scope === 'local' ? 'local' : undefined
+    const where: Parameters<typeof changePlugin>[2] = scope === 'user' ? 'user' : folderScope !== undefined && projectPath !== undefined ? { folder: projectPath, scope: folderScope } : undefined
+    if (typeof where === 'object' && !existsSync(where.folder)) {
+      progress.skip(`${id} is installed for ${where.folder}, a folder this computer no longer has, so Claude Code cannot update it from there.`)
+      continue
+    }
+    progress.step(`Updating ${id}${scope === 'user' ? '' : ` for ${projectPath ?? scope}`}`)
     try {
       const lock = existsSync(storePath()) ? await takeLock(modLock(pluginName)) : undefined
-      await changePlugin('update', id, scope === 'local' && projectPath !== undefined ? { folder: projectPath } : undefined).finally(() => lock?.[Symbol.asyncDispose]())
+      await changePlugin('update', id, where).finally(() => lock?.[Symbol.asyncDispose]())
       progress.succeed(`Updated ${id} through Claude Code`)
-      updated.push(id)
+      updated.push(install)
     } catch (error) {
       progress.fail(messageOf(error))
       exitCode = 1
     }
   }
   if (updated.length === 0) return exitCode
-  if (updated.includes('cmod@cmod')) await followUpdates(progress)
+  if (updated.some(({ id }) => id === 'cmod@cmod')) await followUpdates(progress)
 
   const listed = await listPlugins()
   const mods: InstalledPlugin[] = []
   const cmodCopies = new Set<string>()
-  for (const id of updated) {
-    const plugin = listed.find((entry) => entry.id === id)
+  for (const { id, scope, projectPath } of updated) {
+    const plugin = listed.find((entry) => entry.id === id && entry.scope === scope && entry.projectPath === projectPath)
     if (plugin === undefined) throw new Error(`Claude Code updated ${id} but claude plugin list no longer shows it.`)
     if (plugin.name === 'cmod') cmodCopies.add(plugin.installPath)
     if (await usesCmod(plugin.installPath, plugin.name)) mods.push(plugin)

@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod update` updates every install of a plugin. A plugin installed for the user and for a project used to leave one of them on its old version, because Claude Code picked the install from the folder `cmod update` ran in. Each install now updates in its own scope, from its own project folder, and an install whose folder is gone is named and skipped.
 - Messages that reach a resting session at once are all marked as read by the first turn that answers them. Before, only the one that started the turn was, and the others and every later post of their threads waited until that turn ended.
 
 ## [34.4.0] - 2026-12-24
