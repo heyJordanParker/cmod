@@ -131,9 +131,15 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
 
   const holds = (row: Row, mail: number, { text, type }: Held) => (type === Note && isNoteRow(row) ? textOf(row.content).includes(text) : saysMail(saidIn(row), mail, text))
 
+  const isAnsweredNote = (rows: readonly Row[], at: number, mail: number, { text }: Held) => {
+    const row = rows[at] as Row
+    return isNoteRow(row) && saysMail([textOf(row.content)], mail, text) && rows.slice(0, at).some((later) => later.type === 'assistant')
+  }
+
   const isIn = (read: readonly Row[], mail: number, held: Held) => {
     const anchored = held.after === undefined ? -1 : read.findIndex((row) => row.id === held.after)
-    return (anchored < 0 ? read : read.slice(0, anchored)).some((row) => holds(row, mail, held))
+    const rows = anchored < 0 ? read : read.slice(0, anchored)
+    return rows.some((row, at) => holds(row, mail, held) || isAnsweredNote(rows, at, mail, held))
   }
 
   const forgetOldest = (ids: Set<number>) => {
