@@ -11,6 +11,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod serve` reads the registered roles once, each base folder of a session list once, and a transcript's folder with one look when it found it there before, where it parsed the roles and read the home folder for every project folder of a list and searched every project folder for each transcript. A role, a mod's settings, or a transcript that changes shows at once, as before.
 - In a session an app hosts, such as Herdr, each view and page the app does not name in its `cmod/UI.show` list opens in Claude Code's own Sidebar, where every one of them opened nowhere. History, Roles, Accounts, and Machines open again, and Settings opens in the app. `cmod/UI.show` with `isHost` now says what the host draws, and an app that names none leaves all views to Claude Code.
 - A restart, an open, or a message to an ended session starts it in the folder it was started in or the one its last `/cd` took it to, a git worktree included, where it started in the folder of its last shell command.
 - A page you open with a typed command, such as `/accounts`, no longer stays on "Drawing …" after 30 quiet seconds until you resize the window. A typed command, and a mod's request to open a page, count as activity, so the page draws when its mod answers.
