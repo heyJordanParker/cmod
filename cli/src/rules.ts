@@ -6,7 +6,7 @@ import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { parse } from 'jsonc-parser'
 import { ifMissing, readJson, readLink, readText, writeAtomically } from './files.js'
 import { configRoot, excludeRules, includeRules, isLinked, settingsPath } from './settings.js'
-import { markStoreChanged, recordNames, storePath, takeLock } from './store.js'
+import { recordNames, storePath, takeLock } from './store.js'
 
 export type Rule = { readonly name: string; readonly isGlobal: boolean; readonly text: string }
 
@@ -111,10 +111,7 @@ async function withPlaced(change: (recorded: Placed[]) => Promise<void>): Promis
     try {
       await change(recorded)
     } finally {
-      if (JSON.stringify(recorded) !== before) {
-        await writeAtomically(storePath('rules.json'), `${JSON.stringify(recorded)}\n`)
-        await markStoreChanged('plugins')
-      }
+      if (JSON.stringify(recorded) !== before) await writeAtomically(storePath('rules.json'), `${JSON.stringify(recorded)}\n`)
     }
   } finally {
     await lock[Symbol.asyncDispose]()
