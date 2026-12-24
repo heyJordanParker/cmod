@@ -94,7 +94,7 @@ const modsStartMs = 90_000
 const modProbeMs = 2000
 
 type SyncedRules = {
-  readonly linked: readonly { readonly mod: string; readonly source: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]
+  readonly linked: readonly { readonly mod: string; readonly folder: string; readonly source: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]
   readonly placed: readonly string[]
   readonly removed: readonly string[]
 }
@@ -636,15 +636,14 @@ export const cmodPlugin = defineMod({
       })
       const gone = isLoadedNow || held === null ? result.removed : Object.keys(held).filter((name) => !now.has(name))
       mod.state.session.rules = Object.fromEntries([...now].map(([name, globals]) => [name, Object.fromEntries(globals)]))
-      mod.state.session.ruleFolders = Object.fromEntries(result.linked.map(({ mod: name, source }) => [source, name]))
+      mod.state.session.ruleFolders = { ...mod.state.session.ruleFolders, ...Object.fromEntries(result.linked.flatMap(({ mod: name, folder, source }) => [[folder, name], [source, name]])) }
       return [...notes, ...gone.map((name) => `The ${name} mod's rules no longer apply.`)]
     }
     router.add('prompt.context', async (e, next) => {
       const below = await next(e)
       const files = (below.instructionFiles ?? e.instructionFiles ?? []).flatMap((file) => {
         const [, folder = '', rule] = /^(.*)\/([^/]+)\.md$/.exec(file.path) ?? []
-        const found = /\/(?:rules\/([^/]+)|plugins\/cache\/[^/]+\/([^/]+)\/[^/]+\/rules)$/.exec(folder)
-        const name = mod.state.session.ruleFolders?.[folder] ?? found?.[1] ?? found?.[2]
+        const name = mod.state.session.ruleFolders?.[folder]
         return name === undefined || rule === undefined ? [] : [{ mod: name, rule, text: file.content.trim() }]
       })
       if (files.length === 0) return below

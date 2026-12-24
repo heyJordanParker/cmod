@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A message that already entered a session is no longer sent to it a second time after the session's mods restart.
 - A mod turned back on for a project has its rules from the first prompt after, not the second.
 - A session is told the rules of a mod linked while it starts once, not twice, also when the mod's folder is outside Claude Code's plugin cache.
+- A person's own rules folder is no longer told as a mod whose rules no longer apply.
 
 ## [35.2.0] - 2026-12-24
 
