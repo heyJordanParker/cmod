@@ -24,6 +24,7 @@ import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/r
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { agentIdPattern, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
+import { messagePages } from '@cmodjs/core/src/runtime/messages.js'
 import { followSessions, foldersIn, searchQuery, hasTranscript, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
 import { harnessFieldsOf, prepareDevelopment, runningOn } from '../launch.js'
@@ -512,7 +513,13 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const reader = own === undefined ? {} : { reader: own }
     if (part === 'messages') {
       const around = values['around'] === undefined ? {} : { around: String(values['around']), surrounding: values['surrounding'] === undefined ? 3 : countOf('-C', String(values['surrounding'])) }
-      const messages = await readOf<SessionMessage[]>(conversationMethods.messages, { session, ...task, ...reader, ...flags(['turn', 'after']), ...lasts, ...around })
+      const asked = { session, ...task, ...reader, ...flags(['turn', 'after']), ...lasts, ...around }
+      const answered = (options: Readonly<Record<string, unknown>>) => readOf<SessionMessage[]>(conversationMethods.messages, options)
+      if (exports === undefined && values['last'] === undefined && values['around'] === undefined) {
+        await printPages(messagePages(answered, asked), values['json'] === true)
+        return 0
+      }
+      const messages = await answered(asked)
       print(messages, () => messages.map((message) => messageLine(message, false)).join(''))
       return 0
     }
@@ -951,6 +958,21 @@ function mailLine(mail: Mail): string {
   const sender = mail.sender === undefined ? '' : ` sent by ${mail.sender}`
   const delivered = mail.session === mail.to ? '' : ` delivered to ${mail.session}`
   return `${localTime(mail.sentAt, true)}  ${mail.id}  ${state}  from ${mail.from ?? 'outside a session'}${sender} to ${mail.to}${delivered}  ${mail.type}  ${firstLine(mail.text)}${failure}\n`
+}
+
+async function printPages(pages: AsyncIterable<readonly SessionMessage[]>, isJson: boolean): Promise<void> {
+  process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EPIPE') throw error
+  })
+  const isWritten = (text: string) => new Promise<boolean>((resolve) => process.stdout.write(text, (error) => resolve(error === null || error === undefined)))
+  let separator = '['
+  for await (const page of pages) {
+    if (page.length === 0) continue
+    const text = isJson ? `${separator}${page.map((message) => JSON.stringify(message)).join(',')}` : page.map((message) => messageLine(message, false)).join('')
+    separator = ','
+    if (!(await isWritten(text))) return
+  }
+  if (isJson) await isWritten(separator === '[' ? '[]\n' : ']\n')
 }
 
 function messageLine(message: SessionMessage, withSession: boolean): string {
