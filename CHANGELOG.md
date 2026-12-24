@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - On Linux, a program ends with the process that started it also when `systemd --user` adopts it.
 - On Linux, `cmod serve` keeps starting its adapters after an update replaces its program file, so `cmod sessions list` answers.
 - A message that already entered a session is no longer sent to it a second time after the session's mods restart.
+- A mod turned back on for a project has its rules from the first prompt after, not the second.
 
 ## [35.2.0] - 2026-12-24
 
