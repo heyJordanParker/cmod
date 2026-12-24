@@ -1273,6 +1273,12 @@ async function createMod<State extends object, Declared extends Options>(definit
     followed = { id, title: title ?? '', project: modState.root, cwd, model, harness: claudeCodeHarness, isHeadless, metadata: {}, startedAt: new Date(usage.startedAt).toISOString(), ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(agentType === undefined ? {} : { agentType }) }
     client.follow(followed)
   }
+  const followPrompted = async (id: SessionId, title: string | undefined) => {
+    if (followed?.id !== id) return followCurrent(id, title)
+    followed = { ...followed, title: title ?? '', project: modState.root, cwd }
+    client.follow(followed)
+    void followCurrent(id, title).catch((error: unknown) => report({ id: 'cmod:current', message: 'Kept the details of the session from before', error }))
+  }
   router.add('classic.SessionStart', async (e, next) => {
     agentType = e.agent_id === undefined ? (e.agent_type ?? agentType) : agentType
     const previous = followed?.id
@@ -1294,10 +1300,10 @@ async function createMod<State extends object, Declared extends Options>(definit
   })
   router.add('classic.UserPromptSubmit', async (e, next) => {
     staleCwd = undefined
-    await followSession()
-    if (e.session_id !== (await claude.session.id())) return next(e)
+    const [, own] = await Promise.all([followSession(), claude.session.id()])
+    if (e.session_id !== own) return next(e)
     const isPerson = e.source === undefined || e.source === 'user' || e.source === 'sdk'
-    await followCurrent(SessionId.parse(e.session_id), e.session_title || (isPerson && !hasEarlierPrompts && client.sessions.current.title === '' ? firstLine(e.prompt) : undefined)).catch((error: unknown) => report({ id: 'cmod:current', message: 'Kept the details of the session from before', error }))
+    await followPrompted(SessionId.parse(e.session_id), e.session_title || (isPerson && !hasEarlierPrompts && client.sessions.current.title === '' ? firstLine(e.prompt) : undefined)).catch((error: unknown) => report({ id: 'cmod:current', message: 'Kept the details of the session from before', error }))
     return next(e)
   })
   for (const event of ['classic.PostToolUse', 'classic.PostToolUseFailure'] as const) {
