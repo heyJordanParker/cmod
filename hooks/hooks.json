@@ -6,6 +6,18 @@
       {
         "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/setup/path.sh\"" }]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"${XDG_DATA_HOME:-$HOME/.local/share}/cmod/programs/cmod\"; [ -x \"$p\" ] || exit 0; exec \"$p\" sessions take",
+            "asyncRewake": true,
+            "timeout": 14400
+          }
+        ]
+      }
     ]
   }
 }

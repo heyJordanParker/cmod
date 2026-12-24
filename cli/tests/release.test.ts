@@ -13,7 +13,7 @@ import type { Running } from '../src/running.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { bunClock } from '@cmodjs/core/src/runtime/bun.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmod, cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeOnly, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -676,3 +676,22 @@ test('a prompt sent to a released session, or typed in it, drops the release', a
 
   expect([runs('owned'), runs('third')]).toEqual([true, true])
 })
+
+test('cmod sessions take ends with 0 and prints nothing with no cmod serve, and a newer take of a session ends the one that waits', async () => {
+  const home = await temporaryHome()
+  const take = () => {
+    const taking = startCmodTyping(home, fakeOnly, 'sessions', 'take')
+    void taking.child.stdin.write(JSON.stringify({ session_id: 'lost', hook_event_name: 'Stop' }))
+    void taking.child.stdin.end()
+    return taking
+  }
+  expect(await take().done).toEqual({ exitCode: 0, stdout: '', stderr: '' })
+  const serving = startCmodWith(home, fakeOnly, 'serve')
+  await serving.waitForOutput('unix:')
+
+  const takes = [take(), take()]
+
+  expect(await Promise.race(takes.map((each) => each.done))).toEqual({ exitCode: 0, stdout: '', stderr: '' })
+  for (const each of [...takes, serving]) each.child.kill()
+  await Promise.all(takes.map((each) => each.done))
+}, spawningTestLimitMs)

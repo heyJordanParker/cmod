@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { boardPostOf, mailLineOf, subjectOf } from '../src/records.js'
+import { saysMail } from '../src/runtime/held-mail.js'
 
 const root = { id: 'th_aaaaaaaaaaaa', channel: 'cmod', text: 'Fix the build\n\nSource: the run', thread: 'th_aaaaaaaaaaaa' }
 const board = { id: 'board', kind: 'system', handle: 'board', name: 'Board' }
@@ -79,4 +80,11 @@ test('a long title is cut so that the sentence about it keeps its ending', () =>
 
   expect(line?.endsWith('… is ready for you')).toBe(true)
   expect(line?.slice('Message 11 in #cmod: '.length).length).toBeLessThanOrEqual(120)
+})
+
+test('a message without its own tag is found in the hook feedback that wraps it in one', () => {
+  const said = 'Stop hook blocking error from command "Stop": <cmod-message id="4" by="the person">\nShip it.\n</cmod-message>'
+
+  expect(saysMail([said], 4, 'Ship it.')).toBe(true)
+  expect(saysMail([said], 5, 'Ship it.')).toBe(false)
 })

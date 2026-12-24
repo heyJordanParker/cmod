@@ -17,10 +17,10 @@ import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from
 import type { CommandInfo } from '@cmodjs/core/src/mod.js'
 import type { ProcessStatus, SendReceipt, SessionProcess, Usage, WaitCondition } from '@cmodjs/core/src/session/session.js'
 import { isObject, updateOf, withMetadataEntry } from '@cmodjs/core/src/records.js'
-import { deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
+import { callDeadline, deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
-import { harnessInterface, listeningOf, methodName, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
-import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
+import { harnessInterface, listeningOf, methodName, sessionActs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { agentIdPattern, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
@@ -403,8 +403,26 @@ export async function run(given: string[]): Promise<number> {
   if (values.exports !== undefined && command !== 'read') throw new Error('cmod sessions takes --exports only with read <part> <session>.')
   if (command === 'follow' && (rest.length > 0 || values['running'] === true)) return withScript('sessions', project, (script) => followHere(script, rest, values, project))
   if (command === 'follow' || command === 'index' || (command === 'read' && rest[0] === 'state' && values.exports === undefined)) return readHere(command, rest, project, print)
+  if (command === 'take' && rest.length === 0) return takeForHook()
   if (command === 'attach') await waitForServe(serveRetryMs, sayWaiting)
   return withScript('sessions', project, (script) => onServe(script, command, rest, values, fields, print, passed))
+}
+
+async function takeForHook(): Promise<number> {
+  const input: unknown = JSON.parse(await Bun.stdin.text())
+  if (!isObject(input) || !SessionId.is(input['session_id'])) throw new Error('cmod sessions take reads the input of a Stop hook on stdin, which names a session_id.')
+  const session = input['session_id']
+  for (let waitMs = 0; (await waitForServe(serveRetryMs, () => undefined, waitMs)) === undefined; waitMs = callDeadline.ms) {
+    try {
+      const { text } = await withServe('sessions', (client) => client.request<{ readonly text: string | null }>(sessionActs.take, { session }), () => null)
+      if (text === null) return 0
+      process.stderr.write(`${text}\n`)
+      return 2
+    } catch (error) {
+      if (!isConnectionGone(error)) throw error
+    }
+  }
+  return 0
 }
 
 async function onServe(script: Script, command: string, rest: readonly string[], values: Values, fields: Readonly<Record<string, string>>, print: (value: unknown, lines: () => string) => void, passed: readonly string[] | undefined): Promise<number> {

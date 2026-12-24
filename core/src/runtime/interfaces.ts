@@ -72,6 +72,7 @@ export const sessionActs = {
   starter: '$/starter',
   stop: '$/stop',
   restart: '$/restart',
+  take: '$/take',
   act: '$/act',
   changed: '$/changed',
   status: '$/status',
@@ -736,6 +737,10 @@ const sweepMs = longestMs / 10
 
 const wokenCheckMs = 60_000
 
+const takeRecheckMs = 1_000
+
+const hookChars = 8_000
+
 const stuckMs = 3_600_000
 
 const retryMs = [60_000, 120_000, 240_000, 300_000] as const
@@ -849,6 +854,7 @@ export type SessionRouting = {
   readonly routes: RpcRoutes
   readonly interfaces: InterfaceServer
   readonly providers: Pick<ProviderRouting, 'list' | 'call' | 'hear'>
+  unreached(lost: readonly SessionId[]): void
   readonly works: (session: SessionId) => Promise<boolean>
   readonly turnOf: (session: string) => { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined
   registeredSession: RegisteredSessionOf
@@ -2107,6 +2113,7 @@ export function routeSessions({
   }
 
   const handedOver = (id: MailId) => {
+    handedToHooks.delete(id)
     handing.get(id)?.take()
     handing.delete(id)
   }
@@ -2268,8 +2275,7 @@ export function routeSessions({
     onIntake({ ...mail, deliveredAt })
   }
 
-  const holdFor = async (mail: Mail, session: SessionId) => {
-    const pid = registrationOf(session)?.pid
+  const holdFor = async (mail: Mail, session: SessionId, pid = registrationOf(session)?.pid) => {
     await stated(mail, 'held', pid === undefined ? {} : { handedTo: pid })
     if (!handing.has(mail.id)) hand(mail, session, now())
     after(acceptMs + 1, () => handing.has(mail.id) && changed({ session, part: 'status' }))
@@ -2344,10 +2350,11 @@ export function routeSessions({
         const found = await computer.session(session, registeredSession, toldAt(), 'askHeld')
         const sinceOf = (mail: Mail) => Date.parse(mail.stateAt ?? mail.sentAt)
         const over = flying.filter((mail) => found?.isRunning !== true || now() - sinceOf(mail) >= longestMs)
-        const isInConversation = over.length === 0 || found === undefined ? () => false : await isInConversationOf(session)
-        for (const mail of over) {
+        const checked = flying.filter((mail) => over.includes(mail) || handedToHooks.has(mail.id))
+        const isInConversation = checked.length === 0 || found === undefined ? () => false : await isInConversationOf(session)
+        for (const mail of checked) {
           if (isInConversation(mail)) await finish(mail)
-          else if (mail.state === 'held' || now() - sinceOf(mail) >= wokenCheckMs) await notStarted(mail)
+          else if (over.includes(mail) && (mail.state === 'held' || now() - sinceOf(mail) >= wokenCheckMs)) await notStarted(mail)
         }
       } else {
         const answers = registration.tellsHeld === true ? await answersOf(registration, flying) : undefined
@@ -2378,10 +2385,66 @@ export function routeSessions({
     return own === session ? undefined : own
   }
 
+  const takers = new Map<SessionId, (text: string | null) => void>()
+  const handedToHooks = new Set<MailId>()
+  const rechecking = new Set<SessionId>()
+  let unreached: ReadonlySet<SessionId> = new Set()
+
+  const answerTaker = (session: SessionId, text: string | null) => {
+    const taker = takers.get(session)
+    takers.delete(session)
+    taker?.(text)
+  }
+
+  const take = (session: SessionId, signal: AbortSignal) =>
+    new Promise<string | null>((resolve) => {
+      answerTaker(session, null)
+      if (signal.aborted || registrationOf(session) !== undefined) return resolve(null)
+      takers.set(session, resolve)
+      signal.addEventListener('abort', () => takers.get(session) === resolve && answerTaker(session, null), { once: true })
+      void deliver(session).catch(report)
+    })
+
+  const hookText = (mail: Mail) => {
+    const text = labelledText(mail)
+    return mailIdsIn(text).includes(mail.id) ? text : `<${mailTag} id="${mail.id}"${mail.asUser ? ' by="the person"' : ''}>\n${text}\n</${mailTag}>`
+  }
+
+  const handToTaker = async (session: SessionId) => {
+    if (registrationOf(session) !== undefined) return answerTaker(session, null)
+    if (!takers.has(session) || !unreached.has(session)) return
+    const waiting = (await computer.queued(session)).filter((mail) => mail.state !== 'held' && mail.state !== 'starting' && (mail.nextAt === undefined || Date.parse(mail.nextAt) <= now()))
+    if (!waiting.some((mail) => mail.type === Prompt)) return
+    const running = await processOf(session)
+    if (running?.hasBackgroundWork !== true) {
+      if (rechecking.has(session)) return
+      rechecking.add(session)
+      after(takeRecheckMs, () => {
+        rechecking.delete(session)
+        if (takers.has(session)) void deliver(session).catch(report)
+      })
+      return
+    }
+    const taker = takers.get(session)
+    takers.delete(session)
+    const texts: string[] = []
+    let length = 0
+    for (const mail of waiting) {
+      const text = hookText(mail)
+      length += text.length
+      if (texts.length > 0 && length > hookChars) break
+      texts.push(text)
+      handedToHooks.add(mail.id)
+      await holdFor(mail, session, running.pid)
+    }
+    taker?.(texts.join('\n'))
+  }
+
   const deliver = (session: SessionId) =>
     inOrder(session, async () => {
       const done: MailId[] = []
       let unheld: Unheld | undefined
+      if (takers.has(session)) await handToTaker(session)
       const queued = await computer.queued(session)
       const registered = registrationOf(session)
       const together = registered === undefined || isDraining(registered) ? new Map<MailId, unknown>() : await askedTogether(queued, registered)
@@ -2995,7 +3058,7 @@ export function routeSessions({
       if (listening.interface === agentsInterface && listening.event === 'List' && listening.kind === 'before') return
       if (listening.event !== 'Change') throw new RpcError(rpcCodes.methodNotFound, listening.interface === providersInterface || isServed(listening.interface) ? `${listening.interface} tells only Change.` : `${listening.interface} tells only Change, because a mod hears only the session it runs in.`)
     },
-    extraMethod: async (connection, method, params) => {
+    extraMethod: async (connection, method, params, signal) => {
       if (method === startedMethod) {
         const told = isObject(params) ? params : {}
         if (typeof told['caller'] !== 'string') throw new RpcError(rpcCodes.invalidParams, `${startedMethod} takes { caller, error? }.`)
@@ -3084,6 +3147,10 @@ export function routeSessions({
         return { result: { isStopped } }
       }
       if (method === sessionActs.exited) return { result: null }
+      if (method === sessionActs.take) {
+        if (!isObject(params) || !SessionId.is(params['session'])) throw new RpcError(rpcCodes.invalidParams, `${sessionActs.take} takes { session }.`)
+        return { result: { text: await take(SessionId.parse(params['session']), signal) } }
+      }
       if (method === sessionActs.restart) {
         const named = isObject(params) && SessionId.is(params['session']) ? params['session'] : registrations.get(connection)?.session
         if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.restart} restarts the session it names, and it named none.`)
@@ -3229,6 +3296,10 @@ export function routeSessions({
     interfaces,
     providers,
     registeredSession,
+    unreached: (lost: readonly SessionId[]) => {
+      unreached = new Set(lost)
+      for (const session of lost) if (takers.has(session)) void deliver(session).catch(report)
+    },
     works: async (session: SessionId): Promise<boolean> => {
       const process = await processOf(session)
       return process !== undefined && (process.status === 'starting' || process.status === 'running' || process.status === 'waiting' || process.hasBackgroundWork === true)
