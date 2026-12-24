@@ -1211,9 +1211,9 @@ export function serveConversations({
 
   const update = async (caller: string, input: unknown) => {
     const changes = updateOf(input)
-    const chosen = chosenOf(changes)
-    if (Object.keys(chosen).length > 0) await actOn(session, 'update', chosen, { caller })
-    const { metadata } = changes
+    const { metadata, profile } = changes
+    const served = { ...chosenOf(changes), ...(profile === undefined ? {} : { profile }) }
+    if (Object.keys(served).length > 0) await actOn(session, 'update', served, { caller })
     if (metadata !== undefined) withMetadataEntry((await heldMetadata()).metadata, caller, metadata)
     for (const [setting, command] of Object.entries(settingCommands)) {
       const value = changes[setting as keyof typeof settingCommands]

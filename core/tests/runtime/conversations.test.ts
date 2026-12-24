@@ -3330,6 +3330,15 @@ test("a mod sets its own session's metadata entry, the cmod plugin writes one me
   plugin.close()
 })
 
+test("a mod tells cmod serve which profile its own session runs on", async () => {
+  const plugin = await heldByStub({})
+
+  await plugin.sessions.current.update({ profile: '.claude/profiles/next' })
+
+  expect(plugin.asked.filter(({ method }) => method === `${sessionsInterface}.update`).map(({ params }) => (params as unknown[]).slice(0, 2))).toEqual([['test-session', { profile: '.claude/profiles/next' }]])
+  plugin.close()
+})
+
 test("the cmod plugin answers cmod serve's update action for its own session under the caller's name, and refuses one with no caller or past 262144 bytes", async () => {
   const plugin = await heldByStub({}, startedAsTask({ anyhost: { effort: 'high' } }))
   const holder = plugin.holder()
