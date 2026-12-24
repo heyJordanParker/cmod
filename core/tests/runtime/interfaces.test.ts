@@ -18,6 +18,7 @@ import { memoryMail, retriesAtOnce, type Mailbox } from '../../src/testing/fake-
 import { NotHeld } from '../../src/rpc.js'
 import { computerViews } from '../../src/runtime/computer.js'
 import { Box, Button, Text } from '../../src/ui/elements.js'
+import { manualClock } from './manual-clock.js'
 
 declare function setTimeout(run: () => void, ms: number): unknown
 
@@ -77,31 +78,6 @@ function fetchOf(routesAt: (socketPath: string | undefined) => RpcRoutes | undef
   return async (url, init) => {
     const answer = await routesAt(init.socketPath)?.route({ method: init.method, path: `${new URL(url).pathname}${new URL(url).search}`, headers: { ...init.headers }, signal: new AbortController().signal, text: async () => String(init.body) })
     return { status: answer?.status ?? 404, text: answer?.body ?? (answer?.json === undefined ? '' : JSON.stringify(answer.json)) }
-  }
-}
-
-function manualClock() {
-  let at = 0
-  const due: { readonly at: number; readonly run: () => void }[] = []
-  return {
-    now: () => at,
-    after: (ms: number, run: () => void) => {
-      const timer = { at: at + ms, run }
-      due.push(timer)
-      if (ms === 0) void Promise.resolve().then(() => due.includes(timer) && (due.splice(due.indexOf(timer), 1), run()))
-      return {
-        cancel() {
-          if (due.includes(timer)) due.splice(due.indexOf(timer), 1)
-        },
-      }
-    },
-    pass(ms: number) {
-      at += ms
-      for (const timer of due.filter((each) => each.at <= at)) {
-        due.splice(due.indexOf(timer), 1)
-        timer.run()
-      }
-    },
   }
 }
 
@@ -4120,7 +4096,7 @@ test("a session that ends while a prompt sent to it is still on its way hears it
   serve.close()
 })
 
-test("a session that ends stops within acceptMs though it never takes a prompt handed to it, as one held for its person", async () => {
+test('a session whose end waits for a prompt it never takes, as one held for its person, stops 30 s after its end waits, however often it asks', async () => {
   const watched = watchedMail()
   const { serve, fetch, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, stop: async () => true } })
   const worker = heldBy(fetch, 'worker')
@@ -4132,15 +4108,152 @@ test("a session that ends stops within acceptMs though it never takes a prompt h
   await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
   await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner })
   await watched.deliveredTimes(1)
-  clock.pass(acceptMs + 1)
+  clock.pass(4 * 60_000)
 
-  const stop = () => worker.plugin.request('$/stop', { session: 'worker', takesMail: true })
-  const answers = [await stop(), await stop()]
+  const stop = (waitedMs: number) => worker.plugin.request('$/stop', { session: 'worker', takesMail: true, waitedMs })
+  const first = stop(0)
+  await app.request(methodName(sessionsInterface, 'read'), ['worker', 'mail'])
+  clock.pass(20_000)
+  const again = stop(20_000)
+  await app.request(methodName(sessionsInterface, 'read'), ['worker', 'mail'])
+  clock.pass(10_001)
+  const waited = await Promise.all([first, again])
+  const last = await stop(30_001)
 
-  expect(answers.at(-1)).toEqual({ isStopped: true })
+  expect(waited).toEqual([{ isStopped: false, isTakingMail: true }, { isStopped: false, isTakingMail: true }])
+  expect(last).toEqual({ isStopped: true })
   await app.close()
   await worker.plugin.close()
   await sender.plugin.close()
+  serve.close()
+})
+
+function startingSession(read: () => unknown = () => []) {
+  const watched = watchedMail()
+  const state = { isRunning: false, starts: 0, stops: 0 }
+  const served = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, read, session: (id) => (id === 'ended' ? sessionNamed('ended', state.isRunning) : undefined), unheld: async () => {
+    state.starts += 1
+    state.isRunning = true
+  }, stop: async () => {
+    state.stops += 1
+    state.isRunning = false
+    return true
+  } } })
+  const worker = heldBy(served.fetch, 'ended', (_input, action) => (action === 'askHeld' ? { 1: 'not here' } : null))
+  const start = async () => {
+    const { app, send } = appOn(served.fetch)
+    await send('ended', { type: 'prompt', text: 'Ship it' })
+    await watched.stated('starting')
+    await worker.plugin.request('$/registerSession', { session: 'ended', project: '/work/app', cwd: '/work/app', acceptsMail: true, tellsTook: true, tellsHeld: true })
+    await worker.actedTimes(1)
+    await app.request(methodName(sessionsInterface, 'read'), ['ended', 'mail'])
+    return app
+  }
+  const stop = (waitedMs: number) => worker.plugin.request('$/stop', { session: 'ended', takesMail: true, waitedMs })
+  return { ...served, watched, state, worker, start, stop }
+}
+
+test('a session that ends in a turn another message began waits for the message that is starting it, and stops once it took it', async () => {
+  const { serve, clock, state, worker, start, stop } = startingSession()
+  const app = await start()
+  clock.pass(4 * 60_000)
+  await worker.actedTimes(2)
+  await app.request(methodName(sessionsInterface, 'read'), ['ended', 'mail'])
+
+  let isTaken = false
+  const end = async () => {
+    for (;;) if (((await stop(0)) as { readonly isStopped: boolean }).isStopped) return isTaken
+  }
+  const ended = end()
+  for (let round = 0; round < 5; round += 1) await app.request(methodName(sessionsInterface, 'read'), ['ended', 'mail'])
+  isTaken = true
+  await worker.plugin.request('$/took', { session: 'ended', text: unsigned(1, 'Ship it') })
+
+  expect([await ended, state.stops]).toEqual([true, 1])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test("a session that ends without the message that started it gets it again with one try, though a tool's result in its conversation shows the message's id", async () => {
+  const { serve, clock, computer, watched, state, worker, start, stop } = startingSession(() => [{ id: 'result', at: '2030-01-01T00:00:00.000Z', type: 'tool-result', output: unsigned(1, 'Ship it') }])
+  const app = await start()
+
+  const waiting = stop(0)
+  await app.request(methodName(sessionsInterface, 'read'), ['ended', 'mail'])
+  clock.pass(acceptMs + 1)
+  await waiting
+  while (!((await stop(acceptMs + 1)) as { readonly isStopped: boolean }).isStopped);
+  await app.request(methodName(sessionsInterface, 'read'), ['ended', 'mail'])
+  clock.pass(60_000)
+  await watched.stated('queued')
+
+  expect(await computer.mail(SessionId.parse('ended'), {})).toMatchObject([{ id: 1, state: 'queued', tries: 1 }])
+  expect([state.stops, state.starts]).toEqual([1, 1])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('a message sent to a session while cmod serve stops it starts it once the stop is over', async () => {
+  const watched = watchedMail()
+  let isRunning = true
+  const started: unknown[] = []
+  let finish: () => void = () => undefined
+  const finishing = new Promise<void>((resolve) => (finish = resolve))
+  let drained: () => void = () => undefined
+  const isDrained = new Promise<void>((resolve) => (drained = resolve))
+  const served = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'worker' ? sessionNamed('worker', isRunning) : undefined), unheld: async (session, action) => void started.push([session, action]), stop: async (session) => {
+    await served.serve.drain(session)
+    drained()
+    await finishing
+    isRunning = false
+    return true
+  } } })
+  const worker = heldBy(served.fetch, 'worker')
+  await worker.holdTelling()
+  const { app, send } = appOn(served.fetch)
+
+  const stopping = worker.plugin.request('$/stop', { session: 'worker', takesMail: true, waitedMs: 0 })
+  await isDrained
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy' })
+  finish()
+  await stopping
+  await watched.stated('starting')
+
+  expect(started).toEqual([['worker', 'send']])
+  await app.close()
+  await worker.plugin.close()
+  served.serve.close()
+})
+
+test('a message sent while cmod serve ends a session no cmod plugin holds starts it once the end is over', async () => {
+  const watched = watchedMail()
+  let isRunning = true
+  const started: unknown[] = []
+  let finish: () => void = () => undefined
+  const finishing = new Promise<void>((resolve) => (finish = resolve))
+  let asked: () => void = () => undefined
+  const isAsked = new Promise<void>((resolve) => (asked = resolve))
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'worker' ? { ...sessionNamed('worker', isRunning), ...(isRunning ? { process: { pid: 1, startedAt: '1969-12-31T00:00:00.000Z' } } : {}) } : undefined), unheld: async (session, action) => {
+    if (action !== 'end') return void started.push([session, action])
+    asked()
+    await finishing
+    isRunning = false
+    return null
+  } } })
+  const { app, send } = appOn(fetch)
+
+  const ending = app.request(methodName(sessionsInterface, 'end'), ['worker', null])
+  await isAsked
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy' })
+  await app.request(methodName(sessionsInterface, 'read'), ['worker', 'mail'])
+  finish()
+  await ending
+  await watched.stated('starting')
+
+  expect(started).toEqual([['worker', 'send']])
+  await app.close()
   serve.close()
 })
 
@@ -4480,19 +4593,41 @@ test('a message that wakes a session whose program ends before it reads it stays
   serve.close()
 })
 
-test('a message that wakes a session which reads it and ends within a minute stays delivered', async () => {
+function wokenAndEnded(text: string) {
   const watched = watchedMail()
-  const { serve, fetch, clock, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'sleeper' ? sessionNamed('sleeper', false) : undefined), unheld: async () => undefined } })
+  const served = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, read: () => [{ id: 'first', at: '2030-01-01T00:00:00.000Z', type: 'prompt', text }], session: (id: string) => (id === 'sleeper' ? { ...sessionNamed('sleeper', false), lastAt: '2030-01-01T00:00:00.000Z' } : undefined), unheld: async () => undefined } })
+  return { ...served, watched }
+}
+
+test('a message that wakes a session which reads it and ends within a minute stays delivered, sent as a session or as the person', async () => {
+  for (const [as, row] of [[undefined, unsigned(1, 'Rerun the deploy')], ['person', 'Rerun the deploy']] as const) {
+    const { serve, fetch, clock, computer, reported, watched } = wokenAndEnded(row)
+    const { app, send } = appOn(fetch)
+
+    await send('sleeper', { type: 'prompt', text: 'Rerun the deploy', ...(as === undefined ? {} : { as }) })
+    await watched.stated('starting')
+    await app.request(methodName(sessionsInterface, 'read'), ['sleeper', 'mail'])
+    clock.pass(60_000)
+    await watched.deliveredTimes(1)
+
+    const [mail] = await computer.mail(SessionId.parse('sleeper'), {})
+    expect([mail?.deliveredAt !== undefined, mail?.failure, reported]).toEqual([true, undefined, []])
+    await app.close()
+    serve.close()
+  }
+})
+
+test('a message that wakes a session which ends with later activity and without the message in its conversation is sent again with one try', async () => {
+  const { serve, fetch, clock, computer, watched } = wokenAndEnded('A post of another thread')
   const { app, send } = appOn(fetch)
 
   await send('sleeper', { type: 'prompt', text: 'Rerun the deploy' })
   await watched.stated('starting')
   await app.request(methodName(sessionsInterface, 'read'), ['sleeper', 'mail'])
   clock.pass(60_000)
-  await watched.deliveredTimes(1)
+  await watched.stated('queued')
 
-  const [mail] = await computer.mail(SessionId.parse('sleeper'), {})
-  expect([mail?.deliveredAt !== undefined, mail?.failure, reported]).toEqual([true, undefined, []])
+  expect(await computer.mail(SessionId.parse('sleeper'), {})).toMatchObject([{ id: 1, state: 'queued', tries: 1 }])
   await app.close()
   serve.close()
 })
@@ -5194,7 +5329,7 @@ test('an ended session a send resumes gets the mail that waited first, and the f
   const wokeAgain = new Promise<void>((resolve) => (woke = resolve))
   let isRunning = true
   let isStarting = false
-  const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'worker' ? sessionNamed('worker', isRunning) : undefined), unheld: async (session, action, input) => {
+  const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, read: () => [unsigned(1, 'Rerun the deploy'), unsigned(2, 'Ship it.')].map((text) => ({ type: 'prompt', at: '2030-01-01T00:00:00.000Z', text })), session: (id) => (id === 'worker' ? sessionNamed('worker', isRunning) : undefined), unheld: async (session, action, input) => {
     if (isStarting) throw new NotTaken(`Session ${session} starts already.`)
     isStarting = true
     resumed.push([session, action, input])
