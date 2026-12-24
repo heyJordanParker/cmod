@@ -4,7 +4,7 @@ import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { cmod, cmodExecutable, cmodWith, createMod, deleteTemporaryHomes, isGone, servedChanges, spawned, spawningTestLimitMs, startCmod, startProcess, temporaryHome, writeFiles, until } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, createMod, deleteTemporaryHomes, isGone, servedAdapter, servedChanges, spawned, spawningTestLimitMs, startCmod, startProcess, temporaryHome, writeFiles, until } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 import { version } from '../package.json'
 
@@ -1094,6 +1094,7 @@ test.concurrent('cmod remove stops the service of the mod and deletes its unit a
   expect((await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).exitCode).toBe(0)
   await until(() => serverIds(home, 'start').length === 1)
   const loaded = serviceCalls(home).length
+  await servedAdapter(home)
 
   expect((await cmod(home, 'remove', 'demo')).exitCode).toBe(0)
 
@@ -1195,6 +1196,7 @@ test.concurrent('cmod list shows the programs a mod runs as a service of this co
   expect((await cmod(home, 'setup', root, '--events')).exitCode).toBe(0)
   expect((await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).exitCode).toBe(0)
 
+  await servedAdapter(home)
   const listed = await cmod(home, 'list')
   const json = await cmod(home, 'list', '--json')
 
@@ -1210,6 +1212,7 @@ test.concurrent.skipIf(!isMac)('cmod list shows a service its holder removed as 
   await writeExecutables(home, { '.local/share/cmod/programs/fake-server': '#!/bin/sh\necho boom >&2\nexit 1\n' })
   expect((await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).exitCode).toBe(0)
   await changedTo(home, () => !existsSync(join(servicesOf(home, 'demo'), 'fake-server.json')))
+  await servedAdapter(home)
 
   const listed = await cmod(home, 'list')
   const json = await cmod(home, 'list', '--json')

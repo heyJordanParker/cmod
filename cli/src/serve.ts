@@ -1386,7 +1386,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       do {
         isPluginsCheckDue = false
         if (!existsSync(pluginsFile)) return
-        if (await keepPluginsCurrent(updated)) routing.interfaces.emit(storeInterface, 'Change', { part: 'pluginsOff' } satisfies StoreChange)
+        if (await keepPluginsCurrent(updated, async () => (await (await localHarnesses())[0]?.plugins().catch((error: unknown) => (isNotHeld(error) ? [] : Promise.reject(error)))) ?? [])) routing.interfaces.emit(storeInterface, 'Change', { part: 'pluginsOff' } satisfies StoreChange)
       } while (pluginsCheckIsDue())
     })()
       .catch((error: unknown) => report('did not check which mods need a newer cmod', error, 'warning'))

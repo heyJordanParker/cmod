@@ -35,7 +35,7 @@ export async function changePlugin(given: PluginChange): Promise<Plugin | null> 
     await change('install', given.name)
     return (await plugins()).find((each) => each.id === given.name) ?? null
   }
-  const installed = (await readPluginList(given.plugin.project?.path)).installed.find((each) => sameInstall(each, given.plugin))
+  const installed = given.type === 'update' ? (await readPluginList(given.plugin.project?.path)).installed.find((each) => sameInstall(each, given.plugin)) : undefined
   const where: Parameters<typeof change>[2] =
     given.type !== 'update' || installed === undefined
       ? undefined

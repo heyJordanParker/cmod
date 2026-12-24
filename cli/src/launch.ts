@@ -8,6 +8,7 @@ import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
+import type { Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
 import type { Attributes, Request as ModelRequest } from '@cmodjs/core/src/telemetry.js'
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { readJson, writeAtomically } from './files.js'
@@ -32,6 +33,8 @@ export type Harness = {
   exportSession(native: NativeId, to: { readonly path: string; readonly since?: string; readonly isAll?: boolean }, signal?: AbortSignal): Promise<{ readonly cursor: string }>
   importSession(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }): Promise<{ readonly native: string }>
   readExports(exports: readonly string[], part: string, options: Readonly<Record<string, unknown>>): Promise<unknown>
+  plugins(folder?: { readonly path: string }): Promise<readonly Plugin[]>
+  changePlugin(change: PluginChange): Promise<Plugin | null>
 }
 
 export const exportFormat = 'cmod-export'
@@ -99,6 +102,8 @@ export function harnessThrough(call: (method: string, args: readonly unknown[], 
     exportSession: (native, to, signal) => call('exportSession', [native, to], signal) as Promise<{ readonly cursor: string }>,
     importSession: (from) => call('importSession', [from]) as Promise<{ readonly native: string }>,
     readExports: (exports, part, options) => call('readExports', [exports, part, options]),
+    plugins: (folder) => call('plugins', folder === undefined ? [] : [folder]) as Promise<readonly Plugin[]>,
+    changePlugin: (change) => call('changePlugin', [change]) as Promise<Plugin | null>,
   }
 }
 
