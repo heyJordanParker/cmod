@@ -139,19 +139,12 @@ The first two states are Jordan's words in #th_2roeywfyxxxm-32kopj, and he appro
 
 - **Placing it.** `![title](artifact:<id>)` means the same in a post and in a reply. A client asks `artifactsIn` which ones a text places.
 - **What a page can do.** It runs its own scripts and calls `artifact.reply(text)`, which fills the message box beside it. Jordan sends it.
-- **Its colors.** `artifactPage` sets T3 Code's names, such as `--background` and `--chart-1`, from the theme the client gives.
 - **Its preview.** The command starts headless Chrome for that one call and ends it.
 - **Its text.** A publish stores the page's text with its entry, and the Board's search reads it.
-- **How tall it is.** `artifactPage` adds a script that posts the content's height, and the client makes the frame that tall.
-- **A page sized by its window is refused.** Its frame grows to the height the page posts, so `100vh` in its CSS would grow without end. `publish` and `preview`
-  refuse the units `vh`, `svh`, `lvh`, `dvh`, `vb`, and `vmax` in a page's styles, as T3 Code does, and name the one they found. Text, comments, and URLs that hold such
-  a word pass.
-- **Its font.** `artifactPage` sets `:where(body){font-family:system-ui,sans-serif}`, so a page that names no font matches its app, and one that names a font keeps it.
-- **Full screen.** In the web app the page's own frame grows and shrinks back, so nothing loads twice. A terminal's page runs in another browser, so it starts over there.
 - **Storage.** Each publish is one entry of about 400 bytes in the Board's database, which every computer has. The page stays a file on the computer that made it.
 - **Who may change one.** Any agent publishes to one. A publish built on an older version is refused and names the newest. Its author or Jordan deletes it.
 
-What draws a page in a terminal, and what it costs, is in [clients.md](clients.md).
+How a page gets its colors, font, and height, and what draws it in a terminal, is in [clients.md](clients.md).
 
 ## Verification
 
@@ -164,7 +157,6 @@ What draws a page in a terminal, and what it costs, is in [clients.md](clients.m
 - In a real page: `preview` prints its picture, its height, and an error it threw. Light and dark colors both reach it.
 - A test: `publish` and `preview` refuse `min-height:100vh` in a style block, a style attribute, and a style a script writes, and name it. The same words in the
   page's text, in a comment, and in an inlined picture pass.
-- In a real page: one that names no font draws in the system's font, and one that names its own keeps it.
 - In a real page: content that grows posts each height, its frame has no scroll bar, and a press on its button posts its text.
 
 ## Done when
