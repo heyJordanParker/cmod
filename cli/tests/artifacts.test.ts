@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { withPictures } from '../src/commands/artifacts.js'
+import { run, withPictures } from '../src/commands/artifacts.js'
 
 test('a page that shows a picture of this computer by its path holds the picture after the file is gone, and an https picture stays an address', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'artifact-pictures-'))
@@ -22,4 +22,13 @@ test('a page that shows a picture of this computer by its path holds the picture
 
 test('a page that names a picture no file holds is refused, naming it', async () => {
   await expect(withPictures('<img src="/tmp/no-such-chart.png">', '/tmp')).rejects.toThrow('/tmp/no-such-chart.png, which is no file')
+})
+
+test('publish and preview refuse a page whose height follows its window, and name what they found', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'artifact-height-'))
+  await writeFile(join(folder, 'tall.html'), '<style>body{min-height:100vh}</style><p>hi</p>')
+
+  await expect(run(['publish', join(folder, 'tall.html')])).rejects.toThrow('The page uses 100vh')
+  await expect(run(['preview', join(folder, 'tall.html')])).rejects.toThrow('The page uses 100vh')
+  await rm(folder, { recursive: true, force: true })
 })
