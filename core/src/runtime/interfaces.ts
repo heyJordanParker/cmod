@@ -1,6 +1,6 @@
 import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceName, isObject, mailIdsIn, mailTag, serveSocketPath, updateOf, type ChosenSettings } from '../records.js'
 import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
-import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
+import type { BoardClaim, BoardMessage, BoardTasks, BoardThread, InterfaceProvider } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData, TaskData, TurnData } from '../session/conversation.js'
 import type { Message } from '../session/context/turn/message/message.js'
@@ -1635,7 +1635,7 @@ export function routeSessions({
   const viewOf = async (data: SessionData, countsTasks = false): Promise<SessionData> => {
     const [own, parents, rows] = await Promise.all([device(), countsTasks ? waitingParents(data.id) : new Set<string>(), keptRows(data.id)])
     const queued = new Set(await computer.queuedSessions())
-    const view = await withTask(restoreOf(withStatus(withInstance(withAgent(data, own.id), own.id), registrationOf(data.id)), rows, queued))
+    const view = await withTask(restoreOf(withStatus(withInstance(withAgent(data, own.id), own.id), registrationOf(data.id)), rows, queued), await claimedTasks())
     return parents.has(data.id) && view.process !== undefined ? { ...view, process: { ...view.process, hasBackgroundWork: true } } : view
   }
 
@@ -1911,8 +1911,26 @@ export function routeSessions({
     })
   }
 
-  const withTask = (data: SessionData): SessionData | Promise<SessionData> => {
-    const task = held.get(data.id)?.task
+  // The task each actor holds a claim on now, newest claim first. A list of sessions asks the Board once, however many sessions it holds.
+  const claimedTasks = async (): Promise<ReadonlyMap<string, string>> => {
+    const claims = new Map<string, string>()
+    if (board === undefined) return claims
+    const { tasks } = await askBoard<BoardTasks>('tasksList', null, { state: 'claimed', limit: 500 }).catch((error: unknown) => {
+      report(error)
+      return { tasks: [] as BoardMessage[] }
+    })
+    const live = tasks.flatMap(({ id, task }) => {
+      const claim = task?.['claim'] as { readonly actor: string; readonly until: string } | null | undefined
+      return claim === null || claim === undefined || Date.parse(claim.until) <= now() ? [] : [{ id, actor: claim.actor, until: Date.parse(claim.until) }]
+    })
+    for (const { id, actor } of live.toSorted((left, right) => right.until - left.until)) if (!claims.has(actor)) claims.set(actor, id)
+    return claims
+  }
+
+  // The task its agent holds a claim on, which only the agent's own session shows, and without one the task the session was started with.
+  const withTask = (data: SessionData, claims: ReadonlyMap<string, string>): SessionData | Promise<SessionData> => {
+    const claimed = data.agent === undefined || computer.isBranch(data.id) ? undefined : [data.agent, data.id].flatMap((each) => claims.get(`person+${each}`) ?? [])[0]
+    const task = claimed ?? held.get(data.id)?.task
     if (task === undefined || board === undefined) return data
     return askBoard<BoardThread>('thread', data.id, task).then(
       (thread) => ({ ...data, task: thread }),
@@ -1941,7 +1959,7 @@ export function routeSessions({
     try {
       const started = await begin({ ...rest, id: session })
       await computer.keepStart(started.id, { task: taskId })
-      return await withTask(started)
+      return await withTask(started, await claimedTasks())
     } catch (error) {
       const current = held.get(session)
       const claim = current?.claim
@@ -2666,8 +2684,8 @@ export function routeSessions({
     const listed = await computer.sessions(scope, registeredSession, toldAt())
     const [rows, queued] = await Promise.all([keptRows(), computer.queuedSessions().then((sessions) => new Set(sessions))])
     const own = (await device()).id
-    const views = listed.map((each) => withTask(restoreOf(withStatus(withAgent(each, own), registrationOf(each.id)), rows, queued)))
-    const all = held.size === 0 ? (views as SessionData[]) : await Promise.all(views)
+    const claims = await claimedTasks()
+    const all = await Promise.all(listed.map((each) => withTask(restoreOf(withStatus(withAgent(each, own), registrationOf(each.id)), rows, queued), claims)))
     const parent = typeof scope['parent'] === 'string' ? SessionId.parse(scope['parent']) : undefined
     if (parent === undefined) return agentRows(all)
     const agent = computer.agentOf(parent)

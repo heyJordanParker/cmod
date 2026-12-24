@@ -2848,6 +2848,7 @@ function boardOf(calls: unknown[][], { claims = true }: { readonly claims?: bool
     tasksRenew: async (...args: unknown[]) => (log('renew', args), { ...claim, until: new Date(60_000).toISOString() }),
     tasksComplete: async (...args: unknown[]) => log('complete', args),
     tasksFail: async (...args: unknown[]) => log('fail', args),
+    tasksList: async () => ({ tasks: [], cursor: null }),
     thread: async () => thread,
   } satisfies Implementation
   const called = (kind: string) => new Promise<void>((resolve) => (calls.some(([each]) => each === kind) ? resolve() : waiting.push({ kind, resolve })))
@@ -2890,6 +2891,39 @@ test('a session started with a task holds the claim on it while it runs, and the
   expect(started).toEqual([{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', id: 'worker' }])
   expect(calls.at(-1)).toEqual(['complete', 'worker', 'task-1', { epoch: 1, token: 'tok' }, 'Upgraded 12 packages.\n\nEvery test passes.'])
   expect(read.task).toEqual(thread)
+  serve.close()
+})
+
+test("a session list shows the task its agent holds a claim on, asking the Board once for every session, and shows none once the claim lapses or is released", async () => {
+  const asked: unknown[][] = []
+  let claims: { readonly id: string; readonly task: { readonly claim: { readonly actor: string; readonly until: string } } }[] = []
+  const thread = { message: { id: 'task-9' }, replies: [], cursor: 'c1' }
+  const board = {
+    tasksList: async (...args: unknown[]) => (asked.push(args), { tasks: claims, cursor: null }),
+    thread: async () => thread,
+  } satisfies Implementation
+  const { serve, fetch } = servedComputer({}, {}, { board, computer: { ...noSessions, sessions: () => [sessionNamed('worker', true), sessionNamed('other', true)] } })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const list = async () => (await app.request<readonly SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}])).map((row) => [row.id, row.task === undefined ? null : 'task'])
+  const agent = (await app.request<readonly SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}]))[0]?.agent
+  asked.length = 0
+  const claim = (until: number) => [{ id: 'task-9', task: { claim: { actor: `person+${agent}`, until: new Date(until).toISOString() } } }]
+
+  const before = await list()
+  claims = claim(1_000_000_000)
+  const holding = await list()
+  claims = claim(0)
+  const lapsed = await list()
+  claims = []
+  const released = await list()
+
+  expect([before, holding, lapsed, released]).toEqual([
+    [['worker', null], ['other', null]],
+    [['worker', 'task'], ['other', null]],
+    [['worker', null], ['other', null]],
+    [['worker', null], ['other', null]],
+  ])
+  expect(asked).toEqual(Array.from({ length: 4 }, () => [null, { state: 'claimed', limit: 500 }]))
   serve.close()
 })
 

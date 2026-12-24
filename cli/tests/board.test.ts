@@ -3927,3 +3927,23 @@ test('cmod board tasks complete, cancel, and reopen close a plain post and open 
   expect([completed.stderr, reopened.stderr, canceled.stderr, claimed.stderr, lapsed.stderr]).toEqual(['', '', '', '', ''])
   expect([closedText, canceledText].map((text) => /closed {2}(completed|canceled) · by /.exec(text)?.[1])).toEqual(['completed', 'canceled'])
 })
+
+test('cmod sessions list --running shows in task the Board task a session claimed with cmod board tasks claim, and none once it releases it', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: worker, cwd: home, kind: 'interactive', status: 'idle' }) })
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  const as = (...args: string[]) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: worker }, ...args)
+  const taskOf = async () => (JSON.parse((await as('sessions', 'list', '--running', '--json')).stdout) as { id: string; task?: { message: { id: string } } }[]).find((row) => row.id === worker)?.task?.message.id ?? null
+  const made = JSON.parse((await as('board', 'tasks', 'create', 'work', 'fix the build', '--json')).stdout) as { task: BoardMessage }
+
+  const before = await taskOf()
+  await as('board', 'tasks', 'claim', made.task.id)
+  const claimed = await taskOf()
+  await as('board', 'tasks', 'release', made.task.id)
+  const released = await taskOf()
+  serving.child.kill()
+  await serving.child.exited
+
+  expect([before, claimed, released]).toEqual([null, made.task.id, null])
+})

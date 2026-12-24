@@ -15,6 +15,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session list shows in `task` the task its agent holds a claim on, newest claim first, whether the session started with it or its agent claimed it with `cmod board tasks claim`, and the task it was started with when its agent holds none. Only the agent's own session shows it, a lapsed claim is no claim, and the list asks the Board once for every session.
 - `ready({ device })` of a program on another computer asks `cmod serve` once, when it names the device by its id, instead of before every request. The address now names its device, mod, and program, so it holds through a restart of `cmod serve`, and no longer ends with it. A request keeps its path as the mod sent it, and `ready({ device })` of this computer's own id or name reads the program's record in the session, with no call to `cmod serve`.
 - On Linux, an update no longer takes cmod off a computer. cmod rewrites a service while its socket stays listening, so a command sent meanwhile waits for the new one. After an update, `cmod serve` also writes every mod's service file again, on a computer where no terminal is open too.
 - A program of cmod ends at once when its connection to `cmod serve` closes while `cmod serve` is gone. It kept retrying a refused address for up to 30 seconds, so a `cmod program` wrapper outlived its work.
