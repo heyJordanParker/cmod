@@ -454,7 +454,10 @@ export function foldChannel(log: Log, entry: ChannelEntry, upTo = Number.POSITIV
         log.channels.delete(channel)
         log.channels.set(entry.payload.to, state)
       }
-      for (const message of own()) message.channel = entry.payload.to
+      for (const message of own()) {
+        message.channel = entry.payload.to
+        log.touched.set(message.re ?? message.id, entry.seq)
+      }
       return
     case 'channel.archived':
       log.channels.set(channel, { rules: state?.rules ?? null, archived: true })
@@ -470,6 +473,7 @@ export function foldChannel(log: Log, entry: ChannelEntry, upTo = Number.POSITIV
         message.labels = {}
         message.reactions = {}
         message.attachments = []
+        log.touched.set(message.re ?? message.id, entry.seq)
       }
   }
 }

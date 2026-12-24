@@ -189,7 +189,7 @@ const labelHolds = (words: Words, { key, values }: LabelFilter) => {
   return held !== undefined && (values === null || (typeof held === 'string' ? values.includes(held) : held.some((each) => values.includes(each))))
 }
 
-const wordsOf = (message: Message): Words => {
+export const wordsOf = (message: Message): Words => {
   const { task } = message
   if (task === undefined || message.deleted) return message.labels
   return {
@@ -202,9 +202,9 @@ const wordsOf = (message: Message): Words => {
   }
 }
 
-export const labelsHold = (filters: readonly LabelFilter[], message: Message, root: Message): boolean => {
+export const labelsHold = (filters: readonly LabelFilter[], message: Message, root: Message, rooted: Words = filters.length === 0 ? {} : wordsOf(root)): boolean => {
+  if (filters.length === 0) return true
   const own = wordsOf(message)
-  const rooted = wordsOf(root)
   return filters.every((filter) => (labelHolds(own, filter) || labelHolds(rooted, filter)) !== filter.isNegated)
 }
 
@@ -218,7 +218,7 @@ export function mentionsOf(text: string): Set<string> {
   return found
 }
 
-export function matches(message: Message, root: Message, filters: Filters, caller: { readonly actor: string; readonly handle: string }, authorOf: AuthorOf): boolean {
+export function matches(message: Message, root: Message, filters: Filters, caller: { readonly actor: string; readonly handle: string }, authorOf: AuthorOf, rooted?: Words): boolean {
   if (filters.channel !== undefined && !inChannel(root.channel, filters.channel)) return false
   if (filters.re !== undefined && root.id !== filters.re && message.id !== filters.re) return false
   if (filters.by !== undefined) {
@@ -233,5 +233,5 @@ export function matches(message: Message, root: Message, filters: Filters, calle
     if (!wanted.some((each) => mentioned.has(each))) return false
   }
   if (filters.text !== undefined && ![message.text, ...artifactsIn(message.text).map((id) => authorOf.artifactTextOf?.(id) ?? '')].some((each) => each.toLowerCase().includes((filters.text as string).toLowerCase()))) return false
-  return labelsHold(filters.label ?? [], message, root)
+  return labelsHold(filters.label ?? [], message, root, rooted)
 }

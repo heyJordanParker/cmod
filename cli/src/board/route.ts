@@ -109,7 +109,7 @@ const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: (
     const handle = handleOf?.(session) ?? session.slice(0, 8)
     const title = titleOf(session)
     const named: Author = { kind: 'agent', handle, name: title ?? handle, avatar: null }
-    if (title !== undefined) known.set(actor, { author: named, at: now() })
+    known.set(actor, { author: named, at: now() })
     return named
   }
   return Object.assign(author, { forget: (actor: string) => known.delete(actor), agentOfShort, artifactOf, artifactTextOf })
