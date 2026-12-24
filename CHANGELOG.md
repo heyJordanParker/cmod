@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- A session on another Claude Code profile keeps it: the agents it starts run on it, with its roles and agents, also after a restart and on another computer. It takes a cmod-claude-code release that tells the profile.
 - A running session is told at its next prompt when a role of its agent changed, was added, or was taken away, with the role's new text, as it is for a changed rule. After a compaction or `/clear`, a role that changed since the session started is told again.
 
 ### Fixed

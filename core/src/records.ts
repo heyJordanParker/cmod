@@ -772,7 +772,7 @@ export const mailTag = 'cmod-message'
 
 export const mailLinePattern = /^Message \d+(?:(?: from |: ).+)?$/m
 
-export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly model?: string; readonly effort?: string; readonly agentType?: string; readonly metadata?: JsonValue | null; readonly pinned?: boolean; readonly resting?: boolean; readonly repositoryUrl?: string | null; readonly parent?: null }
+export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly model?: string; readonly effort?: string; readonly agentType?: string; readonly metadata?: JsonValue | null; readonly pinned?: boolean; readonly resting?: boolean; readonly repositoryUrl?: string | null; readonly parent?: null; readonly profile?: string }
 
 export type ChosenSettings = Pick<SessionUpdate, 'title' | 'model' | 'effort' | 'agentType'>
 
@@ -782,7 +782,7 @@ export const chosenSettings = ['title', 'model', 'effort', 'agentType'] as const
 
 export const runningSettings = ['color'] as const
 
-const textSettings = [...chosenSettings, ...Object.keys(settingCommands)]
+const textSettings = [...chosenSettings, ...Object.keys(settingCommands), 'profile']
 
 export function updateOf(input: unknown): SessionUpdate {
   if (!isObject(input)) throw new Error('update takes { title, color, model, effort, agentType, metadata, pinned, resting, repositoryUrl }.')

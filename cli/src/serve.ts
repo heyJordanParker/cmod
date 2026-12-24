@@ -55,7 +55,7 @@ import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
 import type { CostSources } from './costs.js'
 import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, type CostPage, type TelemetryPage } from './telemetry.js'
-import { agentCatalogs, projectRootOf, type WithAgent } from './agents.js'
+import { agentCatalogs, profileFolder, projectRootOf, type WithAgent } from './agents.js'
 import { openStore, serveDatabase } from './database.js'
 import { serveLogAdd } from './log.js'
 import { boardDatabase } from './board/stream.js'
@@ -69,7 +69,7 @@ export type Adapter = { readonly program: string; readonly argv: readonly string
 
 const olderPluginNames = ['cmod/SessionStore', 'cmod/Session']
 
-const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'startedBy', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', 'args', 'disablesInstalledPlugins', 'asAgent', 'agent', 'claims', 'isForeground', 'openedBy'])
+const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'startedBy', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', 'args', 'disablesInstalledPlugins', 'asAgent', 'agent', 'claims', 'isForeground', 'openedBy', 'profile'])
 
 const olderPluginPath = /^\/api\/sessions\/[\w-]{1,128}(\/events)?$/
 
@@ -311,9 +311,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     const forkedFrom = task.forkedFrom ?? task.fork?.source
     const data: SessionData = { id: session, title: task.title ?? '', project: cwd, cwd, model: fields['model'] ?? '', ...metadataOf({}), metadata: isObject(task.metadata) ? task.metadata : {}, harness: HarnessId.parse(harness), startedAt: openedAt, lastAt: openedAt, isRunning: true, ...(parent === undefined ? {} : { parent }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(forkedFrom === undefined ? {} : { forkedFrom: SessionId.parse(forkedFrom) }) }
     if (task.definition !== undefined) mail.defineAgent(session, definitionOf(task.definition))
+    if (task.profile !== undefined) records.keepProfile(session, task.profile)
     let started: TaskData = { id: session, title: task.title ?? '', openedBy: '', openedAt, isBackground: true }
     await launch(session, { harness, cwd }, async () => {
-      const ran = await startSession(localHarnesses, { harness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, id: session, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.asAgent === true ? { isBranch: true } : {}), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled, withAgent)
+      const ran = await startSession(localHarnesses, { harness, ...(task.profile === undefined ? {} : { profile: task.profile }), ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, id: session, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.asAgent === true ? { isBranch: true } : {}), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled, withAgent)
       started = ran.started
       return ran.terminal
     }, data)
@@ -617,12 +618,16 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   }
   const chosenFor = (session: SessionId, found?: IndexedSession) => {
     const agentType = records.agentTypeOf(session)
-    return { ...(found === undefined ? {} : resumedOn(found)), ...resumedChoice(records.chosenOf(session)), ...(agentType === undefined ? {} : { agentType }) }
+    return { ...(found === undefined ? {} : resumedOn(found)), ...resumedChoice(records.chosenOf(session)), ...(agentType === undefined ? {} : { agentType }), ...profileFor(session) }
+  }
+  const profileFor = (session: SessionId) => {
+    const profile = records.profileOf(session)
+    return profile === undefined ? {} : { profile }
   }
   const withChoice = <Row extends SessionData>(found: Row): Row => {
     const { model, agentType } = chosenFor(found.id)
     const title = records.chosenOf(found.id)?.title
-    return { ...found, ...(title === undefined ? {} : { title }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }) }
+    return { ...found, ...(title === undefined ? {} : { title }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...profileFor(found.id) }
   }
   const carriedLabels = new Map<SessionId, Readonly<Record<string, string>>>()
   const openSteps = async (...[session, context, registeredSession, prompt]: Parameters<SessionComputer['open']>) => {
@@ -701,13 +706,13 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const agents = serveAgents({
     catalog: catalogFor,
     keep: (registered) => mail.register(registered),
-    ask: (project) => routing.ask(agentsInterface, 'List', { project }, timers),
+    ask: (project, profile) => routing.ask(agentsInterface, 'List', { project, ...(profile === undefined ? {} : { profile }) }, timers),
     changed: () => routing.interfaces.emit(agentsInterface, 'Change', {}),
     now: () => Date.now(),
     report: (error) => report('kept the last answer of a mod for the agents of a project', error, 'warning'),
   })
   const withAgent: WithAgent = async (intent, session) => {
-    await agents.askFor(projectRootOf(intent.cwd))
+    await agents.askFor(projectRootOf(intent.cwd), intent.profile)
     return withKnownAgent(intent, session)
   }
   const routing = routeSessions({
@@ -893,7 +898,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       },
       async unheld(session, action, input, context, registeredSession) {
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
-        if (named !== undefined) return startOn(named, input as SessionStartWire & { readonly startedBy?: SessionId }, (input as SessionStartWire).cwd ?? projectOf(session, context, registeredSession), session)
+        if (named !== undefined) return startOn(named, { ...(input as SessionStartWire & { readonly startedBy?: SessionId }), ...profileFor(session) }, (input as SessionStartWire).cwd ?? projectOf(session, context, registeredSession), session)
         if (action === 'end' && (await stopped(session, sessionEnd('end', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined, isObject(input) && typeof input['message'] === 'string' && input['message'] !== '' ? input['message'] : undefined)))) return { ends: 'now' }
         const harness = newestRunning(session)?.native.harness
         if (action === 'reload' && harness !== undefined && harness !== claudeCodeHarness) throw new Error(`The ${harness} harness cannot reload a running session.`)
@@ -963,6 +968,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         await index.forgetRepository(session)
         if (named === undefined) routing.changed({ session, part: 'metadata' })
         else await keepKey(session, named)
+      },
+      profileOf: records.profileOf,
+      async keepProfile(session, profile) {
+        records.keepProfile(session, profile)
       },
       async keepRepository(session, repositoryUrl, isUpdate, root) {
         const url = repositoryOf(repositoryUrl)
@@ -1260,12 +1269,13 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     const local = await localHarnesses()
     const { names } = await harnessProviders()
     let hasFailed = served().some((name) => !names.has(name))
-    const listed = await Promise.all(local.map((harness) => harness.list().catch((error: unknown) => {
+    const profiles = [undefined, ...records.profiles().filter((profile) => existsSync(profileFolder(profile)))]
+    const listed = await Promise.all(local.flatMap((harness) => profiles.map((profile) => harness.list(profile).catch((error: unknown) => {
       hasFailed = true
       listFailure = { at: new Date().toISOString(), message: messageOf(error) }
       if (!(isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided))) report('lists the sessions a harness runs', error, 'warning')
       return []
-    })))
+    }))))
     const heard = runningOf(listed.flat())
     await followListed(heard)
     await endGoneLaunches()

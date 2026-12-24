@@ -15,6 +15,8 @@ if (verb === 'detach') {
 await provideHarness(claudeCodeHarness, {
   capabilities: () => capabilities,
   launch: async (intent) => {
+    appendFileSync(join(process.env['HOME'] ?? '', 'launches'), `${intent.kind} ${intent.native} ${intent.profile ?? 'usual'}\n`)
+    if (intent.instructions !== undefined) appendFileSync(join(process.env['HOME'] ?? '', 'launch-instructions'), intent.instructions)
     const spec = launch(intent)
     await trustFolder(spec.cwd)
     if (intent.kind === 'resume') await openFromLastCompaction(NativeId.parse(intent.native), intent.cwd)

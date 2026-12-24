@@ -788,6 +788,8 @@ export type SessionComputer = {
   mail(session: SessionId, options: { readonly last?: number; readonly id?: MailId }): Promise<readonly Mail[]>
   keepTask(task: StartedTask): Promise<void>
   keepStartedBy(session: SessionId, by: SessionId): Promise<void>
+  profileOf(session: SessionId): string | undefined
+  keepProfile(session: SessionId, profile: string): Promise<void>
   keepStart(session: SessionId, started: { readonly task?: string; readonly openedBy?: string }): Promise<void>
   moveTask(child: SessionId, move: (task: KeptTask) => TaskMove | undefined, sentAt: string): Promise<MovedTask | undefined>
   startRound(child: SessionId, sentAt: string): Promise<KeptTask | undefined>
@@ -1305,7 +1307,7 @@ export function routeSessions({
     }
     if (action === 'move') return move(session, input)
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
-    if (action === 'update' && isObject(input) && ['pinned', 'resting', 'repositoryUrl', 'parent', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
+    if (action === 'update' && isObject(input) && ['pinned', 'resting', 'repositoryUrl', 'parent', 'profile', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
     if (action === 'open' || action === 'release') {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw await refusedOn(session, action, runner, context, `so this computer takes no ${action} for it`)
@@ -1342,6 +1344,8 @@ export function routeSessions({
     const here = await device()
     const to = [here, ...(await providers.list(sessionsInterface)).flatMap((other) => other.device ?? [])].find((each) => each.id === named || each.name === named)
     if (to === undefined) throw new RpcError(rpcCodes.invalidParams, `cmod reaches no device ${named}, so session ${session} stays where it is. cmod device lists the devices it reaches.`)
+    const profile = computer.profileOf(session)
+    if (profile !== undefined && to.id !== here.id) for (const harness of await providers.list(harnessInterface)) if (harness.device?.id === to.id) await providers.call({ interface: harnessInterface, method: 'list', args: [profile], ...harness })
     const [mover] = await providers.list(moveInterface, here.id)
     if (mover === undefined) throw new RpcError(rpcCodes.notProvided, `No mod provides ${moveInterface}, so cmod cannot move session ${session}. anyhost moves sessions between your devices.`)
     await providers.call({ interface: moveInterface, method: 'move', args: [session, { id: to.id, name: to.name }], ...mover })
@@ -1351,7 +1355,7 @@ export function routeSessions({
   const update = async (session: SessionId, input: Readonly<Record<string, unknown>>, context: SessionContext): Promise<unknown> => {
     const changes = updateOf(input)
     const chosen = chosenOf(changes)
-    const { pinned, resting, repositoryUrl, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
+    const { pinned, resting, repositoryUrl, profile, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
     const { parent } = rest
     if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined) await startingRegistration(session)
     if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined && (await computer.session(session, registeredSession, toldAt(), 'update'))?.isRunning !== true) {
@@ -1366,6 +1370,10 @@ export function routeSessions({
         changed({ session: task.parent, part: 'tasks' })
         if (isCancelled) changed({ session: task.parent, part: 'mail' })
       }
+    }
+    if (profile !== undefined) {
+      await computer.keepProfile(session, profile)
+      changed({ session, part: 'metadata' })
     }
     if (repositoryUrl === null) await computer.forgetRepository(session, toldUrls.get(session)?.split('\u0000')[0])
     else if (repositoryUrl !== undefined) await computer.keepRepository(session, repositoryUrl, true)
@@ -1787,9 +1795,12 @@ export function routeSessions({
     const inherited = parent === undefined ? undefined : registrationOf(parent)?.told.permissionMode
     const here = inherited === undefined ? asked : { ...asked, permissionMode: inherited }
     const held = isObject(fork) ? await sourceOf(SessionId.parse(fork['source'])) : undefined
+    const asker = typeof task['startedBy'] === 'string' && parentDevice === undefined ? SessionId.parse(task['startedBy']) : undefined
+    const profile = task['profile'] ?? (parent !== undefined ? computer.profileOf(parent) : held !== undefined ? held.data.profile : asker === undefined ? undefined : computer.profileOf(asker))
+    const onProfile = typeof profile === 'string' ? { ...here, profile } : here
     const copiesOn = (target: string) => held === undefined || (held.data.device?.id ?? mine.id) === target
     if (named === undefined || named === mine.name || named === mine.id) {
-      const sent = held === undefined ? here : copiesOn(mine.id) ? { ...ranAs(held), ...here, cwd: held.data.project, harness: held.data.harness } : await forkedStart(here, held)
+      const sent = held === undefined ? onProfile : copiesOn(mine.id) ? { ...ranAs(held), ...onProfile, cwd: held.data.project, harness: held.data.harness } : await forkedStart(onProfile, held)
       const branch = parent !== undefined && asAgent ? SessionId.parse(typeof sent['id'] === 'string' ? sent['id'] : globalThis.crypto.randomUUID()) : undefined
       if (branch !== undefined && parent !== undefined) {
         computer.joinBranch(branch, parent)
@@ -1819,7 +1830,7 @@ export function routeSessions({
     }
     for (const runner of runners) {
       try {
-        const sent = held === undefined ? here : copiesOn(String(runner.device?.id)) ? { ...ranAs(held), ...here } : await forkedStart(here, held)
+        const sent = held === undefined ? onProfile : copiesOn(String(runner.device?.id)) ? { ...ranAs(held), ...onProfile } : await forkedStart(onProfile, held)
         return await keep((await providers.call({ interface: sessionsInterface, method: 'start', args: [{ ...(parent === undefined ? sent : { ...sent, parentDevice: mine.id }), ...(movedAgent === undefined ? {} : { agent: movedAgent }) }], ...runner })) as SessionData, runner)
       } catch (error) {
         if (!isNotHeld(error)) throw error
@@ -3136,11 +3147,22 @@ export function routeSessions({
       }
     })().catch(report)
 
-  const providers = routeProviders({ now, isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => interfaces.handler(connection), device, report, after, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
+  const onOwnProfile = (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown) => {
+    if (method !== `${agentsInterface}.list` || !Array.isArray(params) || params.length !== 1) return params
+    const session = registrations.get(connection)?.session
+    const profile = session === undefined ? undefined : computer.profileOf(session)
+    return profile === undefined ? params : [...params, profile]
+  }
+  const ownHandler = (connection: Pick<Peer, 'request' | 'notify'>): RpcHandler => {
+    const handle = interfaces.handler(connection)
+    return (method, params, signal) => handle(method, onOwnProfile(connection, method, params), signal)
+  }
+
+  const providers = routeProviders({ now, isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => ownHandler(connection), device, report, after, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
 
   const routes = rpcRoutes({
     handle: (connection) => {
-      const own = interfaces.handler(connection)
+      const own = ownHandler(connection)
       return async (method, params, signal) => {
         const startedAt = now()
         try {
