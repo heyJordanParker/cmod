@@ -20,6 +20,7 @@ import { conversationMethods, sessionMark } from './sessions.js'
 import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields, withStatus as withStatusFields } from './session-copies.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
 import { historyPrompt, spokenIn } from './handoff.js'
+import { messagePages } from './messages.js'
 import { saysMail } from './held-mail.js'
 import { unaborted } from './router.js'
 import { addressCall, connectRpc, httpAddressOf, isConnectionGone, RpcError, rpcCodes, rpcRoutes, RpcUnreached, type HttpFetch, type Peer, type RpcClient, type RpcClock, type RpcConnection, type RpcHandler, type RpcHttpAnswer, type RpcHttpRequest, type RpcMessage, type RpcRoutes } from './rpc.js'
@@ -1770,18 +1771,27 @@ export function routeSessions({
     }
   }
 
-  type HeldSource = { readonly data: SessionData; readonly messages: () => Promise<unknown> }
+  type HeldSource = { readonly data: SessionData; readonly messages: (at: string | undefined) => Promise<readonly Message[]> }
+
+  const forkable = async (ask: (options: Readonly<Record<string, unknown>>) => unknown, at: string | undefined) => {
+    const kept: Message[] = []
+    for await (const page of messagePages(async (options) => (await ask(options)) as Message[], {})) {
+      kept.push(...page.filter((message) => message.type === Prompt || message.type === Reply || message.id === at))
+      if (page.some((message) => message.id === at)) break
+    }
+    return kept
+  }
 
   const sourceOf = async (source: SessionId): Promise<HeldSource> => {
     const here = await computer.session(source, registeredSession, toldAt(), 'sourceOf')
-    if (here !== undefined) return { data: here, messages: async () => computer.read(source, 'messages', {}, registeredSession) }
+    if (here !== undefined) return { data: here, messages: (at) => forkable((options) => computer.read(source, 'messages', options, registeredSession), at) }
     for (const other of await providers.list(sessionsInterface)) {
       const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...other })
       const found = await findSession(ask, source).catch((error: unknown) => {
         report(new Error(`cmod could not ask ${nameOf(other)} whether it holds session ${source}, so a fork reads its conversation from another device: ${messageOf(error)}`))
         return undefined
       })
-      if (found !== undefined) return { data: found, messages: () => ask('read', [source, 'messages', {}]) }
+      if (found !== undefined) return { data: found, messages: (at) => forkable((options) => ask('read', [source, 'messages', options]), at) }
     }
     throw new RpcError(rpcCodes.notHeld, `No device holds session ${source}, so its fork starts nowhere. cmod sessions list names each session's device.`)
   }
@@ -1792,7 +1802,8 @@ export function routeSessions({
     const { fork, ...rest } = task
     if (!isObject(fork) || typeof task['prompt'] !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a prompt with a fork, because the fork's first prompt carries the conversation.`)
     const source = SessionId.parse(fork['source'])
-    const spoken = spokenIn((await held.messages()) as Message[], typeof fork['at'] === 'string' ? fork['at'] : undefined)
+    const at = typeof fork['at'] === 'string' ? fork['at'] : undefined
+    const spoken = spokenIn(await held.messages(at), at)
     return { harness: held.data.harness, cwd: held.data.cwd, ...ranAs(held), ...rest, prompt: historyPrompt({ source, spoken, prompt: task['prompt'] }), forkedFrom: source }
   }
 
@@ -2330,13 +2341,16 @@ export function routeSessions({
     }
   }
 
-  const isInConversationOf = async (session: SessionId) => {
-    const read = await (async () => computer.read(session, 'messages', {}, registeredSession))().catch((error: unknown) => (report(error), []))
-    const said = (Array.isArray(read) ? read : []).flatMap((message: unknown) =>
-      isObject(message) && (message['type'] === Prompt || message['type'] === Note) && typeof message['text'] === 'string' ? [{ at: String(message['at']), text: message['text'] }] : [],
-    )
+  const isInConversationOf = async (session: SessionId, checked: readonly Mail[]) => {
+    const oldest = Math.min(...checked.map((mail) => Date.parse(mail.sentAt)))
+    const said: { readonly at: number; readonly text: string }[] = []
+    const ask = async (options: Readonly<Record<string, unknown>>) => (await computer.read(session, 'messages', options, registeredSession)) as Message[]
+    await (async () => {
+      for await (const page of messagePages(ask, {}))
+        for (const message of page) if ((message.type === Prompt || message.type === Note) && Date.parse(message.at) >= oldest) said.push({ at: Date.parse(message.at), text: message.text })
+    })().catch(report)
     return (mail: Mail) => {
-      const after = said.filter((each) => Date.parse(each.at) >= Date.parse(mail.sentAt)).map((each) => each.text)
+      const after = said.filter((each) => each.at >= Date.parse(mail.sentAt)).map((each) => each.text)
       const text = labelledText(mail)
       return mail.type === Note ? after.some((each) => each.includes(text)) : saysMail(after, mail.id, text)
     }
@@ -2352,7 +2366,7 @@ export function routeSessions({
         const sinceOf = (mail: Mail) => Date.parse(mail.stateAt ?? mail.sentAt)
         const over = flying.filter((mail) => found?.isRunning !== true || now() - sinceOf(mail) >= longestMs)
         const checked = flying.filter((mail) => over.includes(mail) || handedToHooks.has(mail.id))
-        const isInConversation = checked.length === 0 || found === undefined ? () => false : await isInConversationOf(session)
+        const isInConversation = checked.length === 0 || found === undefined ? () => false : await isInConversationOf(session, checked)
         for (const mail of checked) {
           if (isInConversation(mail)) await finish(mail)
           else if (over.includes(mail) && (mail.state === 'held' || now() - sinceOf(mail) >= wokenCheckMs)) await notStarted(mail)

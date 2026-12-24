@@ -493,6 +493,38 @@ test('cmod serve indexes a transcript written while it runs, so list and search 
   expect(await json(home, 'list', '--every-project')).toEqual([])
 })
 
+test('a session read a page at a time reads as it does whole, and a page after a message it no longer holds fails', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const time = (second: number) => new Date(Date.UTC(2026, 9, 11, 10, 0, 0) + second * 1000).toISOString()
+  const prompt = (at: number) => ({ type: 'user', uuid: `u${at}`, timestamp: time(at), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: `step ${at}` } })
+  const rows = [
+    ...Array.from({ length: 99 }, (_, at) => prompt(at)),
+    { type: 'assistant', uuid: 'call', timestamp: time(99), cwd: project, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Read', input: { file_path: join(project, 'a.ts') } }] } },
+    { type: 'user', uuid: 'result', timestamp: time(100), cwd: project, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'read' }] } },
+    ...Array.from({ length: 149 }, (_, at) => prompt(101 + at)),
+  ]
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines(rows) })
+  const serve = await servedChanges(home)
+  serves.set(home, serve.serving)
+  const read = async (options: object) => (await serve.tell('cmod/Sessions', 'read', ['s1', 'messages', { project, ...options }])) as { id: string }[]
+
+  const whole = await read({})
+  const first = await read({ limit: 100 })
+  const second = await read({ limit: 100, after: first.at(-1)?.id })
+  const third = await read({ limit: 100, after: second.at(-1)?.id })
+  const printed = await cmod(home, 'sessions', 'read', 'messages', 's1', '--project', project, '--json')
+  const listed = await cmod(home, 'sessions', 'read', 'messages', 's1', '--project', project)
+  const past = await cmod(home, 'sessions', 'read', 'messages', 's1', '--project', project, '--after', 'gone', '--json')
+
+  expect([whole.length, first.length, second.length, third.length]).toEqual([250, 100, 100, 50])
+  expect([...first, ...second, ...third]).toEqual(whole)
+  await expect(read({ limit: 100, after: 'gone' })).rejects.toThrow('The transcripts of s1 changed while cmod read them. Run the command again.')
+  expect(printed).toEqual({ exitCode: 0, stdout: `${JSON.stringify(whole)}\n`, stderr: '' })
+  expect(listed.stdout.split('\n').map((line) => line.split('  ')[1]).filter(Boolean)).toEqual(whole.map((message) => message.id))
+  expect(past).toEqual({ exitCode: 0, stdout: '[]\n', stderr: '' })
+})
+
 test('list and search over every project read the index alone, so they answer while the projects folder cannot be listed', async () => {
   const home = await temporaryHome()
   await writeHistory(home)

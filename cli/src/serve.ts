@@ -902,7 +902,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
           if (registeredSession(session) === undefined && !runs(session)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
           return emptyPart(part)
         }
-        if (part === 'messages') return index.readMessages({ session, project, ...task, ...text('turn', options), ...text('after', options), ...count('last', options), ...text('around', options), ...count('surrounding', options) })
+        if (part === 'messages') return index.readMessages({ session, project, ...task, ...text('turn', options), ...text('after', options), ...count('limit', options), ...count('last', options), ...text('around', options), ...count('surrounding', options) })
         if (part === 'turns') return index.readTurns({ session, project, ...task, ...count('context', options), ...count('last', options) })
         if (part === 'contexts') return index.readContexts({ session, project, ...task })
         if (part === 'tasks') return withDeadTasks(await index.readTasks({ session, project, ...task, ...(options['all'] === true ? { isNested: true } : {}) }), await diedAt(session, project, registeredSession))

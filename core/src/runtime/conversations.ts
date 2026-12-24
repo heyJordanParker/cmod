@@ -1,3 +1,4 @@
+import { messagePages } from './messages.js'
 import { hookTimes, recordAsk } from './hook-times.js'
 import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import type { EventInput, EventAnswer } from '../harness.js'
@@ -1621,8 +1622,14 @@ export function serveConversations({
     },
     async [conversationMethods.messages](request) {
       const id = String(request['session'])
-      const saved = () => read<Message[]>(id, 'messages', fields(request, ['turn', 'task', 'after', 'last', 'around', 'surrounding', 'reader']))
-      if (id !== session || request['around'] !== undefined) return saved()
+      const options = fields(request, ['turn', 'task', 'after', 'limit', 'last', 'around', 'surrounding', 'reader'])
+      const saved = async () => {
+        if (['limit', 'last', 'around'].some((key) => options[key] !== undefined)) return read<Message[]>(id, 'messages', options)
+        const messages: Message[] = []
+        for await (const page of messagePages((asked) => read<Message[]>(id, 'messages', asked), options)) messages.push(...page)
+        return messages
+      }
+      if (id !== session || request['around'] !== undefined || request['limit'] !== undefined) return saved()
       await starting
       const fits = (message: Message) => (request['turn'] === undefined || message.turn === request['turn']) && message.task === request['task']
       const after = typeof request['after'] === 'string' ? live.findIndex((message) => message.id === request['after']) : -1

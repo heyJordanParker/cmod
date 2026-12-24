@@ -3,6 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { SHARE_ENV } from 'node:worker_threads'
 import { devicePath } from '@cmodjs/core/src/records.js'
+import { transcriptsChanged } from '@cmodjs/core/src/runtime/messages.js'
 import { dataFolder, holdsMetadata, isAtLeast, isObject, sessionMetadataFrom, settingsRow, storeFolder, type Metadata, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { ContextEnd, ContextStart } from '@cmodjs/core/src/session/context/context.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
@@ -1497,17 +1498,20 @@ function placesOf(history: History, session: SessionId, task: string, where: str
   return take.last === undefined ? sorted : sorted.slice(-take.last)
 }
 
-export type MessagesRequest = { readonly session: SessionId; readonly project: string; readonly task?: SubagentId; readonly turn?: string; readonly after?: string; readonly last?: number; readonly around?: string; readonly surrounding?: number }
+export type MessagesRequest = { readonly session: SessionId; readonly project: string; readonly task?: SubagentId; readonly turn?: string; readonly after?: string; readonly limit?: number; readonly last?: number; readonly around?: string; readonly surrounding?: number }
 
 export function readMessages(history: History, request: MessagesRequest): SessionMessage[] {
   if (request.around !== undefined) return messagesAround(history, request, request.around)
   const task = request.task ?? ''
   const after = request.after === undefined ? undefined : placesOf(history, request.session, task, 'and m.id = $after', { $after: request.after }, { first: 1, isKeyed: true })[0]
-  if (request.after !== undefined && after === undefined) return []
+  if (request.after !== undefined && after === undefined) {
+    if (request.limit === undefined) return []
+    throw new Error(new StaleIndex({ [request.session]: [task] }).message)
+  }
   const inTurn = request.turn === undefined ? '' : `and ${named('turn', '$turn')}`
   const past = after === undefined ? '' : 'and (m.offset, m.part) > ($offset, $part)'
   const params = { ...(request.turn === undefined ? {} : { $turn: request.turn }), ...(after === undefined ? {} : { $offset: after.offset, $part: after.part }) }
-  return messagesAt(history, placesOf(history, request.session, task, `${inTurn} ${past}`, params, { ...(request.last === undefined ? {} : { last: request.last }), isKeyed: request.turn !== undefined }))
+  return messagesAt(history, placesOf(history, request.session, task, `${inTurn} ${past}`, params, { ...(request.limit === undefined ? {} : { first: request.limit }), ...(request.last === undefined ? {} : { last: request.last }), isKeyed: request.turn !== undefined }))
 }
 
 function messagesAround(history: History, request: MessagesRequest, around: string): SessionMessage[] {
@@ -1913,7 +1917,7 @@ export class StaleIndex extends Error {
   readonly stale: Stale
 
   constructor(stale: Stale) {
-    super(`The transcripts of ${Object.keys(stale).join(', ')} changed while cmod read them. Run the command again.`)
+    super(`The transcripts of ${Object.keys(stale).join(', ')} ${transcriptsChanged}`)
     this.stale = stale
   }
 }
