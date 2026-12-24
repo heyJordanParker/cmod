@@ -26,12 +26,18 @@ I profiled `cmod serve` 34.0.0 on Jordan's Mac for 60 seconds on 12-24, with abo
 
 The first two run at the start and the end of every turn of every agent.
 
+**A fifth read holds up every start of `cmod serve`.** An update restarts it, and the Board answers nobody until it has read its whole record. On a copy of Jordan's Board, `cmod serve` 34.1.0 took 21 seconds to answer its first read. It reads the 75,146 entries of the Board three times and the 158,129 read marks twice, and the read marks grew by 38,516 on 12-23 alone.
+
 ### Cause
 
-No index of `mail.sqlite` fits these questions, so SQLite opens each row to check it. And the lookup of titles forgets that a session has no file here.
+No index of `mail.sqlite` fits these questions, so SQLite opens each row to check it. The lookup of titles forgets that a session has no file here. And at the start, `open` in `cli/src/board/engine.ts` and in `cli/src/board/inbox.ts` reads a whole record only to see whether it is empty, and `catchUp` in `cli/src/board/route.ts` reads every entry to find the few after a number it knows.
 
 With it taken away: on a copy of the real mail, with the indexes below, `heldPosts` takes 0.24 ms.
 With it back: on the same copy without them, it takes 43.5 ms.
+
+For the start, on a copy of the real Board, two runs each on the busy Mac:
+With it taken away, for the two checks for an empty record: 4.3 s and 4.6 s.
+With it back: 11.0 s and 7.9 s.
 
 The profile shows the title lookup itself: 935 samples in `titles`, 848 of them checking whether a file exists.
 
@@ -49,11 +55,12 @@ Each start and end of a turn stops every other answer for up to 43 ms, and about
 
 ## Solution
 
-Each of the four reads opens only the rows it answers with.
+Each of the four reads opens only the rows it answers with. At its start, `cmod serve` reads the Board's record once.
 
 ## User's perspective
 
 - Lists, posts, and keys wait less while agents work, and no longer more with each month of messages.
+- The Board answers sooner after an update.
 - Every answer stays the same.
 - They give up nothing.
 
@@ -76,6 +83,11 @@ cmod serve, the main thread
 └── the Board shows an author
     └── titles           ~ searches the disk once for an unknown session
 mail.sqlite              + four indexes
+
+cmod serve, its start
+└── the Board
+    ├── entries          ~ read once, in place of three times
+    └── read marks       ~ read once, in place of twice
 ```
 
 - **An index of a session's posts by time,** on `queue (session, stateAt, state, post) where post is not null`. `heldPosts` reads its one
@@ -85,6 +97,8 @@ mail.sqlite              + four indexes
 - **An index of the sessions a task is paused with,** on `sessions (taskPausedWith) where taskPausedWith is not null`.
 - **What finished tasks owe is asked once per parent.** SQLite groups the rows by parent and answers whether one is undelivered and when
   the last was delivered. An index on `sessions (parent, wake)`, for finished tasks with a wake, serves it.
+- **A check for an empty record reads one row,** in the engine, the inbox, and the schedules.
+- **`catchUp` reads only the entries after the last one it queued,** through the `since` that `changes` in `cli/src/database.ts` already takes. The first start of a new Board asks the database for its newest number and reads no entry.
 - **`titles` asks the disk once for a session it does not know.** The index keeps the ids it searched for and did not find. It drops an id
   when it indexes that session, which the files watch and the sweep start for every new conversation file.
 
@@ -254,6 +268,7 @@ none
 1. The four indexes and the two mail reads, after which a turn's start and end cost under 1 ms.
 2. What finished tasks owe, read once for each parent.
 3. The title lookup.
+4. The Board's start.
 
 ## Verification
 
@@ -265,13 +280,16 @@ none
 - A test: `titles` asked twice for a session with no file searches the folders once, and after its file appears and is indexed answers its
   title.
 - A test: a mail file of the version before gets the indexes, and keeps every row.
+- A test: opening a Board that holds entries, read marks, and schedules reads each of the three once in full, and a post that was not queued before the restart still wakes its reader.
 - By hand: the four reads on a copy of the real mail, before and after, posted with their times.
 
 ## Done when
 
 - On a copy of Jordan's mail `heldPosts` takes under 1 ms, for 43.5 ms today, and the read of what finished tasks owe under 3 ms, for 32.5 ms today.
+- On a copy of Jordan's Board, `cmod serve` answers its first Board read in half the time of 34.1.0 in the same run.
 - A new 60-second profile on his Mac after the release shows the four reads under 5% of the main thread together.
 
 ## Revisions
 
+2. The Board reads its record once at the start of `cmod serve`, because the same copy showed a start of 21 seconds.
 1. The first: the four reads a profile of 34.0.0 named.
