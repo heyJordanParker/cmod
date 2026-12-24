@@ -8,7 +8,7 @@ import { isAtLeast, isObject, scriptPaths, scriptsSha256 } from '@cmodjs/core/sr
 import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { formatOf, readMetadata, sidecarSuffix } from '@cmodjs/core/src/utils/metadata.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { addClaudeApi, listPlugins, loadRefusal, loadsIn, testPlugin, validatePlugin, ValidatorUnfinished, type InstalledPlugin } from '../claude.js'
+import { addClaudeApi, listPlugins, loadRefusal, loadsIn, MissingDependency, testPlugin, validatePlugin, ValidatorUnfinished, type InstalledPlugin } from '../claude.js'
 import { listFiles, readJson, readText, writeAtomically, type WriteText } from '../files.js'
 import { cmodFloor, cmodRangeOf, installPackages, raisedCmodRange, readDeclared, readPlugin, writeCmodFloor, writeHotkeys, writeUserConfig, writeVersion, type Declared, type Plugin } from '../plugin.js'
 import { bunArgv, capture, run as runCommand } from '../process.js'
@@ -405,7 +405,8 @@ async function checkTypes(plugin: Plugin): Promise<Result> {
   try {
     await addClaudeApi(plugin)
   } catch (error) {
-    return { status: 'skip', text: `Claude Code's types are not written, so compiling is skipped: ${messageOf(error)}` }
+    if (!(error instanceof MissingDependency)) throw error
+    return { status: 'fail', text: error.message, fix: error.fix }
   }
   return { status: 'pass', text: 'Claude Code wrote the types the mod compiles against' }
 }

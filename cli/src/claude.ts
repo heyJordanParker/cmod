@@ -1,7 +1,7 @@
 import { applyEdits, modify } from 'jsonc-parser'
 import { cmodTypes } from './cmod-types.js'
 import { existsSync, readlinkSync } from 'node:fs'
-import { copyFile, lstat, mkdtemp, readdir, realpath, rm, rmdir } from 'node:fs/promises'
+import { copyFile, cp, lstat, mkdtemp, readdir, realpath, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isObject, withMetadataEntry, type JsonValue, type Metadata } from '@cmodjs/core/src/records.js'
@@ -365,6 +365,24 @@ async function excludeFromGit(folder: string, files: readonly string[], isExclud
   if (!isExcluded && gone.some((line) => lines.includes(line))) await writeAtomically(path, lines.filter((each) => !gone.includes(each)).join('\n'))
 }
 
+export class MissingDependency extends Error {
+  readonly fix: string
+  constructor(plugin: string, dependency: string) {
+    super(`${plugin} depends on ${dependency}, which this computer does not have`)
+    this.fix = `Install ${dependency} with cmod install <owner/repo>, then run cmod check again.`
+  }
+}
+
+async function addStandIn(folder: string, plugin: Plugin, dependency: string): Promise<string> {
+  const copy = await installedCopyFromFiles(dependency)
+  if (copy === undefined) throw new MissingDependency(plugin.name, dependency)
+  const manifest = await readJson(join(copy, '.claude-plugin', 'plugin.json'))
+  const { version, types } = isObject(manifest) ? manifest : {}
+  if (typeof types === 'string') await cp(join(copy, dirname(types)), join(folder, dirname(types)), { recursive: true, dereference: true })
+  await writeAtomically(join(folder, '.claude-plugin', 'plugin.json'), `${JSON.stringify({ name: dependency, version, types })}\n`)
+  return folder
+}
+
 export async function addClaudeApi(plugin: Plugin): Promise<void> {
   const folder = join(plugin.root, '.claude-plugin', 'types')
   const types = join(folder, 'tsconfig.json')
@@ -375,7 +393,10 @@ export async function addClaudeApi(plugin: Plugin): Promise<void> {
     const cmodPlugin = join(scratch, 'cmod')
     await writeAtomically(join(cmodPlugin, '.claude-plugin', 'plugin.json'), `${JSON.stringify({ name: 'cmod', version: cmodVersion, types: './types/index.d.ts' })}\n`)
     await writeAtomically(join(cmodPlugin, 'types', 'index.d.ts'), cmodTypes)
-    const pluginDirs = plugin.name === 'cmod' ? [plugin.root] : [cmodPlugin, plugin.root]
+    const others = (await dependencyNames(plugin.root)).filter((each) => each !== 'cmod')
+    const standIns: string[] = []
+    for (const each of others) standIns.push(await addStandIn(join(scratch, 'plugins', each), plugin, each))
+    const pluginDirs = [...(plugin.name === 'cmod' ? [] : [cmodPlugin]), ...standIns, plugin.root]
     const env = { ...process.env, CLAUDE_CONFIG_DIR: join(scratch, 'config'), CLAUDE_CODE_PLUGIN_DIR_WATCH: '1', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_API_KEY: undefined, ANTHROPIC_AUTH_TOKEN: undefined, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' }
     const claude = spawn([claudeCode(), ...pluginDirArguments(pluginDirs), '-p', 'ok'], { cwd: plugin.root, env, stdout: 'ignore', stderr: 'ignore' })
     const timeout = setTimeout(() => claude.kill(), claudeApiMs)
