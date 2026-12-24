@@ -9,6 +9,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - **Breaking:** cmod and its mods no longer run on Intel Macs. A mod needs no program for one, and a release leaves out one that its build still writes. On an Intel Mac, the installer and `cmod update` say that cmod runs on Macs with Apple silicon.
 - **Breaking:** a row of `sessions.list` and of `cmod sessions list --json` has no `branches` and no `instance`. A session an agent started names the session that started it in `parent`, and `sessions.get(id).instance` and the answer of `session(id)` still name the session an `asAgent` session joined.
 
+### Added
+
+- A running session is told at its next prompt when a role of its agent changed, was added, or was taken away, with the role's new text, as it is for a changed rule. After a compaction or `/clear`, a role that changed since the session started is told again.
+
 ### Fixed
 
 - On Linux, an update of cmod while sessions run no longer leaves it without its Board and sessions for 90 seconds.

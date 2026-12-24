@@ -171,6 +171,92 @@ test('a Linux computer with no machine id in /etc/machine-id or /var/lib/dbus/ma
   expect(await sessionLogs(tested)).toEqual([])
 })
 
+type TestRole = { name: string; instructions: string }
+
+async function testRoles(first: readonly TestRole[]) {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  const ticks: (() => void)[] = []
+  tested.fakes.clock.after = (ms, run) => {
+    if (ms === 0) run()
+    return { cancel: () => undefined }
+  }
+  tested.fakes.clock.every = (_ms, run) => (ticks.push(run), { cancel: () => undefined })
+  const record = { id: SessionId.parse('test-session'), title: 'Builder', project: '/work', cwd: '/work', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, agentType: 'builder-agent' }
+  Object.assign(tested.fakes.serve, memoryMail(), { session: (id: string) => (id === 'test-session' ? record : undefined), sessions: () => [record] })
+  const write = async (roles: readonly TestRole[]) => {
+    await tested.fakes.fs.write?.('/test/home/.agents/agents/builder-agent.md', `---\ndescription: Builds\nroles: [${roles.map((role) => role.name).join(', ')}]\n---\nBuild.\n`)
+    for (const role of roles) await tested.fakes.fs.write?.(`/test/home/.agents/roles/${role.name}.md`, `---\ndescription: ${role.name}\n---\n${role.instructions}\n`)
+  }
+  await write(first)
+  startsAt(tested, startedAt)
+  await tested.start()
+  await tested.settle()
+  for (const run of ticks) run()
+  await tested.settle()
+  const change = async (next: readonly TestRole[]) => {
+    await write(next)
+    for (const run of ticks) run()
+    await tested.settle()
+  }
+  return { tested, change }
+}
+
+const builder = (instructions: string): TestRole[] => [{ name: 'builder', instructions }]
+
+test("a role the agent of a running session lists reaches the session as a note when its text changes, once, and a session that just started holds the role it launched with and is told nothing", async () => {
+  const { tested, change } = await testRoles(builder('Build from the design.'))
+
+  const started = (await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })) as { readonly additionalContext?: readonly string[] }
+  const first = await prompt(tested, 'hello')
+  await change(builder('Build from the design.\n\nPush at once.'))
+  const second = await prompt(tested, 'again')
+  const third = await prompt(tested, 'and again')
+
+  expect(started.additionalContext).toEqual([cmodNote(testDeviceNote)])
+  expect(first).toEqual([])
+  expect(second).toEqual([cmodNote('Your role builder changed, and this is its text from now on:\n\nBuild from the design.\n\nPush at once.')])
+  expect(third).toEqual([])
+})
+
+test('a role added to the agent of a running session, and one taken away, each reach it as a note', async () => {
+  const { tested, change } = await testRoles(builder('Build from the design.'))
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await prompt(tested, 'hello')
+
+  await change([...builder('Build from the design.'), { name: 'reviewer', instructions: 'Read the diff.' }])
+  const added = await prompt(tested, 'one')
+  await change([{ name: 'reviewer', instructions: 'Read the diff.' }])
+  const removed = await prompt(tested, 'two')
+
+  expect(added).toEqual([cmodNote('You now hold the role reviewer:\n\nRead the diff.')])
+  expect(removed).toEqual([cmodNote('You no longer hold the role builder.')])
+})
+
+test('a session that kept no roles, as every one that runs when this ships, is told its roles whole when its mod loads, once', async () => {
+  const { tested } = await testRoles(builder('Build from the design.'))
+
+  const started = (await claudeCodeOf(tested).fire('SessionStart', { source: 'resume' })) as { readonly additionalContext?: readonly string[] }
+  const first = await prompt(tested, 'hello')
+
+  expect(started.additionalContext).toEqual([cmodNote(`${testDeviceNote}\n\nYou hold the role builder, and this is its text from now on:\n\nBuild from the design.`)])
+  expect(first).toEqual([])
+})
+
+test('a role changed since the launch is told again after a compaction, and one that did not change is not', async () => {
+  const { tested, change } = await testRoles([...builder('Build from the design.'), { name: 'reviewer', instructions: 'Read the diff.' }])
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await prompt(tested, 'hello')
+  await change([...builder('Build from the design.\n\nPush at once.'), { name: 'reviewer', instructions: 'Read the diff.' }])
+  const told = await prompt(tested, 'again')
+
+  const compacted = (await claudeCodeOf(tested).fire('SessionStart', { source: 'compact' })) as { readonly additionalContext?: readonly string[] }
+  const next = await prompt(tested, 'next')
+
+  expect(told).toEqual([cmodNote('Your role builder changed, and this is its text from now on:\n\nBuild from the design.\n\nPush at once.')])
+  expect(compacted.additionalContext).toEqual([cmodNote(`${testDeviceNote}\n\nYour role builder changed, and this is its text from now on:\n\nBuild from the design.\n\nPush at once.`)])
+  expect(next).toEqual([])
+})
+
 test('a watched file that changes while cmod rules runs makes the next prompt run it again', async () => {
   const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
   let changedAt = 0
