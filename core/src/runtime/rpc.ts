@@ -462,6 +462,8 @@ export class RpcUnreached extends Error {}
 
 const goneStatus = 410
 
+const goodbyeMs = 1000
+
 export function isConnectionGone(error: unknown): boolean {
   return error instanceof RpcUnreached || (error instanceof RpcError && error.code === rpcCodes.closed)
 }
@@ -733,7 +735,9 @@ export function connectRpc({
       current = undefined
       if (was === undefined) return
       was.peer.close(new Error('the client closed it'))
-      void call(`${rpcPath}/${was.id}`, { method: 'DELETE' }).catch(() => undefined)
+      const givingUp = new AbortController()
+      const timer = fetchClock.after(goodbyeMs, () => givingUp.abort())
+      void answered(`${rpcPath}/${was.id}`, { method: 'DELETE', signal: givingUp.signal }).finally(() => timer.cancel())
     },
   }
   if (keepsConnecting) void connection().catch(() => undefined)
