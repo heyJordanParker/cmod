@@ -38,10 +38,11 @@ Today cmod records each model request with its cost, tokens, and time. Three thi
 ```diff
   cmod telemetry sum      [--by <key>]...    for every computer
 -   keys: task, agent, project, commit, session, model, kind, day
-+   keys: task, agent, project, commit, session, model, kind, day, start, device
++   keys: task, agent, project, commit, session, model, kind, day, start, device, hour
++   with the tasks finished in each group
 -   --every-device
   cmod telemetry query    unchanged: single events, of this computer or with --every-device
-+ cmod telemetry changes  [--since <time>]   the newest changes to what agents run
++ cmod telemetry changes  [--since <time>]   the changes to what agents run, and when
 + cmod telemetry compare  <commit> [--until <time or commit>] [--agent <agent>] [--project <channel>] [--json]
 
   cmod/Telemetry, and `telemetry` for a mod
@@ -68,8 +69,9 @@ Today cmod records each model request with its cost, tokens, and time. Three thi
 
 - **The time after** is one day, or until now, or `--until`. The time before is as long.
 - **For each agent:** turns, dollars, and tokens an hour, then dollars, tokens, and model minutes a turn, and the same for each `start`.
-- **For each finished task:** all dollars, tokens, and model minutes of a side, divided by the tasks finished on it. So a turn that belongs to no task counts, and a long task is never left out. A task is on the side of the turn that finished it. Beside it stand the number of tasks finished and the median minutes from the first claim to the end. Agents that finished no task get no such number.
-- **Every other change of those hours** is named: each other file, mod, and program that changed for these agents, because one of them can be the cause.
+- **For each finished task:** all dollars, tokens, and model minutes of a side, divided by the tasks finished on it. So a turn that belongs to no task counts, and a long task is never left out. A task is on the side of the turn that finished it. The number of tasks and the median minutes from first claim to end stand with it.
+- **What is usual** stands with each number: its lowest and highest day of the week before. A number inside it shows no effect.
+- **Every other change of those hours** that these agents ran is named. Changes made close together share one answer, so `changes` gives no effect for each: 74 in a day would show the same one.
 
 ### Which instructions count
 
@@ -85,12 +87,11 @@ The mod library, git, the Board's task events, and the Network link to the compu
 
 ## Overlaps
 
-- **`--every-device` of `sum`** asked each computer in turn. The gateway replaces it.
-- **oneclaude's usage page** shows what each account has left, which telemetry does not know, so it stays.
+`sum --every-device` asked each computer in turn. The gateway replaces it.
 
 ## UX changes
 
-A Changes page in the web app, from a prototype. It is pushed last.
+A Changes page in the web app, from a prototype, pushed last: what a finished task cost over time, with each change marked at its time. A change opens its comparison. This is how Datadog marks a deploy on a graph.
 
 ## Architecture
 
@@ -111,7 +112,7 @@ A Changes page in the web app, from a prototype. It is pushed last.
 
 The index that already reads the conversations fills `loads` with the texts, also of past sessions where a conversation holds them, and the harness's adapter says which lines are loads. The mod library tells cmod serve each mod's name and version when it loads in a session, and again after a reload. Git is asked only in `compare`.
 
-**The gateway** is `cmod serve` on devbox, which is always on and costs nothing more. Each computer sends its new `requests` and `loads` rows every 10 seconds, with the last row number the gateway confirmed, so a lost answer sends them again and a row's key keeps it from counting twice. A computer that was off sends on when it is back. The `telemetry.gateway` setting of cmod names it.
+**The gateway** is `cmod serve` on devbox, which is always on and costs nothing more. Each computer sends its new `requests` and `loads` rows every 10 seconds, with the last row number the gateway confirmed, so a lost answer sends them again and a row's key keeps it from counting twice. The `telemetry.gateway` setting of cmod names it.
 
 Spans stay on their computer, because they hold account ids. No row that is sent holds an email address or prompt text.
 
@@ -123,7 +124,7 @@ Spans stay on their computer, because they hold account ids. No row that is sent
 
 ### Decision
 
-`0008-one-computer-holds-what-every-session-cost.md`: Every computer sends its model requests and loaded instruction versions to one gateway, and spans stay where they were made. It rejects asking each computer at read time, because one that is off is then missing, and Loglane, because its license allows no business use and its comparison has no cost.
+`0008-one-computer-holds-what-every-session-cost.md`: Every computer sends its model requests and loaded instruction versions to one gateway, and spans stay where they were made. It rejects asking each computer at read time, because one that is off is then missing, and Loglane, whose license allows no business use.
 
 ### Order
 
@@ -141,7 +142,7 @@ Tests red first, in `cli/tests/telemetry.test.ts` and `cli/tests/costs.test.ts`:
 - A change to an agent's own file and to its role: a session started before and one after.
 - A turn with no recorded version, before and after the commit: one on each side, and the answer counts both as split by time. The same for a commit to a file no session loads.
 - Two tasks finished before and one after, a turn that belongs to no task on each side, and a task worked on in both: each side's whole cost divided by its finished tasks, and the last task counts where it ended.
-- Agents that finished no task: no number for a finished task.
+- A week of days from $11 to $22 a task: the answer holds both beside its own number.
 - A turn from a post that tags its agent, one from a post that does not, and one a person typed: three values of `start`.
 - The gateway is stopped, 100 requests are made, it starts: all 100 are there once.
 
@@ -156,5 +157,6 @@ Tests red first, in `cli/tests/telemetry.test.ts` and `cli/tests/costs.test.ts`:
 ## Revisions
 
 - 1: the first.
-- 2: mods and programs split by the version a session ran, tokens and time for each finished task, which instructions count, and `changes`.
-- 3: a finished task costs a side's whole money divided by its tasks, a turn with no recorded version splits by time and is counted as such, no row for one mod, and the trial reran by this rule.
+- 2: mods and programs split by the version a session ran, and numbers for each finished task.
+- 3: a finished task costs a side's whole money divided by its tasks. A turn with no recorded version splits by time. No row for one mod.
+- 4: what is usual, and changes close together share one answer.
