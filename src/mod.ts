@@ -97,7 +97,6 @@ type SyncedRules = {
   readonly linked: readonly { readonly mod: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]
   readonly placed: readonly string[]
   readonly removed: readonly string[]
-  readonly watched: readonly string[]
 }
 
 function tipKeyOf(name: string, tip: string, session: string): string {
@@ -558,15 +557,20 @@ export const cmodPlugin = defineMod({
     const startWatching = () => void watchIfLinked().catch((error: unknown) => report({ id: 'watch', message: 'Could not read which mods are linked', error }))
     startWatching()
 
+    let ruleChanges = 0
     engineOf(mod).onStoreChange((part) => {
       const isAll = part === undefined
-      if (isAll || part === 'plugins' || part === 'links') startWatching()
+      if (isAll || part === 'plugins' || part === 'links') {
+        ruleChanges += 1
+        startWatching()
+      }
       if (isAll || part === 'pluginsOff') followPluginsOff()
       if (isAll || part === 'buildFailures') void followBuildFailures()
       const reads = [isAll || part === 'widgets' ? widgets.reload() : undefined, isAll || part === 'plugins' || part === 'links' ? checkChanges() : undefined, isAll || part === 'preferences' ? refreshPreferences(mod) : undefined, isAll || part === 'preferences' ? shown.refreshSettings() : undefined]
       void Promise.all(reads).catch((error: unknown) => report({ id: 'store', message: 'Could not read the cmod store again', error }))
     })
     settings.onChange({ source: 'user' }, () => checkChanges())
+    settings.onChange(() => void (ruleChanges += 1))
     sessions.current.onPrompt(() => checkChanges())
 
     const tearDown = async (name: string) => {
@@ -599,7 +603,7 @@ export const cmodPlugin = defineMod({
     sessions.current.onPrompt(watchRemovals)
 
     let following = Promise.resolve()
-    let synced: { readonly project: string; readonly watched: readonly string[]; readonly stamp: string } | undefined
+    let synced: string | undefined
     let fresh: 'startup' | 'clear' | 'compact' | undefined
     let launch: string | undefined
     router.add('classic.SessionStart', (e, next) => {
@@ -607,14 +611,12 @@ export const cmodPlugin = defineMod({
       launch = e.source
       return next(e)
     })
-    const changedAt = async (paths: readonly string[]) => Promise.all(paths.map(async (path) => (await claude.fs.stat(path).catch(ifMissing(undefined)))?.mtimeMs ?? 0))
     const followRules = async (): Promise<string[]> => {
       const project = await claude.session.root()
-      if (synced?.project === project && (await changedAt(synced.watched)).join(',') === synced.stamp) return []
-      const startedAt = await claude.clock.now()
+      const state = JSON.stringify([project, ruleChanges, (await claude.settings.read())['enabledPlugins'] ?? null])
+      if (state === synced) return []
       const result = JSON.parse(await runCmod(claude, ['rules', 'sync', '--project', project, '--plugin', claude.plugin.root, '--json'], await claude.session.id())) as SyncedRules
-      const times = await changedAt(result.watched)
-      synced = { project, watched: result.watched, stamp: times.some((at) => at >= startedAt - 1000) ? '' : times.join(',') }
+      synced = state
       return rulesNotes(result)
     }
     const rulesNotes = (result: SyncedRules): string[] => {
