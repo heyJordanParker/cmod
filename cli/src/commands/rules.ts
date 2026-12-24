@@ -24,7 +24,7 @@ export async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { project: { type: 'string' }, plugin: { type: 'string' }, json: { type: 'boolean', default: false } } })
   const [action = 'sync', ...rest] = positionals
   if (action !== 'sync' || rest.length > 0) throw new Error(`cmod rules takes sync.\n\n${help}`)
-  const synced = await syncRules(values.project ?? process.cwd(), values.plugin === undefined ? undefined : { mod: cmodPluginName, root: values.plugin })
+  const synced = await syncRules(values.project ?? process.cwd(), values.plugin === undefined ? [] : [{ mod: cmodPluginName, root: values.plugin }])
   process.stdout.write(values.json ? `${JSON.stringify(synced)}\n` : synced.linked.map(({ mod, folder, rules }) => `${mod}  ${folder}  ${rules.map((rule) => rule.name).join(', ')}\n`).join(''))
   return 0
 }

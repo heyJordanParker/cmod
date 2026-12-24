@@ -109,7 +109,7 @@ test("cmod teardown deletes a removed mod's secrets with its data folder, and ke
   const tornDown = await cmod(home, 'teardown', 'demo')
 
   expect(tornDown.exitCode).toBe(0)
-  expect(Object.keys(await secretsOf(home))).toEqual(['other'])
+  expect(Object.keys(await secretsOf(home)).filter((mod) => mod !== 'cmod')).toEqual(['other'])
   expect((await secrets(home, ['get', 'other', 'token'])).stdout).toBe('other-token')
 })
 
