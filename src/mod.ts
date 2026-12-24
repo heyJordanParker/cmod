@@ -653,10 +653,16 @@ export const cmodPlugin = defineMod({
       mod.state.session.rules = held
       return below
     })
+    // A prompt waits at most this long for the sync, because the sync goes through cmod serve and a serve that does not answer would hold the prompt. The notes of a late sync reach the next prompt.
+    const rulesWaitMs = 2000
+    let owed: string[] = []
     const keepRules = async (): Promise<readonly string[]> => {
-      let notes: readonly string[] = []
-      following = following.then(async () => void (notes = await followRules())).catch((error: unknown) => report({ id: 'rules', message: "Could not link the mods' rules", error }))
-      await following
+      following = following.then(async () => void (owed = [...owed, ...(await followRules())])).catch((error: unknown) => report({ id: 'rules', message: "Could not link the mods' rules", error }))
+      let timer: { cancel(): void } | undefined
+      await Promise.race([following, new Promise<void>((resolve) => void (timer = claude.clock.after(rulesWaitMs, resolve)))])
+      timer?.cancel()
+      const notes = owed
+      owed = []
       return notes
     }
     // The roles of this session's agent as they stand, read when the session starts and again after a role or an agent file changed.

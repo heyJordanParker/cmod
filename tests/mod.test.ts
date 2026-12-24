@@ -285,6 +285,49 @@ test('a change that comes while cmod rules runs makes the next prompt run it aga
   expect(rulesRuns.runs).toBe(2)
 })
 
+test('a prompt goes on after 2 s when cmod rules does not answer, and the next prompt is told the rules that sync found once it answers', async () => {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  const { advance } = watchedStore(tested)
+  const rules = [{ name: 'tests', isGlobal: true, text: 'Write a test before each fix.' }]
+  const rulesRuns = answerRules(tested, [{ linked: [], placed: [], removed: [] }, { linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', rules }], placed: [], removed: [] }])
+  const answered = tested.fakes.process.spawn
+  if (answered === undefined) throw new Error('The test kit fakes no process.spawn.')
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => void (release = resolve))
+  let held = () => {}
+  const waiting = new Promise<void>((resolve) => void (held = resolve))
+  tested.fakes.process.spawn = (request) => {
+    const started = answered(request)
+    if (request.argv[1] !== 'rules' || rulesRuns.runs < 2) return started
+    held()
+    return Object.assign(
+      (async function* () {
+        await gate
+        return yield* started
+      })(),
+      { result: gate.then(() => started.result) },
+    )
+  }
+  startsAt(tested, startedAt)
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await settled()
+  await claudeCodeOf(tested).fire('ConfigChange', { source: 'project_settings', file_path: '/test/project/.claude/settings.json' })
+
+  const asked = prompt(tested, 'hello')
+  await waiting
+  await advance(2000)
+  const goneOn = await asked
+  release()
+  await settled()
+  await settled()
+  await settled()
+  const next = await prompt(tested, 'again')
+
+  expect(goneOn).toEqual([])
+  expect(next).toEqual([cmodNote('The demo mod adds these rules from now on:\n\nWrite a test before each fix.')])
+  expect(rulesRuns.runs).toBe(2)
+})
+
 test('a prompt with nothing changed asks for no rules file and runs no sync, and one after a plugin update, a change of the settings, or a plugin turned on runs it once and tells the new rule', async () => {
   const enabled: Record<string, boolean> = { 'cmod@fixtures': true }
   const { tested } = testRemovals(['cmod'], enabled)
