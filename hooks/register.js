@@ -616,7 +616,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "34.5.0";
+var coreVersion = "34.6.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4553,7 +4553,8 @@ var conversationMethods = {
   sessionMetadata: "cmod:sessionMetadata",
   currentSession: "cmod:currentSession",
   harnesses: "cmod:harnesses",
-  start: "cmod:start"
+  start: "cmod:start",
+  starter: "cmod:starter"
 };
 var resetColors = ["default", "reset", "none", "gray", "grey"];
 var sessionFields = { id: true, agent: true, instance: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, startedBy: true, openedBy: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, pinned: true, resting: true, activity: true, agentType: true, repository: true, repositoryUrl: true, root: true, effort: true, profile: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true };
@@ -6183,6 +6184,7 @@ var uiParts = ["widgets", "views", "pages"];
 var sessionActs = {
   register: "$/registerSession",
   initialize: "$/initialize",
+  starter: "$/starter",
   stop: "$/stop",
   restart: "$/restart",
   act: "$/act",
@@ -11650,7 +11652,6 @@ var relayKinds = new Set(["act", "goal", "taskEnd"]);
 var isRelay = (value) => isObject(value) && relayKinds.has(value["kind"]);
 var bufferedTaskRows = 200;
 var describeWaitMs = 4000;
-var interactiveShells = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"];
 var questionTool = "AskUserQuestion";
 var permissionPrompt = "permission prompt";
 var renameCommand = "rename";
@@ -12193,80 +12194,6 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const pid = Number(env["CLAUDE_PID"]);
     return Number.isInteger(pid) && pid > 0 ? pid : undefined;
   });
-  const processTable = async () => {
-    const listed = await claude.process.run(["/bin/ps", "-A", "-o", "pid=,ppid=,lstart="], { env: { TZ: "UTC", LC_ALL: "C" } });
-    if (listed.exitCode !== 0) {
-      claude.ui.warn("parent:ps", `cmod reads no parent of session ${session}, because ps exited ${listed.exitCode}: ${listed.stderr.trim()}`);
-      return;
-    }
-    return new Map(listed.stdout.split(`
-`).flatMap((line) => {
-      const [each, parent, ...started] = line.trim().split(/\s+/);
-      return each === undefined || parent === undefined ? [] : [[Number(each), { parent: Number(parent), startedAt: started.join(" ") }]];
-    }));
-  };
-  const recordedSession = async (pid, processes) => {
-    const configRoot = await claude.env.configHome() ?? `${await claude.env.home()}/.claude`;
-    const text = await claude.fs.read(`${configRoot}/sessions/${pid}.json`).catch(ifMissing(undefined));
-    const record = text === undefined ? undefined : JSON.parse(text);
-    if (!isObject(record) || !SessionId.is(record["sessionId"]))
-      return;
-    return typeof record["procStart"] !== "string" || record["procStart"].replace(/\s+/g, " ") === processes.get(pid)?.startedAt ? record["sessionId"] : undefined;
-  };
-  const carrierOf = async (pid) => {
-    const listed = await claude.process.run(["/bin/cat", `/proc/${pid}/environ`]);
-    const environ = listed.exitCode === 0 ? listed.stdout : undefined;
-    const shown = environ === undefined ? await claude.process.run(["/bin/ps", "-E", "-ww", "-o", "command=", "-p", String(pid)]) : undefined;
-    if (shown !== undefined && shown.exitCode !== 0) {
-      claude.ui.warn("parent:env", `cmod reads no environment of session ${session}, because ps exited ${shown.exitCode}: ${shown.stderr.trim()}`);
-      return;
-    }
-    const text = environ ?? shown?.stdout ?? "";
-    const carried = /(?:^|[\s\0])CLAUDE_CODE_SESSION_ID=([^\s\0]+)/.exec(text)?.[1];
-    const carriedPid = Number(/(?:^|[\s\0])CLAUDE_PID=(\d+)(?=[\s\0]|$)/.exec(text)?.[1]);
-    return carried === undefined || !SessionId.is(carried) || !Number.isInteger(carriedPid) ? undefined : { session: carried, pid: carriedPid, isLinux: environ !== undefined };
-  };
-  const hasTerminals = async (pid, isLinux) => {
-    const listed = isLinux ? await claude.process.run(["readlink", `/proc/${pid}/fd/0`, `/proc/${pid}/fd/2`]) : await claude.process.run(["/usr/sbin/lsof", "-a", "-p", String(pid), "-d", "0,2", "-Fn"]);
-    const files = listed.stdout.split(`
-`).flatMap((line) => isLinux ? [line.trim()] : line.startsWith("n") ? [line.slice(1)] : []).filter((file) => file !== "");
-    return files.length === 2 && files.every((file) => /^\/dev\/(tty|pts\/)/.test(file));
-  };
-  const isTypedInto = async (pid, isLinux) => {
-    const shown = await claude.process.run(["/bin/ps", "-o", "args=", "-p", String(pid)]);
-    const [program = "", ...words] = shown.stdout.trim().split(/\s+/);
-    if (!interactiveShells.includes(program.replace(/^-/, "").split("/").at(-1) ?? ""))
-      return false;
-    const flags = words.filter((word) => /^-[a-zA-Z]+$/.test(word)).map((word) => word.slice(1));
-    if (flags.some((flag) => flag.includes("i")))
-      return true;
-    if (flags.some((flag) => flag.includes("c")) || words.some((word) => !word.startsWith("-") && !word.startsWith("+")))
-      return false;
-    return hasTerminals(pid, isLinux);
-  };
-  const carriedParent = async (id, pid, processes) => {
-    const carried = await carrierOf(pid);
-    if (carried === undefined || carried.session === id || carried.pid === pid)
-      return;
-    if (await recordedSession(carried.pid, processes) !== carried.session)
-      return;
-    const parent = processes.get(pid)?.parent;
-    return parent === undefined || await isTypedInto(parent, carried.isLinux) ? undefined : carried.session;
-  };
-  const parentOf = async (id) => {
-    const pid = await processId();
-    if (pid === undefined)
-      return;
-    const processes = await processTable();
-    if (processes === undefined)
-      return;
-    for (let each = processes.get(pid)?.parent, steps = 0;each !== undefined && each > 1 && steps < 64; each = processes.get(each)?.parent, steps += 1) {
-      const found = await recordedSession(each, processes);
-      if (found !== undefined)
-        return found;
-    }
-    return carriedParent(id, pid, processes);
-  };
   let lineage = {};
   const registerSession = async (client) => {
     if (session === "")
@@ -12741,12 +12668,13 @@ ${target}`;
     describing = Promise.allSettled([written]);
     return written;
   };
+  const starter = async (pid) => await local.client.request(sessionActs.starter, { pid }) ?? undefined;
   const describeStart = async (id, isNew) => {
     const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()]);
     const started = startedMetadata(env, !isInteractive);
     const isUnwritten = !isStateUnread && conversation.state.metadata === undefined && (started.parent !== undefined || Object.keys(started.metadata).length > 0);
     if (isNew || isUnwritten || started.forkedFrom !== undefined && (await heldMetadata()).forkedFrom !== started.forkedFrom) {
-      const parent = started.parent ?? await parentOf(id).catch((error) => (report("metadata", `Could not find which session started session ${id}`, error), undefined));
+      const parent = started.parent ?? await starter(await processId()).catch((error) => (report("metadata", `Could not find which session started session ${id}`, error), undefined));
       if (session === id)
         await describe(() => ({ ...started, ...parent === undefined ? {} : { parent } }));
       const color = startedColor(env);
@@ -13255,6 +13183,7 @@ ${target}`;
     },
     [conversationMethods.harnesses]: () => local.client.request(`${sessionsInterface}.harnesses`, []),
     [conversationMethods.start]: (request) => startSession(request),
+    [conversationMethods.starter]: (request) => starter(request["pid"]),
     [conversationMethods.session]: (request, caller) => sessionNamed(String(request["session"]), caller),
     async[conversationMethods.subscribeSession](request) {
       const id = String(request["session"]);
@@ -14251,7 +14180,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-SJKlDS/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-d9cn4s/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14686,7 +14615,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-SJKlDS/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-d9cn4s/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14876,7 +14805,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-SJKlDS/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-d9cn4s/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15225,7 +15154,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-SJKlDS/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-d9cn4s/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15958,7 +15887,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-SJKlDS/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-d9cn4s/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
