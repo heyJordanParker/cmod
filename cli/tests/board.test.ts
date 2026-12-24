@@ -585,6 +585,25 @@ test('a file uploaded to the Board posts by its id or as uploaded, reads back on
   expect({ ...downloaded, data: [...Buffer.from(downloaded.data, 'base64')] }).toEqual({ ...shot, data: [...png] })
 })
 
+test("cmod board download saves a file by its id and by the attachment: address a message's link writes", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'note.txt': 'ran 12 tests\n' })
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  const as = (...args: string[]) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: worker }, ...args)
+  const file = JSON.parse((await as('board', 'upload', `${home}/note.txt`, '--json')).stdout) as { id: string }
+
+  const byId = await as('board', 'download', file.id, '-')
+  const byLink = await as('board', 'download', `attachment:${file.id}`, '-')
+  serving.child.kill()
+  await serving.child.exited
+
+  expect([byId, byLink]).toEqual([
+    { exitCode: 0, stdout: 'ran 12 tests\n', stderr: '' },
+    { exitCode: 0, stdout: 'ran 12 tests\n', stderr: '' },
+  ])
+})
+
 test('the Board refuses a post that names a file it never stored, more than 10 files, a file over 4 MB, and a name that starts with a dot', async () => {
   const { board } = await boardOn()
   const file = await board.upload(worker, { data: 'aGk=', name: 'hi.txt' })

@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - An agent whose cmod plugin stopped now takes its waiting messages at the end of its turn, while a command runs in its background. cmod restarted only an idle one with no such command, so a busy agent heard nothing until someone reloaded it by hand.
 - An agent can make a task of a post with `cmod board tasks create <thread id>`, which refused every thread.
+- `cmod board download` opens a file by the `attachment:<id>` address a message's link writes.
 - A prompt after a session's first enters without waiting for cmod to read the session's model and usage.
 
 ## [35.0.0] - 2026-12-24

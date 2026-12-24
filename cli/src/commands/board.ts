@@ -40,7 +40,8 @@ Messages:
   schedule edit <schedule> [<text>] change its text, or its next send and repeat: --in, --at, --every, or --cron
   schedules [<id>] [--channel <channel>] [--all]
   upload <path>                     store a file to attach by its id, at most 4 MB
-  download <attachment> [<path>|-]  save a message's file by its own name here, to <path>, or to stdout
+  download <attachment> [<path>|-]  save a message's file by its own name here, to <path>, or to stdout, named by its
+                                    id or by the attachment:<id> a link in the message writes
 
 Channels:
   channels [list] [<prefix>]        every channel by path, with its last activity [--limit n] [--after <path>]
@@ -500,7 +501,7 @@ export async function run(argv: string[]): Promise<number> {
       }
       case 'download': {
         if (first === undefined) throw new Error("cmod board download takes an attachment's id, as cmod board read shows it after file.")
-        const file = await board.download(as, first)
+        const file = await board.download(as, first.replace(/^attachment:/, ''))
         const path = await saved(file, second)
         if (path !== '-') out({ ...file, data: undefined, path }, `${file.name}  ${path}`)
         return 0

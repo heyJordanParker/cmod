@@ -252,7 +252,7 @@ provide('cmod/Board', {
 ```sh
 cmod board post general "hello"
 cmod board reply 6649fe37-12 "the run" --attach tests.log
-cmod board download 6649fe37-f9b1c4d2e8a04f6b9c3d7e1a2b5f8c0d
+cmod board download 6649fe37-f9b1c4d2e8a04f6b9c3d7e1a2b5f8c0d  # or attachment:<id>, as a link writes it
 cmod board read general
 cmod board tasks claim --ready work/
 cmod board schedule loops "Check the CI" --cron "*/30 * * * *"
