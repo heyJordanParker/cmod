@@ -35,12 +35,13 @@ export async function bunFetch(url: string, init: BunInit = {}): Promise<{ reado
 
 const refusedRetryMs = 100
 
+// A refused address may be a cmod serve that has not started yet, so a call retries it until its deadline. A call whose caller gave up, or a goodbye (DELETE) to a serve that is gone, has nothing to wait for, so neither retries, and a program never stays alive to retry what nobody waits on.
 export async function acceptedFetch(url: string, init: BunInit) {
   for (const until = performance.now() + callDeadline.ms; ; await new Promise<void>((resolve) => void setTimeout(resolve, refusedRetryMs))) {
     try {
       return await bunFetch(url, init)
     } catch (error) {
-      if ((error as { readonly code?: string }).code !== 'ECONNREFUSED' || performance.now() >= until) throw error
+      if ((error as { readonly code?: string }).code !== 'ECONNREFUSED' || performance.now() >= until || init.signal?.aborted === true || init.method === 'DELETE') throw error
     }
   }
 }

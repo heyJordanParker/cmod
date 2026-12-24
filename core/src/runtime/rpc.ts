@@ -554,7 +554,7 @@ export function connectRpc({
         lane.queued = []
         lane.queuedAt = []
         const postedAt = performance.now()
-        const answer = await answered(`${rpcPath}/${link.id}`, { method: 'POST', body: JSON.stringify(batch) })
+        const answer = await answered(`${rpcPath}/${link.id}`, { method: 'POST', body: JSON.stringify(batch), signal: closing.signal })
         onPosted?.({ waitedMs: postedAt - oldest, postMs: performance.now() - postedAt })
         if (answer.status !== 204) {
           if (answer.status === goneStatus) for (const id of asked(batch)) link.undelivered.add(id)
@@ -584,7 +584,7 @@ export function connectRpc({
 
   const pollLoop = async (link: Link) => {
     while (current === link && !isClosed) {
-      const answer = await answered(`${rpcPath}/${link.id}?chars=${pollChars}${pollWaitMs === undefined ? '' : `&wait=${pollWaitMs}`}`, { method: 'GET', ...(pollWaitMs === undefined ? {} : { timeoutMs: pollWaitMs }) })
+      const answer = await answered(`${rpcPath}/${link.id}?chars=${pollChars}${pollWaitMs === undefined ? '' : `&wait=${pollWaitMs}`}`, { method: 'GET', signal: closing.signal, ...(pollWaitMs === undefined ? {} : { timeoutMs: pollWaitMs }) })
       if (current !== link) return
       if (answer.status !== 200) return lose(link, new RpcUnreached(`cmod serve answered the poll with ${answer.status}: ${answer.text}`))
       for (const message of [JSON.parse(answer.text) as unknown].flat()) {
