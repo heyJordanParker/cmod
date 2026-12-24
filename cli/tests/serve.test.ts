@@ -423,7 +423,7 @@ test.skipIf(process.platform !== 'linux')('a cmod serve whose program file was r
 
   const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly { readonly id: string }[]
 
-  expect(listed.map((each) => each.id)).toContain('ended')
+  expect(listed.map((each) => each.id)).toContain('older')
 })
 
 test('a session the Agent tool started is listed and read with the call that opened it, and one started with a parent alone with none', async () => {
