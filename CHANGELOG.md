@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `cmod artifacts preview <file> --scale <n>` draws `n` pixels for each point of the page, so a picture stays sharp on a high-resolution screen. The layout and the height stay the same.
+
 ### Fixed
 
 - `cmod update` updates every install of a plugin. A plugin installed for the user and for a project used to leave one of them on its old version, because Claude Code picked the install from the folder `cmod update` ran in. Each install now updates in its own scope, from its own project folder, and an install whose folder is gone is named and skipped, and an install Claude Code leaves on an old version, such as one in a worktree, runs no install step and hands the update to no old program.

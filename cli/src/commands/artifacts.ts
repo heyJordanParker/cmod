@@ -16,7 +16,9 @@ export const help = `Usage: cmod artifacts <command> [arguments] [--json]
 
 ${summary}
 
-  preview <file> [--width <n>] [--light]   a picture of the page, its height, and the errors it threw
+  preview <file> [--width <n>] [--scale <n>] [--light]
+                                           a picture of the page, its height, and the errors it threw.
+                                           --scale 2 draws 2 pixels for each point of --width and height
   publish <file> [--to <id>] [--from <n>] [--title <text>]
                                            a new artifact, or version n+1 of <id>. --from <n> refuses the publish
                                            when <id> is already past version n
@@ -37,6 +39,7 @@ const options = {
   title: { type: 'string' },
   version: { type: 'string' },
   width: { type: 'string' },
+  scale: { type: 'string' },
   light: { type: 'boolean' },
 } as const
 
@@ -97,7 +100,9 @@ export async function run(argv: string[]): Promise<number> {
   const out = (json: unknown, text: string) => process.stdout.write(values.json ? `${JSON.stringify(json)}\n` : `${text}\n`)
   if (command === 'preview') {
     const file = await fileOf(first)
-    const result = await preview(file, count(values.width, 'width') ?? 800, values.light ? 'light' : 'dark')
+    const scale = Number(values.scale ?? 1)
+    if (!Number.isFinite(scale) || scale <= 0) throw new Error('--scale takes a number above 0.')
+    const result = await preview(file, count(values.width, 'width') ?? 800, scale, values.light ? 'light' : 'dark')
     out(result, result.text)
     return result.errors.length === 0 ? 0 : 1
   }
@@ -138,7 +143,7 @@ export async function run(argv: string[]): Promise<number> {
 
 type Preview = { readonly picture: string | null; readonly height: number | null; readonly errors: readonly string[]; readonly text: string }
 
-async function preview(file: { readonly data: Uint8Array; readonly name: string }, width: number, appearance: 'light' | 'dark'): Promise<Preview> {
+async function preview(file: { readonly data: Uint8Array; readonly name: string }, width: number, scale: number, appearance: 'light' | 'dark'): Promise<Preview> {
   const source = Buffer.from(file.data).toString('utf8')
   if (/\.(?:md|markdown)$/i.test(file.name)) return { picture: null, height: null, errors: [], text: `${file.name} is Markdown: a client draws its text, so it has no picture. ${artifactText('text/markdown', source).length} characters.` }
   if (!/\.html?$/i.test(file.name)) throw new Error(`${file.name} is not an .html or .md file.`)
@@ -165,14 +170,14 @@ async function preview(file: { readonly data: Uint8Array; readonly name: string 
     await cdp.send('Runtime.enable')
     await cdp.send('Log.enable')
     await cdp.send('Page.enable')
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 600, deviceScaleFactor: 1, mobile: false })
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 600, deviceScaleFactor: scale, mobile: false })
     const loaded = cdp.once('Page.loadEventFired')
     await cdp.send('Page.navigate', { url: `file://${page}` })
     await loaded
     await new Promise((done) => setTimeout(done, 400))
     const measured = (await cdp.send('Runtime.evaluate', { expression: artifactHeightScript, returnByValue: true })) as { result: { value: number } }
     const height = measured.result.value
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false })
     const shot = (await cdp.send('Page.captureScreenshot', { format: 'png' })) as { data: string }
     await writeFile(picture, Buffer.from(shot.data, 'base64'))
     cdp.close()
