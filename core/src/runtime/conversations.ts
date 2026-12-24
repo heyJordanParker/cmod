@@ -49,7 +49,6 @@ const bufferedTaskRows = 200
 
 const describeWaitMs = 4_000
 
-const interactiveShells: readonly string[] = ['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'tcsh', 'csh']
 
 const questionTool = 'AskUserQuestion'
 
@@ -639,72 +638,6 @@ export function serveConversations({
       const pid = Number(env['CLAUDE_PID'])
       return Number.isInteger(pid) && pid > 0 ? pid : undefined
     }))
-  const processTable = async () => {
-    const listed = await claude.process.run(['/bin/ps', '-A', '-o', 'pid=,ppid=,lstart='], { env: { TZ: 'UTC', LC_ALL: 'C' } })
-    if (listed.exitCode !== 0) {
-      claude.ui.warn('parent:ps', `cmod reads no parent of session ${session}, because ps exited ${listed.exitCode}: ${listed.stderr.trim()}`)
-      return undefined
-    }
-    return new Map(
-      listed.stdout.split('\n').flatMap((line) => {
-        const [each, parent, ...started] = line.trim().split(/\s+/)
-        return each === undefined || parent === undefined ? [] : [[Number(each), { parent: Number(parent), startedAt: started.join(' ') }] as const]
-      }),
-    )
-  }
-  type ProcessTable = NonNullable<Awaited<ReturnType<typeof processTable>>>
-  const recordedSession = async (pid: number, processes: ProcessTable): Promise<SessionId | undefined> => {
-    const configRoot = (await claude.env.configHome()) ?? `${await claude.env.home()}/.claude`
-    const text = await claude.fs.read(`${configRoot}/sessions/${pid}.json`).catch(ifMissing(undefined))
-    const record: unknown = text === undefined ? undefined : JSON.parse(text)
-    if (!isObject(record) || !SessionId.is(record['sessionId'])) return undefined
-    return typeof record['procStart'] !== 'string' || record['procStart'].replace(/\s+/g, ' ') === processes.get(pid)?.startedAt ? record['sessionId'] : undefined
-  }
-  const carrierOf = async (pid: number) => {
-    const listed = await claude.process.run(['/bin/cat', `/proc/${pid}/environ`])
-    const environ = listed.exitCode === 0 ? listed.stdout : undefined
-    const shown = environ === undefined ? await claude.process.run(['/bin/ps', '-E', '-ww', '-o', 'command=', '-p', String(pid)]) : undefined
-    if (shown !== undefined && shown.exitCode !== 0) {
-      claude.ui.warn('parent:env', `cmod reads no environment of session ${session}, because ps exited ${shown.exitCode}: ${shown.stderr.trim()}`)
-      return undefined
-    }
-    const text = environ ?? shown?.stdout ?? ''
-    const carried = /(?:^|[\s\0])CLAUDE_CODE_SESSION_ID=([^\s\0]+)/.exec(text)?.[1]
-    const carriedPid = Number(/(?:^|[\s\0])CLAUDE_PID=(\d+)(?=[\s\0]|$)/.exec(text)?.[1])
-    return carried === undefined || !SessionId.is(carried) || !Number.isInteger(carriedPid) ? undefined : { session: carried, pid: carriedPid, isLinux: environ !== undefined }
-  }
-  const hasTerminals = async (pid: number, isLinux: boolean) => {
-    const listed = isLinux ? await claude.process.run(['readlink', `/proc/${pid}/fd/0`, `/proc/${pid}/fd/2`]) : await claude.process.run(['/usr/sbin/lsof', '-a', '-p', String(pid), '-d', '0,2', '-Fn'])
-    const files = listed.stdout.split('\n').flatMap((line) => (isLinux ? [line.trim()] : line.startsWith('n') ? [line.slice(1)] : [])).filter((file) => file !== '')
-    return files.length === 2 && files.every((file) => /^\/dev\/(tty|pts\/)/.test(file))
-  }
-  const isTypedInto = async (pid: number, isLinux: boolean) => {
-    const shown = await claude.process.run(['/bin/ps', '-o', 'args=', '-p', String(pid)])
-    const [program = '', ...words] = shown.stdout.trim().split(/\s+/)
-    if (!interactiveShells.includes(program.replace(/^-/, '').split('/').at(-1) ?? '')) return false
-    const flags = words.filter((word) => /^-[a-zA-Z]+$/.test(word)).map((word) => word.slice(1))
-    if (flags.some((flag) => flag.includes('i'))) return true
-    if (flags.some((flag) => flag.includes('c')) || words.some((word) => !word.startsWith('-') && !word.startsWith('+'))) return false
-    return hasTerminals(pid, isLinux)
-  }
-  const carriedParent = async (id: SessionId, pid: number, processes: ProcessTable): Promise<SessionId | undefined> => {
-    const carried = await carrierOf(pid)
-    if (carried === undefined || carried.session === id || carried.pid === pid) return undefined
-    if ((await recordedSession(carried.pid, processes)) !== carried.session) return undefined
-    const parent = processes.get(pid)?.parent
-    return parent === undefined || (await isTypedInto(parent, carried.isLinux)) ? undefined : carried.session
-  }
-  const parentOf = async (id: SessionId): Promise<SessionId | undefined> => {
-    const pid = await processId()
-    if (pid === undefined) return undefined
-    const processes = await processTable()
-    if (processes === undefined) return undefined
-    for (let each = processes.get(pid)?.parent, steps = 0; each !== undefined && each > 1 && steps < 64; each = processes.get(each)?.parent, steps += 1) {
-      const found = await recordedSession(each, processes)
-      if (found !== undefined) return found
-    }
-    return carriedParent(id, pid, processes)
-  }
   let lineage: { readonly replaces?: SessionId; readonly forkedFrom?: SessionId; readonly agentType?: string } = {}
   const registerSession = async (client: RpcClient) => {
     if (session === '') return
@@ -1192,12 +1125,14 @@ export function serveConversations({
     return written
   }
 
+  const starter = async (pid: unknown) => (await local.client.request<SessionId | null>(sessionActs.starter, { pid })) ?? undefined
+
   const describeStart = async (id: SessionId, isNew: boolean) => {
     const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()])
     const started = startedMetadata(env, !isInteractive)
     const isUnwritten = !isStateUnread && conversation.state.metadata === undefined && (started.parent !== undefined || Object.keys(started.metadata).length > 0)
     if (isNew || isUnwritten || (started.forkedFrom !== undefined && (await heldMetadata()).forkedFrom !== started.forkedFrom)) {
-      const parent = started.parent ?? (await parentOf(id).catch((error: unknown) => (report('metadata', `Could not find which session started session ${id}`, error), undefined)))
+      const parent = started.parent ?? (await starter(await processId()).catch((error: unknown) => (report('metadata', `Could not find which session started session ${id}`, error), undefined)))
       if (session === id) await describe(() => ({ ...started, ...(parent === undefined ? {} : { parent }) }))
       const color = startedColor(env)
       if (session === id && color !== undefined) await claude.command.run({ command: settingCommands.color, args: color })
@@ -1662,6 +1597,7 @@ export function serveConversations({
     },
     [conversationMethods.harnesses]: () => local.client.request<string[]>(`${sessionsInterface}.harnesses`, []),
     [conversationMethods.start]: (request) => startSession(request),
+    [conversationMethods.starter]: (request) => starter(request['pid']),
     [conversationMethods.session]: (request, caller) => sessionNamed(String(request['session']), caller),
     async [conversationMethods.subscribeSession](request) {
       const id = String(request['session'])

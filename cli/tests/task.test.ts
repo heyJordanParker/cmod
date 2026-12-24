@@ -852,12 +852,12 @@ test('cmod task stop takes the start of a session id, as cmod sessions does, and
   expect(await lines(home, 'stop-args')).toEqual(['stop', '1a2b3c4d'])
 })
 
-test('cmod task start outside Claude Code names the session it needs, and starts nothing', async () => {
+test('cmod task start outside a session says it needs one, and starts nothing', async () => {
   const home = await backgroundHome()
 
   const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'task', 'start', '--title', 'Upgrade', 'Upgrade every dependency.')
 
-  expect([started.exitCode, started.stderr]).toEqual([1, 'cmod task: cmod task start runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.\n'])
+  expect([started.exitCode, started.stderr]).toEqual([1, 'cmod task: cmod task start runs inside a session, whose task it starts, and cmod serve finds none that started this command.\n'])
 })
 
 test('cmod sessions list --running right after cmod sessions start lists the new session with the parent it started under, before Claude Code writes the parent into its transcript', async () => {

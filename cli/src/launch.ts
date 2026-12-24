@@ -23,7 +23,7 @@ import type { WithAgent } from './agents.js'
 import { telemetryEndpoint } from './telemetry.js'
 
 export type Harness = {
-  capabilities(): Promise<{ readonly harness: string }>
+  capabilities(): Promise<{ readonly harness: string; readonly sessionVariable?: string }>
   launch(intent: LaunchIntent): Promise<LaunchSpec>
   fork(source: NativeId, options: { readonly at?: string; readonly native?: string }): Promise<string>
   end(session: SessionData): Promise<{ readonly isEnded: boolean }>
@@ -90,7 +90,7 @@ const intentFields = ['model', 'effort', 'agentType'] as const
 
 export function harnessThrough(call: (method: string, args: readonly unknown[], signal?: AbortSignal) => Promise<unknown>): Harness {
   return {
-    capabilities: () => call('capabilities', []) as Promise<{ readonly harness: string }>,
+    capabilities: () => call('capabilities', []) as Promise<{ readonly harness: string; readonly sessionVariable?: string }>,
     launch: (intent) => call('launch', [intent]) as Promise<LaunchSpec>,
     fork: (source, options) => call('fork', [source, options]) as Promise<string>,
     end: (session) => call('end', [session]) as Promise<{ readonly isEnded: boolean }>,

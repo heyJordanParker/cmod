@@ -425,7 +425,7 @@ test('the fake harness lists each session a test scripted with its status and wh
 
   const listed = await inFakeStore(home, () => fake.list())
 
-  expect({ ...fake.capabilities, harness: String(fake.capabilities.harness) }).toEqual({ harness: 'fake', canFork: false, canResume: true })
+  expect({ ...fake.capabilities, harness: String(fake.capabilities.harness) }).toEqual({ harness: 'fake', canFork: false, canResume: true, sessionVariable: 'CMOD_FAKE_SESSION' })
   expect(listed.map(({ native, status, title, waitingFor, hasBackgroundWork, pid, cwd, startedAt }) => ({ harness: String(native.harness), id: String(native.id), status, title, waitingFor, hasBackgroundWork, pid, cwd, startedAt })).toSorted((one, other) => one.id.localeCompare(other.id))).toEqual([
     { harness: 'fake', id: 'asking', status: 'waiting', title: undefined, waitingFor: { dialog: 'permission prompt' }, hasBackgroundWork: true, pid: process.pid, cwd: join(home, 'work'), startedAt: expect.any(String) },
     { harness: 'fake', id: 'idle-one', status: 'ready', title: 'Idle one', waitingFor: undefined, hasBackgroundWork: false, pid: process.pid, cwd: join(home, 'work'), startedAt: '2026-12-09T10:00:00.000Z' },

@@ -10,9 +10,10 @@ import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { callDeadline } from '@cmodjs/core/src/runtime/deadline.js'
 import { createProviders, interfaceMethods, sessionsInterface, type Registering, type SequencedChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { createRouter } from '@cmodjs/core/src/runtime/router.js'
-import { createSessionsClient, type SessionsClient } from '@cmodjs/core/src/runtime/sessions.js'
+import { conversationMethods, createSessionsClient, type SessionsClient } from '@cmodjs/core/src/runtime/sessions.js'
 import type { Imports } from '@cmodjs/core/src/mod.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
+import type { SessionId } from '@cmodjs/core/src/ids.js'
 
 export type Script = {
   readonly sessions: SessionsClient['sessions']
@@ -101,6 +102,10 @@ export async function withServe<Answer>(name: string, ask: (client: RpcClient) =
   } finally {
     await client.close()
   }
+}
+
+export function starterOfThisCommand(script: Script): Promise<SessionId | undefined> {
+  return script.answer(conversationMethods.starter, { pid: process.pid }) as Promise<SessionId | undefined>
 }
 
 export async function withScript<Value>(name: string, project: string, run: (script: Script) => Promise<Value>): Promise<Value> {

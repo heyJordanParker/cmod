@@ -20,7 +20,7 @@ import { configRoot } from '../../src/settings.js'
 import { relocate, type Roots as Relocated } from './relocate.js'
 import { followTranscript, moveSummarized } from './summarized.js'
 
-export const capabilities: HarnessCapabilities = { harness: claudeCodeHarness, canFork: true, canResume: true }
+export const capabilities: HarnessCapabilities & { readonly sessionVariable: string } = { harness: claudeCodeHarness, canFork: true, canResume: true, sessionVariable: 'CLAUDE_CODE_SESSION_ID' }
 
 const sdkEntrypoint = 'sdk-cli'
 

@@ -69,6 +69,7 @@ export const uiParts = ['widgets', 'views', 'pages'] as const
 export const sessionActs = {
   register: '$/registerSession',
   initialize: '$/initialize',
+  starter: '$/starter',
   stop: '$/stop',
   restart: '$/restart',
   act: '$/act',
@@ -764,7 +765,7 @@ export type SessionComputer = {
   repository(folder: string): Promise<(Pick<SessionData, 'repository' | 'repositoryUrl' | 'root'> & { readonly isGuarded?: true }) | null>
   keepRepository(session: SessionId, repositoryUrl: string, isUpdate: boolean, root?: string): Promise<void>
   forgetRepository(session: SessionId, told: string | undefined): Promise<void>
-  starter(pid: number): Promise<SessionId | undefined>
+  starter(pid: number, registered?: ReadonlyMap<number, SessionId>): Promise<SessionId | undefined>
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus; readonly isMessageShown?: boolean }>
   agentOf(session: SessionId, forkedFrom?: SessionId): string
   joinAgent(session: SessionId, previous: SessionId): string
@@ -852,6 +853,7 @@ export type SessionRouting = {
   readonly turnOf: (session: string) => { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined
   registeredSession: RegisteredSessionOf
   registeredSessions(): readonly RegisteredSession[]
+  started(session: SessionId, pid: number): Promise<void>
   computerViewMods(): Promise<readonly string[]>
   restore(): Promise<void>
   restoreSession(session: SessionId): Promise<SessionProcess>
@@ -1418,9 +1420,11 @@ export function routeSessions({
     return registrationOf(session)
   }
 
+  const starterOf = (pid: number) => computer.starter(pid, new Map([...registrations.values()].flatMap((each) => (each.pid === undefined ? [] : [[each.pid, each.session] as const]))))
+
   const askedBy = async (context: SessionContext) => {
     const pid = typeof context['callerPid'] === 'number' ? context['callerPid'] : undefined
-    const running = pid === undefined ? undefined : await computer.starter(pid)
+    const running = pid === undefined ? undefined : await starterOf(pid)
     if (running !== undefined) return `session ${running} (process ${pid})`
     const caller = callerOf(context)
     if (caller !== undefined) return `session ${caller}${pid === undefined ? '' : ` (process ${pid})`}`
@@ -1452,7 +1456,7 @@ export function routeSessions({
 
   const adoptStarted = async (session: SessionId, pid: number, replaces: SessionId | undefined) => {
     if (computer.isBranch(session) || (await computer.tasks({ child: session })).length > 0) return
-    const parent = await computer.starter(pid)
+    const parent = await starterOf(pid)
     if (parent === undefined || parent === session) return
     await computer.keepStartedBy(session, parent)
     const [replaced] = replaces === undefined ? [] : await computer.tasks({ child: replaces })
@@ -3002,6 +3006,10 @@ export function routeSessions({
       }
       const program = programMethodOf(method)
       if (program !== undefined) return answerProgram(connection as RpcConnection, method, program, params)
+      if (method === sessionActs.starter) {
+        const { pid } = (isObject(params) ? params : {}) as { readonly pid?: unknown }
+        return { result: (typeof pid === 'number' ? await starterOf(pid) : undefined) ?? null }
+      }
       if (method === sessionActs.initialize) {
         const { processId, clientInfo } = (isObject(params) ? params : {}) as { readonly processId?: unknown; readonly clientInfo?: { readonly name?: unknown; readonly version?: unknown } }
         if (typeof processId === 'number') clientPids.set(connection, processId)
@@ -3231,6 +3239,9 @@ export function routeSessions({
       return { isOpen: registration.told.status !== undefined && registration.told.status !== 'ready', endedAt: ended === undefined ? undefined : Date.parse(ended.at) }
     },
     registeredSessions: () => [...registrations.values()].map(({ session, project, cwd }) => ({ session, project, cwd })),
+    started: async (session, pid) => {
+      if (registrationOf(session) === undefined) await adoptStarted(session, pid, undefined)
+    },
     drain,
     computerViewMods: async () => [...new Set((await localComputerViews()).map(({ mod }) => mod))],
     shownAt: (session) => shownAt.get(session),

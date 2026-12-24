@@ -32,7 +32,7 @@ import { runningOf, type Running } from '../running.js'
 import { attach, sayWaiting, serveRetryMs } from '../attach.js'
 import { currentSession, whenParentEnds } from '../process.js'
 import { startingHere } from '../lookup.js'
-import { waitForServe, withScript, withServe, type Script } from '../script.js'
+import { starterOfThisCommand, waitForServe, withScript, withServe, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
 
 export const summary = 'Find, read, and drive Claude Code sessions on every device cmod reaches.'
@@ -241,7 +241,8 @@ Arguments after -- go to the harness's program, as docker run passes them to
 the container's command, such as -- --debug-file /tmp/probe.log for Claude Code.
 A session started by another session's process, through any command, becomes
 that session's task: cmod follows the process's parents, then the parent of its
-herdr-core terminal.
+herdr-core terminal, then the session the process carries in its environment,
+unless a person typed the command into an interactive shell.
 The Claude Code harness trusts the folder a session starts in. Each
 --metadata <name>=<json> gives the new session the metadata entry <name>, a
 mod's name, holding the JSON value, and a value that is no JSON is taken as a
@@ -407,7 +408,7 @@ export async function run(given: string[]): Promise<number> {
 }
 
 async function onServe(script: Script, command: string, rest: readonly string[], values: Values, fields: Readonly<Record<string, string>>, print: (value: unknown, lines: () => string) => void, passed: readonly string[] | undefined): Promise<number> {
-  const own = currentSession(process.env)
+  const own = command === 'start' ? await starterOfThisCommand(script) : currentSession(process.env)
   const act = (session: SessionId, action: string, input: unknown, task?: SubagentId) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }) })
   const actAs = (caller: string, session: SessionId, action: string, input: unknown) => script.answer(conversationMethods.act, { session, action, input }, caller)
   const ask = <Value>(method: string, input: object) => script.answer(method, input) as Promise<Value>
