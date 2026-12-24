@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cmod, deleteTemporaryHomes, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
 import { excludeRules } from '../src/settings.js'
@@ -71,6 +71,7 @@ test("cmod rules sync links a mod's rules into Claude Code's rules folder, print
       {
         mod: 'demo',
         folder: join(home, '.claude/rules/demo'),
+        source: await realpath(join(root, 'rules')),
         rules: [
           { name: 'sql', isGlobal: false, text: 'Quote every identifier.' },
           { name: 'tests', isGlobal: true, text: 'Write a test before each fix.' },
@@ -162,7 +163,7 @@ test('a mod on for the user but off for one project keeps its rules out of that 
 
   await writeFiles(home, { 'work/app/.claude/settings.local.json': JSON.stringify({ enabledPlugins: { 'demo@market': true }, claudeMdExcludes: [`${join(home, '.claude/rules/demo')}/**`] }) })
 
-  expect(JSON.parse((await cmod(home, 'rules', 'sync', '--project', project, '--json')).stdout)).toMatchObject({ linked: [{ mod: 'demo', rules: [{ name: 'sql' }, { name: 'tests' }] }] })
+  expect(JSON.parse((await cmod(home, 'rules', 'sync', '--project', project, '--json')).stdout)).toMatchObject({ linked: [{ mod: 'demo', source: await realpath(join(home, 'mods/demo/rules')), rules: [{ name: 'sql' }, { name: 'tests' }] }] })
   expect(JSON.parse(await readFile(local, 'utf8'))).toEqual({ enabledPlugins: { 'demo@market': true } })
 })
 
