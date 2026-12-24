@@ -32,6 +32,13 @@ const parsed = (line: string): Row | undefined => {
 
 const bodyOf = (labelled: string) => labelled.slice(labelled.indexOf('>') + 1).replace(new RegExp(`</${mailTag}>[^]*$`), '').trim()
 
+export function saysMail(said: readonly string[], mail: number, text: string): boolean {
+  if (!mailIdsIn(text).includes(mail)) return said.includes(text)
+  const line = mailLineOf(text)
+  const body = bodyOf(text)
+  return said.some((each) => (line !== undefined && each.split('\n').includes(line)) || (mailIdsIn(each).includes(mail) && each.includes(body)))
+}
+
 export function heldMail(claude: ModSession, folder: string, processId: () => Promise<number | undefined>, tookInto: (session: string, ids: readonly number[]) => void) {
   let session = ''
   let loading: Promise<void> = Promise.resolve()
@@ -122,13 +129,7 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
     }
   }
 
-  const holds = (row: Row, mail: number, { text, type }: Held) => {
-    if (type === Note && isNoteRow(row)) return textOf(row.content).includes(text)
-    if (isPlain(mail, text)) return saidIn(row).includes(text)
-    const line = mailLineOf(text)
-    const body = bodyOf(text)
-    return saidIn(row).some((said) => (line !== undefined && said.split('\n').includes(line)) || (mailIdsIn(said).includes(mail) && said.includes(body)))
-  }
+  const holds = (row: Row, mail: number, { text, type }: Held) => (type === Note && isNoteRow(row) ? textOf(row.content).includes(text) : saysMail(saidIn(row), mail, text))
 
   const isIn = (read: readonly Row[], mail: number, held: Held) => {
     const anchored = held.after === undefined ? -1 : read.findIndex((row) => row.id === held.after)
