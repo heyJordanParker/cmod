@@ -250,7 +250,8 @@ test.concurrent("cmod serve answers every connection and every call outside the 
   const isWaiting = await Promise.race([reading.then(() => false), Promise.resolve(true)])
   holder.exec('commit')
   holder.close()
-  const after = await reading
+  await reading
+  const after = await read()
   stop()
 
   expect(connected).toEqual([200, 200])

@@ -824,6 +824,8 @@ async function pinnableHome(): Promise<{ home: string; env: Record<string, strin
     'cache/demo/1.2.0/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.2.0', repository: 'https://github.com/owner/demo' }),
     'cache/pinned/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0', repository: 'https://github.com/owner/demo' }),
     'claude-uninstalled': 'demo@cmod-releases\n',
+    // cmod serve has already updated this pair of copies once, so it does not run cmod update beside the command a test runs.
+    '.local/share/cmod/plugins-off.json': `${JSON.stringify({ reason: JSON.stringify([[], [['demo', ['1.0.0', '1.2.0']]]]), off: [] })}\n`,
     'bin/claude': claudeAnswering([
       ...cmodPluginListed,
       { id: 'demo@market', version: '1.2.0', scope: 'user', enabled: true, installPath: copy },
