@@ -4,7 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { artifactColors, artifactHeightScript, artifactPage, artifactText, artifactViewportHeight, type ArtifactTheme } from '@cmodjs/core/src/artifacts.js'
+import { artifactViewportHeight } from '@cmodjs/core/src/artifact-height.js'
+import { artifactColors, artifactHeightScript, artifactPage, artifactText, type ArtifactTheme } from '@cmodjs/core/src/artifacts.js'
 import type { Artifact, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { withScript } from '../script.js'
@@ -74,7 +75,7 @@ export async function withPictures(html: string, folder: string): Promise<string
   })
 }
 
-async function fileOf(path: string | undefined) {
+export async function fileOf(path: string | undefined) {
   if (path === undefined) throw new Error('cmod artifacts takes the path of an .html or .md file.')
   const bytes = await readFile(path)
   const isHtml = /\.html?$/i.test(path)

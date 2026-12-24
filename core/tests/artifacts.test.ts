@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { artifactPage, artifactsIn, artifactViewportHeight } from '../src/artifacts.js'
+import { artifactViewportHeight } from '../src/artifact-height.js'
+import { artifactPage, artifactsIn } from '../src/artifacts.js'
 
 test('artifactsIn finds each artifact a post or a reply places, once, in order, and none in code', () => {
   const text = 'Chart:\n![Tests](artifact:ar_abcdefghijkl)\nAgain ![Tests](artifact:ar_abcdefghijkl) and ![Map](artifact:ar_mnopqrstuvwx)\n`![in code](artifact:ar_222222222222)`\n```\n![in a block](artifact:ar_333333333333)\n```\n![not an id](artifact:abc)'
