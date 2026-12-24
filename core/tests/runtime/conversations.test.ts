@@ -3920,6 +3920,17 @@ test.each([
   expect(answer).toEqual({ value: { 7: answered } })
 })
 
+test('a message that entered as a note a model answered is answered as taken after the mods restart, so it does not enter twice', async () => {
+  const { write, act } = await sessionHolding()
+  const text = tagged(7, 'Rerun the deploy')
+  write({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'cmod', content: [text] } })
+  write({ type: 'assistant', message: { role: 'assistant', content: 'Running it.' } })
+
+  const answer = await act('askHeld', { mails: [{ id: 7, text }] })
+
+  expect(answer).toEqual({ value: { 7: 'taken' } })
+})
+
 test('messages that reach a resting session at once are all taken once one model request holds them, while their lines still wait in the queue', async () => {
   const { tested, act } = await sessionHolding()
   const ids = [7, 8, 9]
