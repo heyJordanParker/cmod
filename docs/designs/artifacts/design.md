@@ -81,7 +81,7 @@ Claude's artifacts, as above.
 ### API changes
 
 ```diff
-+ cmod artifacts preview <file> [--width <n>] [--light]      a picture, the height, and the page's errors
++ cmod artifacts preview <file> [--width <n>] [--scale <n>] [--light]   a picture, the height, and the page's errors
 + cmod artifacts publish <file> [--to <id>] [--title <text>]
 + cmod artifacts read <id> [--version <n>]
 + cmod artifacts list
