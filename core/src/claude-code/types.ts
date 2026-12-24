@@ -46,6 +46,7 @@ declare module 'claude-code' {
         threads(as: string | null, query?: BoardThreadsQuery): BoardThreads
         typing(as: string | null, thread: string): { ok: true }
         channels(as: string | null, query?: BoardChannelsQuery): BoardChannels
+        profile(as: string | null, change: { name: string }): { name: string }
         createChannel(as: string | null, path: string, options?: BoardChannelOptions): { channel: BoardChannel; created: boolean }
         renameChannel(as: string | null, path: string, to: string): BoardChannel
         archiveChannel(as: string | null, path: string): BoardChannel

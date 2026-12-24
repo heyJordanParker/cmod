@@ -11,7 +11,7 @@ test('labels lists a thread stored under an old id under that id and its th_ ali
   const log = emptyLog()
   for (const each of [message('6649fe37-7f8', null, 'Login loops\nmore'), message('6649fe37-gur', '6649fe37-7f8', 'old reply'), message('th_cccc', null, 'Native'), message('th_cccc-1', 'th_cccc', 'prefixed'), message('th_bbbb', null, 'gone', true)]) log.messages.set(each.id, each)
 
-  const labels = labelsOf([{ log, authorOf: () => ({ kind: 'agent', handle: 'one', name: 'One', avatar: null }) }], aliased, [['11111111-2222-4333-8444-555555555555', 'ag_one']], [])
+  const labels = labelsOf([{ log, authorOf: () => ({ kind: 'agent', handle: 'one', name: 'One', avatar: null }) }], aliased, [['11111111-2222-4333-8444-555555555555', 'ag_one']], [], { people: {}, agents: {}, names: {} })
 
   expect(labels).toEqual({
     threads: { th_aaaa: 'Login loops', '6649fe37-7f8': 'Login loops', th_cccc: 'Native' },
@@ -19,5 +19,7 @@ test('labels lists a thread stored under an old id under that id and its th_ ali
     agents: { 'ag_one': 'One', '11111111-2222-4333-8444-555555555555': 'One' },
     channels: { dev: 'dev' },
     projects: {},
+    people: {},
+    names: {},
   })
 })

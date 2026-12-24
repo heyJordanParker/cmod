@@ -6,7 +6,7 @@ import { isAnswer } from './blockers.js'
 import { personItemOf, type PersonItem } from './person.js'
 import { deviceOfKey, numberOfKey, type Stream, type Streamed } from './stream.js'
 import { isActor, person } from './identity.js'
-import { isChannelEntry, rootOf, threadOf, type BoardEntry, type Log, type Message, type ThreadEntry } from './record.js'
+import { isChannelEntry, isThreadEntry, rootOf, threadOf, type BoardEntry, type Log, type Message, type ThreadEntry } from './record.js'
 import { inChannel, labelFiltersOf, matches, mentionsOf, messageView, refuse, titlesIn, type Author } from './views.js'
 
 type Reason = 'mention' | 'review' | 'answer' | 'task' | 'thread' | 'channel' | 'reaction'
@@ -582,7 +582,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
     },
 
     noticed(log: Log, entries: readonly BoardEntry[]): void {
-      const threads = entries.some(isChannelEntry) ? [...log.messages.values()].flatMap((message) => (message.re === null ? [message.id] : [])) : entries.flatMap((entry) => (isChannelEntry(entry) ? [] : (rootOf(log, entry.payload.id)?.id ?? entry.payload.id)))
+      const threads = entries.some(isChannelEntry) ? [...log.messages.values()].flatMap((message) => (message.re === null ? [message.id] : [])) : entries.flatMap((entry) => (isThreadEntry(entry) ? (rootOf(log, entry.payload.id)?.id ?? entry.payload.id) : []))
       for (const thread of new Set(threads)) refresh(thread, true)
     },
 
@@ -628,7 +628,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
 
     async heard(log: Log, entries: readonly BoardEntry[]): Promise<readonly Arrival[]> {
       const arrived: Arrival[] = []
-      for (const entry of entries.filter((each): each is ThreadEntry => !isChannelEntry(each)))
+      for (const entry of entries.filter(isThreadEntry))
         for (const [actor, each] of arrivalsFor(log, entry)) {
           const reader = readerOf(actor)
           await append(reader, each)

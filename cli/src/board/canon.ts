@@ -1,6 +1,7 @@
 const sessionActor = /^person\+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})((?:\/[a-z0-9][a-z0-9_-]{0,63})*)$/
 
 export const canonicalActorOf = (knownAgentOf: ((session: string) => string | undefined) | undefined) => (actor: string): string => {
+  if (actor === 'person+person') return 'person'
   const found = knownAgentOf === undefined ? null : sessionActor.exec(actor)
   const agent = found === null ? undefined : knownAgentOf?.(found[1] as string)
   return found === null || agent === undefined ? actor : `person+${agent}${found[2] as string}`

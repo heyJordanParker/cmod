@@ -109,7 +109,11 @@ export type ChannelEntry =
   | Of<'channel.renamed', OnChannel & { readonly to: string }>
   | Of<'channel.archived' | 'channel.unarchived' | 'channel.deleted', OnChannel>
 
-export type BoardEntry = ThreadEntry | ChannelEntry
+export type PersonEntry = Of<'person.named', ByWhom & { readonly name: string }>
+
+export type BoardEntry = ThreadEntry | ChannelEntry | PersonEntry
+
+export const isThreadEntry = (entry: BoardEntry): entry is ThreadEntry => !entry.type.startsWith('channel.') && entry.type !== 'person.named'
 
 export const isChannelEntry = (entry: BoardEntry): entry is ChannelEntry => entry.type.startsWith('channel.')
 
@@ -129,11 +133,12 @@ export type Log = {
   readonly aliases: Map<string, string>
   readonly touched: Map<string, number>
   readonly claimed: Set<string>
+  person: string | null
   readonly canon?: (actor: string) => string
   seq: number
 }
 
-export const emptyLog = (canon?: (actor: string) => string): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), ...(canon === undefined ? {} : { canon }), seq: 0 })
+export const emptyLog = (canon?: (actor: string) => string): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), person: null, ...(canon === undefined ? {} : { canon }), seq: 0 })
 
 export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
   log.entries.push(raw)
@@ -142,6 +147,10 @@ export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
   const entry = log.canon === undefined ? raw : mappedActors(raw, log.canon)
   if (isChannelEntry(entry)) {
     foldChannel(log, entry)
+    return undefined
+  }
+  if (entry.type === 'person.named') {
+    log.person = entry.payload.name
     return undefined
   }
   if (entry.type === 'thread.adopted') {

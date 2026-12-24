@@ -10,7 +10,7 @@ import { ifMissing } from '../files.js'
 import type { Database } from '../database.js'
 import { createStream, type Streamed } from './stream.js'
 import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
-import { emptyLog, foldEntry, isChannelEntry, rootOf, threadOf, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
+import { emptyLog, foldEntry, isThreadEntry, rootOf, threadOf, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { hashtagChanges } from './asks.js'
 import { causesOf, isAnswer, isClosed, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
@@ -28,6 +28,7 @@ export type BoardOptions = {
   readonly after: (ms: number, run: () => unknown) => void
   readonly authorOf: (actor: string) => Author
   readonly canon?: (actor: string) => string
+  readonly resolve?: (word: string) => string | undefined
   readonly statusesOf?: (thread: string) => ThreadStatus[]
   readonly onWrite: (holder: Holder, entries: readonly BoardEntry[], isOwn: boolean) => Promise<void>
   readonly report?: (error: unknown) => void
@@ -48,7 +49,7 @@ const pageSize = 200
 type Polled = { readonly at: string; readonly seq: number; readonly key: string; readonly view: () => ReturnType<typeof eventView> }
 
 // threadOfEntry is the thread an entry belongs to. An entry of a channel belongs to no thread, and changes the posts of every thread in it.
-const threadOfEntry = (entry: BoardEntry): string | undefined => (isChannelEntry(entry) ? undefined : entry.type === 'message.posted' ? (entry.payload.re ?? entry.payload.id) : entry.payload.thread)
+const threadOfEntry = (entry: BoardEntry): string | undefined => (!isThreadEntry(entry) ? undefined : entry.type === 'message.posted' ? (entry.payload.re ?? entry.payload.id) : entry.payload.thread)
 const noteMax = 1000
 const leaseDefault = 900
 const leaseRange = [30, 3600] as const
@@ -277,7 +278,9 @@ export function createLocalBoard(options: BoardOptions) {
         ? part
         : part.replace(sessionMention, (_whole, typed: string | undefined, bare: string | undefined) => `@[person+${(typed ?? bare) as string}]`).replace(/(?<![\w@.-])@([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)*)(?![a-z0-9_/-]|\.[a-z0-9]|:\S)/gi, (whole, handle: string) => {
             const ids = known.get(handle.toLowerCase())
-            return ids?.length === 1 ? `@[${ids[0] as string}]` : whole
+            if (ids !== undefined) return ids.length === 1 ? `@[${ids[0] as string}]` : whole
+            const target = handle.includes('/') ? undefined : options.resolve?.(handle)
+            return target === undefined ? whole : `@[${target}]`
           }),
     )
     const result = out.join('')
@@ -835,6 +838,18 @@ export function createLocalBoard(options: BoardOptions) {
       return { channel: channelOn(made).row, created: true }
     },
 
+    async profile(as: string | null, change: unknown): Promise<{ name: string }> {
+      const { acting } = caller(as)
+      const given = typeof change === 'object' && change !== null && !Array.isArray(change) ? (change as Record<string, unknown>) : refuse('invalid_request', 400, 'a profile is changed with { name }')
+      for (const key of Object.keys(given)) if (key !== 'name') return refuse('invalid_request', 400, `${key}: a profile is changed with { name }`)
+      const name = typeof given['name'] === 'string' ? given['name'].trim() : ''
+      if (name === '' || name.length > 64 || /[\n@[\]]/.test(name)) return refuse('invalid_request', 400, 'name: 1 to 64 characters, with no new line, @, [, or ]')
+      if (place.log.person !== name) await channelWrite({ type: 'person.named', payload: { name, by: acting.by } })
+      return { name }
+    },
+
+    personName: (): string | null => place.log.person,
+
     async renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel> {
       const { acting } = caller(as)
       const from = listedPathOf(path)
@@ -894,7 +909,7 @@ export function createLocalBoard(options: BoardOptions) {
           const entry = entries[index] as BoardEntry
           const thread = threadOfEntry(entry)
           if (thread !== undefined && !threads.has(thread)) continue
-          const entryId = isChannelEntry(entry) ? undefined : entry.payload.id
+          const entryId = isThreadEntry(entry) ? entry.payload.id : undefined
           const before = entryId === undefined ? undefined : scratch.messages.get(entryId)
           const beforeRoot = before === undefined ? undefined : rootOf(scratch, before.id)
           const matchedBefore = before !== undefined && beforeRoot !== undefined && matches(before, beforeRoot, filters, filterCaller, authorOf)

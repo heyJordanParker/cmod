@@ -108,6 +108,7 @@ type Board = {
   editSchedule(as: string | null, id: string, input: unknown): Promise<BoardScheduleView>
   channels(as: string | null, query?: unknown): Promise<BoardChannels>
   labels(as: string | null): Promise<BoardLabels>
+  profile(as: string | null, change: unknown): Promise<{ name: string }>
   createChannel(as: string | null, path: string, options?: unknown): Promise<{ channel: BoardChannel; created: boolean }>
   renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel>
   archiveChannel(as: string | null, path: string): Promise<BoardChannel>
@@ -190,6 +191,28 @@ async function linkedDevices(macSessions: Partial<BoardSessions> = {}, devboxSes
 }
 
 const repliesOf = async (board: Board, id: string) => (await board.thread(null, id)).replies.map((reply) => reply.text)
+
+test("a person names themself once, and every post of theirs shows the name, a post of the browser's person+person too, on this device and a linked one", async () => {
+  const { mac, devbox, sync } = await linkedDevices()
+  const first = await mac.board.post(null, 'dev', 'from the shell')
+  const login = first.author.name
+
+  const named = await mac.board.profile(worker, { name: 'Jordan' })
+  const shell = await mac.board.post(null, 'dev', 'again from the shell')
+  const browser = await mac.board.post('person', 'dev', 'from the browser')
+  sync()
+
+  expect(named).toEqual({ name: 'Jordan' })
+  expect(login).not.toBe('Jordan')
+  expect([(await mac.board.thread(null, first.id)).message.author, (await mac.board.thread(null, shell.id)).message.author.name, (await mac.board.thread(null, browser.id)).message.author]).toEqual([
+    { kind: 'person', handle: first.author.handle, name: 'Jordan', avatar: null },
+    'Jordan',
+    { kind: 'person', handle: first.author.handle, name: 'Jordan', avatar: null },
+  ])
+  expect((await devbox.board.thread(null, browser.id)).message.author.name).toBe('Jordan')
+  await expect(mac.board.profile(null, { name: '' })).rejects.toThrow('name:')
+  await expect(mac.board.profile(null, { name: 'Jo @[x]' })).rejects.toThrow('name:')
+})
 
 test('a post and its replies read back as one thread, each by the session that wrote it', async () => {
   const { board } = await boardOn()
@@ -1474,6 +1497,67 @@ test("an event shows its post in the channel the post was in at that moment, aft
 
   expect(events.filter((event) => event.type === 'message.posted').map((event) => [event.payload['id'] === first.id, event.message?.channel])).toEqual([[true, 'dev'], [false, 'work']])
   expect(events.some((event) => event.type === 'channel.renamed')).toBe(true)
+})
+
+const second = 'ag_mnopqrstuvwx'
+const other = '55555555-2222-4333-8444-555555555555'
+const known = [
+  { agent, session: worker, at: Date.parse('2026-12-20T10:00:00Z') },
+  { agent: second, session: other, at: Date.parse('2026-12-24T10:00:00Z') },
+]
+const jarvises = (running: readonly string[]) => ({
+  ...asAgent,
+  knownAgentOf: (session: string) => (session === other ? second : ofAgent[session]),
+  titleOf: (id: string) => ({ [agent]: 'Jarvis', [second]: 'jarvis', [worker]: 'Jarvis', [other]: 'jarvis' })[id],
+  agentsNewest: () => known,
+  agentOfShort: (short: string) => (worker.startsWith(short) ? agent : undefined),
+  isRunning: (session: string) => running.includes(session),
+})
+
+test('a tag by name or by a short session id reaches an agent that never posted, a name shared by agents means the one that runs now, else the one active last, and a name in code stays text', async () => {
+  const { board } = await boardOn({ sessions: jarvises([worker]) })
+
+  const byName = await board.post(lead, 'dev', 'hello @Jarvis, and `@jarvis` in code')
+  const byShort = await board.post(lead, 'dev', 'and @11111111 too')
+  const stranger = await board.post(lead, 'dev', 'nobody is @ghost')
+
+  expect([byName.text, byShort.text, stranger.text]).toEqual([`hello @[person+${agent}], and \`@jarvis\` in code`, `and @[person+${agent}] too`, 'nobody is @ghost'])
+  expect((await board.inboxItems(agent, { unread: true })).items.map((item) => item['thread']).sort()).toEqual([byName.id, byShort.id].sort())
+
+  const ended = await boardOn({ sessions: jarvises([]) })
+  expect((await ended.board.post(lead, 'dev', 'ping @jarvis')).text).toBe(`ping @[person+${second}]`)
+})
+
+test("a person's name tags the person, and the tag draws the new name after a rename", async () => {
+  const { board } = await boardOn({ sessions: jarvises([]) })
+  await board.profile(null, { name: 'Boss' })
+
+  const root = await board.post(lead, 'dev', '@boss please look')
+  const renamed = await board.profile(null, { name: 'Jo' })
+
+  expect(root.text).toBe('@[person] please look')
+  expect(renamed).toEqual({ name: 'Jo' })
+  expect((await board.thread(null, root.id)).message['references']).toMatchObject([{ kind: 'person', label: 'Jo' }])
+  expect((await board.labels(null)).people).toEqual({ person: 'Jo' })
+  expect((await board.labels(null)).names).toMatchObject({ jo: 'person', jarvis: second })
+})
+
+test('a label.changed event of kind name tells a client when a name starts to mean another agent, once for each name that moved', async () => {
+  const titles: Record<string, string> = { [agent]: 'Jarvis', [second]: 'jarvis' }
+  const told: BoardEvent[] = []
+  const { board, served } = await boardOn({ sessions: { ...jarvises([]), titleOf: (id: string) => titles[id] }, told: (event) => void told.push(event) })
+  expect((await board.labels(null)).names).toMatchObject({ jarvis: second })
+
+  titles[second] = 'Scribe'
+  served.titled(other)
+  await board.profile(null, { name: 'Boss' })
+
+  const names = told.filter((event) => event.type === 'label.changed' && event.payload['kind'] === 'name').map((event) => event.payload)
+  expect(names).toEqual([
+    { kind: 'name', id: 'jarvis', label: agent },
+    { kind: 'name', id: 'scribe', label: second },
+    { kind: 'name', id: 'boss', label: 'person' },
+  ])
 })
 
 test('an at-word whose reader cmod cannot name reaches no one, and the post still reaches every session it mentions', async () => {

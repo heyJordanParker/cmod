@@ -203,7 +203,7 @@ export type BoardEvent = { cursor: string; type: string; createdAt: string; payl
 
 export type BoardVersion = { text: string; at: string; author: BoardMessage['author'] }
 
-export type BoardLabels = { threads: Record<string, string>; messages: Record<string, string>; agents: Record<string, string>; channels: Record<string, string>; projects: Record<string, string> }
+export type BoardLabels = { threads: Record<string, string>; messages: Record<string, string>; agents: Record<string, string>; channels: Record<string, string>; projects: Record<string, string>; people: Record<string, string>; names: Record<string, string> }
 export type BoardEvents = { events: BoardEvent[]; cursor: string; unreached?: BoardUnreached[] }
 
 export type BoardChange = { holder: string; seq: number }
@@ -432,6 +432,7 @@ export type Imports = {
     threads(query?: BoardThreadsQuery): Promise<BoardThreads>
     typing(thread: string): Promise<{ ok: true }>
     channels(query?: BoardChannelsQuery): Promise<BoardChannels>
+    profile(change: { name: string }): Promise<{ name: string }>
     createChannel(path: string, options?: BoardChannelOptions): Promise<{ channel: BoardChannel; created: boolean }>
     renameChannel(path: string, to: string): Promise<BoardChannel>
     archiveChannel(path: string): Promise<BoardChannel>
@@ -590,6 +591,7 @@ export const board: Imports['board'] = {
   threads: (query) => bound().board.threads(query),
   typing: (thread) => bound().board.typing(thread),
   channels: (query) => bound().board.channels(query),
+  profile: (change) => bound().board.profile(change),
   createChannel: (path, options) => bound().board.createChannel(path, options),
   renameChannel: (path, to) => bound().board.renameChannel(path, to),
   archiveChannel: (path) => bound().board.archiveChannel(path),
