@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- Stopping `cmod serve` while it still starts stops the programs it had started, instead of leaving them behind.
+- On Linux, a program ends with the process that started it also when `systemd --user` adopts it.
+
 ## [35.2.0] - 2026-12-24
 
 ### Added

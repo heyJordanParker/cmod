@@ -81,8 +81,9 @@ async function stopLeftIn(made: readonly string[]): Promise<string[]> {
     await Bun.sleep(100)
     left = await runningIn(made)
   }
+  const named = await Promise.all(left.map(async (line) => `${line}\n  its parent: ${(await capture(['/bin/sh', '-c', `ps -o pid=,command= -p $(ps -o ppid= -p ${line.split(' ')[0]})`])).stdout.trim()}`))
   killLines(left)
-  return left
+  return named
 }
 
 export function spawned<const In extends Bun.SpawnOptions.Writable = 'ignore', const Out extends Bun.SpawnOptions.Readable = 'pipe', const Err extends Bun.SpawnOptions.Readable = 'inherit'>(
