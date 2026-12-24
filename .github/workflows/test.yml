@@ -35,6 +35,7 @@ jobs:
 
       - name: Check @cmodjs/core and @cmodjs/cli
         run: |
+          bun install --cwd lint --frozen-lockfile
           bun install --cwd core --frozen-lockfile
           bun install --cwd cli --frozen-lockfile
           bun run --cwd cli check
