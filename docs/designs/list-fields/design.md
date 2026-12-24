@@ -41,11 +41,11 @@ Herdr asks for whole records and throws nearly all of each away.
 
 ## Solution
 
-`tasksList` and `inboxItems` take `fields`, the paths of the fields the caller wants of each record. The answer holds only those. A post also gets a `title`, so a row needs neither its text nor its references.
+`tasksList` and `inboxItems` take `fields`, the paths of the fields the caller wants of each record. The answer holds only those. A post also carries its `title`, the one the Board already gives a thread, so a row needs neither its text nor its references.
 
 ## User's perspective
 
-Jordan sees the same Inbox and Overview. An app's author names the fields a row draws. A call with no `fields` answers as today, and each post in it also holds its `title`.
+Jordan sees the same Inbox and Overview. Of the tasks that wait for him, each row keeps its words. A finished task whose first line opens with the agent it was sent to loses that name in its row, as every link to it already does. An app's author names the fields a row draws. A call with no `fields` answers as today, and each post in it also holds its `title`.
 
 ## UX
 
@@ -70,7 +70,10 @@ cmod serve, cli/src/board/route.ts
 - **A field a record does not have is left out,** as today when `task` is missing on a plain thread.
 - **A first name no record of that list has is refused** with `invalid_request` and the names it can take, as Google answers 400 for a wrong mask. An empty list is refused too.
 - **The pick runs after the merge.** The merge orders tasks by `createdAt` and `id`, so `cmod serve` asks every other provider without `fields`, and an older provider needs no change.
-- **`title` is the first line of the post that is not empty, with each reference written as the name it shows.** A time stays as written. Herdr builds its rows by this rule today, so they stay the same. `messageView` in `cli/src/board/views.ts` works it out from the references it already found, so nothing is stored. A task of an older provider gets its title in the merge.
+- **A thread has one title, and `title` is it, whole.** `threadLabel` in `core/src/references.ts` makes it today: the first line with words, as plain text with no Markdown, and without the agents it is sent to. A reference's `label` is that title's first 80 characters, as today, so a row and a link always name a thread with the same words. `threadLabel` splits into `titleOf`, the whole title, and the cut. An app never cleans a title. It only cuts it to its room.
+- **Why both lengths stay:** 355 of the 590 tasks on this Mac have a title over 80 characters, up to 651. A row cut at 80 would lose words Jordan reads today, and a link inside a sentence has no room for 651.
+- **A title keeps a word in angle brackets.** `replyPreview` in `core/src/utils/text.ts` drops everything between `<` and `>`, so the link to "`tasks [<channel>]`, but only…" reads "tasks [], but only…" today. The titles of 9 threads lose a word this way. It will drop only the tags a post draws, such as `<mark>`.
+- **`messageView` in `cli/src/board/views.ts` works the title out,** so nothing is stored. A task of an older provider gets its title in the merge.
 - **`cmod board tasks` and `cmod board inbox`** take it through `--cli-input-json`, which holds any field of the query. Without `--json` they refuse it, because the printed list needs whole records.
 
 The wait here is the list call. `cmod board inbox` with 200 items takes 0.24 s on this Mac today, the median of three. The pick adds one pass over at most 500 records in memory, and the answer that is then written is 14 KB in place of 1,002 KB.
@@ -169,7 +172,8 @@ VS Code, as `cli/Module.md` says. `fields` is Google's, because VS Code has no l
     every call that writes stays as it is
 
   its types in @cmodjs/core, and a mod's calls
-+   BoardMessage.title: string
++   BoardMessage.title: string             the thread's one title, whole and plain
+    BoardReference.label                   for a thread, the same title's first 80 characters
 +   BoardTasksQuery.fields, BoardInboxQuery.fields
     board.tasks.list(query), board.inbox.items(query)     answer whole records
 +   the same two with fields                              answer Partial records
@@ -190,7 +194,7 @@ Which fields a record has is cmod's. Which of them a screen draws is each app's.
 
 ## Plan
 
-1. `title` on every post, and `fields` on both lists in `cmod serve`, with the types and `core/docs/board.md`.
+1. `titleOf`, `title` on every post, and `fields` on both lists in `cmod serve`, with the types and `core/docs/board.md`.
 2. The refusal in `cmod board tasks` and `cmod board inbox` without `--json`.
 
 ## Verification
@@ -199,7 +203,7 @@ Which fields a record has is cmod's. Which of them a screen draws is each app's.
 
 - 200 Inbox items with long posts, asked for `thread`, `at`, and `unread`: each item holds those three alone, in the order of the whole answer, and the page's counts are the same.
 - Tasks asked for `id`, `title`, and `task.closed.at`, with a second provider's tasks among them: the order and the cursor match the whole answer.
-- A title whose first line tags an agent and a thread shows both names.
+- For each of a set of posts, a reference's `label` is the first 80 characters of that thread's `title`. The set holds Markdown, an opening tag, a line over 80 characters, and `<channel>` in the line.
 - `fields: ['txet']` and `fields: []` are refused, naming the fields.
 - A call with no `fields` answers every field it answers today.
 
@@ -212,3 +216,4 @@ Which fields a record has is cmod's. Which of them a screen draws is each app's.
 ## Revisions
 
 - rev1: the first.
+- rev2: `title` is the title a thread already has, so there is one.
