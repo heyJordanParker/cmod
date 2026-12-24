@@ -33,15 +33,30 @@ jobs:
             types/claude-code-tools/
             types/claude-code-mcp/
 
-      - name: Test the lint rules and @cmodjs/core, and check @cmodjs/core and @cmodjs/cli
+      - name: Check @cmodjs/core and @cmodjs/cli
+        run: |
+          bun install --cwd core --frozen-lockfile
+          bun install --cwd cli --frozen-lockfile
+          bun run --cwd cli check
+          bun run --cwd core check
+
+  core:
+    name: core
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/prepare
+        with:
+          claude-code: ${{ inputs.claude-code }}
+
+      - name: Test the lint rules and @cmodjs/core
         run: |
           bun install --cwd lint --frozen-lockfile
           bun install --cwd core --frozen-lockfile
-          bun install --cwd cli --frozen-lockfile
           bun run --cwd lint test
           (cd core && bun test)
-          bun run --cwd cli check
-          bun run --cwd core check
 
   cli:
     name: cli ${{ matrix.shard }}
@@ -50,9 +65,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
-      CMOD_TEST_SHARD: ${{ matrix.shard }}/4
+      CMOD_TEST_SHARD: ${{ matrix.shard }}/6
     steps:
       - uses: actions/checkout@v7
 
@@ -60,7 +75,7 @@ jobs:
         with:
           claude-code: ${{ inputs.claude-code }}
 
-      - name: Test @cmodjs/cli, a quarter of its test files, the longest first
+      - name: Test @cmodjs/cli, a sixth of its test files, the longest first
         run: |
           bun install --cwd core --frozen-lockfile
           bun install --cwd cli --frozen-lockfile
@@ -95,10 +110,10 @@ jobs:
 
   test:
     name: test
-    needs: [static, cli, plugin]
+    needs: [static, core, cli, plugin]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Fail when a suite failed
         run: |
-          [ "${{ needs.static.result }}" = success ] && [ "${{ needs.cli.result }}" = success ] && [ "${{ needs.plugin.result }}" = success ]
+          [ "${{ needs.static.result }}" = success ] && [ "${{ needs.core.result }}" = success ] && [ "${{ needs.cli.result }}" = success ] && [ "${{ needs.plugin.result }}" = success ]
