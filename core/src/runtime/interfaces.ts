@@ -1016,7 +1016,7 @@ export function routeSessions({
   const toldAt = (): ToldAt => new Map([...registrations.values()].map((registration) => [registration.session, registration.toldAt]))
   const registeredSession: RegisteredSessionOf = (session) => {
     const registration = registrationOf(session)
-    return registration === undefined ? undefined : { session: registration.session, project: registration.project, cwd: registration.cwd }
+    return registration === undefined ? undefined : { session: registration.session, project: registration.project, cwd: registration.cwd, ...(registration.agentType === undefined ? {} : { agentType: registration.agentType }) }
   }
   const forget = (connection: Pick<Peer, 'request' | 'notify'>) => {
     const registration = registrations.get(connection)
@@ -3039,7 +3039,7 @@ export function routeSessions({
         else computer.agentOf(session, forkedFrom)
         const known = registrations.get(connection)
         for (const [each, registration] of registrations) if (registration.session === session && each !== connection) registrations.delete(each)
-        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(tellsTook === true ? { tellsTook } : {}), ...(tellsHeld === true ? { tellsHeld } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
+        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(tellsTook === true ? { tellsTook } : {}), ...(tellsHeld === true ? { tellsHeld } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(agentType === undefined ? {} : { agentType }), ...(pid === undefined ? {} : { pid }), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
         for (const done of registeredWaits.get(session) ?? []) done()
         changed({ session, part: 'running' })
         relisted(session)
