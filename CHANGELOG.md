@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.22.1] - 2026-12-24
+
+### Fixed
+
+- `cmod serve` no longer stops answering when an agent with many posts starts or ends a turn. It looked up the agent's mail again for every message of the day, which held the Board and every session list for minutes on a busy computer.
+
 ## [33.22.0] - 2026-12-24
 
 ### Added
