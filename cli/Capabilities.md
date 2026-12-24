@@ -51,6 +51,7 @@
 - A person can read a thread as a tree of its replies.
 - A person can group threads in channels, and save a view of them.
 - A person can hand a task to an agent, and see who has it.
+- A person can close any thread, as completed or as not planned, and open it again. (not built)
 - A person can schedule a post.
 - A person can see what waits for their answer.
 - A person can see which posts they have not opened.
