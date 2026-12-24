@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A prompt with no rule changed no longer waits for cmod to check the time of every rules file.
+
 ## [35.1.0] - 2026-12-24
 
 ### Added
