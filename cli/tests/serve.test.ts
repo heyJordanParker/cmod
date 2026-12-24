@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, watch } from 'node:fs'
-import { appendFile, mkdir, rename, rm } from 'node:fs/promises'
+import { appendFile, copyFile, mkdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
 import { openMail } from '../src/serve.js'
@@ -11,6 +11,7 @@ import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { version } from '../package.json'
+import { cmodBinary } from './cmod-binary.js'
 import { cmod, cmodExecutable, cmodWith, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
 import { clients, closeClients, programPids, programServedHome, olderRecord, project, projectFolder, servedFiles, servedHome, transcript, backgroundClaude, woken, withoutExitLine } from './serving.js'
 
@@ -410,6 +411,19 @@ test('cmod serve starts a session again by itself after its program crashed, and
   expect(again.pid).toBe(programPids(home)[1] as number)
   expect(programPids(home).length).toBe(2)
   expect(slept).not.toHaveProperty('process')
+})
+
+test.skipIf(process.platform !== 'linux')('a cmod serve whose program file was replaced before it started its adapter still starts it, so cmod sessions list answers', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const program = join(home, 'own', 'cmod')
+  await mkdir(dirname(program))
+  await Promise.all([copyFile(cmodBinary, program), copyFile(cmodBinary, `${program}.update`)])
+  spawned(['/bin/sh', '-c', 'exec 3<"$0"; mv -f "$0.update" "$0"; exec /proc/self/fd/3 serve', program], { cwd: home, env: environment(home), stdout: 'ignore' })
+  await until(() => existsSync(serveSocketPath(storeFolder(environment(home)))))
+
+  const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly { readonly id: string }[]
+
+  expect(listed.map((each) => each.id)).toContain('ended')
 })
 
 test('a session the Agent tool started is listed and read with the call that opened it, and one started with a parent alone with none', async () => {
