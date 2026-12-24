@@ -1,5 +1,5 @@
-import { indexVersion } from '../history.js'
-import { shardVersion } from '../shards.js'
+import { indexVersion } from './history.js'
+import { shardVersion } from './shards.js'
 
 export const summary = 'Print the versions of the conversation index this cmod reads.'
 
