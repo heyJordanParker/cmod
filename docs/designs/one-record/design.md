@@ -141,14 +141,17 @@ load. The record keeps the highest, so a late report never puts an older state b
 from cmod serve to written, in the middle / at most      two runs side by side, same load
 with the reads, as in the first proof                    666 ms / 1,747 ms
 without them                                              10 ms /   145 ms
+without them, on the build that keeps every message       56 ms / 1,013 ms, at a load of 196 on 12 cores
 ```
+
+The last line is the build whose messages count as read by the file's own row, and the only one of the three that kept every message in every case below. The second line's build lost some.
 
 `cmod serve` sends the message on the connection the session holds, in the same call that lets the mods change it. A check holds the middle of 100 messages under 0.1 s.
 
 **The list shows a device that is off, also after a restart here.** `cmod serve` keeps the rows of each other device in memory today, and a restart loses them. It will write them to `lists` as they change, one document for each session with what a row shows: title, last words, folder, agent, what it did, and when. A start reads them, so the list is whole at once, and a row of a device that is off says so. Nothing else reads `lists`: a call about a session still asks its device, then the backup. When the device answers, its list replaces the rows. A row whose session `places` puts on another device is dropped. CouchDB keeps such documents apart too, as `_local`, and never copies them on. A device this one never heard, such as a lost Mac on a new one, is listed from the backup, by anyhost's design.
 
 **A message** is `waiting` or `entered`, by the table in [states.md](states.md#a-message). The session takes its oldest one with its next step, or at once when it is ready, and
-writes it into the conversation. After a crash `cmod serve` reads the conversation before it gives anything again.
+writes it into the conversation. After a crash `cmod serve` reads the conversation before it gives anything again. The end of a process ends every call to it, so the next start gets the message at once. Today `cmod serve` waits out the dead process's 30 seconds first: in the kill runs a message came 30 s late, on `main` too.
 
 **A move** takes the session's record and its waiting mail along, by the row in [states.md](states.md#a-session). The backup holds both with the conversation, so a move off a device that is off has them too.
 
@@ -173,6 +176,7 @@ changes first, and Jordan sees that before anything is built. Before the version
 - Two `cmod serve` with a link: a message sent while the other is off enters once after it is back, also when either is killed between the two stores.
 - A prompt from the web app's box while the session works, and a kill before the conversation holds it: the next start gets it once.
 - A session gets a new title on a device that was cut off while it moved elsewhere: the move holds.
+- A kill at each step of a message, for a session that works and for one that is ready: before Claude Code gets it, after Claude Code took it, while the model's request is out, and once the file holds it but `cmod serve` hasn't heard. The step holds until the process is dead, so no kill hits by luck. Each message is in the last request once, within 5 s of the next start at a load under 150 (measured: 4.8 s at most at 141, and 11.0 s at 212). The same kills on a build that marks a message earlier lose it.
 - 100 messages to a session that works, and 20 to one that is ready, beside today's: no more steps pass before each is read, and none takes longer to start a turn.
 - A move with three messages waiting, also with a kill after each part of it: one copy runs, each message enters once, and a move that fails leaves the session open where it was.
 - A move off a device that is off: no message is lost. Only one that entered after the last backup may enter again. Once that device is back, one copy runs.
