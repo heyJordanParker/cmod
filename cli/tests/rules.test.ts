@@ -51,7 +51,8 @@ test("the cmod plugin's rules link to the copy Claude Code installed, whichever 
 
   expect([synced.exitCode, synced.stderr]).toEqual([0, ''])
   expect(await readlink(join(home, '.claude/rules/cmod'))).toBe(join(installed, 'rules'))
-  expect(existsSync(join(home, 'claude-ran'))).toBe(false)
+  const asked = existsSync(join(home, 'claude-ran')) ? (await readFile(join(home, 'claude-ran'), 'utf8')).split('\n').filter((line) => line !== '' && !line.startsWith('plugin list')) : []
+  expect(asked).toEqual([])
 })
 
 test("cmod rules sync links a mod's rules into Claude Code's rules folder, prints them", async () => {

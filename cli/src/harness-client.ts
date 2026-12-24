@@ -22,8 +22,11 @@ const serveEndMs = 8000
 async function startedServe(name: string): Promise<void> {
   if ((await waitForServe(100, () => undefined, 0)) === undefined) return
   // cmod serve ends when the process that started it ends, so a shell that waits on it starts it, and the command may end.
-  Bun.spawn(['/bin/sh', '-c', '"$@" & wait', 'cmod', ...cmodArgv(), 'serve'], { env: process.env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true }).unref()
-  await waitForServe(100, () => undefined, serveStartMs)
+  const started = Bun.spawn(['/bin/sh', '-c', '"$@" & wait', 'cmod', ...cmodArgv(), 'serve'], { env: process.env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true })
+  started.unref()
+  // A cmod serve that ends as it starts, as one does beside a newer cmod, never listens, so waiting for it only delays the failure.
+  const ended = started.exited.then((code) => Promise.reject(new Error(`cmod serve ended with ${code} before it listened.`)))
+  await Promise.race([waitForServe(100, () => undefined, serveStartMs), ended])
   await reachServe(name)
 }
 
@@ -145,10 +148,10 @@ export function configRoot(): Promise<string> {
 
 export type SyncedRules = { readonly linked: readonly { readonly mod: string; readonly folder: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]; readonly placed: readonly string[]; readonly removed: readonly string[]; readonly watched: readonly string[] }
 
-// Links each installed mod's rules into the harness's rules folders, and the rules of `own`, a mod no install record names.
-export async function syncRules(project: string, own?: { readonly mod: string; readonly root: string }): Promise<SyncedRules> {
-  const names = (await recordNames()).filter((name) => name !== own?.mod)
-  const mods = [...names.map((name) => ({ name })), ...(own === undefined ? [] : [{ name: own.mod, folder: { path: own.root } }])]
+// Links each installed mod's rules into the harness's rules folders, and the rules of each of `folders`, a mod loaded from its folder.
+export async function syncRules(project: string, folders: readonly { readonly mod: string; readonly root: string }[] = []): Promise<SyncedRules> {
+  const names = (await recordNames()).filter((name) => !folders.some(({ mod }) => mod === name))
+  const mods = [...names.map((name) => ({ name })), ...folders.map(({ mod, root }) => ({ name: mod, folder: { path: root } }))]
   const synced = await withHarness('cmod rules', (harness) => harness.linkRules({ path: project }, mods))
   return { linked: synced.linked.map(({ mod, folder, rules }) => ({ mod, folder: folder.path, rules })), placed: synced.placed, removed: synced.removed, watched: synced.watched.map(({ path }) => path) }
 }
