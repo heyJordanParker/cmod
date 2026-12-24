@@ -1,9 +1,10 @@
 import { Database } from 'bun:sqlite'
-import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { appendFile, mkdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
+import { openMail } from '../src/serve.js'
 import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
@@ -973,4 +974,63 @@ test.concurrent('cmod serve takes over the serve.sock a killed cmod serve left, 
   serving.child.kill()
 
   expect({ isLeft, address }).toEqual({ isLeft: true, address: `unix:${join(home, '.local/share/cmod/serve.sock')}` })
+})
+
+test("a mail file of the version before gets indexes, and keeps its mail, so a turn's start and end, the tasks paused with a session, and the tasks that owe an answer never read every message of a session", async () => {
+  const home = await temporaryHome()
+  const path = join(home, 'mail.sqlite')
+  const store = openStore(join(home, 'cmod.sqlite'))
+  const records = sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined)
+  const session = SessionId.parse('api')
+  await openMail(path, join(home, 'tasks'), records).computer.queue({ session, from: SessionId.parse('starter'), type: 'prompt', text: 'Upgrade', asUser: false, sentAt: '2026-12-23T10:00:00.000Z' })
+  const before = new Database(path)
+  before.exec('drop index queue_post_times; drop index queue_waiting_posts; drop index sessions_by_task_paused_with; drop index sessions_owed_by_parent; pragma user_version = 40')
+  before.close()
+  const mail = openMail(path, join(home, 'tasks'), records).computer
+  const asked: string[] = []
+  const query = Database.prototype.query
+  const spy = spyOn(Database.prototype, 'query').mockImplementation(function (this: Database, sql: string) {
+    asked.push(sql)
+    return query.call(this, sql)
+  } as typeof query)
+
+  mail.heldPosts(session, '2026-12-23T00:00:00.000Z')
+  mail.hasMailWaiting(session, '2026-12-23T00:00:00.000Z')
+  await mail.tasks({ pausedWith: session })
+  await mail.tasks({ isOwed: true })
+  spy.mockRestore()
+
+  const file = new Database(path, { readonly: true })
+  const plans = asked.map((sql) => file.query<{ detail: string }, []>(`explain query plan ${sql}`).all().map((row) => row.detail).join('\n'))
+  const kept = file.query('select text from queue').all()
+  file.close()
+  expect(kept).toEqual([{ text: 'Upgrade' }])
+  expect(plans).toEqual([
+    expect.stringContaining('USING COVERING INDEX queue_post_times (session=? AND stateAt>?)'),
+    expect.stringContaining('queue_waiting_posts (session=? AND stateAt>?)'),
+    expect.stringContaining('USING INDEX sessions_by_task_paused_with'),
+    expect.stringContaining('USING INDEX sessions_owed_by_parent'),
+  ])
+})
+
+test('the tasks that owe an answer are one row for each parent, which waits while one of its answers is undelivered, and else names when its last one was delivered', async () => {
+  const home = await temporaryHome()
+  const store = openStore(join(home, 'cmod.sqlite'))
+  const mail = openMail(join(home, 'mail.sqlite'), join(home, 'tasks'), sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined)).computer
+  const answered = async (parent: string, child: string) => {
+    await mail.keepTask({ child: SessionId.parse(child), parent: SessionId.parse(parent), title: child, openedAt: '2026-12-23T10:00:00.000Z' })
+    const moved = await mail.moveTask(SessionId.parse(child), () => ({ status: 'answered', wake: 'Done.' }), '2026-12-23T10:01:00.000Z')
+    return moved!.mail!
+  }
+  await mail.delivered(await answered('lead', 'api'), '2026-12-23T10:02:00.000Z')
+  await answered('lead', 'ui')
+  await mail.delivered(await answered('other', 'docs'), '2026-12-23T10:05:00.000Z')
+  await mail.delivered(await answered('other', 'cli'), '2026-12-23T10:03:00.000Z')
+
+  const owed = await mail.tasks({ isOwed: true })
+
+  expect(owed.map((task) => [task.parent as string, task.wakeDeliveredAt]).sort()).toEqual([
+    ['lead', undefined],
+    ['other', '2026-12-23T10:05:00.000Z'],
+  ])
 })

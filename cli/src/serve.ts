@@ -1955,6 +1955,12 @@ pragma user_version = 39;`
 const mailPostIndex = `create index queue_by_post on queue (post) where post is not null;
 pragma user_version = 40;`
 
+const mailReadIndexes = `create index queue_post_times on queue (session, stateAt, state, post) where post is not null;
+create index queue_waiting_posts on queue (session, stateAt, state) where deliveredAt is null and post is not null;
+create index sessions_by_task_paused_with on sessions (taskPausedWith) where taskPausedWith is not null;
+create index sessions_owed_by_parent on sessions (parent, wake) where taskStatus in ('answered', 'failed', 'stopped', 'ended') and wake is not null;
+pragma user_version = 41;`
+
 const mailRecords = `drop table launches;
 drop table choices;
 drop table started;
@@ -2127,6 +2133,7 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
   if (version() === 37) db.transaction(() => db.exec(mailStates))()
   if (version() === 38) db.transaction(() => db.exec(mailTimed))()
   if (version() === 39) db.transaction(() => db.exec(mailPostIndex))()
+  if (version() === 40) db.transaction(() => db.exec(mailReadIndexes))()
   const carryDefinition = (to: SessionId, from: SessionId) => void db.query('insert or ignore into defined_agents (session, agent) select ?1, agent from defined_agents where session = ?2').run(to, from)
   const agentOf = (session: SessionId, forkedFrom?: SessionId): string =>
     db.transaction(() => {
@@ -2363,13 +2370,12 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
               : 'isOpen' in scope
               ? db.query<TaskRow, [string | null]>(`select ${taskSelect} from sessions where taskStatus in ('running', 'waiting') and (?1 is null or parent = ?1)`).all(scope.of ?? null)
               : 'isOwed' in scope
-                ? db.query<TaskRow, [string | null]>(`select t.*, queue.deliveredAt as wakeDeliveredAt from (select ${taskSelect} from sessions where parent is not null and (?1 is null or parent = ?1)) t join queue on queue.id = t.wake where t.status in ('answered', 'failed', 'stopped', 'ended') and queue.failure is null`).all(scope.of ?? null)
+                ? db.query<TaskRow, [string | null]>(`select ${taskSelect}, wakeDeliveredAt from (select sessions.rowid as owing, iif(count(queue.deliveredAt) = count(*), max(queue.deliveredAt), null) as wakeDeliveredAt from sessions join queue on queue.id = sessions.wake where parent is not null and wake is not null and taskStatus in ('answered', 'failed', 'stopped', 'ended') and (?1 is null or parent = ?1) and queue.failure is null group by parent) join sessions on sessions.rowid = owing`).all(scope.of ?? null)
                 : db.query<TaskRow, []>(`select ${taskSelect} from sessions where parent is not null and device is not null and taskStatus != 'ended'`).all()
         ).map(keptTaskOf),
       queued: async (session) => db.query<MailRow, [string]>('select * from queue where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
       postMails: (post: string) => db.query<{ session: string; state: string; stateAt: string | null }, [string]>('select session, state, stateAt from queue where post = ?').all(post).flatMap((row) => (row.stateAt === null ? [] : [{ session: row.session, state: row.state, at: row.stateAt }])),
       heldPosts: (session: string, since: string) => db.query<{ post: string }, [string, string]>("select distinct post from queue where session = ? and post is not null and state in ('queued', 'sent', 'held', 'starting', 'taken') and stateAt > ?").all(session, since).map((row) => row.post),
-      // Asked for every mail of every thread a session works on, so it reads only the session's undelivered rows, through queue_by_session.
       hasMailWaiting: (session: string, since: string) => db.query<{ found: number }, [string, string]>("select 1 as found from queue where session = ? and deliveredAt is null and post is not null and state in ('queued', 'sent', 'held', 'starting') and stateAt > ? limit 1").get(session, since) !== null,
       queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from queue where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),
       stated: async (id, { state, at, handedTo, tries, nextAt, alarmedAt, askedAt, heardAt, beforeMail, turnAt }) =>
