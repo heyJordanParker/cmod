@@ -38,6 +38,11 @@ The redraws of a long conversation, revision 4's part 4, left this design. In re
 before the first listener and the time between the listeners and the post entering. They return when a real lone
 post to a session at rest shows over 1 s in `askedAt` to `heardAt` or in `turnAt` to `deliveredAt`.
 
+They stay out. A copy of a long conversation, 2,008 rows, took a post at rest in 0.73 to 0.94 s from `turnAt` to
+`deliveredAt` on a quiet Mac Studio, and a new session with the same mods in 0.18 to 0.26 s. One shell hook that reads
+the whole conversation, already fixed in dotfiles, took 0.42 to 0.48 s of the long one. Neither the redraws nor the
+worker the mods share holds a post for seconds there, so the 7 to 11 s posts on the MacBook come with its load.
+
 This design does not start a new copy sooner: that is #th_f5aziemhgbtm. Source: #th_3knsmjd2x6br.
 
 ## The cmod program, `cli/`
@@ -199,3 +204,4 @@ The thread stays open until Jordan's posts arrive within 0.25 s, measured after 
 6. Times every stretch, keeps the times through a dropped call, and asks side by side only a plugin that takes
    the posts in order.
 7. Reads no file for the rules before a prompt when nothing changed.
+8. Measures a long conversation on a quiet Mac, and leaves its redraws out.
