@@ -20,7 +20,7 @@ ${summary}
 cmod serve receives the OpenTelemetry traces and events of each session cmod
 starts or resumes, on 127.0.0.1:4318 as OTLP http/json, and keeps them on this
 device in telemetry.sqlite, never backed up. A session keeps them for the
-telemetry.keep under cmod in its roles' metadata, such as 14d, and for good
+keep its roles or its agent set, as in telemetry: { keep: 14d }, and for good
 without one.
 
 sum adds up what model requests cost: dollars, tokens by kind, requests, the

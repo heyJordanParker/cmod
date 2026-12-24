@@ -4,7 +4,7 @@ import { dirname, join, resolve as resolvePath } from 'node:path'
 import { AgentFile, AgentFolder, type AgentDefinition, type AgentRecord } from '@cmodjs/core/src/agent.js'
 import type { SessionId } from '@cmodjs/core/src/ids.js'
 import { keptAs, registeredOn } from '@cmodjs/core/src/runtime/serve-agents.js'
-import { readSteps, recordsFolder, storeFolder } from '@cmodjs/core/src/records.js'
+import { cmodPluginName, readSteps, recordsFolder, storeFolder } from '@cmodjs/core/src/records.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { LaunchIntent } from '@cmodjs/core/src/session/session.js'
 import { agentsFilesOf, catalogOf, instructionsOf, permissionsOfRoles, resolve, type Catalog, type CatalogFile, type DeclaredSettings, type Registered } from '@cmodjs/core/src/runtime/agents.js'
@@ -12,6 +12,7 @@ import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { formatOf, readMetadata } from '@cmodjs/core/src/utils/metadata.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { isMissing } from '@cmodjs/core/src/utils/paths.js'
+import { cmod as ownManifest } from '../../package.json'
 
 const read = new Map<string, { readonly signature: string; readonly file: CatalogFile }>()
 
@@ -75,10 +76,12 @@ export function projectRootOf(folder: string): string {
 
 const declaredIn = new Map<string, { readonly signature: string; readonly keys: readonly string[] }>()
 
+const ownSettings: DeclaredSettings = { mod: cmodPluginName, keys: Object.keys(ownManifest.agentSettings) }
+
 function declaredSettings(): DeclaredSettings[] {
   const store = storeFolder(process.env)
-  return entriesOf(recordsFolder(store))
-    .filter((name) => name.endsWith('.json'))
+  const installed = entriesOf(recordsFolder(store))
+    .filter((name) => name.endsWith('.json') && name !== `${cmodPluginName}.json`)
     .toSorted()
     .flatMap((name) => {
       const mod = name.slice(0, -'.json'.length)
@@ -92,6 +95,7 @@ function declaredSettings(): DeclaredSettings[] {
       declaredIn.set(path, { signature, keys })
       return keys.length === 0 ? [] : [{ mod, keys }]
     })
+  return [ownSettings, ...installed]
 }
 
 export type WithAgent = (intent: LaunchIntent, session: SessionId) => Promise<LaunchIntent>

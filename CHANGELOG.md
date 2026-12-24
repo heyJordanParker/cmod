@@ -4,9 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- A role file takes a mod's setting as one line at its top, such as `history: linear`, the way an agent file does, and the agent's own line wins. **Breaking:** a role's `metadata` is no longer read, `cmod roles` names a role that still has it, and `Role.metadata` is now `Role.settings`.
+
 ### Fixed
 
 - `cmod check` type-checks a mod that depends on a second plugin. It skipped the type check and still ended with 0. It now ends with 1 when it cannot type-check a mod that has a `tsconfig.json`, and names a plugin the mod depends on that this computer does not have.
+- `telemetry` and `singleInstance` in an agent or a role file work on a computer that installed cmod before cmod had them. They did nothing there.
 - A message reaches a running session sooner. `cmod serve` read the session's whole record before it asked the session's mods about the message. It now takes the running state it already holds.
 
 ## [34.6.0] - 2026-12-24

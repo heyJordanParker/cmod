@@ -31,7 +31,7 @@ async function started(options: Parameters<typeof testMod>[1]) {
 const role = (description: string, lines: readonly string[], body: string) => ['---', `description: ${description}`, ...lines, '---', body, ''].join('\n')
 
 const orchestratorFile = role('Owns triage', ['color: blue', 'permissions:', '  deny: ["Bash(git push --force:*)"]'], 'You orchestrate.')
-const orchestratorRole = { name: 'orchestrator', description: 'Owns triage', color: 'blue', instructions: 'You orchestrate.', permissions: { deny: ['Bash(git push --force:*)'], ask: [] }, metadata: {} }
+const orchestratorRole = { name: 'orchestrator', description: 'Owns triage', color: 'blue', instructions: 'You orchestrate.', permissions: { deny: ['Bash(git push --force:*)'], ask: [] }, settings: {} }
 
 test('agents.list() answers a one-file agent and a folder agent, each with its roles, its own keys as settings, and its instructions', async () => {
   const folder = '/work/app/.agents/agents/app-orchestrator'

@@ -432,7 +432,7 @@ type Listed<Item> = Item & { readonly project: Project | null }
 type Agent = Listed<Omit<AgentDefinition, 'instructions'>> & { readonly instructions: Instructions; readonly definedBy: AgentFile | AgentFolder | AgentMod; readonly isDefault: boolean }
 type Instructions = { readonly files: readonly File[]; read(): Promise<string>; onChange(listener: () => unknown): Subscription }
 type Tool = { readonly name: string; readonly pattern: string | null }
-type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly metadata: Metadata }
+type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly settings: AgentSettings }
 type RolePermissions = { readonly deny: readonly string[]; readonly ask: readonly string[] }
 ```
 
@@ -440,9 +440,9 @@ type RolePermissions = { readonly deny: readonly string[]; readonly ask: readonl
 
 Roles copy Ansible's roles: an agent lists its roles in order, as a playbook does, each role holds instructions and settings every agent with it shares, and a later value replaces an earlier one.
 
-- A role is one Markdown file, `~/.agents/roles/<role>.md` for every project or `<project>/.agents/roles/<role>.md`, which replaces the role of the same name for that project. Its frontmatter holds `description`, `color`, `permissions` (`deny` and `ask`, in Claude Code's permission rule form) and `metadata`, each system's settings under its own key. Its body is its `instructions`.
+- A role is one Markdown file, `~/.agents/roles/<role>.md` for every project or `<project>/.agents/roles/<role>.md`, which replaces the role of the same name for that project. Its frontmatter holds `description`, `color`, `permissions` (`deny` and `ask`, in Claude Code's permission rule form), and any [setting](#agents-and-roles-who-an-agent-is-and-what-it-may-do) a mod declares, at the top level, as an agent file takes it. Its body is its `instructions`.
 - An agent is one file, `.agents/agents/<agent>.md`, whose frontmatter holds `description`, `roles` as a list, `model`, `effort`, `color`, and `tools`, and whose body is its instructions. It can also be a folder, `.agents/agents/<agent>/`, with the same file as `AGENT.md` and more instructions in `instructions/*.md`, read in the order of their names. Both live in `~` for every project or in a project for that one.
-- Every other frontmatter key is a setting, at the top level: `history: linear`. A mod declares the ones it reads in its `package.json`, and reads them with `session.settings('<mod>')`:
+- Every other frontmatter key, in an agent file or a role file, is a setting, at the top level: `history: linear`. A mod declares the ones it reads in its `package.json`, and reads them with `session.settings('<mod>')`:
 
   ```json
   { "cmod": { "agentSettings": { "history": { "type": "string", "enum": ["linear", "branched"] } } } }
@@ -737,7 +737,7 @@ telemetry.onChange(listener: (change: { readonly session: SessionId }) => unknow
 
 Answers the OpenTelemetry spans and events of the sessions on this device, oldest first, as `{ spans, unreached }`. Each `Span` holds its `trace`, `id`, `parent` span id, `name`, `session`, `device`, `start`, `end`, and `attributes`. `cmod serve` receives them on `127.0.0.1:4318`, which the service manager holds while it restarts, as OTLP http/json from every session cmod starts or resumes, whose harness turns its export on from the launch intent's `telemetry`, as the spans of a turn, its tool calls, and its model requests with their cost. `filter` narrows by `since`, `sessions`, `roles`, `name`, and `attributes`, and `limit` caps each device's answer, 1000 by default. `{ on: 'every' }` asks every device cmod reaches, and `unreached` names each one that did not answer.
 
-A device keeps its own spans and never backs them up. A session keeps them for the `telemetry.keep` its roles set under `cmod` in their `metadata`, such as `14d`, and for good without one ([agents and roles](#agents-and-roles-who-an-agent-is-and-what-it-may-do)).
+A device keeps its own spans and never backs them up. A session keeps them for the `telemetry.keep` its roles or its agent set, as in `telemetry: { keep: 14d }`, and for good without one ([agents and roles](#agents-and-roles-who-an-agent-is-and-what-it-may-do)).
 
 ```ts
 const slow = await telemetry.query({ name: 'claude_code.tool', since: new Date(Date.now() - 86_400_000).toISOString() }, { on: 'every' })

@@ -18,8 +18,8 @@ A role is one Markdown file: ~/.agents/roles/<role>.md for every project, or
 <project>/.agents/roles/<role>.md, which replaces the role of the same name for
 that project. A session on a profile reads .agents in the profile's folder in
 place of ~/.agents. Its frontmatter holds description, color, permissions (deny and
-ask) and metadata, each system's settings under its own key, and its body holds
-the instructions every agent with the role shares. An agent is one file,
+ask), and any setting a mod declares, at the top level as an agent file takes it,
+and its body holds the instructions every agent with the role shares. An agent is one file,
 .agents/agents/<agent>.md, or a folder, .agents/agents/<agent>/, whose AGENT.md
 is that file and whose instructions/ holds more. Its frontmatter lists its roles
 in order, and its body is its instructions. A mod registers agents too. A session

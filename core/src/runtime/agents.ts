@@ -1,5 +1,5 @@
 import { AgentFile, AgentFolder, type AgentDefinition, type AgentName, type AgentRecord, type File, type Hook, type Listed, type Project, type SkillDefinition, type Tool } from '../agent.js'
-import type { FileMatch, Metadata, Role, RolePermissions } from '../mod.js'
+import type { AgentSettings, FileMatch, Metadata, Role, RolePermissions } from '../mod.js'
 import { agentKeys } from '../records.js'
 import type { JsonValue } from '../session/session.js'
 
@@ -70,9 +70,13 @@ export function toolsOf(value: JsonValue | undefined): Tool[] | null {
   })
 }
 
+const settingsOf = (data: CatalogFile['data']) => Object.fromEntries(Object.entries(data).filter(([key]) => !agentKeys.has(key)))
+
+const metadataError = (path: string) => `${path} keeps settings under metadata, which no mod reads. Write each one at the top level, such as history: linear.`
+
 function roleOf(name: string, file: CatalogFile): Role {
-  const metadata = file.data['metadata']
-  return { name, description: file.description ?? '', color: textOf(file.data['color']) ?? '', instructions: (file.body ?? '').trim(), permissions: permissionsOf(file.data['permissions']), metadata: isObject(metadata) ? metadata : {} }
+  const { permissions, ...rest } = file.data
+  return { name, description: file.description ?? '', color: textOf(file.data['color']) ?? '', instructions: (file.body ?? '').trim(), permissions: permissionsOf(permissions), settings: settingsOf(rest) }
 }
 
 export function catalogOf({ found, home, root, registered = [], declared = [] }: CatalogSources): Catalog {
@@ -86,8 +90,11 @@ export function catalogOf({ found, home, root, registered = [], declared = [] }:
     for (const file of found) {
       const name = nameUnder(`${base}/.agents/roles/`, file.path, /^([^/]+)\.md$/)
       if (name === undefined || roles.has(name)) continue
-      if (file.error === undefined) roles.set(name, roleOf(name, file))
-      else errors.push(file.error)
+      if (file.error !== undefined) errors.push(file.error)
+      else {
+        if (isObject(file.data['metadata'])) errors.push(metadataError(file.path))
+        roles.set(name, roleOf(name, file))
+      }
     }
   }
 
@@ -160,7 +167,7 @@ function agentOf(base: string, name: string, parts: AgentParts, roles: ReadonlyM
   const { data } = main
   const listed = data['roles']
   if (listed !== undefined && !Array.isArray(listed)) errors.push(`${main.path} lists roles as ${JSON.stringify(listed)}, and roles takes a list, such as [orchestrator].`)
-  if (isObject(data['metadata'])) errors.push(`${main.path} keeps settings under metadata, which no mod reads. Write each one at the top level, such as history: linear.`)
+  if (isObject(data['metadata'])) errors.push(metadataError(main.path))
   const model = namedOf(data['model'])
   return {
     name,
@@ -176,7 +183,7 @@ function agentOf(base: string, name: string, parts: AgentParts, roles: ReadonlyM
     color: namedOf(data['color']),
     tools: toolsOf(data['tools']),
     project: null,
-    settings: Object.fromEntries(Object.entries(data).filter(([key]) => !agentKeys.has(key))),
+    settings: settingsOf(data),
     definedBy: parts.agent === undefined ? { type: AgentFile, file: { path: main.path } } : { type: AgentFolder, folder: { path: `${base}/.agents/agents/${name}` } },
   }
 }
@@ -190,10 +197,10 @@ function merged(base: JsonValue | undefined, over: JsonValue): JsonValue {
   return result
 }
 
-function settingsByMod(agent: AgentDefinition, declared: readonly DeclaredSettings[]): Metadata {
+function settingsByMod(written: AgentSettings, declared: readonly DeclaredSettings[]): Metadata {
   const settings: Record<string, Record<string, JsonValue>> = {}
   const taken = new Set<string>()
-  const given = agent.settings as Metadata
+  const given = written as Metadata
   for (const { mod, keys } of declared) {
     for (const key of keys) {
       const value = given[key]
@@ -210,7 +217,8 @@ export function resolve(catalog: Catalog, agentName: string | undefined, defined
   const runs = defined ?? agent
   const fallback = catalog.roles.find((role) => role.name === defaultRole)
   const roles = runs === null ? (fallback === undefined ? [] : [fallback]) : runs.roles
-  const layers = [...(fallback === undefined || roles.includes(fallback) ? [] : [fallback.metadata]), ...roles.map((role) => role.metadata), ...(runs === null ? [] : [settingsByMod(runs, catalog.declared)])]
+  const written = [...(fallback === undefined || roles.includes(fallback) ? [] : [fallback]), ...roles, ...(runs === null ? [] : [runs])]
+  const layers = written.map((each) => settingsByMod(each.settings, catalog.declared))
   const settings: Record<string, JsonValue> = {}
   for (const layer of layers) for (const [system, value] of Object.entries(layer)) settings[system] = merged(settings[system], value)
   return { agent, roles, settings: Object.fromEntries(Object.entries(settings).map(([system, value]) => [system, isObject(value) ? value : {}])) }

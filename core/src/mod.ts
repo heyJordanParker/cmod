@@ -1,4 +1,4 @@
-import type { CmodDependencies, CmodInterfaces, ConfigRow as ClaudeConfigRow, FsStatOptions, HookStream, HttpInit, HttpResponse, ModelCompleteOptions, ModelCompleteRequest, ModelCompleteResult, ModelTextBlock, ProcessRunInit, ProcessRunResult, ProcessSpawnChunk, ProcessSpawnRequest, ProcessSpawnResult, Settings } from './harness.js'
+import type { AgentSettings, CmodDependencies, CmodInterfaces, ConfigRow as ClaudeConfigRow, FsStatOptions, HookStream, HttpInit, HttpResponse, ModelCompleteOptions, ModelCompleteRequest, ModelCompleteResult, ModelTextBlock, ProcessRunInit, ProcessRunResult, ProcessSpawnChunk, ProcessSpawnRequest, ProcessSpawnResult, Settings } from './harness.js'
 import type { AskOptions } from './ui/types.js'
 export type {} from './claude-code/types.js'
 import type { Agent, AgentDefinition, File, Hook, Listed, Project, SkillDefinition } from './agent.js'
@@ -111,7 +111,7 @@ export type ToolInfo = { readonly name: string; readonly description: string; re
 
 export type RolePermissions = { readonly deny: readonly string[]; readonly ask: readonly string[] }
 
-export type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly metadata: Metadata }
+export type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly settings: AgentSettings }
 
 export type SshTarget = { readonly host: string; readonly user?: string; readonly port?: number }
 
