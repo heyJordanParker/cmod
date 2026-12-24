@@ -1,7 +1,7 @@
 import { bound } from './runtime/bound.js'
 import { firstLine, replyPreview } from './utils/text.js'
 
-export type ReferenceKind = 'agent' | 'person' | 'thread' | 'channel' | 'project' | 'time'
+export type ReferenceKind = 'agent' | 'person' | 'thread' | 'channel' | 'project' | 'time' | 'artifact'
 
 export type Reference = { readonly kind: ReferenceKind; readonly id: string }
 
@@ -60,6 +60,7 @@ export const fallbackOf = (reference: Reference) => (reference.kind === 'agent' 
 async function labelOf(reference: Reference): Promise<string> {
   if (reference.kind === 'agent') return (await bound().sessions.get(reference.id as never)).title
   if (reference.kind === 'thread') return threadLabel((await bound().board.thread(reference.id)).message.text)
+  if (reference.kind === 'artifact') return (await bound().artifacts.list()).find(({ id }) => id === reference.id)?.title ?? ''
   return reference.id
 }
 
