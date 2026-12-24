@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A session whose cmod plugin Claude Code stopped takes its waiting messages again by itself. `cmod serve` restarts it 2 minutes after it lost the plugin, once the session is idle, off screen, and has no background work, and at most 3 times in 5 minutes.
+
 ## [34.3.0] - 2026-12-24
 
 ### Added

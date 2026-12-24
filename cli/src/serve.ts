@@ -1488,6 +1488,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     return data === undefined ? undefined : processOf(data)
   }
   const unreached = watchUnreached(unreachedGraceMs)
+  const restartedLost = restartLost()
   const sweepDevelopmentMods = () =>
     void harnessesStarted
       .then(refreshRunning)
@@ -1510,9 +1511,35 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const forgetEnded = () => void forgetEndedSessionFiles(storeFolder(process.env), Date.now()).catch((error: unknown) => report('forgot the session files of ended sessions', error))
   const forgettingFirst = setTimeout(forgetEnded, forgetEndedFirstMs).unref()
   const forgetting = setInterval(forgetEnded, forgetEndedEveryMs)
+  const currentPolicy = async () => {
+    policy = await (cmodCopy ??= installedPlugin(cmodPluginName)).then(personOptions).then(releasePolicyOf, (error: unknown) => {
+      cmodCopy = undefined
+      report('keeps its last release policy, because the cmod plugin options did not read', error, 'warning')
+      return policy
+    })
+    return policy
+  }
   const releasing = setInterval(() => {
     void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
-    for (const session of unreached(Date.now(), [...new Set(runningSessions())], (each) => routing.registeredSession(each) !== undefined)) report(`sees session ${session} run with no cmod plugin reaching it for ${unreachedGraceMs / 60_000} minutes, so it takes no mail and no Board wake until /reload-plugins runs in it`, new Error('Its cmod plugin stopped polling cmod serve and did not connect again.'), 'warning')
+    const { lost, fresh } = unreached(Date.now(), [...new Set(runningSessions())], (each) => routing.registeredSession(each) !== undefined)
+    for (const session of fresh) report(`sees session ${session} run with no cmod plugin reaching it for ${unreachedGraceMs / 60_000} minutes, so it takes no mail and no Board wake until /reload-plugins runs in it, or cmod restarts it once it is idle and a message waits`, new Error('Its cmod plugin stopped polling cmod serve and did not connect again.'), 'warning')
+    void restartedLost(
+      {
+        now: () => Date.now(),
+        policy: currentPolicy,
+        read: (session) => routing.read(session),
+        shownAt: (session) => routing.shownAt(session),
+        isWaiting: async (session) => (await mail.computer.queuedSessions()).includes(SessionId.parse(instanceOf(session))),
+        restart: (session) => restart(session, {}, routing.registeredSession),
+        report: (line) => report(line, new Error('Its cmod plugin stopped again after each restart.'), 'warning'),
+      },
+      lost,
+    ).then(
+      (restarted) => {
+        for (const session of restarted) report(`restarted session ${session}, because no cmod plugin reached it and a message waited for it`, new Error('Its cmod plugin stopped polling cmod serve and did not connect again.'), 'warning')
+      },
+      (error: unknown) => report('did not restart a session no cmod plugin reaches', error),
+    )
     releaseIdle({
       now: () => Date.now(),
       launches: () => records.launches(),
@@ -1520,14 +1547,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       entries: () => running,
       isAlive,
       agentOf: (session) => mail.computer.knownAgentOf(session),
-      policy: async () => {
-        policy = await (cmodCopy ??= installedPlugin(cmodPluginName)).then(personOptions).then(releasePolicyOf, (error: unknown) => {
-          cmodCopy = undefined
-          report('keeps its last release policy, because the cmod plugin options did not read', error, 'warning')
-          return policy
-        })
-        return policy
-      },
+      policy: currentPolicy,
       read: (session) => routing.read(session),
       shownAt: (session) => routing.shownAt(session),
       touchedAt: (session) => touched.get(session),
@@ -1609,24 +1629,73 @@ export type ReleaseWatch = {
   stop(session: SessionId, end: SessionEnd): Promise<unknown>
 }
 
-export const unreachedGraceMs = 5 * 60_000
+export const unreachedGraceMs = 2 * 60_000
 
-export function watchUnreached(graceMs: number): (now: number, running: readonly SessionId[], isReached: (session: SessionId) => boolean) => SessionId[] {
+const restartSettleMs = 60_000
+
+export function watchUnreached(graceMs: number): (now: number, running: readonly SessionId[], isReached: (session: SessionId) => boolean) => { readonly lost: SessionId[]; readonly fresh: SessionId[] } {
   const since = new Map<SessionId, number>()
   const told = new Set<SessionId>()
   return (now, running, isReached) => {
     const unreached = new Set(running.filter((session) => !isReached(session)))
     for (const session of since.keys()) if (!unreached.has(session)) since.delete(session)
     for (const session of told) if (!unreached.has(session)) told.delete(session)
-    const due: SessionId[] = []
+    const lost: SessionId[] = []
+    const fresh: SessionId[] = []
     for (const session of unreached) {
       const first = since.get(session) ?? now
       since.set(session, first)
-      if (now - first < graceMs || told.has(session)) continue
+      if (now - first < graceMs) continue
+      lost.push(session)
+      if (!told.has(session)) fresh.push(session)
       told.add(session)
-      due.push(session)
     }
-    return due
+    return { lost, fresh }
+  }
+}
+
+export type RestartWatch = {
+  now(): number
+  policy(): Promise<ReleasePolicy>
+  read(session: SessionId): Promise<SessionData | undefined>
+  shownAt(session: SessionId): number | undefined
+  isWaiting(session: SessionId): Promise<boolean>
+  restart(session: SessionId): Promise<unknown>
+  report(line: string): void
+}
+
+/** Restarts a session that runs with no cmod plugin reaching it, once it is idle, off screen, free of background work, and a message waits for it. */
+export function restartLost(): (watch: RestartWatch, lost: readonly SessionId[]) => Promise<SessionId[]> {
+  const starts = new Map<SessionId, number[]>()
+  const limited = new Set<SessionId>()
+  return async (watch, lost) => {
+    const now = watch.now()
+    for (const session of starts.keys()) if (!lost.includes(session)) starts.delete(session)
+    for (const session of limited) if (!lost.includes(session)) limited.delete(session)
+    const restarted: SessionId[] = []
+    const policy = await watch.policy()
+    for (const session of lost) {
+      const data = await watch.read(session)
+      const process = data === undefined ? undefined : processOf(data)
+      if (process === undefined || !(await watch.isWaiting(session))) continue
+      const shownAt = watch.shownAt(session)
+      if (!mayRelease(process, { ...policy, idleAfterMs: 0, restingAfterMs: 0 }, now, shownAt === undefined ? {} : { shownAt })) continue
+      const recent = (starts.get(session) ?? []).filter((each) => now - each < crashWindowMs)
+      if (now - (recent.at(-1) ?? -Infinity) < restartSettleMs) continue
+      if (recent.length >= maxCrashStarts) {
+        if (!limited.has(session)) watch.report(`leaves session ${session} running with no cmod plugin reaching it, because cmod restarted it ${maxCrashStarts} times in ${crashWindowMs / 60_000} minutes and its plugin stopped again each time`)
+        limited.add(session)
+        continue
+      }
+      starts.set(session, [...recent, now])
+      try {
+        await watch.restart(session)
+        restarted.push(session)
+      } catch (error) {
+        if (!(error instanceof RpcError && error.code === rpcCodes.notHeld)) throw error
+      }
+    }
+    return restarted
   }
 }
 
