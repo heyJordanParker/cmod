@@ -4,11 +4,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
-### Removed
-
-- **Breaking:** cmod and its mods no longer run on Intel Macs. A mod needs no program for one, and a release leaves out one that its build still writes. On an Intel Mac, the installer and `cmod update` say that cmod runs on Macs with Apple silicon.
-- **Breaking:** a row of `sessions.list` and of `cmod sessions list --json` has no `branches` and no `instance`. A session an agent started names the session that started it in `parent`, and `sessions.get(id).instance` and the answer of `session(id)` still name the session an `asAgent` session joined.
-
 ### Added
 
 - A running session is told at its next prompt when a role of its agent changed, was added, or was taken away, with the role's new text, as it is for a changed rule. After a compaction or `/clear`, a role that changed since the session started is told again.
@@ -16,6 +11,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - The name of a link to a thread no longer starts with the `&` or `and` that joined the tag it follows, so a post that opens with a tag and `&` is linked by its first word.
+
+## [34.0.0] - 2026-12-24
+
+### Added
+
+- A harness adapter's types name the profile a session runs on: `intent.profile` in `launch`, `list(profile)`, and `profile` in `cmod/Agents` and `cmod/Sessions.update`. cmod itself passes no profile yet, so every session starts as before.
+
+### Removed
+
+- **Breaking:** cmod and its mods no longer run on Intel Macs. A mod needs no program for one, and a release leaves out one that its build still writes. On an Intel Mac, the installer and `cmod update` say that cmod runs on Macs with Apple silicon.
+- **Breaking:** a row of `sessions.list` and of `cmod sessions list --json` has no `branches` and no `instance`. A session an agent started names the session that started it in `parent`, and `sessions.get(id).instance` and the answer of `session(id)` still name the session an `asAgent` session joined.
+
+### Fixed
+
 - On Linux, an update of cmod while sessions run no longer leaves it without its Board and sessions for 90 seconds.
 - Several updates of cmod in a row no longer remove the `cmod serve` service, and each new one starts at once.
 - A session list shows in `task` the task its agent holds a claim on, newest claim first, whether the session started with it or its agent claimed it with `cmod board tasks claim`, and the task it was started with when its agent holds none. Only the agent's own session shows it, a lapsed claim is no claim, and the list asks the Board once for every session and reads each task's first post and newest reply, so the list stays small.
