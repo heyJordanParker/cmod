@@ -1,5 +1,5 @@
 import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
-import { hotkeyCommand } from '@cmodjs/core/src/records.js'
+import { hotkeyCommand, storeFolder } from '@cmodjs/core/src/records.js'
 import type { BoundKey, Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -24,9 +24,13 @@ async function startedServe(name: string): Promise<void> {
   // cmod serve ends when the process that started it ends, so a shell that waits on it starts it, and the command may end.
   const started = Bun.spawn(['/bin/sh', '-c', '"$@" & wait', 'cmod', ...cmodArgv(), 'serve'], { env: process.env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true })
   started.unref()
-  // A cmod serve that ends as it starts, as one does beside a newer cmod, never listens, so waiting for it only delays the failure.
-  const ended = started.exited.then((code) => Promise.reject(new Error(`cmod serve ended with ${code} before it listened.`)))
-  await Promise.race([waitForServe(100, () => undefined, serveStartMs), ended])
+  const outcome = await Promise.race([waitForServe(100, () => undefined, serveStartMs).then(() => 'listening' as const), started.exited.then(() => 'ended' as const)])
+  // A cmod serve ends as it starts when another serve holds the store, which listens soon, or when a newer cmod is held, and then nothing does.
+  if (outcome === 'ended') {
+    const holders = await readdir(join(storeFolder(process.env), 'serve.lock')).catch(ifMissing([] as string[]))
+    if (holders.length === 0) throw new Error('cmod serve ended before it listened, and no other cmod serve holds this store.')
+    await waitForServe(100, () => undefined, serveStartMs)
+  }
   await reachServe(name)
 }
 
