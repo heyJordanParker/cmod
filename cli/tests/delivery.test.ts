@@ -351,13 +351,13 @@ test('a message stored twice under one key, as a second send from another comput
   expect(agent.markers()).toEqual([1])
 })
 
-test('a message no session has had for an hour files one task that names what was tried, and files it once', async () => {
+test("a person's message no session has had for an hour files one task of high priority that names what was tried, and files it once", async () => {
   const home = await homeWith(0)
   const first = await serve(home)
   await first.kill()
   const stuck = (session: string) => {
     const mail = new Database(database(home))
-    mail.query("insert into queue (session, type, text, asUser, sentAt) values (?1, 'prompt', 'Did this reach you?', 0, ?2)").run(session, new Date(Date.now() - 4_200_000).toISOString())
+    mail.query("insert into queue (session, type, text, asUser, sentAt) values (?1, 'prompt', 'Did this reach you?', 1, ?2)").run(session, new Date(Date.now() - 4_200_000).toISOString())
     mail.close()
   }
   const tasks = async (count: number) => {
@@ -378,6 +378,7 @@ test('a message no session has had for an hour files one task that names what wa
   await serve(home)
 
   expect(JSON.stringify(filed)).toContain('A message has reached no session of its agent for 1 hour')
+  expect(JSON.stringify(filed)).toContain('"priority":"high"')
   expect(await tasks(2)).toHaveLength(2)
 })
 

@@ -747,7 +747,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       if (mail.post !== undefined && board.posterOf(mail.post) === stuckPoster) return
       const project = routing.registeredSession(mail.session)?.project ?? (await indexedSession(mail.session, 'onStuck'))?.project
       const channel = (mail.post === undefined ? undefined : board.channelOf(mail.post)) ?? basename(project ?? cmodPluginName)
-      await board.fileTask(stuckPoster, channel, { text: stuckText(mail, routing.agentOf(mail.session)), labels: { stage: 'triage' } })
+      await board.fileTask(stuckPoster, channel, { text: stuckText(mail, routing.agentOf(mail.session)), labels: { stage: 'triage', priority: 'high' } })
     },
     onIntake: (mail) => mail.post === undefined || (board.intake(mail.session, mail.post, mail.text), board.mailChanged(mail.post)),
     onMail: (mail) => mail.post === undefined || board.mailChanged(mail.post),

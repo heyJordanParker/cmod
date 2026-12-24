@@ -6320,7 +6320,7 @@ test("a program's Connection.call to a provider that never answers rejects once 
 test('a message with no session for 59 minutes on the clock files nothing, and at 60 minutes it files one thread', async () => {
   const filed: number[] = []
   const computer = servedComputer({}, {}, { onStuck: async (mail) => void filed.push(Number(mail.id)) })
-  await computer.computer.queue({ session: SessionId.parse('6b0c2a0e-3f43-4d6c-9a43-3a1f5d2f1111'), type: 'prompt', text: 'Did this reach you?', asUser: false, sentAt: new Date(-58 * 60_000).toISOString() })
+  await computer.computer.queue({ session: SessionId.parse('6b0c2a0e-3f43-4d6c-9a43-3a1f5d2f1111'), type: 'prompt', text: 'Did this reach you?', asUser: false, byPerson: true, sentAt: new Date(-58 * 60_000).toISOString() })
   computer.clock.pass(60_000)
   await isDoneWithin(() => filed.length > 0)
   const at59 = [...filed]
@@ -6331,6 +6331,18 @@ test('a message with no session for 59 minutes on the clock files nothing, and a
   computer.serve.close()
 
   expect({ at59, at60: filed }).toEqual({ at59: [], at60: [1] })
+})
+
+test("an agent's message to a session with no process waits past an hour and files nothing", async () => {
+  const filed: number[] = []
+  const computer = servedComputer({}, {}, { onStuck: async (mail) => void filed.push(Number(mail.id)) })
+  await computer.computer.queue({ session: SessionId.parse('6b0c2a0e-3f43-4d6c-9a43-3a1f5d2f1111'), type: 'prompt', text: 'You were the source of this finding.', asUser: false, sentAt: new Date(-61 * 60_000).toISOString() })
+  computer.clock.pass(60_000)
+  computer.clock.pass(60_000)
+  await isDoneWithin(() => filed.length > 0)
+  computer.serve.close()
+
+  expect(filed).toEqual([])
 })
 
 test("cmod serve ends a call to a harness provider after 30 s, and a call to changePlugin, link, unlink, test, or types after 600 s", async () => {
