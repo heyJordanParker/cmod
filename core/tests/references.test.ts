@@ -75,7 +75,7 @@ test('describe answers each kind\'s label, in order', async () => {
   const longLine = 'x'.repeat(100)
   const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }), {
     sessions: [{ id: 'af4cf5be-c629-4eb3-87ce-995ba7497689', title: 'Fix the login bug' }],
-    providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods: { thread: (_as, id) => threadMessage(id === '6649fe37-6z7' ? 'Tag every reference\nsecond line' : longLine) } }],
+    providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods: { thread: (_as, id) => threadMessage(id === '6649fe37-6z7' ? 'Tag every reference\nsecond line' : longLine), artifacts: () => [{ id: 'ar_abcdefghijkl', title: 'Load by hour', type: 'html', version: 2 }] as never } }],
   })
   await tested.start()
 
@@ -85,39 +85,43 @@ test('describe answers each kind\'s label, in order', async () => {
     { kind: 'thread', id: '6649fe37-long' },
     { kind: 'channel', id: 'cmod/dev' },
     { kind: 'project', id: 'jordan/cmod' },
+    { kind: 'artifact', id: 'ar_abcdefghijkl' },
   ])
 
-  expect(labels).toEqual(['Fix the login bug', 'Tag every reference', 'x'.repeat(80), 'cmod/dev', 'jordan/cmod'])
+  expect(labels).toEqual(['Fix the login bug', 'Tag every reference', 'x'.repeat(80), 'cmod/dev', 'jordan/cmod', 'Load by hour'])
 })
 
-test('describe answers the first 8 characters of a missing session and the id of a missing thread, and never throws', async () => {
+test('describe answers the first 8 characters of a missing session and the id of a missing thread or artifact, and never throws', async () => {
   const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }), {
-    providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods: { thread: () => { throw new Error('no such thread') } } }],
+    providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods: { thread: () => { throw new Error('no such thread') }, artifacts: () => [] as never } }],
   })
   await tested.start()
 
   const labels = await describe([
     { kind: 'agent', id: 'af4cf5be-c629-4eb3-87ce-995ba7497689' },
     { kind: 'thread', id: '6649fe37-6z7' },
+    { kind: 'artifact', id: 'ar_abcdefghijkl' },
   ])
 
-  expect(labels).toEqual(['af4cf5be', '6649fe37-6z7'])
+  expect(labels).toEqual(['af4cf5be', '6649fe37-6z7', 'ar_abcdefghijkl'])
 })
 
 test('open answers the href of the provider that lists the kind, and undefined when no provider lists it', async () => {
-  const web = { name: 'cmod/Opener', mod: 'web', methods: { kinds: () => ['thread', 'channel', 'project'], open: (reference: { kind: string; id: string }) => ({ href: `https://app.test/${reference.kind}/${reference.id}` }) } } as const
+  const web = { name: 'cmod/Opener', mod: 'web', methods: { kinds: () => ['thread', 'channel', 'project', 'artifact'], open: (reference: { kind: string; id: string }) => ({ href: `https://app.test/${reference.kind}/${reference.id}` }) } } as const
   const withWeb = testMod(defineMod({ name: 'demo', setup: () => undefined }), { providers: [web] })
   await withWeb.start()
 
   expect(await open({ kind: 'thread', id: '6649fe37-6z7' })).toEqual({ href: 'https://app.test/thread/6649fe37-6z7' })
   expect(await open({ kind: 'channel', id: 'cmod/dev' })).toEqual({ href: 'https://app.test/channel/cmod/dev' })
   expect(await open({ kind: 'project', id: 'jordan/cmod' })).toEqual({ href: 'https://app.test/project/jordan/cmod' })
+  expect(await open({ kind: 'artifact', id: 'ar_abcdefghijkl' })).toEqual({ href: 'https://app.test/artifact/ar_abcdefghijkl' })
   expect(await open({ kind: 'agent', id: 'af4cf5be' })).toBeUndefined()
 
   const alone = testMod(defineMod({ name: 'demo', setup: () => undefined }))
   await alone.start()
 
   expect(await open({ kind: 'thread', id: '6649fe37-6z7' })).toBeUndefined()
+  expect(await open({ kind: 'artifact', id: 'ar_abcdefghijkl' })).toBeUndefined()
 })
 
 test('open asks a provider only for the kinds it lists, and takes the first answer that is not null', async () => {

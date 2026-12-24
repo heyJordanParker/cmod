@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `open({ kind: 'artifact', id })` opens an artifact in the app whose `cmod/Opener` lists `artifact`, and `describe` names an artifact by its title.
+
 ### Fixed
 
 - `cmod artifacts publish` and `preview` refuse a page whose styles follow its window's height, such as `min-height: 100vh`, and name it, because an app makes the page's frame as tall as the page says, so the frame grew without end. Text, comments, and inlined pictures that hold the same words pass.
