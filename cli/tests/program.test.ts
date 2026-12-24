@@ -12,7 +12,7 @@ setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
 
 const fakeServer = `#!/bin/sh
-trap 'echo "stop $$" >> "$HOME/server-log"; exit 0' TERM
+trap 'trap "" TERM; echo "stop $$" >> "$HOME/server-log"; exit 0' TERM
 echo "start $$" >> "$HOME/server-log"
 echo "unix:$HOME/$$.sock"
 while :; do sleep 0.1; done
@@ -439,7 +439,7 @@ async function serviceHome(): Promise<string> {
 }
 
 const listingServer = `#!/bin/sh
-trap 'echo "stop $$" >> "$HOME/server-log"; exit 0' TERM
+trap 'trap "" TERM; echo "stop $$" >> "$HOME/server-log"; exit 0' TERM
 echo "start $$" >> "$HOME/server-log"
 echo "unix:$HOME/$$.sock"
 while :; do cmod list --json > /dev/null 2>> "$HOME/listing-errors" & wait $!; echo "$?" >> "$HOME/listings"; sleep 0.2; done

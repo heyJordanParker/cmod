@@ -7,7 +7,7 @@ setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
 
 const webServer = `#!/bin/sh
-trap 'echo "stop $$" >> "$HOME/server-log"; exit 0' TERM
+trap 'trap "" TERM; echo "stop $$" >> "$HOME/server-log"; exit 0' TERM
 echo "start $$ \${CMOD_PORT:-none} \${CMOD_TAILNET_NAME:-none} \${CMOD_TAILNET_LOGIN:-none}" >> "$HOME/server-log"
 echo "127.0.0.1:\${PRINTED_PORT:-$CMOD_PORT}"
 while :; do sleep 0.1; done
