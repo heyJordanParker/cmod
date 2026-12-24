@@ -5,6 +5,7 @@ import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { relinkPluginFolders } from '../../src/claude.js'
 import { provideHarness } from '../../src/harness/command.js'
 import { bindKeys, changePlugin, changeSettings, configRoot, configurePlugin, hotkeys, link, linkRules, plugins, test, types, unlink, validate } from './plugins.js'
+import { keepLogin } from './trial.js'
 import { capabilities, detach, exportSession, followClaudeCode, fork, importIndexed, launch, list, openFromLastCompaction, readExports, translate, trustFolder, end } from './adapter.js'
 
 const [verb, ...rest] = Bun.argv.slice(2)
@@ -22,9 +23,10 @@ await provideHarness(claudeCodeHarness, {
     appendFileSync(join(process.env['HOME'] ?? '', 'launches'), `${intent.kind} ${intent.native} ${intent.profile ?? 'usual'}\n`)
     if (intent.instructions !== undefined) appendFileSync(join(process.env['HOME'] ?? '', 'launch-instructions'), intent.instructions)
     const spec = launch(intent)
-    await trustFolder(spec.cwd)
+    const login = intent.trial === undefined ? {} : await keepLogin(intent.trial.settingsFrom.path)
+    if (intent.trial === undefined) await trustFolder(spec.cwd)
     if (intent.kind === 'resume') await openFromLastCompaction(NativeId.parse(intent.native), intent.cwd)
-    return spec
+    return { ...spec, env: { ...spec.env, ...login } }
   },
   fork: (source, options) => fork(NativeId.parse(source), options ?? {}),
   end: ({ id }) => end(NativeId.parse(id)),
