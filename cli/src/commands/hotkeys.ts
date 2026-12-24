@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util'
 import { parse } from 'jsonc-parser'
 import { isCombo } from '@cmodjs/core/src/hotkeys.js'
 import { boundCombos, hotkeyCommand, readRecord, storeFolder, writeRecord } from '@cmodjs/core/src/records.js'
-import { listPlugins } from '../claude.js'
+import { installedPlugins } from '../harness-client.js'
 import { readText, tilde, writeAtomically } from '../files.js'
 import { readPlugin, type Plugin } from '../plugin.js'
 import { bindKeys, keybindingsPath, unbindKeys } from '../settings.js'
@@ -51,7 +51,7 @@ export async function run(argv: string[]): Promise<number> {
 }
 
 async function installedRoot(name: string): Promise<string> {
-  const root = (await readRecord(readText, storeFolder(process.env), name))?.root ?? (await listPlugins()).find((plugin) => plugin.name === name)?.installPath
+  const root = (await readRecord(readText, storeFolder(process.env), name))?.root ?? (await installedPlugins()).find((plugin) => plugin.name === name)?.installPath
   if (root === undefined) throw new Error(`No installed mod is named ${name}. cmod list shows the mods.`)
   return root
 }

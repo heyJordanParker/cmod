@@ -2,8 +2,9 @@ import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { NativeId } from '@cmodjs/core/src/ids.js'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
+import { relinkPluginFolders } from '../../src/claude.js'
 import { provideHarness } from '../../src/harness/command.js'
-import { changePlugin, plugins } from './plugins.js'
+import { changePlugin, configurePlugin, link, plugins, unlink } from './plugins.js'
 import { capabilities, detach, exportSession, followClaudeCode, fork, importIndexed, launch, list, openFromLastCompaction, readExports, translate, trustFolder, end } from './adapter.js'
 
 const [verb, ...rest] = Bun.argv.slice(2)
@@ -12,6 +13,8 @@ if (verb === 'detach') {
   process.stdout.write(`${await detach(rest[0] === '--' ? rest.slice(1) : rest, process.cwd())}\n`)
   process.exit(0)
 }
+
+void relinkPluginFolders().catch((error: unknown) => process.stderr.write(`${String(error)}\n`))
 
 await provideHarness(claudeCodeHarness, {
   capabilities: () => capabilities,
@@ -31,5 +34,5 @@ await provideHarness(claudeCodeHarness, {
   translate,
   readExports: (exports, part, options) => readExports(exports, part, options ?? {}),
   follow: followClaudeCode,
-  plugins: { plugins: (folder) => plugins(folder ?? undefined), changePlugin },
+  plugins: { plugins: (folder) => plugins(folder ?? undefined), changePlugin, configurePlugin, link, unlink },
 })

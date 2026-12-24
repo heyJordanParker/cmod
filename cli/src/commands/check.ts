@@ -8,7 +8,8 @@ import { isAtLeast, isObject, scriptPaths, scriptsSha256 } from '@cmodjs/core/sr
 import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { formatOf, readMetadata, sidecarSuffix } from '@cmodjs/core/src/utils/metadata.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { addClaudeApi, listPlugins, loadRefusal, loadsIn, MissingDependency, testPlugin, validatePlugin, ValidatorUnfinished, type InstalledPlugin } from '../claude.js'
+import { addClaudeApi, loadRefusal, loadsIn, MissingDependency, testPlugin, validatePlugin, ValidatorUnfinished } from '../claude.js'
+import { installedPlugins, NoHarness, type InstalledPlugin } from '../harness-client.js'
 import { listFiles, readJson, readText, writeAtomically, type WriteText } from '../files.js'
 import { cmodFloor, cmodRangeOf, installPackages, raisedCmodRange, readDeclared, readPlugin, writeCmodFloor, writeHotkeys, writeUserConfig, writeVersion, type Declared, type Plugin } from '../plugin.js'
 import { bunArgv, capture, run as runCommand } from '../process.js'
@@ -331,8 +332,8 @@ async function checkCmodFloor(plugin: Plugin, write: WriteText): Promise<Result>
 }
 
 async function cmodCopies(folder: string): Promise<InstalledPlugin[]> {
-  const plugins = await listPlugins().catch((error: unknown) => {
-    if (error instanceof Error && isObject(error.cause) && error.cause['code'] === 'ENOENT') return []
+  const plugins = await installedPlugins().catch((error: unknown) => {
+    if (error instanceof NoHarness) return []
     throw error
   })
   return plugins.filter((plugin) => plugin.name === 'cmod' && loadsIn(plugin, folder))
@@ -472,7 +473,7 @@ async function testRoot(folder: string): Promise<string> {
 async function checkNameConflict(plugin: Plugin): Promise<Result> {
   const skills = dirname(plugin.root)
   if (!(skills.endsWith(`${sep}.claude${sep}skills`) && existsSync(join(dirname(dirname(skills)), '.git')))) return { status: 'pass', text: `${plugin.name} is not project-scope, so no project plugin can hide it` }
-  const taken = (await listPlugins()).filter((installed) => installed.name === plugin.name && !installed.id.endsWith('@skills-dir')).map((installed) => installed.id)
+  const taken = (await installedPlugins()).filter((installed) => installed.name === plugin.name && !installed.id.endsWith('@skills-dir')).map((installed) => installed.id)
   for (const folder of await linkedFolders()) {
     const manifest = await readJson(join(folder, '.claude-plugin', 'plugin.json'))
     if (isObject(manifest) && manifest['name'] === plugin.name) taken.push(`${folder} (linked)`)

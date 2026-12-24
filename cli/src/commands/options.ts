@@ -7,7 +7,7 @@ import { configFolders, isObject } from '@cmodjs/core/src/records.js'
 import { optionsOf, projectOptionsOf, type Options } from '@cmodjs/core/src/options.js'
 import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { configurePlugin, listPlugins, type InstalledPlugin } from '../claude.js'
+import { configurePlugin, installedPlugins, type InstalledPlugin } from '../harness-client.js'
 import { indexedProjects, openHistory } from '../history.js'
 import { isGuarded } from '../repository.js'
 import { capture } from '../process.js'
@@ -58,7 +58,7 @@ export async function run(argv: string[]): Promise<number> {
 }
 
 export async function installedPlugin(name: string): Promise<InstalledPlugin> {
-  const copies = (await listPlugins()).filter((plugin) => plugin.name === name || plugin.id === name)
+  const copies = (await installedPlugins()).filter((plugin) => plugin.name === name || plugin.id === name)
   const installed = copies.find((plugin) => plugin.enabled) ?? copies[0]
   if (installed === undefined) throw new Error(`No installed plugin is named ${name}. cmod list shows the installed plugins.`)
   return installed
@@ -68,7 +68,7 @@ async function setOption(name: string, key: string, value: string): Promise<numb
   const installed = await installedPlugin(name)
   const declared = await manifestOptions(installed.installPath)
   if (!Object.hasOwn(declared, key)) throw new Error(`${installed.name} has no option ${key}. Its options are: ${Object.keys(declared).join(', ') || 'none'}.`)
-  await configurePlugin(installed.id, { [key]: value })
+  await configurePlugin(installed.id, installed.installPath, { [key]: value })
   process.stdout.write(`Set ${key} for ${installed.name}.\n`)
   return 0
 }

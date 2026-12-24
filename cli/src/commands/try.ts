@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { readRecord, storeFolder, type InstallRecord } from '@cmodjs/core/src/records.js'
 import { home, readText, tilde } from '../files.js'
+import { endServe } from '../harness-client.js'
 import { startSession } from '../claude.js'
 import { installPackages, readPlugin, sourceOf, type Plugin } from '../plugin.js'
 import { run as runCommand } from '../process.js'
@@ -66,13 +67,17 @@ export async function run(argv: string[]): Promise<number> {
   const progress = startProgress()
   using hold = holdSignals()
 
-  const temporary = kept === undefined ? await mkdtemp(join(tmpdir(), 'cmod-try-home-')) : undefined
+  // The home's socket path, with its suffix, must stay under the 104 bytes macOS allows, so the home sits in /tmp.
+  const temporary = kept === undefined ? await mkdtemp('/tmp/cmod-try-') : undefined
   const clones: string[] = []
   const ownEnvironment = { ...process.env }
+  const ownHome = home()
+  let isOwnHome = true
   const built: { readonly mod: string; readonly program: string }[] = []
   const setUp: string[] = []
   try {
     await useHome(temporary ?? (kept as string))
+    isOwnHome = realpathSync(process.env['HOME'] ?? '') === realpathSync(ownHome)
     const tried: Tried[] = []
     for (const source of sources) {
       const clone = source.type === 'github' ? await mkdtemp(join(tmpdir(), 'cmod-try-')) : undefined
@@ -104,7 +109,7 @@ export async function run(argv: string[]): Promise<number> {
         if (record === undefined) setUp.push(plugin.name)
         if (hold.signal !== undefined) return code
         const options = optionsFor(plugin.name, values.option ?? [], tried.length)
-        if (options.length > 0) await setOptions({ id: `${plugin.name}@inline`, installPath: plugin.root }, options, progress, pluginDirs)
+        if (options.length > 0) await setOptions({ id: `${plugin.name}@inline`, installPath: plugin.root }, options, progress)
       }
       await syncRules(process.cwd(), pluginDirs)
       const exitCode = await startSession(forwarded, pluginDirs)
@@ -117,6 +122,7 @@ export async function run(argv: string[]): Promise<number> {
   } finally {
     for (const { mod, program } of built) if (!setUp.includes(mod)) await removeProgram(program)
     for (const clone of clones) await rm(clone, { recursive: true, force: true })
+    if (!isOwnHome) await endServe(storeFolder(process.env))
     if (temporary !== undefined) await rm(temporary, { recursive: true, force: true })
   }
 }

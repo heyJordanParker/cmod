@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { linkPlugin } from '../claude.js'
+import { withHarness } from '../harness-client.js'
 import { tilde } from '../files.js'
 import { installPackages, readPlugin } from '../plugin.js'
 import { installProgram, readProgram } from '../program.js'
@@ -58,7 +58,9 @@ export async function run(argv: string[]): Promise<number> {
   if (program !== undefined) await installProgram(program, plugin.version, progress)
 
   progress.step(`Linking ${tilde(plugin.root)}`)
-  const { id, isEverywhere } = await linkPlugin(plugin)
+  const linked = await withHarness('cmod link', (harness) => harness.link({ path: plugin.root }))
+  const { id } = linked
+  const isEverywhere = linked.project === null
   progress.succeed(`Linked ${tilde(plugin.root)} as ${id}`)
   if (values.option !== undefined) await setOptions({ id, installPath: plugin.root }, values.option, progress)
 

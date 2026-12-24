@@ -6,7 +6,7 @@ import { relativePath } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { listeningOf, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { loadRefusal, relinkPluginFolders } from '../claude.js'
+import { loadRefusal } from '../claude.js'
 import { readJson, writeAtomically } from '../files.js'
 import { observe, type Observed, type Observer } from '../observer.js'
 import { readPlugin } from '../plugin.js'
@@ -217,7 +217,6 @@ export async function run(argv: string[]): Promise<number> {
   await using held = await takeLock(lock, AbortSignal.abort())
   if (held === undefined) return 0
   const heartbeat = join(lock, String(process.pid))
-  await relinkPluginFolders()
   const observers = new Map<string, Observer>()
   const failures = new Map(Object.entries(((await readJson(buildFailuresPath(storeFolder(process.env)))) ?? {}) as Record<string, string>))
   const changes = linkedChanges(failures, { failures: writeFailures, changed: markPluginsChanged }, loadRefusal)
