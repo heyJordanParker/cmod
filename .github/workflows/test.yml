@@ -53,6 +53,7 @@ jobs:
         shard: [1, 2, 3, 4]
     env:
       CMOD_TEST_SHARD: ${{ matrix.shard }}/4
+      CMOD_TIMINGS: dist/test-timings.json
     steps:
       - uses: actions/checkout@v7
 
@@ -60,19 +61,16 @@ jobs:
         with:
           claude-code: ${{ inputs.claude-code }}
 
-      - name: Restore how long each test file took
-        uses: actions/cache@v6
-        with:
-          path: cli/dist/test-timings.json
-          key: cli-timings-${{ matrix.shard }}-${{ github.run_id }}
-          restore-keys: cli-timings-
-
       - name: Test @cmodjs/cli, a quarter of its test files, the longest first
         run: |
           bun install --cwd core --frozen-lockfile
           bun install --cwd cli --frozen-lockfile
           bun run --cwd core build
           bun run --cwd cli test
+
+      - name: Print how long each test file took
+        if: always()
+        run: cat cli/dist/test-timings.json
 
   plugin:
     name: plugin
