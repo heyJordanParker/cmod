@@ -16,7 +16,7 @@ import { canonicalEmoji } from './emoji.js'
 import { hashtagChanges } from './asks.js'
 import { causesOf, isAnswer, isClosed, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
 import { actorIdOf as namedActor, byOf, person } from './identity.js'
-import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, refuse, type Author, type Cursor, type Filters } from './views.js'
+import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, wordsOf, refuse, type Author, type Cursor, type Filters } from './views.js'
 
 export type Acting = { readonly by: By; readonly author: Author }
 
@@ -472,18 +472,32 @@ export function createLocalBoard(options: BoardOptions) {
       return place.log.messages.has(named) || named.startsWith('th_') ? named : canonOf(agentNamed(named))
     })
 
-  const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string }, keeps: (root: string) => boolean = () => true) =>
-    [...held.values()].flatMap((place) =>
+  const checkedViews = new WeakMap<readonly ChannelRule[], WeakMap<Message, { readonly touched: number | undefined; readonly isMatch: boolean }>>()
+
+  const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string }, keeps: (root: string) => boolean = () => true, view?: readonly ChannelRule[]) => {
+    const checked = view === undefined ? undefined : (checkedViews.get(view) ?? new WeakMap<Message, { readonly touched: number | undefined; readonly isMatch: boolean }>())
+    if (view !== undefined && checked !== undefined) checkedViews.set(view, checked)
+    const asksLabels = filters.some((each) => each.label !== undefined)
+    return [...held.values()].flatMap((place) =>
       [...place.log.threads.keys()].flatMap((rootId) => {
         if (!keeps(rootId)) return []
-        const thread = threadOf(place.log, place.log.messages.get(rootId) as Message)
-        if (thread.root.deleted) return []
-        const all = [thread.root, ...thread.replies]
-        if (!all.some((message) => filters.some((each) => matches(message, thread.root, each, filterCaller, authorOf)))) return []
+        const root = place.log.messages.get(rootId) as Message
+        const touched = place.log.touched.get(rootId)
+        const known = checked?.get(root)
+        const isKnown = known !== undefined && known.touched === touched
+        if (isKnown && !known.isMatch) return []
+        const thread = threadOf(place.log, root)
+        if (!isKnown) {
+          const rooted = asksLabels ? wordsOf(root) : undefined
+          const isMatch = !root.deleted && [root, ...thread.replies].some((message) => filters.some((each) => matches(message, root, each, filterCaller, authorOf, rooted)))
+          checked?.set(root, { touched, isMatch })
+          if (!isMatch) return []
+        }
         const last = thread.replies.at(-1)
-        return [{ thread, at: Date.parse((last ?? thread.root).createdAt), last }]
+        return [{ thread, at: Date.parse((last ?? root).createdAt), last }]
       }),
     )
+  }
 
   const headCursor = (): Cursor => Object.fromEntries([...held.entries()].map(([key, place]) => [key, place.log.seq]))
 
@@ -551,7 +565,7 @@ export function createLocalBoard(options: BoardOptions) {
         const state = states.get(path)
         const isArchived = state?.archived === true
         if (state?.rules != null) {
-          const newest = Math.max(0, ...allThreads(ruleFilters({}, state.rules), anyone).map((each) => each.at))
+          const newest = Math.max(0, ...allThreads(ruleFilters({}, state.rules), anyone, undefined, state.rules).map((each) => each.at))
           return { row: { path, rules: state.rules.map((rule) => ({ channels: [...rule.channels], labels: [...rule.labels] })), ...(newest === 0 ? {} : { lastIndex: newest }) }, isArchived }
         }
         const counted = posted.get(path)
@@ -881,7 +895,9 @@ export function createLocalBoard(options: BoardOptions) {
       const { limit: limitGiven, before } = query ?? {}
       const limit = limitGiven === undefined ? 50 : typeof limitGiven === 'number' && Number.isInteger(limitGiven) && limitGiven >= 1 && limitGiven <= 500 ? limitGiven : refuse('invalid_request', 400, 'limit: a page is 1 to 500 threads')
       const bound = typeof before === 'string' ? parsePage(before) : undefined
-      const found = allThreads(filtersFor(filtersOf(query)), filterCaller, keeps)
+      const filters = filtersOf(query)
+      const isWholeView = filters.channel !== undefined && Object.keys(filters).length === 1
+      const found = allThreads(filtersFor(filters), filterCaller, keeps, isWholeView ? (channelStates().get(filters.channel)?.rules ?? undefined) : undefined)
         .filter((each) => bound === undefined || byPlace({ at: each.at, id: each.thread.root.id }, { at: bound[0], id: bound[1] }) < 0)
         .sort((left, right) => byPlace({ at: left.at, id: left.thread.root.id }, { at: right.at, id: right.thread.root.id }))
       const page = found.slice(-limit)

@@ -2353,6 +2353,90 @@ test("cmod board --store takes every query field of a read as --cli-input-json, 
 
 const inboxRule = [{ channels: [], labels: ['task.blocked=jordan'] }]
 
+test('a saved view listed again checks only the posts of the thread that changed', async () => {
+  const { board } = await boardOn()
+  const rules = [{ channels: [], labels: ['cmodviewprobe'] }]
+  const root = await board.post(lead, 'work', 'first')
+  await board.post(lead, 'work', 'second')
+  await board.post(lead, 'work', 'third')
+  const checked = new Set<unknown>()
+  Object.defineProperty(Object.prototype, 'cmodviewprobe', {
+    configurable: true,
+    get(this: unknown) {
+      checked.add(this)
+      return undefined
+    },
+  })
+  try {
+    await board.createChannel(lead, 'goals', { rules })
+    await board.channels(null)
+    const atFirst = checked.size
+    checked.clear()
+    await board.channels(null)
+    await board.threads(null, { channel: 'goals' })
+    const unchanged = checked.size
+    await board.reply(lead, root.id, 'on it')
+    checked.clear()
+    await board.channels(null)
+
+    expect([atFirst, unchanged, checked.size]).toEqual([3, 0, 2])
+  } finally {
+    delete (Object.prototype as unknown as Record<string, unknown>)['cmodviewprobe']
+  }
+})
+
+test("a saved view takes a thread that gets its label, and drops one that loses it, is deleted, or whose channel is renamed, also after it was listed", async () => {
+  const { board, clock } = await boardOn()
+  await board.createChannel(lead, 'goals', { rules: [{ channels: ['work'], labels: ['status'] }] })
+  const view = async () => {
+    const row = (await board.channels(null)).channels.find((each) => each.path === 'goals')
+    return [(await board.threads(null, { channel: 'goals' })).threads.map((each) => each.message.text), row?.lastIndex === undefined ? undefined : new Date(row.lastIndex).toISOString()]
+  }
+  const first = await board.post(lead, 'work', 'first')
+  await clock.advance(1000)
+  const second = await board.post(lead, 'work', 'second')
+  const none = await view()
+  await board.label(lead, first.id, { set: { status: 'on-track' } })
+  await board.label(lead, second.id, { set: { status: 'on-track' } })
+  const both = await view()
+  await board.label(lead, second.id, { unset: ['status'] })
+  const lost = await view()
+  await board.delete(lead, first.id)
+  const deleted = await view()
+  await board.label(lead, second.id, { set: { status: 'at-risk' } })
+  const back = await view()
+  await board.renameChannel(lead, 'work', 'shop')
+  const renamed = await view()
+
+  expect([none, both, lost, deleted, back, renamed]).toEqual([
+    [[], undefined],
+    [['first', 'second'], second.createdAt],
+    [['first'], first.createdAt],
+    [[], undefined],
+    [['second'], second.createdAt],
+    [[], undefined],
+  ])
+})
+
+test('an agent without a title is asked for its name once for all its posts, and a title it gets shows in the next answer', async () => {
+  const asked: string[] = []
+  const titles: Record<string, string> = {}
+  const { board, served } = await boardOn({ sessions: { titleOf: (session) => (asked.push(session), titles[session]) } })
+  const root = await board.post(worker, 'work', 'review the fix')
+  for (let post = 0; post < 20; post += 1) await board.reply(worker, root.id, `note ${post}`)
+  served.titled(worker)
+  asked.length = 0
+  await board.thread(null, root.id)
+  await board.thread(null, root.id)
+  const forTwentyOnePosts = asked.filter((session) => session === worker).length
+  titles[worker] = 'Fix the login bug'
+  served.titled(worker)
+
+  const named = await board.thread(null, root.id)
+
+  expect([forTwentyOnePosts, named.message.author.name]).toEqual([0, 'Fix the login bug'])
+})
+
 test('channels lists each channel by path with its last activity, counts, and a query channel with its rules', async () => {
   const { board, clock } = await boardOn()
   const root = await board.post(worker, 'dev', 'checkout times out')
