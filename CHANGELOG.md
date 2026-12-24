@@ -9,20 +9,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - **Breaking:** cmod and its mods no longer run on Intel Macs. A mod needs no program for one, and a release leaves out one that its build still writes. On an Intel Mac, the installer and `cmod update` say that cmod runs on Macs with Apple silicon.
 - **Breaking:** a row of `sessions.list` and of `cmod sessions list --json` has no `branches` and no `instance`. A session an agent started names the session that started it in `parent`, and `sessions.get(id).instance` and the answer of `session(id)` still name the session an `asAgent` session joined.
 
-### Added
-
-- A person or an agent closes any thread with `board.tasks.complete(id)`, `board.tasks.cancel(id)`, and `board.tasks.reopen(id)`, and `cmod board tasks complete`, `cancel`, and `reopen`, with no proof and no reason. A plain post, a waiting task, a ready one, and one another session claims all close. A closed post carries `closed` with who closed it, when, and as `completed` or `canceled`, has no task, and is in no `tasks list`. `board.tasks.complete` takes a thread id or a claim, and a claim's proof still has to be the current one. `cmod board read` shows who closed a post.
-
 ### Fixed
 
 - A session list shows in `task` the task its agent holds a claim on, newest claim first, whether the session started with it or its agent claimed it with `cmod board tasks claim`, and the task it was started with when its agent holds none. Only the agent's own session shows it, a lapsed claim is no claim, and the list asks the Board once for every session.
-- `ready({ device })` of a program on another computer asks `cmod serve` once, when it names the device by its id, instead of before every request. The address now names its device, mod, and program, so it holds through a restart of `cmod serve`, and no longer ends with it. A request keeps its path as the mod sent it, and `ready({ device })` of this computer's own id or name reads the program's record in the session, with no call to `cmod serve`.
-- On Linux, an update no longer takes cmod off a computer. cmod rewrites a service while its socket stays listening, so a command sent meanwhile waits for the new one. After an update, `cmod serve` also writes every mod's service file again, on a computer where no terminal is open too.
 - A program of cmod ends at once when its connection to `cmod serve` closes while `cmod serve` is gone. It kept retrying a refused address for up to 30 seconds, so a `cmod program` wrapper outlived its work.
-- `cmod serve` reads the registered roles once, each base folder of a session list once, and a transcript's folder with one look when it found it there before, where it parsed the roles and read the home folder for every project folder of a list and searched every project folder for each transcript. A role, a mod's settings, or a transcript that changes shows at once, as before.
-- In a session an app hosts, such as Herdr, each view and page the app does not name in its `cmod/UI.show` list opens in Claude Code's own Sidebar, where every one of them opened nowhere. History, Roles, Accounts, and Machines open again, and Settings opens in the app. `cmod/UI.show` with `isHost` now says what the host draws, and an app that names none leaves all views to Claude Code.
-- A restart, an open, or a message to an ended session starts it in the folder it was started in or the one its last `/cd` took it to, a git worktree included, where it started in the folder of its last shell command.
-- A page you open with a typed command, such as `/accounts`, no longer stays on "Drawing …" after 30 quiet seconds until you resize the window. A typed command, and a mod's request to open a page, count as activity, so the page draws when its mod answers.
 - A session that restarts or reloads stays one session: a message sent to it then enters it once it is up, where `cmod serve` started a second Claude Code process of it.
 - An update of cmod no longer leaves a computer without its Board and its sessions: `cmod serve` ends at once after it says it exits, and after 5 s at most, whatever it still holds open. It first answers the calls it took.
 - A `cmod` command run while `cmod serve` starts again waits for it up to 30 s, where it failed with `ECONNREFUSED`.
@@ -30,6 +20,28 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A session or a command no longer waits 30 s for an answer after `cmod serve` restarted, where its request stayed unsent.
 - A session list made while `cmod serve` restarts gives the provider it asks again 10 s of its own, where it left that provider out.
 - A background check of `cmod serve` that runs long as it exits no longer uses up the 5 s it has to answer the reads it took.
+
+## [33.22.1] - 2026-12-24
+
+### Fixed
+
+- `cmod serve` no longer stops answering when an agent with many posts starts or ends a turn. It looked up the agent's mail again for every message of the day, which held the Board and every session list for minutes on a busy computer.
+
+## [33.22.0] - 2026-12-24
+
+### Added
+
+- A person or an agent closes any thread with `board.tasks.complete(id)`, `board.tasks.cancel(id)`, and `board.tasks.reopen(id)`, and `cmod board tasks complete`, `cancel`, and `reopen`, with no proof and no reason. A plain post, a waiting task, a ready one, and one another session claims all close. A closed post carries `closed` with who closed it, when, and as `completed` or `canceled`, has no task, and is in no `tasks list`. `cmod board read` shows who closed a post.
+
+### Fixed
+
+- A page you open with a typed command, such as `/accounts`, no longer stays on "Drawing …" after 30 quiet seconds until you resize the window. The same holds for a page a mod opens.
+- On Linux, an update no longer takes cmod off a computer. A command sent while cmod rewrites its service waits for the new one, and `cmod serve` also writes every mod's service file again after an update.
+- In a session an app hosts, such as Herdr, each view and page the app does not name in its `cmod/UI.show` list opens in Claude Code's own Sidebar, where every one of them opened nowhere. History, Roles, Accounts, and Machines open again. `cmod/UI.show` with `isHost` now says what the host draws, and an app that names none leaves all views to Claude Code.
+- A restart, an open, or a message to an ended session starts it in the folder it was started in or the one its last `/cd` took it to, a git worktree included, where it started in the folder of its last shell command.
+- A thread keeps showing the agent that works on your post until that work ends, also after `cmod serve` restarts and while other mail for that agent still waits.
+- A list of every session takes half the time or less, because `cmod serve` reads each role, base folder, and transcript folder once for it.
+- `ready({ device })` of a program on another computer asks `cmod serve` once, when it names the device by its id, instead of before every request, and the address holds through a restart of `cmod serve`. For this computer's own id or name it asks nothing.
 
 ## [33.21.1] - 2026-12-24
 

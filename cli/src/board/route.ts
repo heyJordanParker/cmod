@@ -47,6 +47,7 @@ export type BoardSessions = {
   readonly mailsOf?: (post: string) => readonly { readonly session: string; readonly state: string; readonly at: string }[]
   readonly turnOf?: (session: string) => { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined
   readonly heldPostsOf?: (session: string) => readonly string[]
+  readonly hasMailWaiting?: (session: string) => boolean
 }
 
 export type BoardOptions = {
@@ -160,7 +161,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     )
   // The last time each session came to rest: a turn of it ended while no mail waited for it. A session that did not since this cmod serve started has not rested as far as it knows, so a post taken before a restart keeps its mark while the session works.
   const rested = new Map<string, number>()
-  const isMailWaiting = (session: string) => (sessions.heldPostsOf?.(session) ?? []).some((post) => (sessions.mailsOf?.(post) ?? []).some((mail) => mail.session === session && (mail.state === 'queued' || mail.state === 'sent' || mail.state === 'held' || mail.state === 'starting')))
+  const isMailWaiting = (session: string) => sessions.hasMailWaiting?.(session) ?? false
   const turnSince = (session: string) => {
     const turn = sessions.turnOf?.(session)
     return turn === undefined ? undefined : { isOpen: turn.isOpen, hasMail: isMailWaiting(session), restedAt: rested.get(session) ?? 0 }
@@ -179,11 +180,14 @@ export function openBoard(options: BoardOptions): ServedBoard {
   })
   const waiters = new Set<() => void>()
   const engineLog = (id: string): Log | undefined => (isEngineSet ? engine.logFor(id) : undefined)
-  const settlePost = (post: string) => {
+  const threadOf = (post: string): string | undefined => {
     const id = aliases.in(post)
     const log = engineLog(id)
-    const root = log === undefined ? undefined : rootOf(log, id)
-    if (root !== undefined) statuses.settle(root.id)
+    return log === undefined ? undefined : rootOf(log, id)?.id
+  }
+  const settlePost = (post: string) => {
+    const thread = threadOf(post)
+    if (thread !== undefined) statuses.settle(thread)
   }
   const labelsSent = new Map<string, string | null>()
   const labelChanged = (change: LabelChange) => {
@@ -769,7 +773,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     turnChanged: (session) => {
       const turn = sessions.turnOf?.(session)
       if (turn !== undefined && !turn.isOpen && turn.endedAt !== undefined && !isMailWaiting(session)) rested.set(session, turn.endedAt)
-      for (const post of sessions.heldPostsOf?.(session) ?? []) settlePost(post)
+      const threads = new Set((sessions.heldPostsOf?.(session) ?? []).flatMap((post) => threadOf(post) ?? []))
+      for (const thread of threads) statuses.settle(thread)
       statuses.settleActor(actorOf(session))
     },
     refreshed: (session) => statuses.refresh(session),
