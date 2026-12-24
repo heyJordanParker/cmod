@@ -13,7 +13,7 @@ import type { Running } from '../src/running.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { bunClock } from '@cmodjs/core/src/runtime/bun.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmod, cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, endOf, fakeOnly, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -176,7 +176,7 @@ async function ownedHome() {
     'work/.keep': '',
     '.local/share/cmod/processes.json': JSON.stringify({ owned: { openedAt: new Date(Date.now() - 10_000).toISOString() } }),
   })
-  const serving = startCmodWith(home, fakeHarness, 'serve')
+  const serving = startCmodWith(home, fakeOnly, 'serve')
   await serving.waitForOutput('unix:')
   await cmod(home, 'sessions', 'list', '--running', '--json')
   return { home, endings: await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'running' }), statuses: await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'status' }) }
@@ -595,7 +595,7 @@ async function ownedSessions() {
     '.local/share/cmod/processes.json': JSON.stringify(Object.fromEntries([...agents.keys()].map((session) => [session, { openedAt: new Date(Date.now() - 10_000).toISOString() }]))),
   })
   const serve = async () => {
-    const serving = startCmodWith(home, fakeHarness, 'serve')
+    const serving = startCmodWith(home, fakeOnly, 'serve')
     await serving.waitForOutput('unix:')
     await cmod(home, 'sessions', 'list', '--running', '--json')
     return serving
