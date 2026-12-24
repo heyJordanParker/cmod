@@ -23,8 +23,8 @@ const cmodProgram = '/test/home/.local/share/cmod/programs/cmod'
 
 const allHotkeys = Object.keys(cmodPlugin.hotkeys ?? {})
 
-function testRemovals(installedPlugins: readonly string[] | null, userPlugins: Record<string, boolean>, answers: Record<string, Answer> = {}, mergedPlugins: Record<string, boolean> = userPlugins) {
-  const tested = testMod(cmodPlugin, { state: { global: { installedPlugins, boundHotkeys: allHotkeys } } })
+function testRemovals(installedPlugins: readonly string[] | null, userPlugins: Record<string, boolean>, answers: Record<string, Answer> = {}, mergedPlugins: Record<string, boolean> = userPlugins, projectRoot?: string) {
+  const tested = testMod(cmodPlugin, { state: { global: { installedPlugins, boundHotkeys: allHotkeys } }, ...(projectRoot === undefined ? {} : { projectRoot }) })
   const teardowns: string[] = []
   tested.fakes.settings.read = async (args) => ({ enabledPlugins: args?.source === 'user' ? userPlugins : mergedPlugins })
   tested.fakes.process.run = async (argv) => {
@@ -173,8 +173,8 @@ test('a Linux computer with no machine id in /etc/machine-id or /var/lib/dbus/ma
 
 type TestRole = { name: string; instructions: string }
 
-async function testRoles(first: readonly TestRole[]) {
-  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+async function testRoles(first: readonly TestRole[], base = '/test/home') {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true }, {}, { 'cmod@fixtures': true }, base === '/test/home' ? undefined : base)
   const ticks: (() => void)[] = []
   tested.fakes.clock.after = (ms, run) => {
     if (ms === 0) run()
@@ -184,8 +184,8 @@ async function testRoles(first: readonly TestRole[]) {
   const record = { id: SessionId.parse('test-session'), title: 'Builder', project: '/work', cwd: '/work', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, agentType: 'builder-agent' }
   Object.assign(tested.fakes.serve, memoryMail(), { session: (id: string) => (id === 'test-session' ? record : undefined), sessions: () => [record] })
   const write = async (roles: readonly TestRole[]) => {
-    await tested.fakes.fs.write?.('/test/home/.agents/agents/builder-agent.md', `---\ndescription: Builds\nroles: [${roles.map((role) => role.name).join(', ')}]\n---\nBuild.\n`)
-    for (const role of roles) await tested.fakes.fs.write?.(`/test/home/.agents/roles/${role.name}.md`, `---\ndescription: ${role.name}\n---\n${role.instructions}\n`)
+    await tested.fakes.fs.write?.(`${base}/.agents/agents/builder-agent.md`, `---\ndescription: Builds\nroles: [${roles.map((role) => role.name).join(', ')}]\n---\nBuild.\n`)
+    for (const role of roles) await tested.fakes.fs.write?.(`${base}/.agents/roles/${role.name}.md`, `---\ndescription: ${role.name}\n---\n${role.instructions}\n`)
   }
   await write(first)
   startsAt(tested, startedAt)
@@ -230,6 +230,17 @@ test('a role added to the agent of a running session, and one taken away, each r
 
   expect(added).toEqual([cmodNote('You now hold the role reviewer:\n\nRead the diff.')])
   expect(removed).toEqual([cmodNote('You no longer hold the role builder.')])
+})
+
+test("an agent whose file stands in its session's project gets its changed role as a note", async () => {
+  const { tested, change } = await testRoles(builder('Build from the design.'), '/work')
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await prompt(tested, 'hello')
+
+  await change(builder('Build from the design.\n\nPush at once.'))
+  const told = await prompt(tested, 'one')
+
+  expect(told).toEqual([cmodNote('Your role builder changed, and this is its text from now on:\n\nBuild from the design.\n\nPush at once.')])
 })
 
 test('a session that kept no roles, as every one that runs when this ships, is told its roles whole when its mod loads, once', async () => {
