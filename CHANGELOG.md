@@ -4,6 +4,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [34.1.0] - 2026-12-24
+
+### Added
+
+- A session on another Claude Code profile keeps it: the agents it starts run on it, with its roles and agents, also after a restart and on another computer. It takes a cmod-claude-code release that tells the profile.
+- A mod can tell cmod which Claude Code profile its session runs on, with `profile` in `sessions.current.update`.
+- A running session is told at its next prompt when a role of its agent changed, was added, or was taken away, with the role's new text, as it is for a changed rule. After a compaction or `/clear`, a role that changed since the session started is told again.
+
+### Fixed
+
+- An update of cmod no longer moves `cmod serve` or a mod's program to the Claude Code profile of the session that ran it.
+- The name of a link to a thread no longer starts with the `&` or `and` that joined the tag it follows, so a post that opens with a tag and `&` is linked by its first word.
+
 ## [34.0.0] - 2026-12-24
 
 ### Added
