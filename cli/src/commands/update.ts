@@ -82,6 +82,10 @@ export async function run(argv: string[]): Promise<number> {
   for (const { id, scope, projectPath } of updated) {
     const plugin = listed.find((entry) => entry.id === id && entry.scope === scope && entry.projectPath === projectPath)
     if (plugin === undefined) throw new Error(`Claude Code updated ${id} but claude plugin list no longer shows it.`)
+    if (isBehind(plugin, listed)) {
+      progress.skip(`${id} ${plugin.version} for ${plugin.projectPath ?? plugin.scope} stays on its version, because Claude Code reads the newest one from its repository, so it runs no install step.`)
+      continue
+    }
     if (plugin.name === 'cmod') cmodCopies.add(plugin.installPath)
     if (await usesCmod(plugin.installPath, plugin.name)) mods.push(plugin)
   }
@@ -92,6 +96,9 @@ export async function run(argv: string[]): Promise<number> {
   for (const plugin of mods) exitCode = Math.max(exitCode, await installMod(plugin, [], progress, isCmodNew))
   return exitCode
 }
+
+// A copy Claude Code leaves on an old version, such as one in a worktree whose repository holds the newest, still loads the newest, and its old files must run no step.
+const isBehind = (plugin: InstalledPlugin, listed: readonly InstalledPlugin[]) => listed.some((other) => other.id === plugin.id && !other.isLinked && other.version.localeCompare(plugin.version, undefined, { numeric: true }) > 0)
 
 async function fetchCmodProgram(root: string, progress: Progress): Promise<number> {
   const bootstrap = join(root, 'setup', 'bootstrap.sh')
