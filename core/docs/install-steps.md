@@ -175,7 +175,7 @@ cmod deletes `$CMOD_DATA` itself after the uninstall step.
 cmod download <program> <machine> <url> <sha256> [<machine> <url> <sha256> …]
 ```
 
-An install script runs `cmod download` to fetch a program built by someone else. It picks the download for this machine, checks its SHA-256, unpacks a `.tar.gz` or a `.zip` or takes the file as it is, and moves the file named `<program>` to `$CMOD_CACHE/bin/<program>`, which Claude Code then runs by its name. The program goes in the cache folder because cmod can download it again, and a program built for one machine is no use on another. A download whose SHA-256 differs installs nothing. Machines are `darwin-arm64`, `darwin-x64`, `linux-arm64`, and `linux-x64`.
+An install script runs `cmod download` to fetch a program built by someone else. It picks the download for this machine, checks its SHA-256, unpacks a `.tar.gz` or a `.zip` or takes the file as it is, and moves the file named `<program>` to `$CMOD_CACHE/bin/<program>`, which Claude Code then runs by its name. The program goes in the cache folder because cmod can download it again, and a program built for one machine is no use on another. A download whose SHA-256 differs installs nothing. Machines are `darwin-arm64`, `linux-arm64`, and `linux-x64`.
 
 Run the program by its name. cmod links it into its programs folder, so mod code runs it as `process.run(['mermaid-ascii', '--help'])`, and the `command` of a `program` job names it as `['mermaid-ascii']` ([Run a program by its name](#run-a-program-by-its-name)).
 
