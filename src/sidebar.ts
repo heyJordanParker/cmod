@@ -323,8 +323,8 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
     mod.state.session.tabs = open.some((each) => keyOf(each) === keyOf(opened)) ? open.map((each) => (keyOf(each) === keyOf(opened) ? opened : each)) : [...open, opened]
   }
 
-  const place = async (options: { readonly focus?: true }) => {
-    if (parts.isHosted()) return true
+  const place = async (name: string, id: string, options: { readonly focus?: true }) => {
+    if (parts.isDrawnByHost(name, id)) return true
     await pane.open(options)
     return pane.isShown
   }
@@ -334,14 +334,14 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
     for (const request of requests) {
       if ('open' in request && placeOf(name, request.open) === 'settings') {
         show(settingsTab)
-        isPlaced = await place({ focus: true })
+        isPlaced = await place(mod.name, settingsTab, { focus: true })
         await view.show(name, `view:${request.open}`, request.params)
       } else if ('open' in request) {
         const opened: OpenTab = { mod: name, id: request.open, params: request.params }
         const isFixed = isFixedTab(name, request.open)
         if (!isFixed) addTab(opened)
         show(isFixed ? request.open : keyOf(opened))
-        isPlaced = await place(request.focus === true ? { focus: true } : {})
+        isPlaced = await place(name, request.open, request.focus === true ? { focus: true } : {})
       } else if ('close' in request) {
         if (!view.closeView(name, request.close)) await closeTab(keyOf({ mod: name, id: request.close }))
       } else if ('scroll' in request) {
@@ -351,7 +351,7 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
         await pane.focus(`${name}/${request.focus}:${request.key}`)
       } else if ('settings' in request) {
         show(settingsTab)
-        isPlaced = await place({ focus: true })
+        isPlaced = await place(mod.name, settingsTab, { focus: true })
         await view.show(name, request.tab)
       } else {
         engineOf(mod).claude.ui.warn(`page-request:${name}`, `cmod: ${name} sent a request this cmod does not know, so it skips it: ${JSON.stringify(request)}`)
