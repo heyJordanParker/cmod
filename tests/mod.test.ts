@@ -399,12 +399,59 @@ test('rules linked while a session starts, which Claude Code then reads under th
   expect(noted).toEqual([])
 })
 
+const demoIn = (source: string) => ({ linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', source, rules: [{ name: 'tests', isGlobal: true, text: 'Write a test before each fix.' }] }], placed: [], removed: [] })
+
+const loaded = (tested: ReturnType<typeof testMod>, ...paths: string[]) => {
+  const given = { blocks: [], instructionFiles: paths.map((path) => ({ path, content: 'Write a test before each fix.\n' })) }
+  return claudeCodeOf(tested).fire('prompt.context', given as never, given as never)
+}
+
+async function startedOnRules(answers: Synced[]) {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  answerRules(tested, answers)
+  startsAt(tested, startedAt)
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await settled()
+  return tested
+}
+
+test("a person's own rules folder is never told as a mod", async () => {
+  const tested = await startedOnRules([demoIn('/test/mods/demo/rules')])
+
+  await loaded(tested, '/test/mods/demo/rules/tests.md', '/test/home/.claude/rules/mine/a.md')
+  await changeSettings(tested)
+
+  expect(await prompt(tested, 'hello')).toEqual([])
+})
+
+test('a mod turned off after Claude Code read its rules from the folder its link points to says they no longer apply', async () => {
+  const tested = await startedOnRules([demoIn('/test/mods/demo/rules'), { linked: [], placed: [], removed: ['demo'] }])
+
+  await loaded(tested, '/test/mods/demo/rules/tests.md')
+  await changeSettings(tested)
+
+  expect(await prompt(tested, 'hello')).toEqual([cmodNote("The demo mod's rules no longer apply.")])
+})
+
+test('a mod updated to a new folder tells nothing again, also when Claude Code holds the files of the old folder', async () => {
+  const tested = await startedOnRules([demoIn('/test/mods/demo/1.0.0/rules'), demoIn('/test/mods/demo/1.1.0/rules')])
+
+  await changeSettings(tested)
+  const updated = await prompt(tested, 'hello')
+  await loaded(tested, '/test/mods/demo/1.0.0/rules/tests.md')
+  await changeSettings(tested)
+
+  expect([updated, await prompt(tested, 'hello')]).toEqual([[], []])
+})
+
 const demoRules = (text: string) => ({ linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', rules: [{ name: 'tests', isGlobal: true, text }] }], placed: [], removed: [] })
 
 const startedAfterReload = async (tested: ReturnType<typeof testMod>) => ((await claudeCodeOf(tested).fire('SessionStart', { source: 'resume' })) as { readonly additionalContext?: readonly string[] }).additionalContext
 
 test('a session tells the rules it holds from what Claude Code loaded, so a changed rule reaches a session that started on an older copy, and the hook answers what it was given', async () => {
   const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  await tested.start()
+  tested.state.session.ruleFolders = { '/test/home/.claude/rules/demo': 'demo' }
   answerRules(tested, [demoRules('Write a test before each fix.')])
   startsAt(tested, startedAt)
   const files = [{ path: '/test/home/.claude/rules/demo/tests.md', kind: 'user', content: 'Write a test first.' }] as const
