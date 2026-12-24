@@ -4,6 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [34.4.0] - 2026-12-24
+
+### Added
+
+- `open({ kind: 'artifact', id })` opens an artifact in the app whose `cmod/Opener` lists `artifact`, and `describe` names an artifact by its title.
+
+### Fixed
+
+- A session whose cmod plugin Claude Code stopped takes its waiting messages again by itself. `cmod serve` restarts it 2 minutes after it lost the plugin, once the session is idle, off screen, and has no background work, and at most 3 times in 5 minutes.
+- A message that starts an ended session is no longer lost when another post becomes the first turn and that turn ends the session. The end waits for it, and a conversation that lacks it gets it again.
+- A message sent to a session while it ends starts it once the end is over, instead of waiting up to 3 minutes.
+- `cmod artifacts publish` and `preview` refuse a page whose styles follow its window's height, such as `min-height: 100vh`, and name it, because such a page grew without end in an app.
+- A page that names no font draws in the system's font, in `artifactPage`, so it matches its app. A page that names a font keeps it.
+
 ## [34.3.0] - 2026-12-24
 
 ### Added

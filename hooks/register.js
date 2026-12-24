@@ -616,7 +616,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "34.3.0";
+var coreVersion = "34.4.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5452,6 +5452,261 @@ function searchOptionsOf({ running, since, everyProject, metadata, before }) {
     ...everyProject === undefined ? {} : { everyProject },
     ...metadata === undefined ? {} : { metadata },
     ...before === undefined ? {} : { before: { session: before.session, id: before.id } }
+  };
+}
+
+// node_modules/@cmodjs/core/runtime/held-mail.js
+var takenKept = 1000;
+var chunkBytes = 262144;
+var unsentBytes = 4194304;
+var fileTries = 100;
+var fileRetryMs = 50;
+var stampSkewMs = 60000;
+var parsed = (line) => {
+  const row = parsedJson(line);
+  return isObject(row) ? rowOfLine(row) : undefined;
+};
+var bodyOf = (labelled) => labelled.slice(labelled.indexOf(">") + 1).replace(new RegExp(`</${mailTag}>[^]*$`), "").trim();
+function saysMail(said, mail, text) {
+  if (!mailIdsIn(text).includes(mail))
+    return said.includes(text);
+  const line = mailLineOf(text);
+  const body = bodyOf(text);
+  return said.some((each) => line !== undefined && each.split(`
+`).includes(line) || mailIdsIn(each).includes(mail) && each.includes(body));
+}
+function heldMail(claude, folder, processId, tookInto) {
+  let session = "";
+  let loading = Promise.resolve();
+  const waiting = new Map;
+  const expected = new Map;
+  const stored = new Map;
+  const storedTaken = new Set;
+  const taken = new Set;
+  const seen = new Set;
+  let writing = Promise.resolve();
+  const save = () => {
+    const at = `${folder}/${session}.json`;
+    const kept = { held: Object.fromEntries(stored), taken: [...storedTaken] };
+    const next = writing.then(() => claude.fs.write(at, JSON.stringify(kept)));
+    writing = next.catch((error) => claude.ui.warn("mail:held", `cmod: could not record which messages this session holds: ${messageOf(error)}`));
+    return writing;
+  };
+  const load = async (id) => {
+    const read = JSON.parse(await claude.fs.read(`${folder}/${id}.json`).catch(ifMissing("{}")));
+    const pid = await processId();
+    if (!isObject(read) || session !== id)
+      return;
+    for (const [mail, held] of Object.entries(isObject(read["held"]) ? read["held"] : {})) {
+      stored.set(Number(mail), held);
+      if (pid !== undefined && held.pid === pid)
+        waiting.set(Number(mail), held);
+    }
+    for (const mail of Array.isArray(read["taken"]) ? read["taken"] : []) {
+      storedTaken.add(mail);
+      taken.add(mail);
+    }
+  };
+  const isPlain = (mail, text) => !mailIdsIn(text).includes(mail);
+  const fileTail = async (path, since, most, found) => {
+    const decoder = new TextDecoder;
+    let end = (await claude.fs.stat(path).catch(ifMissing(undefined)))?.size ?? 0;
+    const floor = since === undefined ? Math.max(0, end - unsentBytes) : 0;
+    let carry = new Uint8Array;
+    while (end > floor) {
+      const start = Math.max(floor, end - chunkBytes);
+      const chunk = Uint8Array.from(atob((await claude.fs.read(path, { as: "bytes", offset: start, length: end - start })).base64), (char) => char.charCodeAt(0));
+      const bytes = new Uint8Array(chunk.length + carry.length);
+      bytes.set(chunk);
+      bytes.set(carry, chunk.length);
+      end = start;
+      const first = start === 0 ? 0 : bytes.indexOf(10) + 1;
+      if (start > 0 && first === 0) {
+        carry = bytes;
+        continue;
+      }
+      carry = bytes.slice(0, first);
+      for (const line of decoder.decode(bytes.subarray(first)).split(`
+`).reverse()) {
+        const row = parsed(line);
+        if (row === undefined)
+          continue;
+        if (since !== undefined && (row.type === "user" || row.type === "assistant") && Date.parse(row.at) < since)
+          return true;
+        if (found.push(row) === most)
+          return true;
+      }
+    }
+    return false;
+  };
+  const movedFiles = async (transcript) => {
+    const folder = transcript.replace(/\.jsonl$/, "");
+    const kept = leadingJson(await claude.fs.read(`${folder}/summarized.json`).catch(ifMissing("")));
+    if (!isObject(kept))
+      return [];
+    const segments = Array.isArray(kept["segments"]) ? kept["segments"] : [{ file: "summarized.jsonl" }];
+    return segments.flatMap((segment) => isObject(segment) && typeof segment["file"] === "string" ? [`${folder}/${segment["file"]}`] : []).reverse();
+  };
+  const fileRows = async (since, most) => {
+    const found = [];
+    const transcript = (await claude.session.info()).transcriptPath;
+    if (await fileTail(transcript, since, most, found) || since === undefined)
+      return found;
+    for (const moved of await movedFiles(transcript))
+      if (await fileTail(moved, since, most, found))
+        break;
+    return found;
+  };
+  const readRows = async (held, most = Number.POSITIVE_INFINITY) => {
+    const times = held.map(({ sentAt }) => sentAt === undefined ? undefined : Date.parse(sentAt));
+    const since = times.every((time) => time !== undefined) ? Math.min(...times) - stampSkewMs : undefined;
+    try {
+      return await fileRows(since, most);
+    } catch (error) {
+      claude.ui.warn("mail:held", `cmod: could not read the conversation to see which messages entered it: ${messageOf(error)}`);
+      return [];
+    }
+  };
+  const holds = (row, mail, { text, type }) => type === Note && isNoteRow(row) ? textOf(row.content).includes(text) : saysMail(saidIn(row), mail, text);
+  const isIn = (read, mail, held) => {
+    const anchored = held.after === undefined ? -1 : read.findIndex((row) => row.id === held.after);
+    return (anchored < 0 ? read : read.slice(0, anchored)).some((row) => holds(row, mail, held));
+  };
+  const forgetOldest = (ids) => {
+    for (const oldest of ids) {
+      if (ids.size <= takenKept)
+        break;
+      ids.delete(oldest);
+    }
+  };
+  const mark = async (ids) => {
+    let isRecorded = false;
+    for (const id of ids) {
+      waiting.delete(id);
+      expected.delete(id);
+      taken.add(id);
+      if (!stored.delete(id))
+        continue;
+      storedTaken.add(id);
+      isRecorded = true;
+    }
+    forgetOldest(taken);
+    forgetOldest(storedTaken);
+    if (isRecorded)
+      await save();
+    if (ids.length > 0)
+      tookInto(session, ids);
+  };
+  const anchor = async () => (await readRows([{}], 1))[0]?.id;
+  const keep = async (mail, text, sent) => {
+    if (!isPlain(mail, text))
+      return void waiting.set(mail, { ...sent, text });
+    const [after, pid] = await Promise.all([anchor(), processId()]);
+    const held = { ...sent, text, ...after === undefined ? {} : { after }, ...pid === undefined ? {} : { pid } };
+    waiting.set(mail, held);
+    stored.set(mail, held);
+    await save();
+  };
+  const drop = async (mail) => {
+    waiting.delete(mail);
+    if (stored.delete(mail))
+      await save();
+  };
+  const written = async (ids, uuid, tries = 0) => {
+    const held = ids.flatMap((id) => waiting.get(id) ?? expected.get(id) ?? []);
+    if (held.length === 0)
+      return;
+    if ((await readRows(held)).some((row) => row.id === uuid))
+      return mark(ids);
+    if (tries < fileTries)
+      claude.clock.after(fileRetryMs, () => void written(ids, uuid, tries + 1).catch((error) => claude.ui.warn("mail:held", `cmod: could not see whether a message entered the conversation: ${messageOf(error)}`)));
+  };
+  return {
+    start(id) {
+      if (session === id)
+        return loading;
+      session = id;
+      waiting.clear();
+      expected.clear();
+      stored.clear();
+      storedTaken.clear();
+      taken.clear();
+      seen.clear();
+      loading = load(id).catch((error) => claude.ui.warn("mail:held", `cmod: could not read which messages this session holds: ${messageOf(error)}`));
+      return loading;
+    },
+    answeredAgain(mail) {
+      if (taken.has(mail))
+        tookInto(session, [mail]);
+      return taken.has(mail) || waiting.has(mail);
+    },
+    isSeen: (mail) => taken.has(mail) || seen.has(mail),
+    mark,
+    written,
+    async appended(row) {
+      const ids = [...waiting, ...expected].filter(([mail, held]) => holds(row, mail, held)).map(([mail]) => mail);
+      for (const id of ids)
+        seen.add(id);
+      forgetOldest(seen);
+      if (ids.length > 0)
+        await written(ids, row.id);
+    },
+    async enter(mail, text, deliver, sent = {}) {
+      await loading;
+      if (taken.has(mail))
+        return tookInto(session, [mail]);
+      if (waiting.has(mail))
+        return;
+      const before = stored.get(mail) ?? (isPlain(mail, text) ? undefined : { ...sent, text });
+      if (before !== undefined && isIn(await readRows([before]), mail, before))
+        return mark([mail]);
+      await keep(mail, text, sent);
+      try {
+        await deliver();
+      } catch (error) {
+        await drop(mail);
+        throw error;
+      }
+    },
+    async arrive(text) {
+      await loading;
+      const ids = mailIdsIn(text);
+      if (ids.length > 0 && ids.every((id) => taken.has(id) || waiting.has(id)))
+        return false;
+      const sentAt = new Date(await claude.clock.now()).toISOString();
+      for (const id of ids)
+        await keep(id, text, { sentAt });
+      return true;
+    },
+    async check() {
+      const open = [...waiting, ...expected];
+      if (open.length === 0)
+        return;
+      const read = await readRows(open.map(([, held]) => held));
+      const shown = open.filter(([mail, held]) => isIn(read, mail, held)).map(([mail]) => mail);
+      if (shown.length > 0)
+        await mark(shown);
+    },
+    async answer(mails) {
+      await loading;
+      const answers = {};
+      const asked = mails.map(({ id, isStarting, ...sent }) => ({ id, isStarting, held: stored.get(id) ?? sent }));
+      const open = asked.filter(({ id }) => !taken.has(id));
+      const read = open.length === 0 ? [] : await readRows(open.map(({ held }) => held));
+      for (const { id, isStarting, held } of asked) {
+        if (taken.has(id))
+          answers[id] = "taken";
+        else if (isIn(read, id, held)) {
+          await mark([id]);
+          answers[id] = "taken";
+        } else {
+          if (isStarting === true)
+            expected.set(id, held);
+          answers[id] = waiting.has(id) ? "held" : "not here";
+        }
+      }
+      return answers;
+    }
   };
 }
 
@@ -11372,262 +11627,6 @@ function bytesOf2(hex) {
   return Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
 }
 
-// node_modules/@cmodjs/core/runtime/held-mail.js
-var takenKept = 1000;
-var chunkBytes = 262144;
-var unsentBytes = 4194304;
-var fileTries = 100;
-var fileRetryMs = 50;
-var stampSkewMs = 60000;
-var parsed = (line) => {
-  const row = parsedJson(line);
-  return isObject(row) ? rowOfLine(row) : undefined;
-};
-var bodyOf = (labelled) => labelled.slice(labelled.indexOf(">") + 1).replace(new RegExp(`</${mailTag}>[^]*$`), "").trim();
-function heldMail(claude, folder, processId, tookInto) {
-  let session = "";
-  let loading = Promise.resolve();
-  const waiting = new Map;
-  const expected = new Map;
-  const stored = new Map;
-  const storedTaken = new Set;
-  const taken = new Set;
-  const seen = new Set;
-  let writing = Promise.resolve();
-  const save = () => {
-    const at = `${folder}/${session}.json`;
-    const kept = { held: Object.fromEntries(stored), taken: [...storedTaken] };
-    const next = writing.then(() => claude.fs.write(at, JSON.stringify(kept)));
-    writing = next.catch((error) => claude.ui.warn("mail:held", `cmod: could not record which messages this session holds: ${messageOf(error)}`));
-    return writing;
-  };
-  const load = async (id) => {
-    const read = JSON.parse(await claude.fs.read(`${folder}/${id}.json`).catch(ifMissing("{}")));
-    const pid = await processId();
-    if (!isObject(read) || session !== id)
-      return;
-    for (const [mail, held] of Object.entries(isObject(read["held"]) ? read["held"] : {})) {
-      stored.set(Number(mail), held);
-      if (pid !== undefined && held.pid === pid)
-        waiting.set(Number(mail), held);
-    }
-    for (const mail of Array.isArray(read["taken"]) ? read["taken"] : []) {
-      storedTaken.add(mail);
-      taken.add(mail);
-    }
-  };
-  const isPlain = (mail, text) => !mailIdsIn(text).includes(mail);
-  const fileTail = async (path, since, most, found) => {
-    const decoder = new TextDecoder;
-    let end = (await claude.fs.stat(path).catch(ifMissing(undefined)))?.size ?? 0;
-    const floor = since === undefined ? Math.max(0, end - unsentBytes) : 0;
-    let carry = new Uint8Array;
-    while (end > floor) {
-      const start = Math.max(floor, end - chunkBytes);
-      const chunk = Uint8Array.from(atob((await claude.fs.read(path, { as: "bytes", offset: start, length: end - start })).base64), (char) => char.charCodeAt(0));
-      const bytes = new Uint8Array(chunk.length + carry.length);
-      bytes.set(chunk);
-      bytes.set(carry, chunk.length);
-      end = start;
-      const first = start === 0 ? 0 : bytes.indexOf(10) + 1;
-      if (start > 0 && first === 0) {
-        carry = bytes;
-        continue;
-      }
-      carry = bytes.slice(0, first);
-      for (const line of decoder.decode(bytes.subarray(first)).split(`
-`).reverse()) {
-        const row = parsed(line);
-        if (row === undefined)
-          continue;
-        if (since !== undefined && (row.type === "user" || row.type === "assistant") && Date.parse(row.at) < since)
-          return true;
-        if (found.push(row) === most)
-          return true;
-      }
-    }
-    return false;
-  };
-  const movedFiles = async (transcript) => {
-    const folder = transcript.replace(/\.jsonl$/, "");
-    const kept = leadingJson(await claude.fs.read(`${folder}/summarized.json`).catch(ifMissing("")));
-    if (!isObject(kept))
-      return [];
-    const segments = Array.isArray(kept["segments"]) ? kept["segments"] : [{ file: "summarized.jsonl" }];
-    return segments.flatMap((segment) => isObject(segment) && typeof segment["file"] === "string" ? [`${folder}/${segment["file"]}`] : []).reverse();
-  };
-  const fileRows = async (since, most) => {
-    const found = [];
-    const transcript = (await claude.session.info()).transcriptPath;
-    if (await fileTail(transcript, since, most, found) || since === undefined)
-      return found;
-    for (const moved of await movedFiles(transcript))
-      if (await fileTail(moved, since, most, found))
-        break;
-    return found;
-  };
-  const readRows = async (held, most = Number.POSITIVE_INFINITY) => {
-    const times = held.map(({ sentAt }) => sentAt === undefined ? undefined : Date.parse(sentAt));
-    const since = times.every((time) => time !== undefined) ? Math.min(...times) - stampSkewMs : undefined;
-    try {
-      return await fileRows(since, most);
-    } catch (error) {
-      claude.ui.warn("mail:held", `cmod: could not read the conversation to see which messages entered it: ${messageOf(error)}`);
-      return [];
-    }
-  };
-  const holds = (row, mail, { text, type }) => {
-    if (type === Note && isNoteRow(row))
-      return textOf(row.content).includes(text);
-    if (isPlain(mail, text))
-      return saidIn(row).includes(text);
-    const line = mailLineOf(text);
-    const body = bodyOf(text);
-    return saidIn(row).some((said) => line !== undefined && said.split(`
-`).includes(line) || mailIdsIn(said).includes(mail) && said.includes(body));
-  };
-  const isIn = (read, mail, held) => {
-    const anchored = held.after === undefined ? -1 : read.findIndex((row) => row.id === held.after);
-    return (anchored < 0 ? read : read.slice(0, anchored)).some((row) => holds(row, mail, held));
-  };
-  const forgetOldest = (ids) => {
-    for (const oldest of ids) {
-      if (ids.size <= takenKept)
-        break;
-      ids.delete(oldest);
-    }
-  };
-  const mark = async (ids) => {
-    let isRecorded = false;
-    for (const id of ids) {
-      waiting.delete(id);
-      expected.delete(id);
-      taken.add(id);
-      if (!stored.delete(id))
-        continue;
-      storedTaken.add(id);
-      isRecorded = true;
-    }
-    forgetOldest(taken);
-    forgetOldest(storedTaken);
-    if (isRecorded)
-      await save();
-    if (ids.length > 0)
-      tookInto(session, ids);
-  };
-  const anchor = async () => (await readRows([{}], 1))[0]?.id;
-  const keep = async (mail, text, sent) => {
-    if (!isPlain(mail, text))
-      return void waiting.set(mail, { ...sent, text });
-    const [after, pid] = await Promise.all([anchor(), processId()]);
-    const held = { ...sent, text, ...after === undefined ? {} : { after }, ...pid === undefined ? {} : { pid } };
-    waiting.set(mail, held);
-    stored.set(mail, held);
-    await save();
-  };
-  const drop = async (mail) => {
-    waiting.delete(mail);
-    if (stored.delete(mail))
-      await save();
-  };
-  const written = async (ids, uuid, tries = 0) => {
-    const held = ids.flatMap((id) => waiting.get(id) ?? expected.get(id) ?? []);
-    if (held.length === 0)
-      return;
-    if ((await readRows(held)).some((row) => row.id === uuid))
-      return mark(ids);
-    if (tries < fileTries)
-      claude.clock.after(fileRetryMs, () => void written(ids, uuid, tries + 1).catch((error) => claude.ui.warn("mail:held", `cmod: could not see whether a message entered the conversation: ${messageOf(error)}`)));
-  };
-  return {
-    start(id) {
-      if (session === id)
-        return loading;
-      session = id;
-      waiting.clear();
-      expected.clear();
-      stored.clear();
-      storedTaken.clear();
-      taken.clear();
-      seen.clear();
-      loading = load(id).catch((error) => claude.ui.warn("mail:held", `cmod: could not read which messages this session holds: ${messageOf(error)}`));
-      return loading;
-    },
-    answeredAgain(mail) {
-      if (taken.has(mail))
-        tookInto(session, [mail]);
-      return taken.has(mail) || waiting.has(mail);
-    },
-    isSeen: (mail) => taken.has(mail) || seen.has(mail),
-    mark,
-    written,
-    async appended(row) {
-      const ids = [...waiting, ...expected].filter(([mail, held]) => holds(row, mail, held)).map(([mail]) => mail);
-      for (const id of ids)
-        seen.add(id);
-      forgetOldest(seen);
-      if (ids.length > 0)
-        await written(ids, row.id);
-    },
-    async enter(mail, text, deliver, sent = {}) {
-      await loading;
-      if (taken.has(mail))
-        return tookInto(session, [mail]);
-      if (waiting.has(mail))
-        return;
-      const before = stored.get(mail) ?? (isPlain(mail, text) ? undefined : { ...sent, text });
-      if (before !== undefined && isIn(await readRows([before]), mail, before))
-        return mark([mail]);
-      await keep(mail, text, sent);
-      try {
-        await deliver();
-      } catch (error) {
-        await drop(mail);
-        throw error;
-      }
-    },
-    async arrive(text) {
-      await loading;
-      const ids = mailIdsIn(text);
-      if (ids.length > 0 && ids.every((id) => taken.has(id) || waiting.has(id)))
-        return false;
-      const sentAt = new Date(await claude.clock.now()).toISOString();
-      for (const id of ids)
-        await keep(id, text, { sentAt });
-      return true;
-    },
-    async check() {
-      const open = [...waiting, ...expected];
-      if (open.length === 0)
-        return;
-      const read = await readRows(open.map(([, held]) => held));
-      const shown = open.filter(([mail, held]) => isIn(read, mail, held)).map(([mail]) => mail);
-      if (shown.length > 0)
-        await mark(shown);
-    },
-    async answer(mails) {
-      await loading;
-      const answers = {};
-      const asked = mails.map(({ id, isStarting, ...sent }) => ({ id, isStarting, held: stored.get(id) ?? sent }));
-      const open = asked.filter(({ id }) => !taken.has(id));
-      const read = open.length === 0 ? [] : await readRows(open.map(({ held }) => held));
-      for (const { id, isStarting, held } of asked) {
-        if (taken.has(id))
-          answers[id] = "taken";
-        else if (isIn(read, id, held)) {
-          await mark([id]);
-          answers[id] = "taken";
-        } else {
-          if (isStarting === true)
-            expected.set(id, held);
-          answers[id] = waiting.has(id) ? "held" : "not here";
-        }
-      }
-      return answers;
-    }
-  };
-}
-
 // node_modules/@cmodjs/core/runtime/conversations.js
 var relayKinds = new Set(["act", "goal", "taskEnd"]);
 var isRelay = (value) => isObject(value) && relayKinds.has(value["kind"]);
@@ -11935,8 +11934,10 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   router.add("turn.start", async (e, next) => {
     const agent = e.agentId ?? "";
     engineTurns.set(agent, e.turnId);
-    if (agent === "")
+    if (agent === "") {
+      endWaitsSince = undefined;
       turnMoved(true);
+    }
     return next(e);
   });
   router.add("turn.step", async (e, next) => {
@@ -12918,11 +12919,14 @@ ${target}`;
     }
   };
   let endMessage;
+  let endWaitsSince;
   const exitNow = async () => {
     endsAfterTurn = hasTurnToRun();
     if (endsAfterTurn)
       return;
-    const { isStopped, isTakingMail } = await local.client.request(sessionActs.stop, { session, takesMail: true, ...endMessage === undefined ? {} : { message: endMessage } });
+    const now = await claude.clock.now();
+    endWaitsSince ??= now;
+    const { isStopped, isTakingMail } = await local.client.request(sessionActs.stop, { session, takesMail: true, waitedMs: now - endWaitsSince, ...endMessage === undefined ? {} : { message: endMessage } });
     if (isTakingMail === true)
       return exitNow();
     if (!isStopped)
@@ -14228,7 +14232,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-MDFmZC/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-6e26rk/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14663,7 +14667,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-MDFmZC/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-6e26rk/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14853,7 +14857,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-MDFmZC/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-6e26rk/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15202,7 +15206,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-MDFmZC/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-6e26rk/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15935,7 +15939,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-MDFmZC/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-6e26rk/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
