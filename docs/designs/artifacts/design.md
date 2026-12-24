@@ -53,6 +53,7 @@ Two differences: it stays on his computers, and comments are replies in the thre
 + artifacts.list(): Promise<Artifact[]>
 + artifacts.onPublish(listener)                      hears each new version
 + artifactsIn(markdown: string): ArtifactId[]        the artifacts a post or a reply places
++ open({ kind: 'artifact', id })                    full screen in the app whose `cmod/Opener` lists `artifact`
 + artifactPage(html: string, theme: ArtifactTheme): string    the page as a client loads it, in its colors
 + type ArtifactTheme = { appearance: 'light' | 'dark'; colors: Record<string, string> }
 + type ArtifactMessage = { type: 'artifact.reply'; text: string } | { type: 'artifact.size'; height: number }
@@ -153,6 +154,7 @@ What draws a page in a terminal, and what it costs, is in [clients.md](clients.m
 - A test: publish a file and publish it again with `--to`. `read` prints the second, `read --version 1` the first, and `list` shows one artifact at version 2.
 - A test: a publish from version 1 after version 2 exists is refused and names version 2. A delete by another agent is refused.
 - Two cmod homes joined by a link: the second reads both versions, and hears one `onPublish` within a second. No inbox gains an item.
+- A test: `open` of an artifact asks each `cmod/Opener` provider that lists `artifact`, and answers `undefined` when none does.
 - A test: `artifactsIn` finds the same artifact in a post and in a reply, and none in a code block.
 - A test: a page that shows a picture by its path still shows it after the file is deleted, and `--text` with a word of the page finds the post.
 - In a real page: `preview` prints its picture, its height, and an error it threw. Light and dark colors both reach it.
@@ -165,3 +167,4 @@ An agent on one computer publishes a page twice, an agent on another reads both 
 ## Revisions
 
 - 16: it does all that T3 Code's visual replies do, as Jordan asked when he approved it. What only the clients need moved to [clients.md](clients.md).
+- 17: `open` takes an artifact, because the full screen icon in a terminal had no call.
