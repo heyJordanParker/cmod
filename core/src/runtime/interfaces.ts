@@ -2503,7 +2503,7 @@ export function routeSessions({
       void deliver(session).catch(report)
       if (onStuck === undefined) continue
       for (const mail of await computer.queued(session)) {
-        if (mail.state === 'held' || mail.alarmedAt !== undefined || now() - Date.parse(mail.sentAt) < stuckMs) continue
+        if (mail.state === 'held' || !isPersons(mail) || mail.alarmedAt !== undefined || now() - Date.parse(mail.sentAt) < stuckMs) continue
         await onStuck(mail).then(() => computer.stated(mail.id, { alarmedAt: new Date(now()).toISOString() }), report)
       }
     }
