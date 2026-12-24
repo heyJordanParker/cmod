@@ -19,6 +19,10 @@ const pluginNote = 'plugin_note'
 
 const queuedCommand = 'queued_command'
 
+const stopHookFeedback = 'Stop hook feedback'
+
+const mailBlocks = new RegExp(`<${mailTag} [^]*</${mailTag}>`)
+
 export type MessageType = typeof Prompt | typeof Command | typeof Note | typeof Reply | typeof ToolCall | typeof ToolResult | typeof Skill | typeof InstructionFile | typeof AttachedFile | typeof Notice
 
 export type MessageOf<Type extends MessageType> = {
@@ -183,6 +187,8 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
   if (text === '') return []
   if (text.startsWith(skillPrefix)) return [{ ...base, type: Skill, name: basename(text.slice(skillPrefix.length).split('\n')[0]?.trim() ?? ''), text }]
   if (text.startsWith('<task-notification')) {
+    const fed = tagOf(text, 'summary') === stopHookFeedback ? mailBlocks.exec(text)?.[0] : undefined
+    if (fed !== undefined) return [{ ...base, type: Prompt, text: fed, from: { type: Mod, name: cmodPluginName }, images: [] }]
     const result = resultOf(text)
     const task = tagOf(text, 'task-id')
     const openedBy = tagOf(text, 'tool-use-id')

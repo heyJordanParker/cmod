@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type BoardCall, type Provided, type Session } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, startedMethod, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals, type TerminalRecord, NotTaken } from '../../src/runtime/interfaces.js'
-import { changeGapMs, deviceRestMs, deviceWaitMs, listenerMs } from '../../src/runtime/deadline.js'
+import { changeGapMs, deviceRestMs, deviceWaitMs, listenerMs, longestMs } from '../../src/runtime/deadline.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
@@ -3723,6 +3723,103 @@ function withoutProcess(id: string) {
   const { process: _listed, ...rest } = sessionNamed(id, true)
   return rest
 }
+
+function lostSessions() {
+  const state = { isBackground: true, said: [] as { readonly type: string; readonly at: string; readonly text: string }[] }
+  const watched = watchedMail()
+  const computer: Computer = {
+    ...noSessions,
+    ...watched.mailbox,
+    session: (session) => sessionNamed(session, true),
+    status: (session) => ({ process: { ...sessionNamed(session, true).process!, status: 'ready' as const, hasBackgroundWork: state.isBackground, isOwned: false } }),
+    read: () => state.said,
+  }
+  const served = servedComputer({}, {}, { computer })
+  const app = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const send = (text: string, type = 'prompt') => app.request(methodName(sessionsInterface, 'send'), ['builder', { type, text, from: { session: 'boss', title: 'cmod' } }])
+  const take = () => app.request<{ readonly text: string | null }>('$/take', { session: 'builder' })
+  const states = async () => (await served.computer.mail(SessionId.parse('builder'), {})).map((mail) => mail.state)
+  const lose = () => served.serve.unreached([SessionId.parse('builder')])
+  return { ...served, watched, state, app, send, take, states, lose }
+}
+
+const fromBoss = (id: number, text: string) => `<cmod-message from="boss" title="cmod" reply="cmod sessions send boss --reply-to ${id}">\n${text}\n</cmod-message>`
+
+test("a session whose cmod plugin is gone is handed its waiting messages through the hook of its turn's end while background work runs, and the conversation that shows them finishes them", async () => {
+  const { serve, app, send, take, states, lose, state, clock, watched } = lostSessions()
+  await send('Build it.')
+  await send('Then test it.')
+  const taken = take()
+  lose()
+
+  const { text } = await taken
+
+  expect(text).toBe(`${fromBoss(1, 'Build it.')}\n${fromBoss(2, 'Then test it.')}`)
+  expect(await states()).toEqual(['held', 'held'])
+  state.said.push({ type: 'prompt', at: new Date(clock.now()).toISOString(), text: text! })
+  clock.pass(acceptMs)
+  await watched.deliveredTimes(2)
+  await app.close()
+  serve.close()
+})
+
+test('a message the hook was handed that no conversation shows waits again once the longest wait passed', async () => {
+  const { serve, app, send, take, states, lose, clock, watched } = lostSessions()
+  await send('Build it.')
+  lose()
+  await take()
+  expect(await states()).toEqual(['held'])
+
+  clock.pass(longestMs)
+
+  await watched.stated('queued')
+  await app.close()
+  serve.close()
+})
+
+test('a hook is handed at most 8,000 characters at once, always whole messages, and the next hook gets the rest', async () => {
+  const { serve, app, send, take, lose } = lostSessions()
+  for (const letter of ['a', 'b', 'c']) await send(letter.repeat(3_000))
+  lose()
+
+  expect((await take()).text).toBe(`${fromBoss(1, 'a'.repeat(3_000))}\n${fromBoss(2, 'b'.repeat(3_000))}`)
+  expect((await take()).text).toBe(fromBoss(3, 'c'.repeat(3_000)))
+  await app.close()
+  serve.close()
+})
+
+test('a hook gets nothing where the cmod plugin reaches its session, and a newer hook or a plugin that comes back ends a waiting one with nothing', async () => {
+  const { serve, app, take, fetch } = lostSessions()
+  const older = take()
+  const newer = take()
+  expect(await older).toEqual({ text: null })
+
+  const plugin = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  await plugin.request('$/registerSession', { session: 'builder', project: '/work/app', cwd: '/work/app' })
+
+  expect(await newer).toEqual({ text: null })
+  expect(await take()).toEqual({ text: null })
+  await plugin.close()
+  await app.close()
+  serve.close()
+})
+
+test('a lost session with no background work, or with only a note waiting, hands its hook nothing and keeps the message', async () => {
+  const { serve, app, send, take, states, lose, state, clock } = lostSessions()
+  await send('The build is green.', 'note')
+  lose()
+  const taken = take()
+  state.isBackground = false
+  await send('Build it.')
+  expect(await states()).toEqual(['queued', 'queued'])
+
+  state.isBackground = true
+  clock.pass(1_000)
+
+  expect((await taken).text).toBe(`${fromBoss(1, 'The build is green.')}\n${fromBoss(2, 'Build it.')}`)
+  await app.close()
+  serve.close()
+})
 
 function sessionNamed(id: string, isRunning: boolean) {
   return { id: SessionId.parse(id), title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning, ...(isRunning ? { process: { pid: 1, startedAt: '2026-11-20T10:00:00.000Z' } } : {}) }

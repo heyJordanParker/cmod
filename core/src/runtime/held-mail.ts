@@ -33,7 +33,7 @@ const parsed = (line: string): Row | undefined => {
 const bodyOf = (labelled: string) => labelled.slice(labelled.indexOf('>') + 1).replace(new RegExp(`</${mailTag}>[^]*$`), '').trim()
 
 export function saysMail(said: readonly string[], mail: number, text: string): boolean {
-  if (!mailIdsIn(text).includes(mail)) return said.includes(text)
+  if (!mailIdsIn(text).includes(mail)) return said.some((each) => each === text || (mailIdsIn(each).includes(mail) && each.includes(text)))
   const line = mailLineOf(text)
   const body = bodyOf(text)
   return said.some((each) => (line !== undefined && each.split('\n').includes(line)) || (mailIdsIn(each).includes(mail) && each.includes(body)))

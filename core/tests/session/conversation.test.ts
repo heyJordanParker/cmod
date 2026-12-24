@@ -271,6 +271,16 @@ test("each mod's note in a hook's row is a Note from that mod, and another plugi
   expect(withTexts(row, new Map([[1, 'Read and write.']]))).toEqual(['<demo_mod>\nsrc/CLAUDE.md is held.\n</demo_mod>\n\n<other_mod>\nRead and write.\n</other_mod>', 'from another plugin'])
 })
 
+test("mail that a hook of a turn's end handed over, as Claude Code writes its feedback, reads back as one Prompt from cmod", () => {
+  const conversation = createConversation(emptyConversation(s1))
+  const mail = '<cmod-message id="7">\nThe report.\n</cmod-message>\n<cmod-message id="8">\nThe second.\n</cmod-message>'
+  const content = `<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command "Stop": ${mail}\n\n</system-reminder>`
+
+  const fed = conversation.add(line({ type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content } }))
+
+  expect(fed.flatMap((change) => (change.type === Message ? [change.message] : []))).toMatchObject([{ type: Prompt, text: mail, from: { type: 'mod', name: 'cmod' } }])
+})
+
 test("mail the cmod plugin appended beside its one-line prompt reads back as one Prompt, the whole message from cmod", () => {
   const conversation = createConversation(emptyConversation(s1))
   const mail = '<cmod-message from="52e137af-0000-4000-8000-000000000001" title="Site worker" reply="cmod sessions send 52e137af --reply-to 8068">\nThe report.\nIts third line.\n</cmod-message>'
