@@ -1,7 +1,7 @@
 import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { hotkeyCommand, storeFolder } from '@cmodjs/core/src/records.js'
 import type { BoundKey, Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
-import { readdir } from 'node:fs/promises'
+import { readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isAdapterInstalled } from './adapters.js'
 import { recordNames } from './store.js'
@@ -150,14 +150,15 @@ export function configRoot(): Promise<string> {
   return withHarness('cmod', async (harness) => (await harness.configRoot()).path)
 }
 
-export type SyncedRules = { readonly linked: readonly { readonly mod: string; readonly folder: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]; readonly placed: readonly string[]; readonly removed: readonly string[]; readonly watched: readonly string[] }
+export type SyncedRules = { readonly linked: readonly { readonly mod: string; readonly folder: string; readonly source: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]; readonly placed: readonly string[]; readonly removed: readonly string[]; readonly watched: readonly string[] }
 
 // Links each installed mod's rules into the harness's rules folders, and the rules of each of `folders`, a mod loaded from its folder.
 export async function syncRules(project: string, folders: readonly { readonly mod: string; readonly root: string }[] = []): Promise<SyncedRules> {
   const names = (await recordNames()).filter((name) => !folders.some(({ mod }) => mod === name))
   const mods = [...names.map((name) => ({ name })), ...folders.map(({ mod, root }) => ({ name: mod, folder: { path: root } }))]
   const synced = await withHarness('cmod rules', (harness) => harness.linkRules({ path: project }, mods))
-  return { linked: synced.linked.map(({ mod, folder, rules }) => ({ mod, folder: folder.path, rules })), placed: synced.placed, removed: synced.removed, watched: synced.watched.map(({ path }) => path) }
+  const linked = await Promise.all(synced.linked.map(async ({ mod, folder, rules }) => ({ mod, folder: folder.path, source: await realpath(folder.path).catch(ifMissing(folder.path)), rules })))
+  return { linked, placed: synced.placed, removed: synced.removed, watched: synced.watched.map(({ path }) => path) }
 }
 
 // The combos the harness binds to the hotkeys of a mod now. Binding the mod's hotkeys again replaces them all.
