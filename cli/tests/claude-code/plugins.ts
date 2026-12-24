@@ -1,18 +1,33 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { join, posix } from 'node:path'
-import type { Folder, Project } from '@cmodjs/core/src/agent.js'
-import type { Plugin, PluginChange, PluginSource, TextFile } from '@cmodjs/core/src/plugins.js'
-import { isObject } from '@cmodjs/core/src/records.js'
-import { addClaudeApi, addMarketplace, changePlugin as change, cmodPluginEntry, configurePlugin as configure, installRelease, linkPlugin, listMarketplaces, loadRefusal, MissingDependency, readPluginList, releasesMarketplace, removeRelease, testPlugin, unlinkPlugin, validatePlugin, type InstalledPlugin } from '../../src/claude.js'
-import { readJson } from '../../src/files.js'
+import { applyEdits, modify, parse } from 'jsonc-parser'
+import { optionsOf } from '@cmodjs/core/src/options.js'
+import type { File, Folder, Project } from '@cmodjs/core/src/agent.js'
+import type { JsonValue } from '@cmodjs/core/src/harness.js'
+import type { BoundKey, LinkedRules, Plugin, PluginChange, PluginSource, SettingChange, TextFile } from '@cmodjs/core/src/plugins.js'
+import { boundCombos, isObject } from '@cmodjs/core/src/records.js'
+import { addClaudeApi, addMarketplace, changePlugin as change, cmodPluginEntry, installedCopyFromFiles, configurePlugin as configure, installRelease, linkPlugin, listMarketplaces, loadRefusal, MissingDependency, readPluginList, releasesMarketplace, removeRelease, testPlugin, unlinkPlugin, validatePlugin, type InstalledPlugin } from '../../src/claude.js'
+import { indentation, readJson, readText, writeAtomically } from '../../src/files.js'
 import { testFiles } from '../../src/commands/check.js'
 import { readPlugin } from '../../src/plugin.js'
-import { turnOnUpdates, updatesToTurnOnFor } from '../../src/settings.js'
+import { manifestOptions } from '../../src/commands/install.js'
+import { syncRules } from '../../src/rules.js'
+import { bindKeys as addKeys, changeSettings as writeSettings, configRoot as configFolder, keybindingsPath, linkedPlugins, modBindings, restoreSettings, settingsFileOf, settingsPath, turnOnUpdates, unbindKeys, updatesToTurnOnFor } from '../../src/settings.js'
 
 // The plugin methods of the test adapter, which run the fake `claude` program as cmod-claude-code runs the real one.
 
 const marketplaceOf = (id: string) => id.slice(id.lastIndexOf('@') + 1)
+
+// The values the person set for a plugin's declared options, secrets left out, as cmod-claude-code lists them.
+async function personOptions({ id, installPath }: InstalledPlugin): Promise<Record<string, JsonValue>> {
+  const settings: unknown = parse((await readText(settingsPath())) ?? '{}')
+  const configs = isObject(settings) && isObject(settings['pluginConfigs']) ? settings['pluginConfigs'][id] : undefined
+  const given = isObject(configs) ? configs['options'] : undefined
+  if (!isObject(given)) return {}
+  const declared = optionsOf(await manifestOptions(installPath))
+  return Object.fromEntries(Object.entries(given).filter(([key]) => declared[key] !== undefined && declared[key].type !== 'secret')) as Record<string, JsonValue>
+}
 
 const planOf = async (installed: InstalledPlugin): Promise<Plugin> => ({
   id: installed.id,
@@ -26,8 +41,20 @@ const planOf = async (installed: InstalledPlugin): Promise<Plugin> => ({
   isAutoUpdated: installed.scope === 'session' || installed.isLinked || (await updatesToTurnOnFor(marketplaceOf(installed.id))) === undefined,
   errors: installed.errors,
   unsatisfied: installed.unsatisfied,
-  options: {},
+  options: await personOptions(installed),
 })
+
+// A plugin Claude Code's own files install, which the fixed list of the fake `claude` does not show.
+async function heldByFiles(listed: readonly InstalledPlugin[]): Promise<Plugin[]> {
+  const held = await readJson(join(configFolder(), 'plugins', 'installed_plugins.json'))
+  const entries = isObject(held) && isObject(held['plugins']) ? Object.entries(held['plugins']) : []
+  return Promise.all(
+    entries
+      .filter(([id]) => !listed.some((each) => each.id === id))
+      .flatMap(([id, found]) => (Array.isArray(found) ? found.filter(isObject).map((entry) => ({ id, installPath: String(entry['installPath']), version: String(entry['version']) })) : []))
+      .map(async ({ id, installPath, version }): Promise<Plugin> => ({ id, name: id.slice(0, id.lastIndexOf('@')), version, origin: 'installed', source: null, folder: { path: installPath }, project: null, isEnabled: true, isAutoUpdated: (await updatesToTurnOnFor(marketplaceOf(id))) === undefined, errors: [], unsatisfied: [], options: {} })),
+  )
+}
 
 const installedHere = new Map<string, Plugin>()
 
@@ -36,6 +63,10 @@ export async function plugins(folder?: { readonly path: string }): Promise<Plugi
   return [
     ...builtIn.map((each): Plugin => ({ id: each.id, name: each.name, version: '', origin: 'builtIn', source: null, folder: null, project: null, isEnabled: each.enabled, isAutoUpdated: false, errors: [], unsatisfied: [], options: {} })),
     ...(await Promise.all(installed.map(planOf))),
+    ...(await heldByFiles(installed)),
+    ...(await linkedPlugins())
+      .filter((each) => !installed.some((listed) => listed.id === each.id))
+      .map((each): Plugin => ({ id: each.id, name: each.id.slice(0, each.id.lastIndexOf('@')), version: '', origin: 'linked', source: { type: 'folder', folder: { path: each.folder } }, folder: { path: each.folder }, project: null, isEnabled: false, isAutoUpdated: false, errors: ['It is linked, but claude plugin list does not show it.'], unsatisfied: [], options: {} })),
     ...(await Promise.all([...installedHere.values()].filter((each) => !installed.some((listed) => listed.id === each.id)).map(async (each) => ({ ...each, isAutoUpdated: (await updatesToTurnOnFor(marketplaceOf(each.id))) === undefined })))),
   ]
 }
@@ -121,6 +152,13 @@ export async function changePlugin(given: PluginChange): Promise<Plugin | null> 
 
 export async function configurePlugin(plugin: Plugin, options: Readonly<Record<string, string | null>>): Promise<null> {
   await configure(plugin.id, Object.fromEntries(Object.entries(options).filter((entry): entry is [string, string] => entry[1] !== null)), plugin.origin === 'session' && plugin.source?.type === 'folder' ? [plugin.source.folder.path] : [])
+  const unset = Object.keys(options).filter((key) => options[key] === null)
+  const text = unset.length === 0 ? undefined : await readText(settingsPath())
+  if (text === undefined) return null
+  const configs = parse(text) as unknown
+  const given = isObject(configs) && isObject(configs['pluginConfigs']) && isObject(configs['pluginConfigs'][plugin.id]) ? (configs['pluginConfigs'][plugin.id] as Record<string, unknown>)['options'] : undefined
+  const next = unset.filter((key) => isObject(given) && Object.hasOwn(given, key)).reduce((current, key) => applyEdits(current, modify(current, ['pluginConfigs', plugin.id, 'options', key], undefined, { formattingOptions: indentation(current) })), text)
+  if (next !== text) await writeAtomically(settingsPath(), next)
   return null
 }
 
@@ -153,4 +191,38 @@ export async function types(checkout: Folder): Promise<TextFile[]> {
   })
   const files = (await readdir(folder, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
   return Promise.all(files.map(async (entry) => ({ path: posix.join('.claude-plugin/types', posix.relative(folder, join(entry.parentPath, entry.name))), text: await readFile(join(entry.parentPath, entry.name), 'utf8') })))
+}
+
+// The settings, hotkeys, and rules methods of the test adapter, over the same files cmod-claude-code writes.
+export async function changeSettings(mod: Pick<Plugin, 'name'>, changes: readonly SettingChange[]): Promise<File[]> {
+  if (changes.length === 0) {
+    await restoreSettings(mod.name)
+    return []
+  }
+  const written = changes.map(({ key, value, in: source, project }) => ({ file: settingsFileOf(source, project.path, key), key, value }))
+  await writeSettings(mod.name, written)
+  return written.map(({ file }) => ({ path: file }))
+}
+
+export async function hotkeys(): Promise<BoundKey[]> {
+  return [...boundCombos(parse((await readText(keybindingsPath())) ?? '{}'))].map(([command, combo]) => ({ combo, command }))
+}
+
+export async function bindKeys(mod: Pick<Plugin, 'name'>, keys: readonly BoundKey[]): Promise<{ bound: BoundKey[]; kept: BoundKey[] }> {
+  const wanted = Object.fromEntries(keys.map(({ combo, command }) => [combo, command]))
+  const current = await modBindings(mod.name, wanted)
+  await unbindKeys(Object.fromEntries(Object.entries(current).filter(([combo, command]) => wanted[combo] !== command)))
+  const { bound } = await addKeys(wanted)
+  return { bound: keys.filter(({ combo, command }) => bound[combo] === command), kept: keys.filter(({ combo }) => bound[combo] === undefined) }
+}
+
+export async function linkRules(project: Project, mods: readonly { readonly name: string; readonly folder?: Folder }[]): Promise<{ linked: LinkedRules[]; placed: string[]; removed: string[]; watched: (File | Folder)[] }> {
+  const own = mods.find(({ folder }) => folder !== undefined)
+  const root = own?.folder === undefined ? undefined : ((await installedCopyFromFiles(own.name)) ?? own.folder.path)
+  const { linked, placed, removed, watched } = await syncRules(project.path, [], own === undefined || root === undefined ? undefined : { mod: own.name, root })
+  return { linked: linked.map(({ mod, folder, rules }) => ({ mod, folder: { path: folder }, rules: [...rules] })), placed: [...placed], removed: [...removed], watched: watched.map((path) => ({ path })) }
+}
+
+export function configRoot(): Folder {
+  return { path: configFolder() }
 }

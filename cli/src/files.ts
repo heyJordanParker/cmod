@@ -1,5 +1,6 @@
 import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { existsSync, realpathSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 import type { FileSystem } from '@cmodjs/core/src/runtime/files.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 
@@ -75,4 +76,14 @@ export const nodeFiles: FileSystem = {
     const [found, linked] = await Promise.all([stat(path), lstat(path)])
     return { kind: kindOf(found), size: found.size, mtimeMs: found.mtimeMs, isLink: linked.isSymbolicLink(), ...(options?.resolve === true ? { realPath: await realpath(path) } : {}) }
   },
+}
+
+export function sameFolder(left: string, right: string): boolean {
+  const real = (folder: string) => (existsSync(folder) ? realpathSync(folder) : resolve(folder))
+  return real(left) === real(right)
+}
+
+export function indentation(text: string): { insertSpaces: boolean; tabSize: number; eol: string } {
+  const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? '  '
+  return { insertSpaces: !indent.startsWith('\t'), tabSize: indent.startsWith('\t') ? 1 : indent.length, eol: text.includes('\r\n') ? '\r\n' : '\n' }
 }

@@ -3,9 +3,8 @@ import { join, resolve } from 'node:path'
 import { isAtLeast, isObject, readRecord, readSteps, storeFolder, type Steps } from '@cmodjs/core/src/records.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { applyEdits, modify, parse } from 'jsonc-parser'
-import { readJson, readText, type WriteText } from './files.js'
+import { indentation, readJson, readText, type WriteText } from './files.js'
 import { bunArgv, capture, run } from './process.js'
-import { indentation } from './settings.js'
 
 export type Plugin = {
   root: string

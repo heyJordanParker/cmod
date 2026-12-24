@@ -3,7 +3,7 @@ import { isObject } from '@cmodjs/core/src/records.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { optionValues } from '../claude.js'
-import { changedPlugin, configurePlugin, installedPlugins, withHarness, type InstalledPlugin } from '../harness-client.js'
+import { changedPlugin, configurePlugin, installedPlugins, turnOnUpdates, withHarness, type InstalledPlugin } from '../harness-client.js'
 import { readJson, tilde } from '../files.js'
 import { holdCmod } from '../hold.js'
 import { readDeclared, readPlugin, sourceOf, usesCmod } from '../plugin.js'
@@ -151,9 +151,5 @@ export async function installCmodPlugin(progress: Progress): Promise<boolean> {
 
 // The cmod plugin follows the releases of its marketplace, as the Claude Code adapter turns on for any plugin.
 export async function followUpdates(progress: Progress): Promise<void> {
-  const updated = await withHarness('cmod', async (harness) => {
-    const cmod = (await harness.plugins()).find((plugin) => plugin.id === 'cmod@cmod' && plugin.origin !== 'builtIn')
-    return cmod === undefined || cmod.isAutoUpdated ? undefined : harness.changePlugin({ type: 'autoUpdate', plugin: cmod })
-  })
-  if (updated?.isAutoUpdated) progress.succeed('cmod now updates automatically from the cmod marketplace. Turn it off in /plugin, Marketplaces.')
+  if (await turnOnUpdates('cmod', 'cmod')) progress.succeed('cmod now updates automatically from the cmod marketplace. Turn it off in /plugin, Marketplaces.')
 }

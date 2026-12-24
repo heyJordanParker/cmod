@@ -1,7 +1,8 @@
 import { parseArgs } from 'node:util'
+import type { JsonValue } from '@cmodjs/core/src/harness.js'
 import { isObject, readRecord, storeFolder } from '@cmodjs/core/src/records.js'
 import { readText, tilde } from '../files.js'
-import { changeSettings, settingsFileOf, type SettingsSource } from '../settings.js'
+import { withHarness } from '../harness-client.js'
 
 export const summary = "Change Claude Code settings for a mod, as its settings.user.update, settings.project.update, or settings.local.update does."
 
@@ -31,9 +32,9 @@ export async function run(argv: string[]): Promise<number> {
   const record = await readRecord(readText, storeFolder(process.env), name)
   if (record === undefined) throw new Error(`${name} is not set up. Run cmod install ${name} first.`)
   const project = values.project ?? process.cwd()
-  const changes = Object.entries(changed).map(([key, value]) => ({ file: settingsFileOf(source as SettingsSource, project, key), key, value }))
-  await changeSettings(name, changes)
-  for (const { file, key } of changes) process.stdout.write(`Changed ${key} in ${tilde(file)} for ${name}.\n`)
+  const changes = Object.entries(changed).map(([key, value]) => ({ key, value: value as JsonValue, in: source as 'user' | 'project' | 'local', project: { path: project } }))
+  const files = await withHarness('cmod settings', (harness) => harness.changeSettings({ name }, changes))
+  for (const [index, { path }] of files.entries()) process.stdout.write(`Changed ${(changes[index] as { key: string }).key} in ${tilde(path)} for ${name}.\n`)
   return 0
 }
 

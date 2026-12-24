@@ -1,10 +1,9 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { developmentPath, readRecord, storeFolder } from '@cmodjs/core/src/records.js'
-import { installedPlugins } from './harness-client.js'
+import { installedPlugins, linkedFolders } from './harness-client.js'
 import { ifMissing, readJson, readText } from './files.js'
 import { capture, cmodArgv } from './process.js'
-import { linkedFolders } from './settings.js'
 import { recordNames } from './store.js'
 
 const realOf = (folder: string): string => (existsSync(folder) ? realpathSync(folder) : folder)

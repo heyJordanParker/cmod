@@ -8,7 +8,6 @@ import { home, ifMissing, readJson, readLink, readText, tilde, writeAtomically }
 import type { Plugin } from './plugin.js'
 import { capture, inLoginShell, isAlive, runStep } from './process.js'
 import type { Progress } from './progress.js'
-import { isLinked } from './settings.js'
 import { deleteSecrets, heldCmodVersion, isHolding, isLockHeld, lockHolder, storePath, takeLock } from './store.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 
@@ -244,11 +243,11 @@ async function scriptEntry(program: Program): Promise<string | undefined> {
   return typeof path === 'string' && /\.[cm]?[jt]sx?$/.test(path) ? join(program.folder, path) : undefined
 }
 
-export async function fetchProgram(plugin: Plugin, name: string, emit: (event: RunnerEvent) => void): Promise<void> {
+export async function fetchProgram(plugin: Plugin, name: string, emit: (event: RunnerEvent) => void, isLinked: boolean): Promise<void> {
   const built = linkedProgramPath(storeFolder(process.env), name, plugin.version)
-  const checkout = existsSync(built) || !(await isLinked(plugin.root)) ? undefined : await readProgram(plugin)
+  const checkout = existsSync(built) || !isLinked ? undefined : await readProgram(plugin)
   if (checkout?.name === name) await buildUnlessFailed(checkout, () => storeBuild(checkout, built, reporting(emit), process.env))
-  const target = await programOf(plugin, name)
+  const target = programOf(plugin, name, isLinked)
   if (!existsSync(target)) {
     if (plugin.repository === undefined) throw new Error(`${plugin.root}/.claude-plugin/plugin.json names no "repository", so cmod has no release to download ${name} from. Add "repository": "https://github.com/<owner>/<repo>".`)
     emit({ type: 'progress', done: 0, total: programSteps, label: `Downloading ${name} ${plugin.version}` })
@@ -287,10 +286,10 @@ export async function downloadBuild(release: string, name: string, target: strin
   }
 }
 
-export async function programOf(plugin: Plugin, name: string): Promise<string> {
+export function programOf(plugin: Plugin, name: string, isLinked: boolean): string {
   const released = programPath(storeFolder(process.env), name, plugin.version)
   const built = linkedProgramPath(storeFolder(process.env), name, plugin.version)
-  return existsSync(built) && (!existsSync(released) || (await isLinked(plugin.root))) ? built : released
+  return existsSync(built) && (!existsSync(released) || isLinked) ? built : released
 }
 
 function reporting(emit: (event: RunnerEvent) => void): Progress {

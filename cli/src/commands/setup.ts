@@ -1,17 +1,17 @@
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { copyFile, mkdir, rename, rm, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { formatEvent, hotkeyBindings, hotkeyCommand, isAtLeast, isProgramNewer, marketplaceOf, programModifiedMs, readRecord, recordPath, scriptPaths, scriptsSha256, storeFolder, writeRecord, type RunnerEvent } from '@cmodjs/core/src/records.js'
 import type { Hotkeys } from '@cmodjs/core/src/hotkeys.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
-import { installedPlugins, type InstalledPlugin } from '../harness-client.js'
+import { configRoot, installedPlugins, isLinked, modHotkeys, turnOnUpdates, withHarness, type InstalledPlugin } from '../harness-client.js'
 import { readPlugin, type Plugin } from '../plugin.js'
 import { runStep } from '../process.js'
 import { DownloadFailed, fetchProgram, folderEnvironment, moveDownloads, programOf, programsFolder, programSteps, refuseThisMachine, removeData, removeProgram, restoreProgram } from '../program.js'
 import { home, ifMissing, listFiles, readLink, readText, writeAtomically } from '../files.js'
 import { startProgress, type Progress } from '../progress.js'
-import { bindKeys, isAccountsOwn, isLinked, keybindingsPath, modBindings, turnOnUpdates, unbindKeys, updatesToTurnOnFor } from '../settings.js'
 import { approvals, approve, modLock, revokeApprovals, storePath, takeLock } from '../store.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 
@@ -80,7 +80,7 @@ async function copyToSetUp(folder: string): Promise<Plugin> {
   const copies = await installedPlugins(home())
   const root = installedOf(copies, given.name)
   if (root !== undefined) return readPlugin(root)
-  const bindsForSession = copies.some((copy) => copy.name === given.name && copy.origin === 'session') && !isAccountsOwn(keybindingsPath())
+  const bindsForSession = copies.some((copy) => copy.name === given.name && copy.origin === 'session') && !(await isAccountsOwn(join(await configRoot(), 'keybindings.json')))
   return given.steps.hotkeys === undefined || bindsForSession ? given : { ...given, steps: { ...given.steps, hotkeys: {} } }
 }
 
@@ -195,10 +195,10 @@ async function checkSetup(plugin: Plugin): Promise<SetupState> {
   const store = storeFolder(process.env)
   const record = await readRecord(readText, store, plugin.name)
   const modifiedMs = record === undefined ? undefined : await programModifiedMs(async (path) => (await stat(path).catch(ifMissing(undefined)))?.mtimeMs, store, record)
-  const isProgramLinked = record?.program == null || (await readLink(join(programsFolder(), record.program))) === (await programOf(plugin, record.program))
+  const isProgramLinked = record?.program == null || (await readLink(join(programsFolder(), record.program))) === programOf(plugin, record.program, await isLinked(plugin.root))
   const isCurrent = record !== undefined && record.root === plugin.root && record.version === plugin.version && record.scriptsSha256 === sha256 && record.harness === (plugin.steps.harness ?? null) && !isProgramNewer(record, modifiedMs) && isProgramLinked
   const approved = await approvals(plugin.name)
-  return { sha256, isCurrent, approving: items.filter((item) => !approved.includes(item)), updates: await updatesToTurnOnFor(marketplaceOf(plugin.root, plugin.name)) }
+  return { sha256, isCurrent, approving: items.filter((item) => !approved.includes(item)), updates: marketplaceOf(plugin.root, plugin.name) }
 }
 
 async function runSetup(plugin: Plugin, emit: (event: RunnerEvent) => void): Promise<number> {
@@ -227,7 +227,7 @@ async function setUpMod(plugin: Plugin, state: SetupState, hold: SignalHold, emi
   const previous = await readRecord(readText, store, plugin.name)
   const previousProgram = program === undefined ? undefined : await readLink(join(programsFolder(), program))
   await moveDownloads(plugin.name)
-  if (program !== undefined) await fetchProgram(plugin, program, emit)
+  if (program !== undefined) await fetchProgram(plugin, program, emit, await isLinked(plugin.root))
   const counted = program === undefined ? 0 : programSteps
   const folder = storePath('uninstall', plugin.name)
   const staged = `${folder}.tmp`
@@ -262,11 +262,13 @@ async function setUpMod(plugin: Plugin, state: SetupState, hold: SignalHold, emi
       if (existsSync(folder)) await rename(folder, replaced)
       await rename(staged, folder)
     }
-    before = await modBindings(plugin.name, previous?.keys ?? {})
-    await unbindKeys(before)
-    const keys = await bindKeys(keptBindings(plugin.name, plugin.steps.hotkeys ?? {}, before))
-    bound = keys.bound
-    for (const text of keys.kept) emit({ type: 'log', text })
+    const keys = await withHarness('cmod setup', async (harness) => {
+      before = Object.fromEntries((await modHotkeys(harness, plugin.name)).map(({ combo, command }) => [combo, command]))
+      const wanted = keptBindings(plugin.name, plugin.steps.hotkeys ?? {}, before)
+      return harness.bindKeys({ name: plugin.name }, Object.entries(wanted).map(([combo, command]) => ({ combo, command })))
+    })
+    bound = Object.fromEntries(keys.bound.map(({ combo, command }) => [combo, command]))
+    for (const { combo, command } of keys.kept) emit({ type: 'log', text: `${combo} already runs something else, so it stays, and the ${command.replace('--', ' hotkey ')} has no combo. Pick one for it in Settings.` })
     await writeRecord(writeAtomically, store, {
       name: plugin.name,
       version: plugin.version,
@@ -282,14 +284,12 @@ async function setUpMod(plugin: Plugin, state: SetupState, hold: SignalHold, emi
       installedBy: { session: SessionId.is(process.env['CLAUDE_CODE_SESSION_ID']) ? process.env['CLAUDE_CODE_SESSION_ID'] : null, pid: process.ppid },
     })
     isRecorded = true
-    if (state.updates !== undefined) {
-      await turnOnUpdates(state.updates)
+    if (state.updates !== undefined && (await turnOnUpdates(plugin.name, state.updates))) {
       emit({ type: 'log', text: `${plugin.name} now updates automatically from the ${state.updates} marketplace. Turn it off in /plugin, Marketplaces.` })
     }
   } finally {
     if (!isRecorded) {
-      await unbindKeys(bound)
-      await bindKeys(before)
+      await withHarness('cmod setup', (harness) => harness.bindKeys({ name: plugin.name }, Object.entries(before).map(([combo, command]) => ({ combo, command }))))
       if (program !== undefined) await restoreProgram(program, previousProgram)
       if (previous === undefined) await rm(folder, { recursive: true, force: true })
     }
@@ -341,4 +341,10 @@ async function saveUninstall(plugin: Plugin, folder: string): Promise<boolean> {
 export function noteNextStep(plugin: Plugin, progress: Progress, isCmodNew = false): void {
   if (isCmodNew) progress.note(`Start Claude Code to use ${plugin.name}. In a session that is already open, run /reload-plugins once, so it loads the cmod plugin and ${plugin.name}.`)
   else progress.note(`Start Claude Code to use ${plugin.name}. A session that is already running loads it once you press Reload in its Plugins changed toast.`)
+}
+
+// Whether a file is the account's own in Claude Code's folder, by real path, since it is often a link into a dotfiles folder.
+async function isAccountsOwn(path: string): Promise<boolean> {
+  const real = (file: string): string => (existsSync(file) ? realpathSync(file) : join(real(dirname(file)), basename(file)))
+  return real(resolve(path)) === real(join(userInfo().homedir, '.claude', basename(path)))
 }

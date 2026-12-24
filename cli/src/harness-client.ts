@@ -1,9 +1,11 @@
 import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
-import type { Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
+import { hotkeyCommand } from '@cmodjs/core/src/records.js'
+import type { BoundKey, Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isAdapterInstalled } from './adapters.js'
-import { ifMissing } from './files.js'
+import { recordNames } from './store.js'
+import { ifMissing, sameFolder } from './files.js'
 import { cmodArgv } from './process.js'
 import { reachServe, waitForServe, withScript } from './script.js'
 
@@ -98,7 +100,7 @@ export async function releaseRefusal(root: string): Promise<string | undefined> 
 // Claude Code stops a validation at its own time or memory limit, which a loaded computer reaches, and the adapter says it did not finish.
 export const isValidatorUnfinished = (error: unknown): error is Error => error instanceof Error && error.message.includes('claude plugin validate did not finish in')
 
-export type InstalledPlugin = { id: string; name: string; version: string; origin: Plugin['origin']; projectPath?: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
+export type InstalledPlugin = { id: string; name: string; version: string; origin: Plugin['origin']; projectPath?: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[]; options: Record<string, unknown> }
 
 export const installedFrom = (plugin: Plugin): InstalledPlugin => ({
   id: plugin.id,
@@ -111,6 +113,7 @@ export const installedFrom = (plugin: Plugin): InstalledPlugin => ({
   installPath: plugin.folder?.path ?? '',
   errors: [...plugin.errors],
   unsatisfied: [...plugin.unsatisfied],
+  options: { ...plugin.options },
 })
 
 // The plugins Claude Code holds, built in ones left out, as the adapter lists them for the folder.
@@ -123,5 +126,43 @@ export function configurePlugin(id: string, installPath: string, values: Readonl
     const held = (await harness.plugins()).find((plugin) => plugin.id === id && plugin.origin !== 'builtIn')
     const plugin: Plugin = held ?? { id, name: id.slice(0, id.lastIndexOf('@')), version: '', origin: id.endsWith('@inline') ? 'session' : 'installed', source: id.endsWith('@inline') ? { type: 'folder', folder: { path: installPath } } : null, folder: { path: installPath }, project: null, isEnabled: true, isAutoUpdated: false, errors: [], unsatisfied: [], options: {} }
     await harness.configurePlugin(plugin, values)
+  })
+}
+
+// The folders of the checkouts the harness holds as linked, which cmod link put there.
+export async function linkedFolders(): Promise<string[]> {
+  return withHarness('cmod', async (harness) => (await harness.plugins()).flatMap((plugin) => (plugin.origin === 'linked' && plugin.folder !== null ? [plugin.folder.path] : [])))
+}
+
+export async function isLinked(folder: string): Promise<boolean> {
+  return (await linkedFolders()).some((entry) => sameFolder(entry, folder))
+}
+
+// The folder the harness keeps its own settings in.
+export function configRoot(): Promise<string> {
+  return withHarness('cmod', async (harness) => (await harness.configRoot()).path)
+}
+
+export type SyncedRules = { readonly linked: readonly { readonly mod: string; readonly folder: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]; readonly placed: readonly string[]; readonly removed: readonly string[]; readonly watched: readonly string[] }
+
+// Links each installed mod's rules into the harness's rules folders, and the rules of `own`, a mod no install record names.
+export async function syncRules(project: string, own?: { readonly mod: string; readonly root: string }): Promise<SyncedRules> {
+  const names = (await recordNames()).filter((name) => name !== own?.mod)
+  const mods = [...names.map((name) => ({ name })), ...(own === undefined ? [] : [{ name: own.mod, folder: { path: own.root } }])]
+  const synced = await withHarness('cmod rules', (harness) => harness.linkRules({ path: project }, mods))
+  return { linked: synced.linked.map(({ mod, folder, rules }) => ({ mod, folder: folder.path, rules })), placed: synced.placed, removed: synced.removed, watched: synced.watched.map(({ path }) => path) }
+}
+
+// The combos the harness binds to the hotkeys of a mod now. Binding the mod's hotkeys again replaces them all.
+export async function modHotkeys(harness: HarnessClient, mod: string): Promise<BoundKey[]> {
+  return (await harness.hotkeys()).filter(({ command }) => command.startsWith(hotkeyCommand(mod, '')))
+}
+
+// Turns on automatic updates for an installed plugin of a marketplace that the harness updates by hand, and answers whether it did.
+export function turnOnUpdates(name: string, marketplace: string): Promise<boolean> {
+  return withHarness('cmod', async (harness) => {
+    const held = (await harness.plugins()).find((plugin) => plugin.id === `${name}@${marketplace}` && plugin.origin === 'installed')
+    if (held === undefined || held.isAutoUpdated) return false
+    return (await harness.changePlugin({ type: 'autoUpdate', plugin: held }))?.isAutoUpdated === true
   })
 }

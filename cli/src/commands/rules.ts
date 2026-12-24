@@ -1,7 +1,6 @@
 import { parseArgs } from 'node:util'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
-import { syncRules } from '../rules.js'
-import { installedCopyFromFiles } from '../claude.js'
+import { syncRules } from '../harness-client.js'
 
 export const summary = "Link each mod's rules into Claude Code's rules folder."
 
@@ -25,8 +24,7 @@ export async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { project: { type: 'string' }, plugin: { type: 'string' }, json: { type: 'boolean', default: false } } })
   const [action = 'sync', ...rest] = positionals
   if (action !== 'sync' || rest.length > 0) throw new Error(`cmod rules takes sync.\n\n${help}`)
-  const root = values.plugin === undefined ? undefined : ((await installedCopyFromFiles(cmodPluginName)) ?? values.plugin)
-  const synced = await syncRules(values.project ?? process.cwd(), [], root === undefined ? undefined : { mod: cmodPluginName, root })
+  const synced = await syncRules(values.project ?? process.cwd(), values.plugin === undefined ? undefined : { mod: cmodPluginName, root: values.plugin })
   process.stdout.write(values.json ? `${JSON.stringify(synced)}\n` : synced.linked.map(({ mod, folder, rules }) => `${mod}  ${folder}  ${rules.map((rule) => rule.name).join(', ')}\n`).join(''))
   return 0
 }
