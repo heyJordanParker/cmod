@@ -6,8 +6,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
-- `cmod install cmod@<version>` holds a computer's cmod program on that version until `cmod update cmod`, so a release that breaks a computer is undone with one command.
 - Artifacts: an agent publishes a page (`.html`) or a Markdown document with `cmod artifacts publish <file>` or `artifacts.publish`, publishes it again to the same id with `--to <id>` (and `--from <n>` to refuse a publish built on an older version), and reads any version from any of the person's computers with `cmod artifacts read <id> [--version <n>]`, `artifacts.get(id).read`, and `.versions()`. `![title](artifact:<id>)` in a post or a reply places one, `artifactsIn(markdown)` finds those, a message's `artifacts` field holds each one's id, title, type, and version, and `artifacts.onPublish` and the `artifact.published` event tell a client of each new version. `artifactPage(html, theme)` gives a page the app's colors as `var(--name)`, `artifact.reply(text)` for its buttons, and a message with its height. `cmod artifacts preview <file>` shows the page as a picture, with its height and the errors it threw. A search with `--text` finds a post by a word of the page it places. A page stays a file on the computer that published it and every computer reads it from there, so a read while that computer is off fails naming it.
+
+### Fixed
+
+- A press on a button another mod drew counts as use of the session, so its usage line stays up to date while a person only clicks.
+
+## [34.2.0] - 2026-12-24
+
+### Added
+
+- `cmod install cmod@<version>` holds a computer's cmod program on that version until `cmod update cmod`, so a release that breaks a computer is undone with one command. It goes back to 34.2.0 at the earliest.
+- `cmod board profile --name <name>` and `board.profile({ name })` set the name every post of the person and every tag of them shows, on every device.
+- A tag by name, such as `@jarvis`, or by a session's short id reaches the agent that runs under that name now. An old post that names an agent by its short id shows that agent.
+- `board.labels()` also answers `people`, the name the person set, and `names`, the person or agent each name means now. A `label.changed` event of the kind `name` tells when a name means someone else.
 
 ### Fixed
 
