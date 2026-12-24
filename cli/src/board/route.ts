@@ -41,6 +41,7 @@ export type BoardSessions = {
   readonly knownAgentOf?: (session: string) => string | undefined
   readonly handleOf?: (agent: string) => string | undefined
   readonly agentsNewest?: () => readonly KnownAgent[]
+  readonly loadTitles?: (agents: readonly string[]) => Promise<void>
   readonly agentOfShort?: (short: string) => string | undefined
   readonly isRunning?: (session: string) => boolean
   readonly agentRecords?: (sinceMs: number) => readonly (readonly [session: string, agent: string, atMs: number])[]
@@ -96,7 +97,7 @@ const queuedSeq = 'board-queued'
 
 const queueRetryMs = 1000
 
-const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null) => {
+const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, agentOfShort?: (short: string) => string | undefined) => {
   const owner = userInfo().username
   const known = new Map<string, { readonly author: Author; readonly at: number }>()
   const author = (actor: string): Author => {
@@ -110,7 +111,7 @@ const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: (
     if (title !== undefined) known.set(actor, { author: named, at: now() })
     return named
   }
-  return Object.assign(author, { forget: (actor: string) => known.delete(actor) })
+  return Object.assign(author, { forget: (actor: string) => known.delete(actor), agentOfShort })
 }
 
 export type ReadBoard = Pick<InterfaceProvider<typeof boardInterface>, 'thread' | 'threads' | 'tasksList' | 'inboxItems' | 'schedules'>
@@ -145,7 +146,7 @@ export async function readBoard(options: { readonly store: string; readonly devi
 
 export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
-  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName())
+  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName(), sessions.agentOfShort)
   const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session))
   const taken = new Map<string, readonly { readonly post: string; readonly text: string }[]>()
   const mentionedIn = (message: Message, known: readonly string[]) =>
@@ -207,6 +208,18 @@ export function openBoard(options: BoardOptions): ServedBoard {
     held = { directory, at: now() }
     return directory
   }
+  let titlesLoaded: Promise<void> | undefined
+  const hasName = /(?<![\w@./-])@[a-z0-9]/i
+  const titlesReady = (): Promise<void> => {
+    titlesLoaded ??= (sessions.loadTitles?.((sessions.agentsNewest?.() ?? []).map((known) => known.agent)) ?? Promise.resolve()).then(() => {
+      held = undefined
+    }, (error: unknown) => {
+      titlesLoaded = undefined
+      options.report(error)
+    })
+    return titlesLoaded
+  }
+  const ready = (text: string): Promise<void> => (hasName.test(text) ? titlesReady() : Promise.resolve())
   const resolved = (word: string): string | undefined => {
     const key = word.toLowerCase()
     if (/^[0-9a-f]{8}$/.test(key)) {
@@ -345,7 +358,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let hasScheduler = false
   const closing = new AbortController()
   const opened = (async () => {
-    engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, resolve: resolved, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(sessions.works === undefined ? {} : { works: sessions.works }) })
+    engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, resolve: resolved, ready, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(sessions.works === undefined ? {} : { works: sessions.works }) })
     isEngineSet = true
     inbox = createInbox({ stream: engine.stream, store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), postKeys: engine.postKeys, authorOf, canon, report, changed: (reader, thread, change) => options.told?.(aliases.out({ cursor: cursorText({}), type: 'inbox.changed', createdAt: new Date(now()).toISOString(), payload: { thread, change, reader }, actor: boardActor })) })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: sessions.holds, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
@@ -613,6 +626,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   }
 
   const labelsNow = async () => {
+    await titlesReady()
     namesSent ??= directoryNow().names
     return labelsOf(
       engine.holders().flatMap((holder) => engine.logOf(holder) ?? []).map((log) => ({ log, authorOf })),

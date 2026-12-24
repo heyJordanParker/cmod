@@ -1,9 +1,11 @@
 import type { BoardEvent, BoardMessage, BoardReference } from '@cmodjs/core/src/mod.js'
-import { fallbackOf, references, threadLabel } from '@cmodjs/core/src/references.js'
+import { fallbackOf, references, threadLabel, type FoundReference } from '@cmodjs/core/src/references.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { keyOf, viewOf } from './blockers.js'
 import { person } from './identity.js'
 import type { BoardEntry, Log, Message } from './record.js'
+
+export type AuthorOf = ((actor: string) => Author) & { readonly agentOfShort?: ((short: string) => string | undefined) | undefined }
 
 export type Author = { readonly kind: string; readonly handle: string; readonly name: string; readonly avatar: string | null }
 
@@ -68,14 +70,31 @@ export function titlesIn(logs: () => Iterable<Log>): Titles {
   }
 }
 
-function referencesOf(text: string, authorOf: (actor: string) => Author, titleOf: Titles): BoardReference[] {
-  return references(text).map((found) => {
+const bareShortId = /(?<![\w@./-])@([0-9a-f]{8})(?![\w-])/g
+
+/** A short session id written after `@` and never stored as a tag, as an agent, where the Board finds the session. Text in code stays text. */
+function shortIdsIn(text: string, agentOfShort: ((short: string) => string | undefined) | undefined): FoundReference[] {
+  if (agentOfShort === undefined) return []
+  let offset = 0
+  return text.split(/(```[\s\S]*?```|`[^`]*`)/).flatMap((part, index) => {
+    const start = offset
+    offset += part.length
+    if (index % 2 === 1) return []
+    return [...part.matchAll(bareShortId)].flatMap((match): FoundReference[] => {
+      const agent = agentOfShort(match[1] as string)
+      return agent === undefined ? [] : [{ kind: 'agent', id: agent, start: start + match.index, end: start + match.index + match[0].length }]
+    })
+  })
+}
+
+function referencesOf(text: string, authorOf: AuthorOf, titleOf: Titles): BoardReference[] {
+  return [...references(text), ...shortIdsIn(text, authorOf.agentOfShort)].sort((left, right) => left.start - right.start).map((found) => {
     const known = found.kind === 'agent' ? authorOf(`person+${found.id}`).name : found.kind === 'person' ? authorOf(person).name : found.kind === 'thread' ? titleOf(found.id) : found.id
     return { ...found, label: known === undefined || known === '' ? fallbackOf(found) : known }
   })
 }
 
-export function messageView(message: Message, authorOf: (actor: string) => Author, titleOf: Titles): BoardMessage {
+export function messageView(message: Message, authorOf: AuthorOf, titleOf: Titles): BoardMessage {
   return {
     id: message.id,
     channel: message.channel,

@@ -29,6 +29,7 @@ export type BoardOptions = {
   readonly authorOf: (actor: string) => Author
   readonly canon?: (actor: string) => string
   readonly resolve?: (word: string) => string | undefined
+  readonly ready?: (text: string) => Promise<void>
   readonly statusesOf?: (thread: string) => ThreadStatus[]
   readonly onWrite: (holder: Holder, entries: readonly BoardEntry[], isOwn: boolean) => Promise<void>
   readonly report?: (error: unknown) => void
@@ -318,6 +319,7 @@ export function createLocalBoard(options: BoardOptions) {
   })
 
   const send = async (acting: Acting, target: { readonly channel: string } | { readonly re: string }, input: PostInput, schedule?: { readonly id: string; readonly n: number }): Promise<Message> => {
+    await options.ready?.(input.text)
     if ('channel' in target) {
       postable(target.channel)
       const place = heldOf(device)
@@ -698,14 +700,15 @@ export function createLocalBoard(options: BoardOptions) {
       return view(replied)
     },
 
-    async edit(as: string | null, id: string, text: string, options?: { readonly revision?: number }) {
+    async edit(as: string | null, id: string, text: string, editing?: { readonly revision?: number }) {
+      await options.ready?.(text)
       const { acting } = caller(as)
       const place = heldFor(id)
       const message = messageIn(place.log, id)
       const given = textOf(text)
       const isOwner = message.by.principal === acting.by.principal && (acting.by.actor === acting.by.principal || acting.by.actor === message.by.actor)
       if (!isOwner && !(message.task !== undefined && assignedTo(message.task, acting.by))) return refuse('forbidden', 403, "only the author, or the thread's assignee for its opening post, can edit a message")
-      if (options?.revision !== undefined && options.revision !== message.revision) return refuse('revision_conflict', 409, `#${id} was edited since revision ${options.revision}: it's at ${message.revision}`)
+      if (editing?.revision !== undefined && editing.revision !== message.revision) return refuse('revision_conflict', 409, `#${id} was edited since revision ${editing.revision}: it's at ${message.revision}`)
       const root = rootOf(place.log, id) as Message
       const edited: Written = { type: 'message.edited', payload: { id, thread: root.id, text: settled(place.log, given), by: acting.by } }
       const { set, unset } = hashtagChanges(given, message.labels)
