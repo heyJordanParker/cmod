@@ -161,7 +161,7 @@ test('cmod update updates a copy a checkout turned on for its own folder in that
   const result = await cmod(home, 'update', 'demo')
 
   expect([result.exitCode, result.stderr]).toEqual([0, ''])
-  expect((await readFile(join(home, 'claude-calls'), 'utf8')).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update demo@Developer-linked --json', 'plugin update demo@Developer-linked --scope local --json'])
+  expect((await readFile(join(home, 'claude-calls'), 'utf8')).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update demo@Developer-linked --scope user --json', 'plugin update demo@Developer-linked --scope local --json'])
 })
 
 test("unlink sets up the installed copy cmod link turned off, so the mod keeps its data and its uninstall step never runs", async () => {
