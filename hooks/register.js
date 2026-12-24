@@ -221,9 +221,20 @@ async function programModifiedMs(modifiedMs, store, record) {
 function isProgramNewer(record, programModifiedMs) {
   return record.program !== null && (programModifiedMs === undefined || programModifiedMs > Date.parse(record.installedAt));
 }
+function heldCmodPath(store) {
+  return `${store}/bin/cmod/held`;
+}
+async function readHeldCmodVersion(read, store) {
+  const held = (await read(heldCmodPath(store)))?.split(`
+`)[0] ?? "";
+  return releaseVersion.test(held) ? held : undefined;
+}
 async function readCmodVersion(files, store) {
   if (!await files.exists(`${store}/programs/cmod`))
     return;
+  const held = await readHeldCmodVersion(files.read, store);
+  if (held !== undefined && await files.exists(programPath(store, "cmod", held)))
+    return held;
   const newestFirst = (await files.list(`${store}/bin/cmod`)).filter((name) => releaseVersion.test(name)).toSorted((one, other) => isAtLeast(one, other) ? -1 : 1);
   for (const version of newestFirst)
     if (await files.exists(programPath(store, "cmod", version)) || await files.exists(linkedProgramPath(store, "cmod", version)))
@@ -605,7 +616,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "34.1.0";
+var coreVersion = "34.2.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2742,10 +2753,15 @@ async function cmodStore(claude) {
 async function newestCmodVersion(claude) {
   const store = await cmodStore(claude);
   return readCmodVersion({
+    read: cmodStoreFile(claude),
     list: async (folder) => (await claude.fs.list(folder).catch(ifMissing([]))).map((entry) => entry.name),
     exists: async (path) => await claude.fs.stat(path).catch(ifMissing(undefined)) !== undefined
   }, store);
 }
+async function heldCmodVersion(claude) {
+  return readHeldCmodVersion(cmodStoreFile(claude), await cmodStore(claude));
+}
+var cmodStoreFile = (claude) => (path) => claude.fs.read(path).catch(ifMissing(undefined));
 async function runCmod(claude, args, session) {
   const lines = [];
   const { code, signal, lastError } = await readLines(spawnCmod(claude, args, session), (line) => void lines.push(line));
@@ -2997,6 +3013,7 @@ function createModBoard({ served, session, isPersonActing }) {
     threads: async (query) => served().threads(await asCaller(), query),
     typing: async (thread) => served().typing(await writer(), thread),
     channels: async (query) => served().channels(await asCaller(), query),
+    profile: async (change) => served().profile(await writer(), change),
     createChannel: async (path, options) => served().createChannel(await writer(), path, options),
     renameChannel: async (path, to) => served().renameChannel(await writer(), path, to),
     archiveChannel: async (path) => served().archiveChannel(await writer(), path),
@@ -9855,7 +9872,8 @@ async function readPlugin(claude) {
   const steps = readSteps(packageJson) ?? {};
   if (name === cmodPluginName) {
     const installed = await newestCmodVersion(claude);
-    return { name, root, version, store, steps, isInstalled: version !== undefined && installed !== undefined && isAtLeast(installed, version), shouldRecord: false };
+    const isDownloaded = async (own) => installed !== undefined && (isAtLeast(installed, own) || await claude.fs.stat(programPath(store, cmodPluginName, own)).catch(ifMissing(undefined)) !== undefined);
+    return { name, root, version, store, steps, isInstalled: version !== undefined && await isDownloaded(version), shouldRecord: false };
   }
   const plugin = { name, root, version, store, steps };
   const record = await readRecord(read, store, name);
@@ -10221,6 +10239,11 @@ function createLifecycle(definition, permissionRoutes = () => {
       const found = latest;
       const tried = `${found} to ${oldestCmodVersion}`;
       return claude().store.get(cmodUpdatedKey).then(async (updated) => {
+        const held = await heldCmodVersion(claude());
+        if (held !== undefined) {
+          stop();
+          return fail(`${definition.name} needs cmod ${oldestCmodVersion} or later, and this computer holds cmod ${held} until cmod update cmod.`, undefined, installAgain);
+        }
         if (updated === tried) {
           stop();
           return fail(`${definition.name} needs cmod ${oldestCmodVersion} or later, and the newest cmod is ${found}.`, undefined, updateAgain);
@@ -14176,7 +14199,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-c1c0I2/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-zxdS4t/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14611,7 +14634,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-c1c0I2/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-zxdS4t/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14801,7 +14824,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-c1c0I2/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-zxdS4t/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15150,7 +15173,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-c1c0I2/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-zxdS4t/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15670,7 +15693,6 @@ var cmodPlugin = defineMod({
     });
     settings.onChange({ source: "user" }, () => checkChanges());
     sessions.current.onPrompt(() => checkChanges());
-    setUpMods(mod).then(async (mods) => mods.length > 0 ? runCmod(claude, ["sessions", "index"], await claude.session.id()) : undefined).catch((error) => claude.ui.warn("history:index", `cmod: the conversation index did not catch up: ${messageOf(error)}`));
     const tearDown = async (name) => {
       const { exitCode, stdout, stderr } = await process.run(["cmod", "teardown", name, "--events"], { timeoutMs: longestMs });
       const outcome = parseEvent(stdout.trim().split(`
@@ -15884,7 +15906,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-c1c0I2/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-zxdS4t/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

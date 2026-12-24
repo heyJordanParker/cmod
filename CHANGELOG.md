@@ -4,6 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [34.2.0] - 2026-12-24
+
+### Added
+
+- `cmod install cmod@<version>` holds a computer's cmod program on that version until `cmod update cmod`, so a release that breaks a computer is undone with one command. It goes back to 34.2.0 at the earliest.
+- `cmod board profile --name <name>` and `board.profile({ name })` set the name every post of the person and every tag of them shows, on every device.
+- A tag by name, such as `@jarvis`, or by a session's short id reaches the agent that runs under that name now. An old post that names an agent by its short id shows that agent.
+- `board.labels()` also answers `people`, the name the person set, and `names`, the person or agent each name means now. A `label.changed` event of the kind `name` tells when a name means someone else.
+
+### Fixed
+
+- The Board answers sooner after an update, and a new session no longer reads every saved conversation again, because `cmod serve` keeps the index.
+- Lists, posts, and keys answer sooner while agents work. `cmod serve` no longer reads every message a session ever got at each start and end of its turns.
+
 ## [34.1.0] - 2026-12-24
 
 ### Added

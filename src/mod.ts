@@ -18,7 +18,7 @@ import { formatExit } from '../node_modules/@cmodjs/core/utils/text.js'
 import { sessionFiles } from '../node_modules/@cmodjs/core/runtime/session-files.js'
 import { sessionKeyOf } from '../node_modules/@cmodjs/core/runtime/state.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
-import { configRootOf, failureLog, readJson, refreshPreferences, setUpMods, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
+import { configRootOf, failureLog, readJson, refreshPreferences, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
 import { history, historyMemory, historySession, type HistoryState } from './history.js'
 import { sidebar, sidebarSession, type SidebarState } from './sidebar.js'
 
@@ -568,10 +568,6 @@ export const cmodPlugin = defineMod({
     })
     settings.onChange({ source: 'user' }, () => checkChanges())
     sessions.current.onPrompt(() => checkChanges())
-
-    void setUpMods(mod)
-      .then(async (mods) => (mods.length > 0 ? runCmod(claude, ['sessions', 'index'], await claude.session.id()) : undefined))
-      .catch((error: unknown) => claude.ui.warn('history:index', `cmod: the conversation index did not catch up: ${messageOf(error)}`))
 
     const tearDown = async (name: string) => {
       const { exitCode, stdout, stderr } = await process.run(['cmod', 'teardown', name, '--events'], { timeoutMs: longestMs })
