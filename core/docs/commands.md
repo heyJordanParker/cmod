@@ -162,6 +162,7 @@ Adds the plugin's marketplace to Claude Code and installs the plugin through Cla
 - Given `name@marketplace` of a marketplace Claude Code has added, it installs that plugin.
 - Given the name of a plugin Claude Code already holds, it runs a mod's install step again.
 - Given `name@version` of digits and dots, such as `modes@1.3.1`, it installs that release of an installed mod from its git tag `<name>--v<version>` into every project, and turns the mod's other copies off. `cmod update <name>` returns it to the newest.
+- Given `cmod@version`, it holds this computer's `cmod` program on that version, which it downloads first. The version stays through new sessions and plugin updates until `cmod update cmod`, and the cmod plugin stays on its own version. It refuses a version that can't be held, or that can't read the conversation index, and changes nothing.
 - A path holds a `/`, such as `./my-mod`. A folder's marketplace is declared in that folder's `.claude/settings.local.json`, so the `settings.json` you share between computers holds no path of this one, and an `owner/repo` marketplace is declared in `settings.json`. In a git checkout, that file goes into `.git/info/exclude`, so `git status` stays clean. `cmod remove` keeps the line, because the marketplace and its file stay after the plugin is gone.
 - `--option key=value` sets one of the mod's options through `claude plugin configure`, once per option, so a scripted install needs no visit to `/config`. It refuses a key the mod does not declare, and names the keys it does ([options.md](options.md)).
 
@@ -170,6 +171,8 @@ Adds the plugin's marketplace to Claude Code and installs the plugin through Cla
 ```text
 cmod update [name]
 ```
+
+`cmod update cmod` also ends a hold that `cmod install cmod@<version>` put on the program.
 
 Updates the named plugin, or every plugin Claude Code has installed, through Claude Code, then runs the install step of each mod whose version or scripts changed. A linked plugin is skipped, because saving its files updates it. When Claude Code fails to update a plugin, `cmod update` names it, updates the rest, and exits 1. An updated cmod plugin also downloads its cmod program, as a session start does, so `cmod serve` moves to the new version without one. Every running session then loads the new version.
 

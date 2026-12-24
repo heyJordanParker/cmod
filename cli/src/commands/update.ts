@@ -11,12 +11,16 @@ import { capture, runAttached } from '../process.js'
 import { startProgress, type Progress } from '../progress.js'
 import { modLock, storePath, takeLock } from '../store.js'
 import { followUpdates, installCmodPlugin, installMod } from './install.js'
+import { releaseHeldCmod } from '../hold.js'
 
 export const summary = 'Update any plugin through Claude Code, and rerun changed install steps.'
 
 export const help = `Usage: cmod update [name]
 
 ${summary}
+
+cmod update cmod also ends the hold cmod install cmod@<version> put on the cmod
+program, so the newest version on this computer runs again.
 
 Updates the named plugin, or every plugin Claude Code has installed, through
 Claude Code, then runs the install step of each mod whose version or scripts
@@ -31,6 +35,7 @@ export async function run(argv: string[]): Promise<number> {
   const { positionals } = parseArgs({ args: argv, allowPositionals: true, options: {} })
   if (positionals.length > 1) throw new Error(`cmod update takes at most one name.\n\n${help}`)
   const name = positionals[0]
+  if (name === cmodPluginName || name === `${cmodPluginName}@cmod`) await releaseHeldCmod()
   const progress = startProgress()
   let current = await listPlugins()
   const pinned = name === undefined ? undefined : current.find((plugin) => plugin.id.endsWith(`@${releasesMarketplace}`) && (plugin.name === name || plugin.id === name))

@@ -27,6 +27,17 @@ test.concurrent('a running cmod serve exits 0 once cmod/Store tells that the plu
   expect(stderr).toMatch(/cmod serve: \S+ exits, because a newer cmod is installed\n/)
 })
 
+test.concurrent('a running cmod serve exits 0 once cmod/Store tells that the plugins changed and this computer holds another cmod, so its service starts the held one', async () => {
+  const { home, client, exited } = await servedHome()
+  await writeFiles(home, { '.local/share/cmod/programs/cmod': cmodExecutable, '.local/share/cmod/bin/cmod/0.1.0/cmod': cmodExecutable, '.local/share/cmod/bin/cmod/held': '0.1.0\n' })
+
+  await client.request('cmod/Store.changed', ['plugins'])
+  const { exitCode, stderr } = await exited
+
+  expect(exitCode).toBe(0)
+  expect(stderr).toMatch(/cmod serve: \S+ exits, because this computer holds cmod 0\.1\.0\n/)
+})
+
 test.concurrent("cmod serve keeps a program's database on this device: a write is read back, a stale write is refused, and listeners hear each change", async () => {
   const { home, client } = await servedHome()
   const heard = await serveChanges(home).listen('cmod/Database', { database: 'mod:demo' })

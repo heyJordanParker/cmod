@@ -72,7 +72,7 @@ create table tasks (session text not null, id text not null, title text not null
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 32
+export const indexVersion = 32
 
 const parseVersion = 4
 

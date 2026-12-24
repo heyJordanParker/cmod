@@ -9,7 +9,7 @@ import type { Plugin } from './plugin.js'
 import { capture, inLoginShell, isAlive, runStep } from './process.js'
 import type { Progress } from './progress.js'
 import { isLinked } from './settings.js'
-import { deleteSecrets, isHolding, isLockHeld, lockHolder, storePath, takeLock } from './store.js'
+import { deleteSecrets, heldCmodVersion, isHolding, isLockHeld, lockHolder, storePath, takeLock } from './store.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 
 export type Program = { name: string; folder: string; build: string; output: string }
@@ -251,37 +251,40 @@ export async function fetchProgram(plugin: Plugin, name: string, emit: (event: R
   const target = await programOf(plugin, name)
   if (!existsSync(target)) {
     if (plugin.repository === undefined) throw new Error(`${plugin.root}/.claude-plugin/plugin.json names no "repository", so cmod has no release to download ${name} from. Add "repository": "https://github.com/<owner>/<repo>".`)
-    const release = `${releaseDownloads(plugin.repository)}/v${plugin.version}`
-    const url = `${release}/${name}-${machine}`
-    const attach = (file: string) => `The v${plugin.version} release of ${plugin.name} has no ${file} yet. Its author attaches it with cmod publish.`
     emit({ type: 'progress', done: 0, total: programSteps, label: `Downloading ${name} ${plugin.version}` })
-    const sums = new TextDecoder().decode(await download(`${release}/SHA256SUMS`, attach('SHA256SUMS')))
-    const expected = sums.split('\n').map((line) => /^([0-9a-f]{64}) [ *](.+)$/.exec(line.trim())).find((match) => match?.[2] === basename(url))?.[1]
-    if (expected === undefined) throw new Error(`${release}/SHA256SUMS lists no ${basename(url)}, so cmod cannot check the download. Publish the release with cmod publish, which lists every build.`)
-    const build = await download(url, attach(basename(url)))
-    const actual = new Bun.CryptoHasher('sha256').update(build).digest('hex')
-    if (actual !== expected) throw new Error(`${url} has SHA-256 ${actual}, but SHA256SUMS lists ${expected}, so cmod installed nothing. Publish the release again with cmod publish.`)
-    const partial = `${target}.${process.pid}.tmp`
-    await mkdir(dirname(target), { recursive: true })
-    try {
-      await Bun.write(partial, build)
-      await chmod(partial, 0o755)
-      emit({ type: 'progress', done: 1, total: programSteps, label: `Checking ${name} ${plugin.version}` })
-      const check = await capture([partial, '--version']).catch((error: unknown) => ({ exitCode: 1, stdout: '', stderr: messageOf(error) }))
-      if (check.exitCode !== 0) {
-        const detail = (check.stderr.trim() || check.stdout.trim()).split('\n').at(-1)
-        throw new Error(`${url} downloaded, but ${name} --version ${formatExit(check.exitCode, detail ?? '')}. Attach the ${machine} build of ${name} to the v${plugin.version} release.`)
-      }
-      await rename(partial, target)
-    } finally {
-      await rm(partial, { force: true })
-    }
+    const attach = (file: string) => `The v${plugin.version} release of ${plugin.name} has no ${file} yet. Its author attaches it with cmod publish.`
+    await downloadBuild(`${releaseDownloads(plugin.repository)}/v${plugin.version}`, name, target, attach, () => emit({ type: 'progress', done: 1, total: programSteps, label: `Checking ${name} ${plugin.version}` }))
   }
   emit({ type: 'progress', done: 2, total: programSteps, label: `Linking ${name}` })
   const entry = await linkKeepingTwo(name, target)
   const note = terminalNote(name, entry)
   if (note !== undefined) emit({ type: 'log', text: note })
   emit({ type: 'progress', done: programSteps, total: programSteps, label: `${name} ${plugin.version} is installed` })
+}
+
+export async function downloadBuild(release: string, name: string, target: string, missing: (file: string) => string, onCheck: () => void = () => {}): Promise<void> {
+  const url = `${release}/${name}-${machine}`
+  const sums = new TextDecoder().decode(await download(`${release}/SHA256SUMS`, missing('SHA256SUMS')))
+  const expected = sums.split('\n').map((line) => /^([0-9a-f]{64}) [ *](.+)$/.exec(line.trim())).find((match) => match?.[2] === basename(url))?.[1]
+  if (expected === undefined) throw new Error(`${release}/SHA256SUMS lists no ${basename(url)}, so cmod cannot check the download. Publish the release with cmod publish, which lists every build.`)
+  const build = await download(url, missing(basename(url)))
+  const actual = new Bun.CryptoHasher('sha256').update(build).digest('hex')
+  if (actual !== expected) throw new Error(`${url} has SHA-256 ${actual}, but SHA256SUMS lists ${expected}, so cmod installed nothing. Publish the release again with cmod publish.`)
+  const partial = `${target}.${process.pid}.tmp`
+  await mkdir(dirname(target), { recursive: true })
+  try {
+    await Bun.write(partial, build)
+    await chmod(partial, 0o755)
+    onCheck()
+    const check = await capture([partial, '--version']).catch((error: unknown) => ({ exitCode: 1, stdout: '', stderr: messageOf(error) }))
+    if (check.exitCode !== 0) {
+      const detail = (check.stderr.trim() || check.stdout.trim()).split('\n').at(-1)
+      throw new Error(`${url} downloaded, but ${name} --version ${formatExit(check.exitCode, detail ?? '')}. Attach the ${machine} build of ${name} to the ${basename(release)} release.`)
+    }
+    await rename(partial, target)
+  } finally {
+    await rm(partial, { force: true })
+  }
 }
 
 export async function programOf(plugin: Plugin, name: string): Promise<string> {
@@ -477,7 +480,8 @@ export async function keepVersions(name: string, kept: readonly string[]): Promi
   const folder = storePath('bin', name)
   const versions = (await readdir(folder).catch(ifMissing([]))).filter((entry) => /^\d+\.\d+\.\d+([-+].*)?$/.test(entry))
   const newest = versions.toSorted((one, other) => (isAtLeast(one, other) ? -1 : 1)).slice(0, 2)
-  const keep = new Set([...kept.filter((path) => path.startsWith(`${folder}/`)).map((path) => path.slice(folder.length + 1).split('/')[0]), ...newest])
+  const held = name === cmodPluginName ? await heldCmodVersion() : undefined
+  const keep = new Set([...kept.filter((path) => path.startsWith(`${folder}/`)).map((path) => path.slice(folder.length + 1).split('/')[0]), ...newest, held])
   for (const version of versions) if (!keep.has(version)) await rm(join(folder, version), { recursive: true, force: true })
 }
 

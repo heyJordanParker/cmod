@@ -15,7 +15,7 @@ import { observe, type Observer } from '../observer.js'
 import { capture, readLines, spawn, whenParentEnds } from '../process.js'
 import { folderEnvironment, killMs, programsFolder, stopCopy } from '../program.js'
 import { holdsPort, removeService, serviceNames, startService } from '../service.js'
-import { isNewerCmodInstalled, modLock, startTime, takeLock } from '../store.js'
+import { modLock, replacingCmod, startTime, takeLock } from '../store.js'
 import { telemetryPort } from '../telemetry.js'
 import { hasTailnetChanged, readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
 
@@ -376,7 +376,7 @@ async function hold(mod: string, file: string, log: string, executable: string, 
     const code = await child.exited
     asking.abort()
     await provided
-    run.isForUpdate = code === 0 && (await isNewerCmodInstalled())
+    run.isForUpdate = code === 0 && (await replacingCmod()) !== undefined
     if (isService && !ending.aborted) await judgeRun(mod, file, log, executable, !run.isForUpdate && (!run.isReady || (code !== 0 && Date.now() - startedAtMs < failedRunMs)))
     return ending.aborted ? 0 : code
   } catch (error) {

@@ -1,0 +1,128 @@
+import { Database } from 'bun:sqlite'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { serveSocketPath, storeFolder } from '../../../core/src/records.js'
+import { bunClock, bunFetch } from '../../../core/src/runtime/bun.js'
+import { addressCall, connectRpc } from '../../../core/src/runtime/rpc.js'
+
+const [next, last] = process.argv.slice(2)
+if (next === undefined || last === undefined) throw new Error('Usage: bun .claude/skills/release/trial.ts <new version or program> <last version or program>')
+
+const root = mkdtempSync('/tmp/cmod-trial-')
+const answerLimitMs = 30_000
+const startLimitMs = 120_000
+
+async function run(argv: readonly string[], options: { env?: Record<string, string>; cwd?: string } = {}): Promise<string> {
+  const child = Bun.spawn([...argv], { ...options, stdout: 'pipe', stderr: 'pipe', timeout: answerLimitMs })
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+  if (code !== 0) throw new Error(stderr.trim().split('\n').at(-1) || `no answer in ${answerLimitMs / 1000} s`)
+  return stdout
+}
+
+async function programOf(given: string): Promise<string> {
+  if (given.includes('/')) return resolve(given)
+  const release = `https://github.com/heyJordanParker/cmod/releases/download/v${given}`
+  const response = await fetch(`${release}/cmod-${process.platform}-${process.arch}`)
+  if (!response.ok) throw new Error(`cmod ${given} did not download: ${response.status}`)
+  const path = join(root, `cmod-${given}`)
+  await Bun.write(path, await response.arrayBuffer())
+  chmodSync(path, 0o755)
+  return path
+}
+
+async function sealedHome(name: string): Promise<{ home: string; busiest: string }> {
+  const home = join(root, name)
+  const store = storeFolder({ HOME: home })
+  const own = storeFolder(process.env)
+  for (const folder of [store, join(home, 'bin'), join(home, 'tmp'), join(home, '.claude')]) mkdirSync(folder, { recursive: true })
+  for (const database of ['mail', 'cmod', 'history']) {
+    const from = join(own, `${database}.sqlite`)
+    if (existsSync(from)) await run(['sqlite3', '-readonly', from, `.backup '${join(store, `${database}.sqlite`)}'`])
+  }
+  const mail = new Database(join(store, 'mail.sqlite'))
+  mail.run("update sessions set endedAt = coalesce(endedAt, at), endReason = coalesce(endReason, 'end'), taskPausedWith = null, taskStatus = case when taskStatus is null then null else 'stopped' end")
+  mail.run("update queue set state = 'withdrawn', failure = 'trial' where state in ('queued', 'held')")
+  const busiest = mail.query<{ session: string }, []>('select session from queue group by session order by count(*) desc limit 1').get()?.session
+  mail.close()
+  if (busiest === undefined) throw new Error(`${own} holds no message, so there is no busiest agent to try.`)
+  for (const program of ['claude', 'hc', 'herdr', 'launchctl', 'systemctl', 'tailscale', 'ssh', 'shell']) {
+    writeFileSync(join(home, 'bin', program), `#!/bin/sh\necho "${program} $*" >> '${join(home, 'started')}'\nexit 1\n`, { mode: 0o755 })
+  }
+  return { home, busiest }
+}
+
+type Measure = { readonly name: string; readonly ms: number; readonly error?: string }
+
+async function timed(name: string, work: () => Promise<unknown>): Promise<Measure> {
+  const from = performance.now()
+  const error = await work().then(
+    () => undefined,
+    (failed: unknown) => (failed instanceof Error ? failed.message : String(failed)).slice(0, 160),
+  )
+  return { name, ms: Math.round(performance.now() - from), ...(error === undefined ? {} : { error }) }
+}
+
+async function measure(given: string, label: string): Promise<Measure[]> {
+  const program = await programOf(given)
+  const { home, busiest } = await sealedHome(label)
+  const env = { HOME: home, TMPDIR: join(home, 'tmp'), PATH: `${join(home, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin`, CMOD_TELEMETRY_PORT: '0', SHELL: join(home, 'bin', 'shell') }
+  const serve = Bun.spawn([program, 'serve'], { env, cwd: home, stdout: 'pipe', stderr: Bun.file(join(home, 'serve.log')) })
+  try {
+    const measured = [
+      await timed('start', async () => {
+        const reader = serve.stdout.getReader()
+        const slow = setTimeout(() => serve.kill('SIGKILL'), startLimitMs)
+        let printed = ''
+        while (!printed.includes('unix:')) {
+          const { done, value } = await reader.read()
+          if (done) throw new Error(`cmod serve did not start in ${startLimitMs / 1000} s: ${(await Bun.file(join(home, 'serve.log')).text()).trim().split('\n').at(-1)}`)
+          printed += new TextDecoder().decode(value)
+        }
+        clearTimeout(slow)
+      }),
+    ]
+    if (measured[0]?.error !== undefined) return measured
+    const answered = (...args: string[]) => async () => {
+      if ((await run([program, ...args], { env, cwd: home })).trim() === '') throw new Error('an empty answer')
+    }
+    measured.push(await timed('sessions list', answered('sessions', 'list', '--every-project')))
+    measured.push(await timed('board read', answered('board', 'read', '--limit', '20')))
+    const client = connectRpc({ call: addressCall(bunFetch, `unix:${serveSocketPath(storeFolder({ HOME: home }))}`), handle: async () => null, clock: bunClock(true) })
+    for (const turn of [1, 2]) {
+      measured.push(
+        await timed(`board read after turn ${turn} of the busiest agent`, async () => {
+          await client.request('$/registerSession', { session: busiest, project: home, cwd: home, pid: process.pid })
+          await client.request('$/status', { session: busiest, status: 'busy' })
+          await client.request('$/status', { session: busiest, status: 'ready' })
+          await answered('board', 'read', '--limit', '1')()
+        }),
+      )
+    }
+    await client.close()
+    return measured
+  } finally {
+    serve.kill('SIGTERM')
+    const stuck = setTimeout(() => serve.kill('SIGKILL'), answerLimitMs)
+    await serve.exited
+    clearTimeout(stuck)
+    if (existsSync(join(home, 'started'))) {
+      const started = (await Bun.file(join(home, 'started')).text()).trim().split('\n')
+      console.log(`${label} tried to start ${[...new Set(started.map((line) => line.split(' ')[0]))].join(', ')}, and reached a stand-in that only logs it`)
+    }
+  }
+}
+
+try {
+  const before = await measure(last, 'last')
+  const after = await measure(next, 'new')
+  const failed = after.filter(({ name, ms, error }) => error !== undefined || (ms > 1_000 && ms > 2 * (before.find((each) => each.name === name)?.ms ?? 0)))
+  const shown = ({ ms, error }: Measure) => (error === undefined ? `${ms} ms` : `failed after ${ms} ms: ${error}`)
+  for (const each of after) {
+    const was = before.find(({ name }) => name === each.name)
+    console.log(`${failed.includes(each) ? 'FAIL' : 'pass'}  ${each.name}: ${shown(each)}, ${last} ${was === undefined ? 'not measured' : shown(was)}`)
+  }
+  process.exitCode = failed.length > 0 ? 1 : 0
+} finally {
+  rmSync(root, { recursive: true, force: true })
+}

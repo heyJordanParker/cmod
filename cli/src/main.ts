@@ -43,6 +43,7 @@ const commands: Record<string, () => Promise<Command>> = {
 
 const hiddenCommands: Record<string, () => Promise<Command>> = {
   harness: () => import('./harness/command.js'),
+  'index-version': () => import('./commands/index-version.js'),
 }
 
 const renamedCommands: Readonly<Record<string, readonly string[]>> = { option: ['options', 'set'], secret: ['secrets'], history: ['sessions'], hotkey: ['hotkeys', 'set'] }

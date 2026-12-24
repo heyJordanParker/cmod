@@ -49,7 +49,13 @@ Example: `- mod.history is gone. Read sessions.current.messages() instead.` unde
 
 ## 4. Pass the gate, commit, and push
 
-Run the /repack-core end gate, commit with /commit, then `git push origin release-<version>`.
+Run the /repack-core end gate and commit with /commit. Then try the new program against the last release, and `git push origin release-<version>` once it passes.
+
+### Run the trial before the push
+`bun run --cwd cli build`, then `bun .claude/skills/release/trial.ts cli/dist/cmod-darwin-arm64 <last>`. It runs both programs on a sealed copy of this Mac's mail and Board, and fails when an answer fails, or takes over 1 s and more than twice the last release's time.
+
+### Name the undo in the release thread
+`cmod install cmod@<last>` holds a computer on the last release until `cmod update cmod`. It goes back to 34.2.0 at the earliest.
 
 ### Date the version's section with the day you push
 Set `<date>` in `## [<version>] - <date>` to today's date just before the release commit, even when the section was written on an earlier day.

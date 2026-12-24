@@ -45,7 +45,7 @@ import { stepNotes, timedStep, workLine } from './worklog.js'
 import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTerminal } from './process.js'
 import { tearDownEndedDevelopmentMods } from './development-mods.js'
 import { hasExited, programsFolder, stopCopy } from './program.js'
-import { startTime } from './store.js'
+import { heldCmodVersion, startTime } from './store.js'
 import { count, foldersIn, hasTranscript, readUsage, sessionRootOf, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
 import { cachedRepository, checkoutRootOf, isGuarded, lookupRepository, repositoryOf, type Repository } from './repository.js'
 import { serveWorkspace } from './workspace/serve.js'
@@ -1359,7 +1359,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const pluginsCheckIsDue = () => isPluginsCheckDue && !isClosed
   const updating = new AbortController()
   const updated = async (name: string) => {
-    if (updating.signal.aborted) return
+    if (updating.signal.aborted || (name === cmodPluginName && (await heldCmodVersion()) !== undefined)) return
     const { exitCode, stdout, stderr } = await capture([...cmodArgv(), 'update', name], { signal: updating.signal })
     if (exitCode !== 0) report(`did not update ${name} for the mods that need a newer one`, new Error((stderr || stdout).trim()), 'warning')
   }
