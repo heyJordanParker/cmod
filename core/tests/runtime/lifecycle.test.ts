@@ -876,6 +876,30 @@ test('the cmod plugin tells each mod it lists whether the session is active: not
   expect(paces).toContain(true)
 })
 
+test('a request of a mod to open a page counts as activity, so a session at rest is told it is active when the page opens, whoever asked for it', async () => {
+  const fake = fakeClaude({ name: 'cmod', root })
+  const timers: { ms: number; fire: () => void; isCancelled: boolean }[] = []
+  fake.fakes.clock.after = (ms, fire) => {
+    const timer = { ms, fire, isCancelled: false }
+    timers.push(timer)
+    return { cancel: () => void (timer.isCancelled = true) }
+  }
+  const told: boolean[] = []
+  fake.fakes.cmod.call = async (call) => {
+    if (call.method === partMethods.shown) told.push((call.input as { readonly isActive: boolean }).isActive)
+    return null
+  }
+  const parts = drawnParts({ claude: fake.claude, report: () => undefined, press: () => undefined })
+  const served = serveParts({ claude: fake.claude, router: createRouter(), report: () => undefined, tellRefusedPress: () => undefined, widgets: { update: () => undefined }, parts, tellStylers: () => undefined, tellUi: () => undefined })
+  served.update('demo', { parts: { widgets: [], pages: [{ id: 'runs', title: 'Runs', place: 'sidebar' }] } })
+  for (const timer of timers.filter((each) => each.ms === 30_000 && !each.isCancelled)) timer.fire()
+  const resting = told.at(-1)
+
+  served.update('demo', { requests: [{ open: 'runs' }] })
+
+  expect([resting, told.at(-1)]).toEqual([false, true])
+})
+
 test('while an app hosts the session, an open the person asked for tells Open with isAsked, a Settings request tells Open of the Settings view, and the cmod plugin reveals its own views in the app', () => {
   const fake = fakeClaude({ name: 'cmod', root })
   const told: (readonly [string, unknown])[] = []

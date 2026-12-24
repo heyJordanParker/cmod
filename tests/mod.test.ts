@@ -660,6 +660,32 @@ test('a page a typed command opens after 30 quiet seconds is drawn at once, so i
   expect([quiet, told.at(-1)?.isActive]).toEqual([false, true])
 })
 
+test("a page another mod's typed command opens after 30 quiet seconds is drawn at once, so its mod is told the Sidebar is active", async () => {
+  const { tested, shown } = testSettings()
+  const { advance } = watchedStore(tested)
+  const told: { readonly isActive: boolean }[] = []
+  const answer = tested.fakes.cmod.call
+  tested.fakes.cmod.call = async (input) => {
+    if (input.method === 'cmod:shown') told.push(input.input as { readonly isActive: boolean })
+    return answer?.(input)
+  }
+  await tested.start()
+  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' })
+  await changed({ parts: { widgets: [], pages: [{ id: 'runs', title: 'Runs', place: 'settings' }] } })
+  await changed({ requests: [{ open: 'runs' }] })
+  await tested.settle()
+  await shown()
+  await advance(31_000)
+  const quiet = told.at(-1)?.isActive
+
+  await changed({ requests: [{ open: 'runs' }] })
+  await tested.settle()
+  await shown()
+  await tested.settle()
+
+  expect([quiet, told.at(-1)?.isActive]).toEqual([false, true])
+})
+
 test('Settings shows the installer steps a mod still needs, and Finish setup runs them', async () => {
   const { tested, called, shown } = testSettings()
   await tested.type('/mods demo')

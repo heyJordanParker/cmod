@@ -423,6 +423,7 @@ export function serveParts({
 
   const update = (mod: string, { parts: listing, redraw, changed, isPaced, resources, requests, isAsked, isStart }: PartsUpdate) => {
     if (isStart === true) started(mod)
+    if (requests !== undefined && requests.length > 0) touch()
     for (const uri of resources ?? []) tellUi('Change', { part: 'resources', uri })
     if (listing !== undefined) declare(mod, listing)
     if (listing !== undefined) provide(mod, providedBy(listing))
