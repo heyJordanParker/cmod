@@ -1753,10 +1753,10 @@ test("cmod serve tells a session's cmod plugin the parts its apps show, tells no
   clock.pass(1000)
   await lapsed
 
-  expect(kept).toEqual([['s1', [{ mod: 'demo', id: 'runs' }], false, true, true]])
+  expect(kept).toEqual([['s1', [{ mod: 'demo', id: 'runs' }], false, true, true, []]])
   expect(told).toEqual([
-    ['s1', [{ mod: 'demo', id: 'runs' }], false, true, true],
-    ['s1', [], false, false, true],
+    ['s1', [{ mod: 'demo', id: 'runs' }], false, true, true, []],
+    ['s1', [], false, false, true, []],
   ])
   await app.close()
   await plugin.close()
@@ -1823,7 +1823,7 @@ test("an app's show with isVisible and no parts counts the session as shown for 
 
   expect(before).toBeUndefined()
   expect(shown).toBe(clock.now() - showLeaseMs)
-  expect(told).toEqual([['s1', [], false, true, true]])
+  expect(told).toEqual([['s1', [], false, true, true, []]])
   await app.close()
   await plugin.close()
   serve.close()
@@ -1857,9 +1857,44 @@ test("cmod serve tells a session's cmod plugin it is hosted while one app's show
   await lapsed
 
   expect(told).toEqual([
-    ['s1', [], true, true, true],
-    ['s1', [{ mod: 'demo', id: 'runs' }], true, true, true],
-    ['s1', [], false, false, true],
+    ['s1', [], true, true, true, []],
+    ['s1', [{ mod: 'demo', id: 'runs' }], true, true, true, []],
+    ['s1', [], false, false, true, []],
+  ])
+  await app.close()
+  await plugin.close()
+  serve.close()
+})
+
+test("cmod serve tells a session's cmod plugin the parts its hosts name apart from the parts another app only shows", async () => {
+  const { serve, fetch } = servedComputer()
+  const told: unknown[] = []
+  const heard: (() => void)[] = []
+  const nextTold = () => new Promise<void>((resolve) => void heard.push(resolve))
+  const plugin = connectRpc({
+    call: addressCall(fetch, 'unix:/store/serve.sock'),
+    handle: async (method, params) => {
+      if (method !== '$/ui') return null
+      told.push((params as { readonly args: readonly unknown[] }).args)
+      heard.shift()?.()
+      return null
+    },
+    clock: retriesAtOnce,
+  })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const ui = { show: (...args: unknown[]) => app.request(methodName(uiInterface, 'show'), args) }
+
+  const first = nextTold()
+  await ui.show('s1', 'browser:1', [{ mod: 'demo', id: 'runs' }])
+  await first
+  const second = nextTold()
+  await ui.show('s1', 'herdr:1', [{ mod: 'cmod', id: 'settings' }], { isHost: true })
+  await second
+
+  expect(told).toEqual([
+    ['s1', [{ mod: 'demo', id: 'runs' }], false, true, true, []],
+    ['s1', [{ mod: 'cmod', id: 'settings' }, { mod: 'demo', id: 'runs' }], true, true, true, [{ mod: 'cmod', id: 'settings' }]],
   ])
   await app.close()
   await plugin.close()

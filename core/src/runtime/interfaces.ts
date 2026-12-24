@@ -2785,7 +2785,7 @@ export function routeSessions({
     inTerminal.delete(session)
     dropped += 1
   }
-  const toldNothing = JSON.stringify({ union: [], isHosted: false, isShown: false, canSee: true })
+  const toldNothing = JSON.stringify({ union: [], hosted: [], isHosted: false, isShown: false, canSee: true })
   const inTerminal = new Map<string, boolean>()
 
   const tellShown = (session: string) => {
@@ -2793,14 +2793,16 @@ export function routeSessions({
     for (const [client, set] of sets) if (set.until <= now()) sets.delete(client)
     if (sets.size === 0) shownSets.delete(session)
     const union = [...new Map([...sets.values()].flatMap(({ parts }) => parts).map(({ mod, id }) => [`${mod}/${id}`, { mod, id }])).values()].sort((first, second) => `${first.mod}/${first.id}`.localeCompare(`${second.mod}/${second.id}`))
-    const isHosted = [...sets.values()].some((set) => set.isHost)
+    const hosts = [...sets.values()].filter((set) => set.isHost)
+    const isHosted = hosts.length > 0
+    const hosted = [...new Map(hosts.flatMap(({ parts }) => parts).map(({ mod, id }) => [`${mod}/${id}`, { mod, id }])).values()].sort((first, second) => `${first.mod}/${first.id}`.localeCompare(`${second.mod}/${second.id}`))
     const isShown = sets.size > 0
     const canSee = isShown || shownSets.size === 0 || inTerminal.get(session) !== true
     const registration = registrationOf(session)
-    const told = JSON.stringify({ union, isHosted, isShown, canSee })
+    const told = JSON.stringify({ union, hosted, isHosted, isShown, canSee })
     if (registration === undefined || (toldShown.get(session) ?? toldNothing) === told) return
     toldShown.set(session, told)
-    void registration.connection.request(sessionActs.ui, { method: 'shown', args: [session, union, isHosted, isShown, canSee] }).catch((error: unknown) => {
+    void registration.connection.request(sessionActs.ui, { method: 'shown', args: [session, union, isHosted, isShown, canSee, hosted] }).catch((error: unknown) => {
       if (!isConnectionGone(error)) report(error)
     })
   }

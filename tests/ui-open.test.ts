@@ -18,6 +18,29 @@ const { cmodPlugin } = await import('../src/mod.js')
 
 const bound = { global: { installedPlugins: [], boundHotkeys: Object.keys(cmodPlugin.hotkeys ?? {}) } }
 
+test("a session an app hosts opens a view the host does not draw in its own Sidebar, and opens none the host names there", async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const opened: string[] = []
+  const fakeOpen = tested.fakes.ui.open
+  tested.fakes.ui.open = async (pane) => {
+    opened.push(pane.id)
+    return fakeOpen === undefined ? { isPlaced: true } : fakeOpen(pane)
+  }
+  await tested.start()
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [{ id: 'tasks', title: 'Tasks', place: 'sidebar' }] } }, caller: 'inbox' })
+  await tested.settle()
+  const ui = captured.ui as unknown as { shown(session: string, listed: unknown[], isHosted: boolean, isShown: boolean, canSee: boolean, hosted: unknown[]): unknown }
+  ui.shown('test-session', [], true, true, true, [{ mod: 'cmod', id: 'settings' }])
+
+  await captured.ui?.open('test-session', { mod: 'inbox', id: 'tasks' })
+  await tested.settle()
+  const withTasks = [...opened]
+  await captured.ui?.open('test-session', { mod: 'cmod', id: 'settings' })
+  await tested.settle()
+
+  expect([withTasks, opened]).toEqual([['sidebar'], ['sidebar']])
+})
+
 test("cmod ui open places the view like a mod's own open request", async () => {
   const tested = testMod(cmodPlugin, { state: bound })
   const opened: string[] = []

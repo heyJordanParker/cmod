@@ -207,7 +207,7 @@ export type Parts = {
   element(mod: string, id: string, params: unknown, columns: number, isFocused: boolean, surface: Surface): RenderElement | undefined
   press(mod: string, press: PartPress): Promise<void>
   update(mod: string, update: PartsUpdate): boolean
-  isHosted(): boolean
+  isDrawnByHost(mod: string, id: string): boolean
   isShown(): boolean
   touch(): void
   revealed(mod: string, id: string): boolean
@@ -284,6 +284,7 @@ export function serveParts({
   const shownBy = new Map<string, ShownParts>()
   let inApps = new Map<string, readonly string[]>()
   let isHosted = false
+  let hostDraws: ReadonlySet<string> | undefined
   let isShown = false
   let canSee = true
   let isTouched = true
@@ -415,8 +416,11 @@ export function serveParts({
     }
   }
 
+  // An app that hosts the session draws only the parts it names. A cmod serve that names none says nothing, so the host draws every one, as before.
+  const isDrawnByHost = (mod: string, id: string) => isHosted && (hostDraws === undefined || hostDraws.has(`${mod}/${id}`))
+
   const revealed = (mod: string, id: string) => {
-    if (!isHosted || !isShownByApps(mod, id)) return false
+    if (!isDrawnByHost(mod, id) || !isShownByApps(mod, id)) return false
     tellUi('Open', { mod, id, isAsked: true })
     return true
   }
@@ -619,8 +623,9 @@ export function serveParts({
       await requested(part.mod, { close: part.id })
       return null
     },
-    shown(_session: string, listed: readonly UiPart[], hosted?: boolean, visible?: boolean, canSeeIt?: boolean) {
+    shown(_session: string, listed: readonly UiPart[], hosted?: boolean, visible?: boolean, canSeeIt?: boolean, hostedParts?: readonly UiPart[]) {
       isHosted = hosted === true
+      hostDraws = hostedParts === undefined ? undefined : new Set(hostedParts.map((part) => `${part.mod}/${part.id}`))
       isShown = visible === true
       const wasSeen = canSee
       canSee = canSeeIt !== false
@@ -643,7 +648,7 @@ export function serveParts({
     element,
     press,
     update,
-    isHosted: () => isHosted,
+    isDrawnByHost,
     isShown: () => isShown,
     touch,
     revealed,

@@ -900,6 +900,20 @@ test('a request of a mod to open a page counts as activity, so a session at rest
   expect([resting, told.at(-1)]).toEqual([false, true])
 })
 
+test('while an app hosts the session, the cmod plugin leaves to it only the parts it names, and shows every other one itself', () => {
+  const fake = fakeClaude({ name: 'cmod', root })
+  const served = serveParts({ claude: fake.claude, router: createRouter(), report: () => undefined, tellRefusedPress: () => undefined, widgets: { update: () => undefined }, parts: drawnParts({ claude: fake.claude, report: () => undefined, press: () => undefined }), tellStylers: () => undefined, tellUi: () => undefined })
+  const shown = served.ui['shown'] as (session: string, listed: readonly unknown[], isHosted: boolean, isShown: boolean, canSee: boolean, hosted?: readonly unknown[]) => unknown
+  served.update('cmod', { parts: { widgets: [], pages: [{ id: 'history', title: 'History', place: 'sidebar' }, { id: 'settings', title: 'Settings', place: 'sidebar' }] } })
+  const unhosted = [served.isDrawnByHost('cmod', 'settings'), served.revealed('cmod', 'history')]
+
+  shown('s1', [], true, true, true, [{ mod: 'cmod', id: 'settings' }])
+  const named = [served.isDrawnByHost('cmod', 'settings'), served.isDrawnByHost('cmod', 'history'), served.revealed('cmod', 'settings'), served.revealed('cmod', 'history')]
+  shown('s1', [], true, true, true)
+
+  expect([unhosted, named, served.isDrawnByHost('cmod', 'history')]).toEqual([[false, false], [true, false, true, false], true])
+})
+
 test('while an app hosts the session, an open the person asked for tells Open with isAsked, a Settings request tells Open of the Settings view, and the cmod plugin reveals its own views in the app', () => {
   const fake = fakeClaude({ name: 'cmod', root })
   const told: (readonly [string, unknown])[] = []
@@ -916,7 +930,7 @@ test('while an app hosts the session, an open the person asked for tells Open wi
   served.update('demo', { requests: [{ open: 'rules' }], isAsked: true })
   const isRevealed = served.revealed('cmod', 'history')
 
-  expect([isRevealedUnhosted, isRevealed, served.isHosted()]).toEqual([false, true, true])
+  expect([isRevealedUnhosted, isRevealed, served.isDrawnByHost('cmod', 'history')]).toEqual([false, true, true])
   expect(told.filter(([event]) => event === 'Open')).toEqual([
     ['Open', { mod: 'demo', id: 'runs', isAsked: true }],
     ['Open', { mod: 'demo', id: 'runs' }],
