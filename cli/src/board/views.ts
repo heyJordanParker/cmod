@@ -1,11 +1,14 @@
 import type { BoardEvent, BoardMessage, BoardReference } from '@cmodjs/core/src/mod.js'
+import { artifactsIn, type ArtifactType } from '@cmodjs/core/src/artifacts.js'
 import { fallbackOf, references, threadLabel, type FoundReference } from '@cmodjs/core/src/references.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { keyOf, viewOf } from './blockers.js'
 import { person } from './identity.js'
 import type { BoardEntry, Log, Message } from './record.js'
 
-export type AuthorOf = ((actor: string) => Author) & { readonly agentOfShort?: ((short: string) => string | undefined) | undefined }
+export type PlacedArtifact = { readonly id: string; readonly title: string; readonly type: ArtifactType; readonly version: number }
+
+export type AuthorOf = ((actor: string) => Author) & { readonly agentOfShort?: ((short: string) => string | undefined) | undefined; readonly artifactOf?: ((id: string) => PlacedArtifact | undefined) | undefined; readonly artifactTextOf?: ((id: string) => string | undefined) | undefined }
 
 export type Author = { readonly kind: string; readonly handle: string; readonly name: string; readonly avatar: string | null }
 
@@ -94,6 +97,11 @@ function referencesOf(text: string, authorOf: AuthorOf, titleOf: Titles): BoardR
   })
 }
 
+function placedArtifacts(text: string, authorOf: AuthorOf): { readonly artifacts?: PlacedArtifact[] } {
+  const found = artifactsIn(text).flatMap((id) => authorOf.artifactOf?.(id) ?? [])
+  return found.length === 0 ? {} : { artifacts: found }
+}
+
 export function messageView(message: Message, authorOf: AuthorOf, titleOf: Titles): BoardMessage {
   return {
     id: message.id,
@@ -115,6 +123,7 @@ export function messageView(message: Message, authorOf: AuthorOf, titleOf: Title
     revision: message.revision,
     author: authorOf(message.by.actor),
     references: referencesOf(message.text, authorOf, titleOf),
+    ...placedArtifacts(message.text, authorOf),
     ...(message.schedule === undefined ? {} : { schedule: { ...message.schedule } }),
     ...(message.closed === undefined || message.deleted ? {} : { closed: { ...message.closed } }),
     ...(message.task === undefined || message.deleted ? {} : { task: { ...message.task, blockedBy: message.task.blockedBy.map((blocker) => viewOf(blocker, authorOf)), needs: message.task.blockedBy.flatMap((blocker) => (blocker.kind === 'thread' ? [blocker.thread] : [])), claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, closed: message.task.closed ?? null, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
@@ -122,7 +131,7 @@ export function messageView(message: Message, authorOf: AuthorOf, titleOf: Title
 }
 
 export function eventView(entry: BoardEntry, cursor: string, message: BoardMessage | undefined, authorOf: (actor: string) => Author): BoardEvent {
-  const payload = Object.fromEntries(Object.entries(entry.payload).filter(([key]) => key !== 'token'))
+  const payload = Object.fromEntries(Object.entries(entry.payload).filter(([key]) => key !== 'token' && !(entry.type === 'artifact.published' && (key === 'text' || key === 'file'))))
   const by = 'by' in entry.payload ? entry.payload.by : undefined
   return {
     cursor,
@@ -209,7 +218,7 @@ export function mentionsOf(text: string): Set<string> {
   return found
 }
 
-export function matches(message: Message, root: Message, filters: Filters, caller: { readonly actor: string; readonly handle: string }, authorOf: (actor: string) => Author): boolean {
+export function matches(message: Message, root: Message, filters: Filters, caller: { readonly actor: string; readonly handle: string }, authorOf: AuthorOf): boolean {
   if (filters.channel !== undefined && !inChannel(root.channel, filters.channel)) return false
   if (filters.re !== undefined && root.id !== filters.re && message.id !== filters.re) return false
   if (filters.by !== undefined) {
@@ -223,6 +232,6 @@ export function matches(message: Message, root: Message, filters: Filters, calle
     const wanted = filters.mentions === 'me' ? [caller.actor, caller.handle.toLowerCase()] : [filters.mentions.replace(/^@/, '').toLowerCase()]
     if (!wanted.some((each) => mentioned.has(each))) return false
   }
-  if (filters.text !== undefined && !message.text.toLowerCase().includes(filters.text.toLowerCase())) return false
+  if (filters.text !== undefined && ![message.text, ...artifactsIn(message.text).map((id) => authorOf.artifactTextOf?.(id) ?? '')].some((each) => each.toLowerCase().includes((filters.text as string).toLowerCase()))) return false
   return labelsHold(filters.label ?? [], message, root)
 }

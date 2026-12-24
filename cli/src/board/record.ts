@@ -111,9 +111,15 @@ export type ChannelEntry =
 
 export type PersonEntry = Of<'person.named', ByWhom & { readonly name: string }>
 
-export type BoardEntry = ThreadEntry | ChannelEntry | PersonEntry
+export type ArtifactType = 'text/markdown' | 'text/html'
 
-export const isThreadEntry = (entry: BoardEntry): entry is ThreadEntry => !entry.type.startsWith('channel.') && entry.type !== 'person.named'
+export type ArtifactEntry =
+  | Of<'artifact.published', ByWhom & { readonly id: string; readonly version: number; readonly title: string; readonly type: ArtifactType; readonly file: string; readonly text: string }>
+  | Of<'artifact.deleted', ByWhom & { readonly id: string }>
+
+export type BoardEntry = ThreadEntry | ChannelEntry | PersonEntry | ArtifactEntry
+
+export const isThreadEntry = (entry: BoardEntry): entry is ThreadEntry => !entry.type.startsWith('channel.') && !entry.type.startsWith('artifact.') && entry.type !== 'person.named'
 
 export const isChannelEntry = (entry: BoardEntry): entry is ChannelEntry => entry.type.startsWith('channel.')
 
@@ -123,7 +129,10 @@ export type Thread = { readonly root: Message; readonly replies: Message[] }
 
 export type ChannelState = { readonly rules: readonly ChannelRule[] | null; archived: boolean }
 
+export type ArtifactState = { readonly id: string; title: string; kind: ArtifactType; text: string; readonly by: By; readonly createdAt: string; updatedAt: string; readonly versions: Map<number, { readonly file: string; readonly by: By; readonly at: string }>; isDeleted: boolean }
+
 export type Log = {
+  readonly artifacts: Map<string, ArtifactState>
   readonly channels: Map<string, ChannelState>
   readonly messages: Map<string, Message>
   readonly threads: Map<string, string[]>
@@ -138,7 +147,7 @@ export type Log = {
   seq: number
 }
 
-export const emptyLog = (canon?: (actor: string) => string): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), person: null, ...(canon === undefined ? {} : { canon }), seq: 0 })
+export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts: new Map(), channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), person: null, ...(canon === undefined ? {} : { canon }), seq: 0 })
 
 export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
   log.entries.push(raw)
@@ -151,6 +160,21 @@ export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
   }
   if (entry.type === 'person.named') {
     log.person = entry.payload.name
+    return undefined
+  }
+  if (entry.type === 'artifact.published') {
+    const { id, version, title, type: kind, file, text, by } = entry.payload
+    const held = log.artifacts.get(id)
+    if (held === undefined) log.artifacts.set(id, { id, title, kind, text, by, createdAt: entry.at, updatedAt: entry.at, versions: new Map([[version, { file, by, at: entry.at }]]), isDeleted: false })
+    else {
+      held.versions.set(version, { file, by, at: entry.at })
+      if (version >= Math.max(...held.versions.keys())) Object.assign(held, { title, kind, text, updatedAt: entry.at })
+    }
+    return undefined
+  }
+  if (entry.type === 'artifact.deleted') {
+    const held = log.artifacts.get(entry.payload.id)
+    if (held !== undefined) held.isDeleted = true
     return undefined
   }
   if (entry.type === 'thread.adopted') {

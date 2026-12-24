@@ -22,7 +22,7 @@ import { createChecks } from './blockers.js'
 import { createScheduler, runInShell, type Ran, type Scheduler, type Stored } from './schedules.js'
 import { createAliases } from './aliases.js'
 import { canonicalActorOf } from './canon.js'
-import { boardActor, cursorText, eventView, isCursor, mentionsOf, messageView, parseCursor, refuse, type Author } from './views.js'
+import { boardActor, cursorText, eventView, isCursor, mentionsOf, messageView, parseCursor, refuse, type Author, type PlacedArtifact } from './views.js'
 import { createStatuses } from './status.js'
 import { waitingOf } from './waiting.js'
 import { wakesOf, type Wake } from './wake.js'
@@ -97,7 +97,7 @@ const queuedSeq = 'board-queued'
 
 const queueRetryMs = 1000
 
-const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, agentOfShort?: (short: string) => string | undefined) => {
+const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, agentOfShort?: (short: string) => string | undefined, artifactOf?: (id: string) => PlacedArtifact | undefined, artifactTextOf?: (id: string) => string | undefined) => {
   const owner = userInfo().username
   const known = new Map<string, { readonly author: Author; readonly at: number }>()
   const author = (actor: string): Author => {
@@ -111,7 +111,7 @@ const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: (
     if (title !== undefined) known.set(actor, { author: named, at: now() })
     return named
   }
-  return Object.assign(author, { forget: (actor: string) => known.delete(actor), agentOfShort })
+  return Object.assign(author, { forget: (actor: string) => known.delete(actor), agentOfShort, artifactOf, artifactTextOf })
 }
 
 export type ReadBoard = Pick<InterfaceProvider<typeof boardInterface>, 'thread' | 'threads' | 'tasksList' | 'inboxItems' | 'schedules'>
@@ -146,7 +146,7 @@ export async function readBoard(options: { readonly store: string; readonly devi
 
 export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
-  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName(), sessions.agentOfShort)
+  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName(), sessions.agentOfShort, (id) => engine.artifactPlaced(id), (id) => engine.artifactTextOf(id))
   const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session))
   const taken = new Map<string, readonly { readonly post: string; readonly text: string }[]>()
   const mentionedIn = (message: Message, known: readonly string[]) =>
@@ -418,6 +418,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
     upload: (as, file) => engine.upload(as as string | null, file),
     attachment: (as, id) => engine.attachment(as as string | null, id as string),
     download: (as, id) => engine.download(as as string | null, id as string),
+    artifactPublish: (as, input) => engine.artifactPublish(as as string | null, input),
+    artifactRead: (as, id, options) => engine.artifactRead(as as string | null, id as string, options),
+    artifactVersions: (as, id) => engine.artifactVersions(as as string | null, id as string),
+    artifacts: (as) => engine.artifacts(as as string | null),
+    artifactDelete: (as, id) => engine.artifactDelete(as as string | null, id as string),
     post: (as, channel, input) => engine.post(as as string | null, channel as string, input),
     reply: (as, id, input) => engine.reply(as as string | null, id as string, input),
     delete: (as, id) => engine.delete(as as string | null, id as string),
@@ -703,6 +708,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
     typing: (as, thread) => onHolder(thread as string, 'typing', [as, thread]),
     channels: channelsMerged,
     profile: (as, change) => channelChange('profile', as, [change]),
+    artifactPublish: (as, input) => channelChange('artifactPublish', as, [input]),
+    artifactRead: (as, id, options) => local.artifactRead(as, id, options),
+    artifactVersions: (as, id) => local.artifactVersions(as, id),
+    artifacts: (as) => local.artifacts(as),
+    artifactDelete: (as, id) => channelChange('artifactDelete', as, [id]),
     createChannel: (as, path, options) => channelChange('createChannel', as, [path, options]),
     renameChannel: (as, path, to) => channelChange('renameChannel', as, [path, to]),
     archiveChannel: (as, path) => channelChange('archiveChannel', as, [path]),

@@ -6,6 +6,7 @@ import { checkHotkeys, type Hotkey, type HotkeyInit, type Hotkeys } from './hotk
 import { checkSteps, type Step } from './installer.js'
 import { checkOptions, type Option, type Options, type OptionValues } from './options.js'
 import { bound } from './runtime/bound.js'
+import type { ArtifactId, ArtifactType } from './artifacts.js'
 import type { FoundReference } from './references.js'
 import type { Device } from './session/context/turn/device.js'
 import type { SessionId } from './ids.js'
@@ -157,6 +158,14 @@ export type BoardActor = { actor: string; principal: string; profile: string | n
 
 export type BoardAttachment = { id: string; name: string; type: string; size: number }
 
+export type BoardArtifact = { id: ArtifactId; title: string; type: ArtifactType; version: number }
+
+export type Artifact = BoardArtifact & { by: BoardMessage['author']; createdAt: string; updatedAt: string }
+
+export type ArtifactVersion = { version: number; by: BoardMessage['author']; createdAt: string }
+
+export type ArtifactRead = BoardArtifact & { text: string }
+
 export type BoardMessage = {
   id: string
   channel: string
@@ -177,6 +186,7 @@ export type BoardMessage = {
   revision: number
   author: { kind: string; handle: string; name: string; avatar: string | null }
   references: BoardReference[]
+  artifacts?: BoardArtifact[]
   task?: Record<string, JsonValue>
   closed?: { at: string; by: string; as: 'completed' | 'canceled' }
 }
@@ -411,6 +421,12 @@ export type Imports = {
     sum(filter: CostFilter, options: { by: readonly CostKey[]; on?: 'every' }): Promise<CostPage>
     onChange(listener: (change: { readonly session: SessionId }) => unknown): Subscription
   }
+  readonly artifacts: {
+    publish(file: { data: Uint8Array; name: string }, options?: { title?: string; to?: ArtifactId; from?: number }): Promise<Artifact>
+    get(id: ArtifactId): { read(options?: { version?: number }): Promise<string>; versions(): Promise<ArtifactVersion[]>; delete(): Promise<void> }
+    list(): Promise<Artifact[]>
+    onPublish(listener: (artifact: BoardArtifact) => unknown): Subscription
+  }
   readonly board: {
     upload(file: { data: Uint8Array; name: string; type?: string }): Promise<BoardAttachment>
     download(id: string): Promise<BoardAttachment & { data: Uint8Array }>
@@ -568,6 +584,13 @@ function boundInbox(inbox: () => BoardInbox): BoardInbox {
     follow: (target) => inbox().follow(target),
     unfollow: (id) => inbox().unfollow(id),
   }
+}
+
+export const artifacts: Imports['artifacts'] = {
+  publish: (file, options) => bound().artifacts.publish(file, options),
+  get: (id) => bound().artifacts.get(id),
+  list: () => bound().artifacts.list(),
+  onPublish: (listener) => bound().artifacts.onPublish(listener),
 }
 
 export const board: Imports['board'] = {
@@ -764,6 +787,7 @@ export { AttachedFile, type AttachmentType } from './session/context/turn/messag
 export { Notice } from './session/context/turn/message/notice.js'
 export { Channel, Engine, Person, Schedule, Sdk, type Sender, type SenderType } from './session/context/turn/message/sender.js'
 export { Subagent, type SubagentStatus } from './session/subagent.js'
+export { artifactColors, artifactPage, artifactsIn, type ArtifactId, type ArtifactMessage, type ArtifactTheme, type ArtifactType } from './artifacts.js'
 export { describe, open, references, timeLabel, type FoundReference, type Opened, type Reference, type ReferenceKind } from './references.js'
 export { longestMs } from './runtime/deadline.js'
 export { notInstalled } from './runtime/dependencies.js'

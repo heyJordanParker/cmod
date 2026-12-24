@@ -22,6 +22,7 @@ import { classicFailure, classicHook, userSkillHook, type Hook, type HookFields,
 import type { PermissionRoutes } from './permission-check.js'
 import { cmodError, cmodStore, heldCmodVersion, locatingPrograms, newestCmodVersion, readLines, runCmod, spawnCmod, type Programs } from './programs.js'
 import { createListing } from './listing.js'
+import { createModArtifacts } from './artifacts.js'
 import { createModBoard } from './board.js'
 import { createModFiles, resolvedPath, type Places } from './metadata.js'
 import { fitsOption } from '../options.js'
@@ -1149,6 +1150,7 @@ async function createMod<State extends object, Declared extends Options>(definit
         return listener({ session: SessionId.parse(session) })
       }),
     },
+    artifacts: createModArtifacts({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
     board: createModBoard({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
     mods: {
       isLoaded: async (name) => (await claude.cmod.call({ to: cmodPluginName, method: loadedMethod, input: { name } })) === true,
