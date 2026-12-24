@@ -10,7 +10,7 @@ import { claudeCodeProcess, type ClaudeCodeStatus } from '@cmodjs/core/src/runti
 import { leadingJson } from '@cmodjs/core/src/utils/text.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
-import { backgroundAgents, claudeCode, pluginDirArguments } from '../../src/claude.js'
+import { backgroundAgents, claudeCode, pluginDirArguments } from './claude.js'
 import { count, folderOf, indexPaths, openHistory, projectsFolder, readContexts, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, taskOf, text, transcriptPaths, transcriptText } from '../../src/history.js'
 import { exportFormat, exportVersion } from '../../src/launch.js'
 import { observe, quietAfterMs, quietScanMs } from '../../src/observer.js'

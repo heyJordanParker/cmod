@@ -4,9 +4,9 @@ import { dirname, join } from 'node:path'
 import { isObject, readRecord, storeFolder } from '@cmodjs/core/src/records.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { parse } from 'jsonc-parser'
-import { ifMissing, readJson, readLink, readText, writeAtomically } from './files.js'
-import { configRoot, excludeRules, includeRules, isLinked, settingsPath } from './settings.js'
-import { recordNames, storePath, takeLock } from './store.js'
+import { ifMissing, readJson, readLink, readText, writeAtomically } from '../../src/files.js'
+import { configRoot, excludeRules, includeRules, isLinked, settingsPath } from '../../src/settings.js'
+import { recordNames, storePath, takeLock } from '../../src/store.js'
 
 export type Rule = { readonly name: string; readonly isGlobal: boolean; readonly text: string }
 
