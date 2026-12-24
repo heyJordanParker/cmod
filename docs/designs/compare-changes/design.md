@@ -76,8 +76,8 @@ cmod records what each agent ran and what started its turns, for every computer 
 
 1. He opens Usage, then Changes. One line shows what all agents cost an hour, another what a finished task cost, with a mark for each change.
 2. The first line jumps at 01:00. He presses there, and gets the 4 changes of that hour.
-3. He opens the one on the inbox. Jarvis rose most: $2.57 to $6.13 for each finished task. $2.10 of it came from posts that don't tag it. None of Jarvis's 23 moves before was as big, and about one agent does that in any hours, so this is where to look.
-4. He has it fixed, and opens the fix. Jarvis fell to $1.98, which confirms it.
+3. He opens the one on the inbox. Jarvis rose most: $2.51 to $5.98 for each finished task. $2.07 of it came from posts that don't tag it. None of Jarvis's 21 moves before was as big, and about one agent does that in any hours, so this is where to look.
+4. He has it fixed, and opens the fix. Jarvis fell to $2.47, which confirms it.
 
 Datadog marks each deploy on a graph this way. [The page's `UX.md`](ux.md) holds every interaction.
 
@@ -107,7 +107,7 @@ flowchart TB
 [The rule](rule.md) says which turns count, and what each number means:
 
 - **Only agents that ran the change count,** from the turn that first ran it. A turn with no record counts by its time, and the answer says how many there are.
-- **Every number is for each task finished in those hours,** so a busy day moves none of them.
+- **It compares the 6 hours before a change with the 6 hours after,** and every number is for each task finished in them, so a busy day moves none.
 - **Each cost says how many of its own moves before were as big,** and the answer says how many agents reach 0 by chance. A 0 says where to look.
 - **What confirms it is to take the change back, or fix it, and compare again.**
 
@@ -346,7 +346,7 @@ OpenTelemetry for telemetry, now with its Collector. Deviation: a session has a 
   cmod telemetry query     single events, of this computer or with --every-device
   cmod telemetry commit    for a git hook
 + cmod telemetry changes   [--since <time>]
-+ cmod telemetry compare   <commit> [--until <time or commit>] [--agent <agent>] [--project <channel>] [--json]
++ cmod telemetry compare   <commit> [--json]
   cmod watch
   cmod serve
   cmod serve status
@@ -379,7 +379,7 @@ VS Code's extension API, as the whole library.
 - telemetry.sum(filter, { by, on })
 + telemetry.sum(filter, { by })
 + telemetry.changes({ since })
-+ telemetry.compare(commit, { until, agent, project })
++ telemetry.compare(commit)
   telemetry.onChange(listener)
 ```
 
@@ -493,7 +493,7 @@ Red first, in `cli/tests/costs.test.ts`:
 
 ## Done when
 
-- `cmod telemetry compare e3af4b2 --until 3e2b4a6` says $2.57 and $6.13 for Jarvis, with 0 of 23 moves as big, in under 1 s, and the same on the Mac Studio.
+- `cmod telemetry compare e3af4b2` says $2.51 and $5.98 for Jarvis, with 0 of 21 moves as big, in under 1 s, and the same on the Mac Studio.
 - `cmod telemetry compare 3e2b4a6` shows Jarvis's cost falling back.
 - The same for `efbd3ae` and `65a8746`, two Skills changed within 20 minutes, leaves out the agents that used neither, and says that the history is too short to count.
 - On a Mac and a phone, the page opens the inbox change from its mark, with the command's numbers.
@@ -502,8 +502,9 @@ Red first, in `cli/tests/costs.test.ts`:
 
 ## Revisions
 
-- 6: numbers for each finished task, how often a cost moves as much by itself, and how many agents do by chance. The page. Jarvis refused 5 for calling a busy day the effect of a change, and for leaving out the page.
-- 5: only agents that ran the change count. Jarvis refused 4 for counting the others.
+- 7: 6 hours on each side. Jarvis refused 6 because the page could not show the hours of its pictures.
+- 6: numbers for each finished task, how often a cost moves as much by itself, and the page. He refused 5 for calling a busy day the effect of a change.
+- 5: only agents that ran the change count. He refused 4 for counting the others.
 - 4: what is usual.
-- 3: a finished task carries all the money. Refused before: a part of it was hidden.
-- 2: numbers for each finished task, which were missing.
+- 3: a finished task carries all the money.
+- 2: numbers for each finished task.
