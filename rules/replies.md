@@ -34,7 +34,3 @@ Example: `<header style="background: midnightblue">Release 8.14.0</header>`, and
 ### Put Evidence in `<details><summary>Evidence</summary>`, so the person opens it only to doubt a claim
 It draws one closed line `▸ Evidence`, and pressing it shows the body as Markdown. `<details open>` starts open. Close it with `</details>`, because a block with no closing tag yet draws as text.
 Example: `<details><summary>Evidence</summary>` then a blank line, `- Ran the suite: 12 passed`, a blank line, and `</details>`.
-
-### Show what words cannot carry as one small live widget, beside the text about it
-Write one chart, diagram, or control about one thing as an .html or .md file, with the colors `cmod artifacts help` names. Look at it with `cmod artifacts preview <file>`, publish it with `cmod artifacts publish <file>`, and place it with `![title](artifact:<id>)` on a line of its own under the text it is about. Publish the file again with `--to <id>` when it changes.
-Never: a page about several topics, the reply's own text in an artifact, a fixed height, or a second artifact for a new state.
