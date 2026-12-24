@@ -399,7 +399,7 @@ export type EventHandler<Variants extends RoutedEvent> = {
   failed<N extends Variants>(variant: N, input: EventInput<N>, next: EventNext<N> & Caught): Promise<EventAnswer<N>>
 }
 
-export type ModRuntime = { readonly [Name in keyof HarnessEvents]: EventHandler<HarnessEvents[Name]> } & { readonly client: EventHandler<ClientEvent> }
+export type ModRuntime = { readonly [Name in keyof HarnessEvents]: EventHandler<HarnessEvents[Name]> } & { readonly client: EventHandler<ClientEvent>; readonly touch: () => void }
 
 export type RuntimeParts = {
   readonly options?: PluginOptions
@@ -433,5 +433,5 @@ export function createModRuntime<State extends object, Declared extends Options>
 
   const handler = Object.assign(handle, { failed }) as unknown as EventHandler<RoutedEvent>
   const names = [...Object.keys(harnessEvents), 'client']
-  return Object.fromEntries(names.map((name) => [name, handler])) as unknown as ModRuntime
+  return Object.assign(Object.fromEntries(names.map((name) => [name, handler])), { touch: () => lifecycle.touch() }) as unknown as ModRuntime
 }

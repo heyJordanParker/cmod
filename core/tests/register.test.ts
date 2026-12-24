@@ -6,6 +6,7 @@ import { permissions } from '../src/jobs/permissions.js'
 import { processEvents } from '../src/session/session.js'
 import { Message } from '../src/session/context/turn/message/message.js'
 import { ToolCall } from '../src/session/context/turn/message/tool-call.js'
+import { engineOf } from '../src/runtime/engine.js'
 import { conversationMethods } from '../src/runtime/sessions.js'
 import type { Hotkeys } from '../src/hotkeys.js'
 import { bundleOptions, hotkeyCommand, readSteps } from '../src/records.js'
@@ -154,7 +155,7 @@ test("a mod's command.describe hook that throws still answers its hotkey command
   expect(described).toEqual({ description: 'Switch mode', isHidden: true })
 })
 
-test('a mod with no panes, styles, toasts, or listeners registers 43 Claude Code events once each and no permission check, and the cmod plugin 52', () => {
+test('a mod with no panes, styles, toasts, or listeners registers 43 Claude Code events once each and no permission check, and the cmod plugin 54', () => {
   const bare = fakeOn()
   const cmod = fakeOn()
 
@@ -207,8 +208,8 @@ test('a mod with no panes, styles, toasts, or listeners registers 43 Claude Code
     'ui.render',
   ]
   expect(bare.registrations.map((registration) => registration.pattern)).toEqual(everyMod)
-  expect(cmod.registrations.map((registration) => registration.pattern)).toEqual([...everyMod, 'session.append', 'session.receive', 'session.end', 'agent.spawn', 'tool.offer', 'agent.offer', 'prompt.attachment', 'turn.start', 'turn.step', 'turn.complete'])
-  expect([bare.registrations.length, cmod.registrations.length]).toEqual([43, 53])
+  expect(cmod.registrations.map((registration) => registration.pattern)).toEqual([...everyMod, 'session.append', 'session.receive', 'session.end', 'agent.spawn', 'tool.offer', 'agent.offer', 'prompt.attachment', 'turn.start', 'turn.step', 'turn.complete', 'ui.press'])
+  expect([bare.registrations.length, cmod.registrations.length]).toEqual([43, 54])
 })
 
 test("a model's streamed response passes through the cmod plugin piece by piece, unchanged", async () => {
@@ -346,6 +347,41 @@ test('a press on a drawing Claude Code already let go of shows the person no fai
 
   expect([pressed, caught]).toEqual([released.message, released.message])
   expect(shown).not.toContain('stopped')
+})
+
+test("the cmod plugin hears a press on what another mod drew, marks the session touched for 30 s, and lets the press through unchanged, and a mod hears no press but its own", async () => {
+  const mod = fakeOn()
+  const cmod = fakeOn()
+  const { $ } = engine(files)
+  const rests: number[] = []
+  Object.assign($.clock, { after: (ms: number) => (rests.push(ms), { cancel: () => undefined }) })
+  await $.store.set('cmod:announced', { version: '1.0.0', added: [] })
+  registerMod(mod.on, demo, {})
+  registerCmodPlugin(cmod.on, defineMod({ name: 'cmod', setup: () => undefined }), {})
+  await cmod.dispatch('session.start', $, {}, {})
+  const foreign = { plugin: 'other', element: 'other/block:open', component: 'Pane', requestId: 'reply', surface: 'terminal' }
+  const heard = (chain: ReturnType<typeof fakeOn>) => chain.registrations.filter((registration) => registration.pattern === 'ui.press' && registration.hasMatcher).map((registration) => registration.matcher)
+  const before = rests.filter((ms) => ms === 30_000).length
+
+  const answer = await cmod.registrations.find((registration) => registration.pattern === 'ui.press' && registration.hasMatcher)?.hook({} as never, foreign as never, Object.assign(async (passed: unknown) => ({ passed }), { event: 'ui.press' }) as never)
+
+  expect([heard(cmod), heard(mod)]).toEqual([[{ plugin: '*' }], []])
+  expect(answer).toEqual({ passed: foreign })
+  expect(rests.filter((ms) => ms === 30_000).length).toBeGreaterThan(before)
+})
+
+test('a press on a button of the cmod plugin itself runs its handler once, though two hooks hear it', async () => {
+  const cmod = fakeOn()
+  const { $ } = engine(files)
+  await $.store.set('cmod:announced', { version: '1.0.0', added: [] })
+  let ran = 0
+  registerCmodPlugin(cmod.on, defineMod({ name: 'cmod', setup: (mod) => void engineOf(mod).router.add('ui.press', async (e, next) => (ran++, next(e))) }), {})
+  await cmod.dispatch('session.start', $, {}, {})
+  await settled()
+
+  await cmod.dispatch('ui.press', $, { ...releasedPress, element: 'cmod/block:open' }, { element: 'cmod/block:open' })
+
+  expect(ran).toBe(1)
 })
 
 test('a hook that fails on its own after the hooks beneath it failed still shows its own failure', async () => {
