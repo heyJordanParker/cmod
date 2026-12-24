@@ -65,7 +65,8 @@ cmod serve                     works out who can see each session          (as t
 
 - **What the plugin tells a mod gains `isVisible`,** beside `isActive` in the same message, sent when either changes.
 - **Where nothing can tell, the answer is true,** as it is for `isActive` today: a plain terminal without Herdr or the web app says nothing about its tabs.
-- **A mod on an older cmod plugin hears no `isVisible`.** `oldestCmodVersion` rises to the release that sends it, so the older cmod updates itself as today.
+- **A mod on an older cmod plugin hears no `isVisible`,** and reads it as true. A mod that needs the answer names the release that sends it in its own `cmod`
+  dependency. `oldestCmodVersion` stays, because the library itself runs without it.
 
 It adds one field to a message that is sent already, and a message only when a session comes into sight or leaves it.
 
@@ -150,3 +151,4 @@ Both checks pass.
 ## Revisions
 
 1. First version.
+2. `oldestCmodVersion` stays, and a mod that needs `isVisible` requires the release itself.
