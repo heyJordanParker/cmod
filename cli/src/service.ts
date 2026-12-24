@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
+import { existsSync, readlinkSync } from 'node:fs'
 import { appendFile, mkdir, readdir, rm, rmdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { isObject, serviceFolder, serviceLogPath, servicePath, storeFolder, type ProcessType } from '@cmodjs/core/src/records.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
 import type { SocketAddress } from './activation.js'
-import { claudeCodeLauncher } from './claude.js'
 import { home, ifMissing, readJson, readText, tilde, writeAtomically } from './files.js'
 import { capture, run } from './process.js'
 import { programsFolder } from './program.js'
@@ -304,3 +304,28 @@ const systemd: Manager = {
 }
 
 const manager = process.platform === 'darwin' ? launchd : systemd
+
+// A service runs outside any session, so it gets the stable launcher of the harness that started it, and the harness's own
+// path when that is all there is. No adapter method answers it yet.
+function claudeCodeLauncher(): string | undefined {
+  const launcher = join(home(), '.local', 'bin', 'claude')
+  if (existsSync(launcher)) return launcher
+  const started = present(process.env['CLAUDE_CODE_EXECPATH']) ?? parentClaudeCode()
+  return started ?? Bun.which('claude') ?? undefined
+}
+
+const present = (path: string | undefined) => (path !== undefined && path !== '' && existsSync(path) ? path : undefined)
+
+function parentClaudeCode(): string | undefined {
+  const parent = process.platform === 'linux' ? readlinkOf(`/proc/${process.ppid}/exe`) : Bun.spawnSync(['/bin/ps', '-o', 'comm=', '-p', String(process.ppid)]).stdout.toString().trim()
+  return parent !== undefined && /(?:^|\/)claude$|\/claude\/versions\/[^/]+$/.test(parent) ? present(parent) : undefined
+}
+
+function readlinkOf(path: string): string | undefined {
+  try {
+    return readlinkSync(path)
+  } catch (error) {
+    if (['EACCES', 'ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return undefined
+    throw error
+  }
+}

@@ -2,13 +2,24 @@ import { parseArgs } from 'node:util'
 import { isObject } from '@cmodjs/core/src/records.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { optionValues } from '../claude.js'
 import { changedPlugin, configurePlugin, installedPlugins, turnOnUpdates, withHarness, type InstalledPlugin } from '../harness-client.js'
 import { readJson, tilde } from '../files.js'
 import { holdCmod } from '../hold.js'
 import { readDeclared, readPlugin, sourceOf, usesCmod } from '../plugin.js'
 import { startProgress, type Progress } from '../progress.js'
 import { noteNextStep, setupInTerminal } from './setup.js'
+
+function optionValues(given: readonly string[] | undefined, userConfig: Readonly<Record<string, unknown>>, plugin: string): Record<string, string> {
+  const values: Record<string, string> = {}
+  for (const pair of given ?? []) {
+    const split = pair.indexOf('=')
+    const key = pair.slice(0, split)
+    if (split <= 0) throw new Error(`--option ${pair} is not key=value. Write it as --option ${pair || 'key'}=value.`)
+    if (!Object.hasOwn(userConfig, key)) throw new Error(`${plugin} has no option ${key}. Its options are: ${Object.keys(userConfig).join(', ') || 'none'}.`)
+    values[key] = pair.slice(split + 1)
+  }
+  return values
+}
 
 export const summary = "Install any plugin through Claude Code, and run a mod's install step."
 

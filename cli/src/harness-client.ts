@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { isAdapterInstalled } from './adapters.js'
 import { recordNames } from './store.js'
 import { ifMissing, sameFolder } from './files.js'
-import { cmodArgv } from './process.js'
+import { cmodArgv, isAlive } from './process.js'
 import { reachServe, waitForServe, withScript } from './script.js'
 
 export class NoHarness extends Error {}
@@ -17,14 +17,6 @@ const serveStartMs = 15_000
 const adapterStartMs = 15_000
 const serveRestarts = 3
 const serveEndMs = 8000
-
-function isAlive(pid: number): boolean {
-  try {
-    return process.kill(pid, 0)
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
 
 // A command that finds no cmod serve starts one that outlives it, as docker starts dockerd, and returns once serve listens.
 async function startedServe(name: string): Promise<void> {

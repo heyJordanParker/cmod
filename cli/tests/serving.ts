@@ -39,7 +39,7 @@ export const projectFolder = (home: string) => `.claude/projects/${project(home)
 export async function servedFiles(home: string, status: object = {}): Promise<string> {
   const folder = projectFolder(home)
   await writeFiles(home, {
-    'bin/claude': backgroundClaude,
+    'bin/claude': backgroundClaude.replace('  *) exit 1 ;;', `  plugin) [ "$2 $3" = "list --json" ] && echo '[]' || exit 1 ;;\n  *) exit 1 ;;`),
     'work/app/.keep': '',
     [`${folder}/ended.jsonl`]: transcript('ended', project(home)),
     [`${folder}/older.jsonl`]: transcript('older', project(home)),
