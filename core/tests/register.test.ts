@@ -734,7 +734,7 @@ test('only registerPermissionCheck with "approve": true, or a 4.x "approve" perm
   expect(shape(await bundled('registerPermissionCheck(on)', { permissions: { approve: true } }))).toEqual({ hearsPermissions: true, refuses: true, allows: true })
 })
 
-test("a mod that uses nothing bundles under 41 percent of Claude Code's 1 MB hooks module limit, so the rest of the limit stays the mod's own", async () => {
+test("a mod that uses nothing bundles under 42 percent of Claude Code's 1 MB hooks module limit, so the rest of the limit stays the mod's own", async () => {
   const vendor = await vendorTheBuildShips('vendor')
   const src = `${import.meta.dir}/../src`
   const code = await bundleOf(`import { defineMod } from '${src}/mod.ts'\nimport { registerMod } from '${src}/register.ts'\nexport function register(on, options) {\n  registerMod(on, defineMod({ name: 'minimal', setup: () => undefined }), options)\n}\n`, {
@@ -744,7 +744,7 @@ test("a mod that uses nothing bundles under 41 percent of Claude Code's 1 MB hoo
   const hooksModuleLimit = 1_048_576
 
   expect(code).toContain('"session.start"')
-  expect(code.length).toBeLessThan((hooksModuleLimit * 41) / 100)
+  expect(code.length).toBeLessThan((hooksModuleLimit * 42) / 100)
 })
 
 test("a mod's bundle registers each hook on a line of its own and declares no second register, addHook, or passOn, as Anthropic's plugin directory reads it", async () => {

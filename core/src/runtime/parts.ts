@@ -274,7 +274,7 @@ export function serveParts({
   readonly tellStylers: (stylers: readonly string[]) => void
   readonly tellUi: UiTell
   readonly tellProviders?: (names: readonly string[]) => void
-  readonly tellPace?: (pace: { readonly isActive: boolean; readonly isOpen: boolean }) => void
+  readonly tellPace?: (pace: { readonly isActive: boolean; readonly isOpen: boolean; readonly isVisible: boolean }) => void
   readonly markdownDrawing?: (text: string, at: StyledAt) => RenderElement
   readonly rowDrawing?: UiArea<object>['rowDrawing']
 }): Parts {
@@ -291,14 +291,16 @@ export function serveParts({
   let isActive = true
   let resting: Timer | undefined
   const tellShown = (mod: string) => {
-    const shown: ShownParts = { ...(shownBy.get(mod) ?? { open: [], shown: null, isFocused: false }), inApps: inApps.get(mod) ?? [], isActive }
+    const shown: ShownParts = { ...(shownBy.get(mod) ?? { open: [], shown: null, isFocused: false }), inApps: inApps.get(mod) ?? [], isActive, isVisible: canSee }
     void claude.cmod.call({ to: mod, method: partMethods.shown, input: plain(shown) }).catch((error: unknown) => claude.ui.warn(`pages:shown:${mod}`, `cmod: ${mod} did not hear which of its views and pages show: ${messageOf(error)}`))
   }
+  let wasTold = { isActive: true, isVisible: true }
   const settleActive = () => {
-    const was = isActive
     isActive = canSee && isTouched
-    tellPace({ isActive, isOpen: [...inApps.values()].some((ids) => ids.length > 0) })
-    if (was !== isActive) for (const mod of declared.keys()) tellShown(mod)
+    tellPace({ isActive, isVisible: canSee, isOpen: [...inApps.values()].some((ids) => ids.length > 0) })
+    const was = wasTold
+    wasTold = { isActive, isVisible: canSee }
+    if (was.isActive !== isActive || was.isVisible !== canSee) for (const mod of declared.keys()) tellShown(mod)
   }
   const touch = () => {
     isTouched = true

@@ -94,7 +94,7 @@ export type SettingsTab = 'changelog' | 'permissions'
 
 export type PartsUpdate = { readonly parts?: PartList; readonly redraw?: true; readonly changed?: readonly string[]; readonly isPaced?: true; readonly resources?: readonly string[]; readonly requests?: readonly PartRequest[]; readonly isAsked?: true; readonly isStart?: true }
 
-export type ShownParts = { readonly open: readonly { readonly id: string; readonly params: unknown }[]; readonly shown: string | null; readonly isFocused: boolean; readonly inApps?: readonly string[]; readonly isActive?: boolean }
+export type ShownParts = { readonly open: readonly { readonly id: string; readonly params: unknown }[]; readonly shown: string | null; readonly isFocused: boolean; readonly inApps?: readonly string[]; readonly isActive?: boolean; readonly isVisible?: boolean }
 
 
 type PaneSize = Pick<PaneOpenArgs, 'columns' | 'rows'>
