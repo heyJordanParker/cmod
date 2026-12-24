@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
 import { indexVersion } from '../src/history.js'
 import { shardVersion } from '../src/shards.js'
-import { cmod, cmodWith, deleteTemporaryHomes, environment, servedChanges, spawned, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, servedAdapter, environment, servedChanges, spawned, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -361,6 +361,7 @@ test('cmod disable and cmod enable turn a mod off and on through Claude Code, an
   const home = await marketplaceHome({ demo: modFiles('demo') })
   expect((await cmod(home, 'install', 'demo@market')).exitCode).toBe(0)
   await claudeCalls(home)
+  await servedAdapter(home)
 
   const installed = await readFile(join(storeOf(home), 'plugins-changed'), 'utf8')
 
@@ -373,7 +374,7 @@ test('cmod disable and cmod enable turn a mod off and on through Claude Code, an
   expect(off.exitCode).toBe(0)
   expect(off.stdout).toContain('✔ Turned demo@market off in Claude Code and every running session.\n')
   expect(on.stdout).toContain('✔ Turned demo@market on in Claude Code and every running session.\n')
-  expect(await claudeCalls(home)).toBe('plugin list --json\nplugin disable demo@market --json\nplugin list --json\nplugin enable demo@market --json\n')
+  expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin disable') || line.startsWith('plugin enable'))).toEqual(['plugin disable demo@market --json', 'plugin enable demo@market --json'])
   expect(existsSync(join(storeOf(home), 'records/demo.json'))).toBe(true)
 })
 
@@ -408,6 +409,7 @@ test('cmod options set sets an option of a linked mod by the id Claude Code list
 
 test('cmod disable of a name Claude Code does not hold points at cmod list', async () => {
   const home = await marketplaceHome({})
+  await servedAdapter(home)
 
   const result = await cmod(home, 'disable', 'ghost')
 

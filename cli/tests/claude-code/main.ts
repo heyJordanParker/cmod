@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { NativeId } from '@cmodjs/core/src/ids.js'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { provideHarness } from '../../src/harness/command.js'
+import { changePlugin, plugins } from './plugins.js'
 import { capabilities, detach, exportSession, followClaudeCode, fork, importIndexed, launch, list, openFromLastCompaction, readExports, translate, trustFolder, end } from './adapter.js'
 
 const [verb, ...rest] = Bun.argv.slice(2)
@@ -30,4 +31,5 @@ await provideHarness(claudeCodeHarness, {
   translate,
   readExports: (exports, part, options) => readExports(exports, part, options ?? {}),
   follow: followClaudeCode,
+  plugins: { plugins: (folder) => plugins(folder ?? undefined), changePlugin },
 })

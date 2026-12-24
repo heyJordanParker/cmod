@@ -2,7 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cmod, deleteTemporaryHomes, fourStepInstall, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
+import { cmod, deleteTemporaryHomes, fourStepInstall, servedAdapter, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -329,6 +329,7 @@ test('cmod enable of a linked mod refuses, so it never turns on the published co
   const listed = [{ ...published, enabled: false }, { id: 'demo@Developer-linked', version: '0.1.0', scope: 'user', enabled: true, installPath: join(home, 'cache/demo') }]
   await writeFiles(home, { 'bin/claude': claudeAnswering(listed), 'Developer/demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }) })
   await writeLinked(home, checkout)
+  await servedAdapter(home)
 
   const enabled = await cmod(home, 'enable', 'demo')
 
