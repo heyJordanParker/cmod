@@ -605,7 +605,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.21.1";
+var coreVersion = "33.22.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2998,7 +2998,7 @@ function createModBoard({ served, session, isPersonActing }) {
       claim: async (target, options) => served().tasksClaim(await asCaller(), target, options),
       renew: async (claim, lease) => served().tasksRenew(await asCaller(), claim.task.id, proof(claim), lease),
       release: async (claim) => served().tasksRelease(await asCaller(), claim.task.id, proof(claim)),
-      complete: async (claim, result) => served().tasksComplete(await asCaller(), claim.task.id, proof(claim), result),
+      complete: async (target, result) => served().tasksComplete(await asCaller(), typeof target === "string" ? target : target.task.id, typeof target === "string" ? undefined : proof(target), result),
       fail: async (claim, reason) => served().tasksFail(await asCaller(), claim.task.id, proof(claim), reason),
       block: async (target, given, options) => {
         const id = typeof target === "string" ? target : target.task.id;
@@ -6250,6 +6250,7 @@ function listeningOf(name, kind, event, args, matcher, options = {}) {
     ...options.onFailure === undefined ? {} : { onFailure: options.onFailure }
   };
 }
+var forwardPath = "/programs/";
 var unforwardedHeaders = new Set(["host", "content-length", "connection", "authorization"]);
 function providerClient(name, identity, call, listen) {
   return new Proxy(identity, {
@@ -9148,6 +9149,7 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
   const shownBy = new Map;
   let inApps = new Map;
   let isHosted = false;
+  let hostDraws;
   let isShown = false;
   let canSee = true;
   let isTouched = true;
@@ -9279,8 +9281,9 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
         tellUi("Close", { mod, id: request.close });
     }
   };
+  const isDrawnByHost = (mod, id) => isHosted && (hostDraws === undefined || hostDraws.has(`${mod}/${id}`));
   const revealed = (mod, id) => {
-    if (!isHosted || !isShownByApps(mod, id))
+    if (!isDrawnByHost(mod, id) || !isShownByApps(mod, id))
       return false;
     tellUi("Open", { mod, id, isAsked: true });
     return true;
@@ -9288,6 +9291,8 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
   const update = (mod, { parts: listing, redraw, changed, isPaced, resources, requests, isAsked, isStart }) => {
     if (isStart === true)
       started(mod);
+    if (requests !== undefined && requests.length > 0)
+      touch();
     for (const uri of resources ?? [])
       tellUi("Change", { part: "resources", uri });
     if (listing !== undefined)
@@ -9494,8 +9499,9 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
       await requested(part.mod, { close: part.id });
       return null;
     },
-    shown(_session, listed, hosted, visible, canSeeIt) {
+    shown(_session, listed, hosted, visible, canSeeIt, hostedParts) {
       isHosted = hosted === true;
+      hostDraws = hostedParts === undefined ? undefined : new Set(hostedParts.map((part) => `${part.mod}/${part.id}`));
       isShown = visible === true;
       const wasSeen = canSee;
       canSee = canSeeIt !== false;
@@ -9521,7 +9527,7 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
     element,
     press,
     update,
-    isHosted: () => isHosted,
+    isDrawnByHost,
     isShown: () => isShown,
     touch,
     revealed,
@@ -13837,6 +13843,23 @@ function program(options) {
       await track(file);
     };
     const serveds = () => interfaces.serveProvider(programsInterface);
+    const forwardedTo = new Map;
+    const forwarded = async (device) => {
+      const kept = forwardedTo.get(device);
+      if (kept !== undefined)
+        return kept;
+      const asking = serveds().forward(mod.name, basename4(executable), device);
+      forwardedTo.set(device, asking);
+      try {
+        const address = await asking;
+        if (!address.url.startsWith(`http://localhost${forwardPath}${encodeURIComponent(device)}/`))
+          forwardedTo.delete(device);
+        return address;
+      } catch (error) {
+        forwardedTo.delete(device);
+        throw error;
+      }
+    };
     const notElected = (call) => new Error(`${mod.name}: ${call} needs the ${executable} program to run as singleInstance or isService, because only one copy of a program runs on each device.`);
     const follow = async (file) => {
       isFollowing = true;
@@ -13918,10 +13941,14 @@ function program(options) {
       get state() {
         return state;
       },
-      ready(options) {
-        if (options?.device !== undefined)
-          return isElected ? serveds().forward(mod.name, basename4(executable), options.device) : Promise.reject(notElected(`ready({ device })`));
-        return state === "running" && isFollowing ? instanceFile().then(track).then(answer) : answer();
+      async ready(options) {
+        const here = () => state === "running" && isFollowing ? instanceFile().then(track).then(answer) : answer();
+        if (options?.device === undefined)
+          return here();
+        if (!isElected)
+          throw notElected(`ready({ device })`);
+        const own = await claude.device.read();
+        return options.device === own.id || options.device === own.name ? here() : forwarded(options.device);
       },
       devices() {
         return isElected ? serveds().devices(mod.name, basename4(executable)) : Promise.reject(notElected("devices()"));
@@ -14130,7 +14157,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-9HhY46/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-f1LVJD/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14565,7 +14592,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-9HhY46/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-f1LVJD/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14755,7 +14782,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-9HhY46/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-f1LVJD/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15018,8 +15045,8 @@ function sidebar(mod, settings, history) {
     const open = mod.state.session.tabs;
     mod.state.session.tabs = open.some((each) => keyOf(each) === keyOf(opened)) ? open.map((each) => keyOf(each) === keyOf(opened) ? opened : each) : [...open, opened];
   };
-  const place = async (options) => {
-    if (parts.isHosted())
+  const place = async (name, id, options) => {
+    if (parts.isDrawnByHost(name, id))
       return true;
     await pane.open(options);
     return pane.isShown;
@@ -15029,7 +15056,7 @@ function sidebar(mod, settings, history) {
     for (const request of requests) {
       if ("open" in request && placeOf(name, request.open) === "settings") {
         show(settingsTab);
-        isPlaced = await place({ focus: true });
+        isPlaced = await place(mod.name, settingsTab, { focus: true });
         await view.show(name, `view:${request.open}`, request.params);
       } else if ("open" in request) {
         const opened = { mod: name, id: request.open, params: request.params };
@@ -15037,7 +15064,7 @@ function sidebar(mod, settings, history) {
         if (!isFixed)
           addTab(opened);
         show(isFixed ? request.open : keyOf(opened));
-        isPlaced = await place(request.focus === true ? { focus: true } : {});
+        isPlaced = await place(name, request.open, request.focus === true ? { focus: true } : {});
       } else if ("close" in request) {
         if (!view.closeView(name, request.close))
           await closeTab(keyOf({ mod: name, id: request.close }));
@@ -15048,7 +15075,7 @@ function sidebar(mod, settings, history) {
         await pane.focus(`${name}/${request.focus}:${request.key}`);
       } else if ("settings" in request) {
         show(settingsTab);
-        isPlaced = await place({ focus: true });
+        isPlaced = await place(mod.name, settingsTab, { focus: true });
         await view.show(name, request.tab);
       } else {
         engineOf(mod).claude.ui.warn(`page-request:${name}`, `cmod: ${name} sent a request this cmod does not know, so it skips it: ${JSON.stringify(request)}`);
@@ -15104,7 +15131,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-9HhY46/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-f1LVJD/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15186,6 +15213,12 @@ var cmodPlugin = defineMod({
     if (widgets === undefined)
       throw new Error("cmod draws no widgets, because the cmod plugin started without them.");
     toldParts = parts;
+    for (const event of ["turn.start", "turn.step", "turn.complete", "prompt.submit", "session.receive", "command.run", "ui.press", "ui.scroll"]) {
+      router.add(event, async (e, next) => {
+        parts?.touch();
+        return next(e);
+      });
+    }
     provide("cmod/Opener", {
       kinds: () => ["agent"],
       open: async (reference) => {
@@ -15481,12 +15514,6 @@ var cmodPlugin = defineMod({
         followBuildFailures();
     };
     sessions.current.onTurnEnd(stopWorking);
-    for (const event of ["turn.start", "turn.step", "turn.complete", "prompt.submit", "session.receive", "ui.press", "ui.scroll"]) {
-      router.add(event, async (e, next) => {
-        parts?.touch();
-        return next(e);
-      });
-    }
     router.add("turn.start", async (e, next) => {
       if (e.agentId === undefined) {
         isWorking = true;
@@ -15799,7 +15826,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-9HhY46/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-f1LVJD/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
