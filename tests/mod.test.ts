@@ -1071,7 +1071,7 @@ test("a mod's view in Settings opens inside Settings, not as a Sidebar tab, and 
   expect(page).not.toContain('1: Runs')
   expect(page).toContain('Turn off    Remove')
   expect(page).toContain('last run passed')
-  expect(told).toContainEqual({ open: [], shown: 'runs', isFocused: true, inApps: [], isActive: true })
+  expect(told).toContainEqual({ open: [], shown: 'runs', isFocused: true, inApps: [], isActive: true, isVisible: true })
 })
 
 test("picking another mod in Settings draws that mod's view without the last mod's params, and tells it the view it shows", async () => {
