@@ -55,7 +55,6 @@ import { serveWorkspace } from './workspace/serve.js'
 import { openWorkspace, workspaceDatabase, type Answered } from './workspace/workspace.js'
 import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
-import { configRoot } from './settings.js'
 import type { CostSources } from './costs.js'
 import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, type CostPage, type TelemetryPage } from './telemetry.js'
 import { agentCatalogs, profileFolder, projectRootOf, type WithAgent } from './agents.js'
@@ -1450,7 +1449,6 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     indexing.sweep()
   }
   let cmodCopy: Promise<InstalledPlugin> | undefined
-  const pluginsFile = join(configRoot(), 'plugins', 'installed_plugins.json')
   let pluginsCheck: Promise<void> | undefined
   let isPluginsCheckDue = false
   const pluginsCheckIsDue = () => isPluginsCheckDue && !isClosed
@@ -1465,7 +1463,6 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     pluginsCheck = (async () => {
       do {
         isPluginsCheckDue = false
-        if (!existsSync(pluginsFile)) return
         if (await keepPluginsCurrent(updated, async () => (await (await localHarnesses())[0]?.plugins().catch((error: unknown) => (isNotHeld(error) ? [] : Promise.reject(error)))) ?? [])) routing.interfaces.emit(storeInterface, 'Change', { part: 'pluginsOff' } satisfies StoreChange)
       } while (pluginsCheckIsDue())
     })()
@@ -1504,17 +1501,6 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   })
   const observers = [
     indexing,
-    observe({
-      folders: () => [dirname(pluginsFile)],
-      isRecursive: false,
-      list: async () => [pluginsFile],
-      onChange: () => {
-        cmodCopy = undefined
-        routing.interfaces.emit(storeInterface, 'Change', { part: 'plugins' } satisfies StoreChange)
-        checkPlugins()
-      },
-      report: (error) => report("missed a change of Claude Code's installed plugins", error),
-    }),
     filesWatch,
     observe({
       folders: () => [recordsFolder(storeFolder(process.env))],
@@ -1674,7 +1660,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     visits: readVisits,
     harnessesStarted,
     running: () => running,
-    pluginsChanged: checkPlugins,
+    pluginsChanged: () => {
+      cmodCopy = undefined
+      checkPlugins()
+    },
     onRunning: (listener) => {
       runningListeners.add(listener)
       return () => void runningListeners.delete(listener)

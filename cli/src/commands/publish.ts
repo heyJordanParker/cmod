@@ -7,7 +7,6 @@ import { version as coreVersion } from '@cmodjs/core/package.json'
 import { bundleOptions, isObject, scriptPaths } from '@cmodjs/core/src/records.js'
 import { changelogSections } from '@cmodjs/core/src/utils/changelog.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { cmodPluginEntry } from '../claude.js'
 import { releaseRefusal } from '../harness-client.js'
 import { installedPlugins } from '../harness-client.js'
 import { readJson, tilde, writeAtomically } from '../files.js'
@@ -16,6 +15,12 @@ import { capture, run as runCommand } from '../process.js'
 import { buildProgram, declaredMachines, readProgram } from '../program.js'
 import { startProgress } from '../progress.js'
 import { publishChecks, refuseWrites, runChecks } from './check.js'
+
+export const cmodPluginEntry = {
+  name: 'cmod',
+  description: 'Claude Mod Manager: runs the uninstall step of each mod Claude Code removes',
+  source: { source: 'url', url: 'https://github.com/heyJordanParker/cmod.git', ref: 'release' },
+}
 
 export const summary = 'Build a mod\'s release, tag it, and publish it on GitHub.'
 

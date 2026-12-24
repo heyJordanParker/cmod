@@ -132,7 +132,7 @@ test('cmod install <name> of a linked plugin says it is linked, and asks Claude 
 
   expect(result.exitCode).toBe(0)
   expect(result.stdout).toBe(`– linked@inline is linked from ${checkout}, so saving its files updates it.\n`)
-  expect(await claudeCalls(home)).toBe('plugin list --json\n')
+  expect((await claudeCalls(home)).replaceAll('plugin list --json\n', '')).toBe('')
 })
 
 test('cmod runs the Claude Code that started it, so a claude missing from PATH changes nothing', async () => {
@@ -143,7 +143,7 @@ test('cmod runs the Claude Code that started it, so a claude missing from PATH c
   const listed = await cmodWith(home, { CLAUDE_CODE_EXECPATH: join(home, 'claude-code') }, 'list')
 
   expect(listed.exitCode).toBe(0)
-  expect(await claudeCalls(home)).toBe('plugin list --json\n')
+  expect((await claudeCalls(home)).replaceAll('plugin list --json\n', '')).toBe('')
 })
 
 test('cmod runs the claude on PATH when the Claude Code that started it was updated away', async () => {
@@ -153,7 +153,7 @@ test('cmod runs the claude on PATH when the Claude Code that started it was upda
   const listed = await cmodWith(home, { CLAUDE_CODE_EXECPATH: join(home, 'versions/2.1.301') }, 'list')
 
   expect(listed.exitCode).toBe(0)
-  expect(await claudeCalls(home)).toBe('plugin list --json\n')
+  expect((await claudeCalls(home)).replaceAll('plugin list --json\n', '')).toBe('')
 })
 
 test('cmod install says nothing about a cmod plugin that is already installed, and turns on one the person turned off', async () => {
@@ -729,7 +729,7 @@ test('cmod update with no name skips linked plugins', async () => {
 
   expect(named.exitCode).toBe(0)
   expect(named.stdout).toBe(linkedLine)
-  expect(await claudeCalls(home)).toBe('plugin list --json\n')
+  expect((await claudeCalls(home)).replaceAll('plugin list --json\n', '')).toBe('')
 })
 
 test('cmod list shows a plugin with no cmod steps as Claude Code holds it', async () => {
@@ -887,7 +887,9 @@ test('cmod update <mod> uninstalls the pinned release, removes the cmod-releases
   expect(calls).toContain('plugin marketplace remove cmod-releases\n')
   expect(calls).toContain('plugin enable demo@market --json\n')
   expect(calls).toContain('plugin update demo@market --scope user --json\n')
-  expect(calls.indexOf('plugin enable demo@market')).toBeLessThan(calls.indexOf('plugin update demo@market'))
+  const steps = ['plugin uninstall demo@cmod-releases --json', 'plugin marketplace remove cmod-releases', 'plugin enable demo@market --json', 'plugin update demo@market --scope user --json']
+  const reached = calls.split('\n').reduce((done, line) => (line === steps[done] ? done + 1 : done), 0)
+  expect(reached).toBe(steps.length)
   expect(existsSync(releases)).toBe(false)
   expect(existsSync(join(home, '.local/share/cmod/links.json'))).toBe(false)
 })
