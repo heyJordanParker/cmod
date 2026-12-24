@@ -418,8 +418,20 @@ export function folderOf(project: string): string {
 }
 
 export function foldersIn(scope: Pick<Scope, 'project' | 'everyProject'>): string[] {
-  if (!scope.everyProject) return [folderOf(scope.project)]
-  return existsSync(projectsFolder()) ? readdirSync(projectsFolder(), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(projectsFolder(), entry.name)) : []
+  return scope.everyProject ? projectFolders() : [folderOf(scope.project)]
+}
+
+// A new project folder changes the modification time of the projects folder, so the list stays until it does. A change inside the clock tick of a listing could hide behind the same time, so a listing of a folder that changed in the last 2 seconds is not kept.
+let listed: { readonly root: string; readonly mtimeMs: number; readonly folders: string[] } | undefined
+
+function projectFolders(): string[] {
+  const root = projectsFolder()
+  const stat = statSync(root, { throwIfNoEntry: false })
+  if (stat === undefined) return []
+  if (listed?.root === root && listed.mtimeMs === stat.mtimeMs) return listed.folders
+  const folders = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(root, entry.name))
+  listed = Date.now() - stat.mtimeMs > 2000 ? { root, mtimeMs: stat.mtimeMs, folders } : undefined
+  return folders
 }
 
 export function sessionRootOf({ transcriptPath, cwd, project }: Pick<IndexedSession, 'transcriptPath' | 'cwd' | 'project'>): string {
@@ -450,9 +462,20 @@ function taskTranscripts(main: Transcript): Transcript[] {
     .map(({ transcript }) => transcript)
 }
 
+// Memory says only where to look first, and one look at the path proves it, so a moved or deleted transcript is searched for again and a missing one is never remembered. Each thread remembers for itself.
+const foundIn = new Map<string, string>()
+
 function sessionFolder(session: SessionId, project: string): string | undefined {
+  const has = (folder: string) => existsSync(join(folder, `${session}.jsonl`))
   const preferred = folderOf(project)
-  return [preferred, ...foldersIn({ project, everyProject: true }).filter((folder) => folder !== preferred)].find((each) => existsSync(join(each, `${session}.jsonl`)))
+  if (has(preferred)) return preferred
+  const key = `${projectsFolder()}\0${session}`
+  const remembered = foundIn.get(key)
+  if (remembered !== undefined && has(remembered)) return remembered
+  const found = projectFolders().find((each) => each !== preferred && has(each))
+  if (found === undefined) foundIn.delete(key)
+  else foundIn.set(key, found)
+  return found
 }
 
 export function transcriptPaths(session: SessionId, project: string): string[] {

@@ -103,21 +103,35 @@ const instructionsText = ({ instructions }: AgentDefinition): string => (typeof 
 
 export function agentCatalogs({ registered, definedFor }: { readonly registered: () => readonly Registered[]; readonly definedFor: (session: SessionId) => AgentDefinition | undefined }): AgentCatalogs {
   const definitionOf = (session: SessionId, agentType: string | undefined) => {
+    if (agentType === undefined) return undefined
     const defined = definedFor(session)
     return defined?.name === agentType ? defined : undefined
   }
-  const catalogFor = (folder: string | undefined): Catalog => {
+  // One list reads each base folder, each AGENTS.md, the registered roles, and the mods' settings once, so its folders of one project, and the home folder every one of them reads, share a read. The next list reads again, so an edit shows at once.
+  const readOnce = () => {
+    const bases = new Map<string, CatalogFile[]>()
+    const files = new Map<string, CatalogFile | undefined>()
+    let once: { readonly registered: readonly Registered[]; readonly declared: DeclaredSettings[] } | undefined
+    return {
+      base: (base: string) => bases.get(base) ?? (bases.set(base, filesUnder(base)), bases.get(base) ?? []),
+      file: (path: string) => (files.has(path) ? files.get(path) : (files.set(path, fileAt(path)), files.get(path))),
+      sources: () => (once ??= { registered: registered(), declared: declaredSettings() }),
+    }
+  }
+  const catalogIn = (folder: string | undefined, read: ReturnType<typeof readOnce>): Catalog => {
     const home = homeOf()
     const root = folder === undefined || folder === '' ? undefined : projectRootOf(folder)
-    return catalogOf({ found: [...new Set([home, root])].flatMap((base) => (base === undefined ? [] : filesUnder(base))).concat(agentsFilesOf(home, root).flatMap((path) => fileAt(path) ?? [])), home, ...(root === undefined ? {} : { root }), registered: registered(), declared: declaredSettings() })
+    return catalogOf({ found: [...new Set([home, root])].flatMap((base) => (base === undefined ? [] : read.base(base))).concat(agentsFilesOf(home, root).flatMap((path) => read.file(path) ?? [])), home, ...(root === undefined ? {} : { root }), ...read.sources() })
   }
+  const catalogFor = (folder: string | undefined): Catalog => catalogIn(folder, readOnce())
   return {
     catalogFor,
     withRoles(sessions) {
       const catalogs = new Map<string, Catalog>()
+      const read = readOnce()
       return sessions.map((session) => {
         const folder = session.cwd || session.project
-        const catalog = catalogs.get(folder) ?? catalogFor(folder)
+        const catalog = catalogs.get(folder) ?? catalogIn(folder, read)
         catalogs.set(folder, catalog)
         const { roles, settings } = resolve(catalog, session.agentType, definitionOf(session.id, session.agentType))
         return { ...session, roles, roleSettings: settings }

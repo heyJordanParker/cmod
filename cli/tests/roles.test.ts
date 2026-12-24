@@ -1,7 +1,11 @@
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from 'bun:test'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { SessionId, NativeId } from '@cmodjs/core/src/ids.js'
 import { agentCatalogs } from '../src/agents.js'
+import { openStore } from '../src/database.js'
+import { openMail } from '../src/serve.js'
+import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
 import { cmod, deleteTemporaryHomes, startCmod, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -131,4 +135,46 @@ test('a session whose folder became a file hides no other session from the list,
   ])
 
   expect([[first, last].map((session) => session?.roles?.map((role) => role.name)), gone === undefined]).toEqual([[['engineer'], ['engineer']], false])
+})
+
+test('a list of sessions in several folders reads the registered roles and the home folder once, and the next list reads them again', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { ...roleFiles, 'one/.git/HEAD': 'ref: refs/heads/main\n', 'two/.git/HEAD': 'ref: refs/heads/main\n', 'three/.git/HEAD': 'ref: refs/heads/main\n' })
+  process.env['HOME'] = home
+  let asked = 0
+  const seen: (readonly string[] | undefined)[] = []
+  const catalogs = agentCatalogs({
+    registered: () => {
+      asked += 1
+      return []
+    },
+    definedFor: () => {
+      rmSync(join(home, '.agents/roles/engineer.md'), { force: true })
+      return undefined
+    },
+  })
+  const sessions = ['one', 'two', 'three'].map((name) => ({ id: SessionId.parse(name), agentType: 'builder', project: join(home, name), cwd: join(home, name) }))
+
+  for (const session of catalogs.withRoles(sessions)) seen.push(session.roles?.map((role) => role.name))
+  const afterFirst = asked
+  const next = catalogs.withRoles(sessions).map((session) => session.roles?.map((role) => role.name))
+
+  expect([afterFirst, asked, seen, next]).toEqual([1, 2, [['engineer'], ['engineer'], ['engineer']], [[], [], []]])
+})
+
+test('the registered roles are parsed once, and again after a mod registers or removes one', async () => {
+  const home = await temporaryHome()
+  const store = openStore(join(home, 'cmod.sqlite'))
+  const mail = openMail(join(home, 'mail.sqlite'), join(home, 'tasks'), sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined))
+  const role = { mod: 'demo', kind: 'defaultAgent', project: null, items: [{ name: 'lead' }] } as const
+
+  const first = mail.registered()
+  const again = mail.registered()
+  mail.register(role)
+  const added = mail.registered()
+  const addedAgain = mail.registered()
+  mail.register({ ...role, items: [] })
+  const removed = mail.registered()
+
+  expect([again === first, added.map((each) => each.mod), added === addedAgain, removed.length]).toEqual([true, ['demo'], true, 0])
 })
