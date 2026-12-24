@@ -2351,6 +2351,85 @@ test("cmod board --store takes every query field of a read as --cli-input-json, 
   expect(refused.stderr).toBe('cmod board: --cli-input-json takes a JSON object of the query\'s fields, such as {"latest":true}, got: [1]\n')
 })
 
+test('the inbox answers only the fields asked for of each item, in the same order with the same counts, for an agent and for a person', async () => {
+  const { board } = await boardOn()
+  for (const title of ['first', 'second']) await board.post(lead, 'work', `@[person+${worker}] @[person] ${title} ${'long '.repeat(200)}`)
+
+  const whole = await board.inboxItems(worker, {})
+  const picked = await board.inboxItems(worker, { fields: ['thread', 'at', 'unread'] })
+  const own = await board.inboxItems(null, {})
+  const ownPicked = await board.inboxItems(null, { fields: ['thread', 'last.title'] })
+
+  expect(whole.items).toHaveLength(2)
+  expect(picked).toStrictEqual({ ...whole, items: whole.items.map(({ thread, at, unread }) => ({ thread, at, unread })) } as unknown as typeof picked)
+  expect(ownPicked.items).toStrictEqual(own.items.map((item) => ({ thread: item['thread'], last: { title: (item['last'] as BoardMessage).title } })) as unknown as typeof ownPicked.items)
+})
+
+test("tasks answer only the fields asked for, a mod's tasks among them with their title, in the order and cursor of the whole answer", async () => {
+  const asked: unknown[] = []
+  const theirs = { id: 'inbox:7', channel: 'inbox:review', text: '**Approve** the <mark>plan</mark>', createdAt: '2000-01-01T00:00:00.000Z', task: { state: 'ready' } }
+  const inbox: BoardPeer = { key: 'inbox:', name: 'inbox', call: async (_method, args) => (asked.push(args[1]), { tasks: [theirs], cursor: null }) }
+  const { board } = await boardOn({ peers: async () => [inbox] })
+  const { task } = await board.tasksCreate(lead, 'work', '## Ship the **release**')
+  await board.tasksComplete(lead, task.id)
+
+  const whole = await board.tasksList(lead, { state: 'all' })
+  const picked = await board.tasksList(lead, { state: 'all', fields: ['id', 'title', 'task.closed.at', 'by.actor'] })
+
+  const closed = whole.tasks[1]?.task as { readonly closed?: { readonly at: string } }
+  expect(picked.tasks as unknown).toStrictEqual([
+    { id: 'inbox:7', title: 'Approve the plan', task: {} },
+    { id: task.id, title: 'Ship the release', task: { closed: { at: closed.closed?.at } }, by: { actor: `person+${lead}` } },
+  ])
+  expect(picked.cursor).toBe(whole.cursor)
+  expect(asked).toEqual([{ state: 'all' }, { state: 'all' }])
+})
+
+test('every field of a whole task and inbox item can be asked for, and a name no record has, or no name, is refused', async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', `@[person+${worker}] @[person] ship the release`)
+  await board.reply(lead, task.id, 'today')
+  const tasks = await board.tasksList(worker, {})
+  const items = await board.inboxItems(worker, {})
+  const own = await board.inboxItems(null, {})
+
+  expect((await board.tasksList(worker, { fields: Object.keys(tasks.tasks[0] as object) })).tasks).toStrictEqual(tasks.tasks)
+  for (const [reader, whole] of [[worker, items], [null, own]] as const) expect((await board.inboxItems(reader, { fields: Object.keys(whole.items[0] as object) })).items).toStrictEqual(whole.items)
+  const refusal = (answer: Promise<unknown>) => answer.then(() => 'answered', (error: unknown) => (error as Error).message)
+  expect(await refusal(board.tasksList(worker, { fields: ['txet'] }))).toMatch(/^fields: .*txet.* id, channel, /)
+  expect(await refusal(board.tasksList(worker, { fields: [] }))).toMatch(/^fields: .* id, channel, /)
+  expect(await refusal(board.inboxItems(worker, { fields: ['id', 'txet'] }))).toMatch(/^fields: .*txet.* id, thread, /)
+  expect(await refusal(board.inboxItems(null, { fields: [] }))).toMatch(/^fields: .* id, thread, /)
+})
+
+test("a thread has one whole title, without Markdown or the agents it opens with, and a link to it shows that title's first 80 characters", async () => {
+  const { board } = await boardOn()
+  const long = `fix ${'the very '.repeat(12)}long line`
+  const posts = ['## **Checkout** times out', `@[person+${worker}] & @[person+${lead}] ${long}`, '`tasks [<channel>]`, but only <mark>Done</mark> ones']
+  const titles = ['Checkout times out', long, 'tasks [<channel>], but only Done ones']
+  const roots = []
+  for (const text of posts) roots.push(await board.post(lead, 'work', text))
+
+  const answers = []
+  for (const root of roots) answers.push(await board.reply(lead, root.id, `see #${root.id}`))
+
+  expect(roots.map((root) => root.title)).toEqual(titles)
+  expect(answers.map((answer) => [answer.title, answer.references[0]?.label])).toEqual(titles.map((title) => [title, title.slice(0, 80)]))
+})
+
+test('cmod board refuses fields without --json, and with it prints only those', async () => {
+  const { board, store } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
+  const home = await temporaryHome()
+  const read = (...args: string[]) => cmod(home, 'board', ...args, '--store', store, '--device', device, '--cli-input-json', '{"fields":["id"]}')
+
+  const [tasks, inbox, printed] = [await read('tasks'), await read('inbox'), await read('tasks', '--json')]
+
+  expect([tasks.exitCode, inbox.exitCode, printed.exitCode, printed.stderr]).toEqual([1, 1, 0, ''])
+  expect([tasks.stderr, inbox.stderr]).toEqual(['cmod board: fields shapes the JSON answer: add --json.\n', 'cmod board: fields shapes the JSON answer: add --json.\n'])
+  expect((JSON.parse(printed.stdout) as BoardTasks).tasks as unknown).toStrictEqual([{ id: task.id }])
+})
+
 const inboxRule = [{ channels: [], labels: ['task.blocked=jordan'] }]
 
 test('a saved view listed again checks only the posts of the thread that changed', async () => {

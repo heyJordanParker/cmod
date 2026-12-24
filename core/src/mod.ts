@@ -186,6 +186,7 @@ export type BoardMessage = {
   revision: number
   author: { kind: string; handle: string; name: string; avatar: string | null }
   references: BoardReference[]
+  title: string
   artifacts?: BoardArtifact[]
   task?: Record<string, JsonValue>
   closed?: { at: string; by: string; as: 'completed' | 'canceled' }
@@ -252,13 +253,13 @@ export type BoardBlockedBy = string | BoardCheck | readonly (string | BoardCheck
 
 export type BoardTaskOptions = { blockedBy?: BoardBlockedBy; needs?: string[]; for?: string | null; claim?: boolean; lease?: number; token?: string }
 
-export type BoardTasks = { tasks: BoardMessage[]; cursor: string | null; [field: string]: JsonValue | BoardMessage[] | null | undefined }
+export type BoardTasks<Task = BoardMessage> = { tasks: Task[]; cursor: string | null; [field: string]: JsonValue | Task[] | null | undefined }
 
 export type BoardInboxItem = { id: string; why?: 'question' | 'tag' | 'follow' | null; post?: BoardMessage; isUnread?: boolean; isAnswered?: boolean; question?: { label: 'proposal' | 'question' | 'options'; since: string } | null; [field: string]: JsonValue | BoardMessage | undefined }
 
 export type BoardInboxSettings = { paused: string | null; levels: Record<string, 'all' | 'mentions' | 'mute'>; threads: Record<string, 'all' | 'nothing'> }
 
-export type BoardInboxPage = { items: BoardInboxItem[]; older: string | null; questions?: number; [field: string]: JsonValue | BoardInboxItem[] | undefined }
+export type BoardInboxPage<Item = BoardInboxItem> = { items: Item[]; older: string | null; questions?: number; [field: string]: JsonValue | Item[] | undefined }
 
 export type BoardScheduleEdit = { text?: string; in?: string; at?: string; every?: string; cron?: string }
 
@@ -297,7 +298,7 @@ export type BoardThreadsQuery = BoardFilters & { unread?: boolean; limit?: numbe
 
 export type BoardTaskInput = string | ({ text?: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[] } & BoardTaskOptions)
 
-export type BoardTasksQuery = { channel?: string; state?: string; owner?: string; for?: string; blockedBy?: string | string[]; needs?: string; label?: Record<string, string> | string[]; limit?: number; cursor?: string; latest?: boolean }
+export type BoardTasksQuery = { channel?: string; state?: string; owner?: string; for?: string; blockedBy?: string | string[]; needs?: string; label?: Record<string, string> | string[]; limit?: number; cursor?: string; latest?: boolean; fields?: string[] }
 
 export type BoardClaimTarget = string | { channel: string; label?: Record<string, string> | string[]; from?: string[]; wait?: number; lease?: number; token?: string }
 
@@ -314,7 +315,7 @@ export type BoardChannelsQuery = { prefix?: string; limit?: number; after?: stri
 
 export type BoardChannelOptions = { rules?: BoardChannelRule[] }
 
-export type BoardInboxQuery = { unread?: boolean; read?: boolean; snoozed?: boolean; cleared?: boolean; saved?: boolean; label?: Record<string, string> | string[]; before?: string; limit?: number }
+export type BoardInboxQuery = { unread?: boolean; read?: boolean; snoozed?: boolean; cleared?: boolean; saved?: boolean; label?: Record<string, string> | string[]; before?: string; limit?: number; fields?: string[] }
 
 
 
@@ -350,6 +351,7 @@ export type InterfaceProvider<Name extends InterfaceName> = { readonly mod: stri
 } & { readonly [Event in keyof EventsOf<Name> & string as `on${Event}`]: ProviderOn<EventsOf<Name>[Event]> } & { readonly [Event in keyof EventsOf<Name> & string as `before${Event}`]: ProviderBefore<EventsOf<Name>[Event]> }
 
 export type BoardInbox = {
+  items(query: BoardInboxQuery & { fields: string[] }): Promise<BoardInboxPage<Partial<BoardInboxItem>>>
   items(query?: BoardInboxQuery): Promise<BoardInboxPage>
   mark(id: string, options?: { unread?: boolean }): Promise<BoardInboxItem | null>
   markAll(): Promise<{ marked: number }>
@@ -456,6 +458,7 @@ export type Imports = {
     deleteChannel(path: string): Promise<{ ok: true }>
     readonly tasks: {
       create(target: string | { re: string }, input?: BoardTaskInput): Promise<{ task: BoardMessage; claim?: BoardClaim }>
+      list(query: BoardTasksQuery & { fields: string[] }): Promise<BoardTasks<Partial<BoardMessage>>>
       list(query?: BoardTasksQuery): Promise<BoardTasks>
       claim(target: BoardClaimTarget, options?: { lease?: number; token?: string }): Promise<BoardClaim | null>
       renew(claim: BoardClaim, lease?: number): Promise<BoardClaim | null>

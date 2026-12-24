@@ -465,6 +465,7 @@ export async function run(argv: string[]): Promise<number> {
   async function reading(board: Served): Promise<number> {
     const out = (json: unknown, text: string) => process.stdout.write(values.json ? `${JSON.stringify(json)}\n` : `${[text, ...unreachedLines(json)].join('\n')}\n`)
     const given = inputOf(values['cli-input-json'])
+    if (given['fields'] !== undefined && !values.json) throw new Error('fields shapes the JSON answer: add --json.')
     const [first, second, third] = rest
     switch (command) {
       case 'read': {
@@ -628,7 +629,7 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
     case 'list': {
       const channel = verb === 'list' ? first : undefined
       const page = await board.tasksList(as, { ...given, ...(channel === undefined ? {} : { channel }), ...(values.state === undefined ? {} : { state: values.state }), ...(values.label === undefined ? {} : { label: values.label }), ...(values.for === undefined ? {} : { for: values.for }), ...(values['blocked-by'] === undefined ? {} : { blockedBy: values['blocked-by'].map(blockerNamed) }), ...(values.after === undefined ? {} : { cursor: values.after }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
-      out(page, page.tasks.map(listed).join('\n') || 'no tasks')
+      out(page, values.json ? '' : page.tasks.map(listed).join('\n') || 'no tasks')
       return 0
     }
     case 'create': {
@@ -740,7 +741,7 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
   switch (verb) {
     case undefined: {
       const page = await board.inboxItems(as, { ...given, ...(values.unread ? { unread: true } : {}), ...(values.read ? { read: true } : {}), ...(values.snoozed ? { snoozed: true } : {}), ...(values.cleared ? { cleared: true } : {}), ...(values.saved ? { saved: true } : {}), ...(values.label === undefined ? {} : { label: values.label }), ...(values.before === undefined ? {} : { before: values.before }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
-      out(page, [...page.items.map(inboxText), ...(page.older === null ? [] : [`older: cmod board inbox --before ${page.older}`])].join('\n') || 'nothing reached you')
+      out(page, values.json ? '' : [...page.items.map(inboxText), ...(page.older === null ? [] : [`older: cmod board inbox --before ${page.older}`])].join('\n') || 'nothing reached you')
       return 0
     }
     case 'mark':

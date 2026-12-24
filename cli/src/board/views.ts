@@ -1,6 +1,6 @@
 import type { BoardEvent, BoardMessage, BoardReference } from '@cmodjs/core/src/mod.js'
 import { artifactsIn, type ArtifactType } from '@cmodjs/core/src/artifacts.js'
-import { fallbackOf, references, threadLabel, type FoundReference } from '@cmodjs/core/src/references.js'
+import { cutTitle, fallbackOf, references, titleOf, type FoundReference } from '@cmodjs/core/src/references.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { keyOf, viewOf } from './blockers.js'
 import { person } from './identity.js'
@@ -44,14 +44,14 @@ export function parseCursor(text: string | undefined): Cursor {
 
 export type Titles = (id: string) => string | undefined
 
-const labelsHeld = new WeakMap<Message, { readonly text: string; readonly label: string }>()
+const titlesHeld = new WeakMap<Message, { readonly text: string; readonly title: string }>()
 
-function labelOf(root: Message): string {
-  const held = labelsHeld.get(root)
-  if (held !== undefined && held.text === root.text) return held.label
-  const label = threadLabel(root.text)
-  labelsHeld.set(root, { text: root.text, label })
-  return label
+function heldTitle(root: Message): string {
+  const held = titlesHeld.get(root)
+  if (held !== undefined && held.text === root.text) return held.title
+  const title = titleOf(root.text)
+  titlesHeld.set(root, { text: root.text, title })
+  return title
 }
 
 export function titlesIn(logs: () => Iterable<Log>): Titles {
@@ -60,14 +60,14 @@ export function titlesIn(logs: () => Iterable<Log>): Titles {
       const found = log.messages.get(id)
       if (found !== undefined) {
         const root = log.messages.get(found.re ?? found.id)
-        return root === undefined ? undefined : labelOf(root)
+        return root === undefined ? undefined : heldTitle(root)
       }
     }
     const aliased = /^(th_[a-z2-7]{12})(?:-[0-9a-z]+)?$/.exec(id)?.[1]
     if (aliased === undefined) return undefined
     for (const log of logs()) {
       const root = log.aliases.get(aliased)
-      if (root !== undefined) return labelOf(log.messages.get(root) as Message)
+      if (root !== undefined) return heldTitle(log.messages.get(root) as Message)
     }
     return undefined
   }
@@ -90,10 +90,10 @@ function shortIdsIn(text: string, agentOfShort: ((short: string) => string | und
   })
 }
 
-function referencesOf(text: string, authorOf: AuthorOf, titleOf: Titles): BoardReference[] {
+function referencesOf(text: string, authorOf: AuthorOf, titles: Titles): BoardReference[] {
   return [...references(text), ...shortIdsIn(text, authorOf.agentOfShort)].sort((left, right) => left.start - right.start).map((found) => {
-    const known = found.kind === 'agent' ? authorOf(`person+${found.id}`).name : found.kind === 'person' ? authorOf(person).name : found.kind === 'thread' ? titleOf(found.id) : found.id
-    return { ...found, label: known === undefined || known === '' ? fallbackOf(found) : known }
+    const known = found.kind === 'agent' ? authorOf(`person+${found.id}`).name : found.kind === 'person' ? authorOf(person).name : found.kind === 'thread' ? cutTitle(titles(found.id) ?? '') : found.id
+    return { ...found, label: known === '' ? fallbackOf(found) : known }
   })
 }
 
@@ -102,7 +102,7 @@ function placedArtifacts(text: string, authorOf: AuthorOf): { readonly artifacts
   return found.length === 0 ? {} : { artifacts: found }
 }
 
-export function messageView(message: Message, authorOf: AuthorOf, titleOf: Titles): BoardMessage {
+export function messageView(message: Message, authorOf: AuthorOf, titles: Titles): BoardMessage {
   return {
     id: message.id,
     channel: message.channel,
@@ -122,7 +122,8 @@ export function messageView(message: Message, authorOf: AuthorOf, titleOf: Title
     version: message.version,
     revision: message.revision,
     author: authorOf(message.by.actor),
-    references: referencesOf(message.text, authorOf, titleOf),
+    references: referencesOf(message.text, authorOf, titles),
+    title: titles(message.re ?? message.id) ?? titleOf(message.text),
     ...placedArtifacts(message.text, authorOf),
     ...(message.schedule === undefined ? {} : { schedule: { ...message.schedule } }),
     ...(message.closed === undefined || message.deleted ? {} : { closed: { ...message.closed } }),
@@ -159,6 +160,60 @@ export type Filters = {
 const labelFilterShape = /^(?:!(?<lacking>[a-z0-9][a-z0-9_.-]*)|(?<key>[a-z0-9][a-z0-9_.-]*)(?:(?<not>!?)=(?<values>.*))?)$/
 
 const labelFilterError = 'label filters look like key, key=value, key=a|b, !key, or key!=a|b'
+
+export const taskFields: readonly string[] = Object.keys({
+  id: true,
+  channel: true,
+  text: true,
+  re: true,
+  replyTo: true,
+  thread: true,
+  labels: true,
+  reactions: true,
+  by: true,
+  noSync: true,
+  createdAt: true,
+  editedAt: true,
+  deleted: true,
+  attachments: true,
+  links: true,
+  version: true,
+  revision: true,
+  author: true,
+  references: true,
+  title: true,
+  artifacts: true,
+  schedule: true,
+  task: true,
+  closed: true,
+} satisfies Record<keyof BoardMessage | 'schedule', true>)
+
+export const inboxFields: readonly string[] = ['id', 'thread', 'message', 'reader', 'first', 'last', 'unread', 'mentions', 'unreadFrom', 'unreadTask', 'reasons', 'snoozed', 'saved', 'cleared', 'at', 'version', 'why', 'post', 'isUnread', 'isAnswered', 'question']
+
+function only(value: unknown, paths: readonly (readonly string[])[]): unknown {
+  if (paths.some((path) => path.length === 0)) return value
+  if (Array.isArray(value)) return value.map((each) => only(each, paths))
+  if (typeof value !== 'object' || value === null) return undefined
+  const names = [...new Set(paths.map((path) => path[0] as string))].filter((name) => Object.hasOwn(value, name))
+  return Object.fromEntries(
+    names.flatMap((name) => {
+      const found = only(
+        (value as Readonly<Record<string, unknown>>)[name],
+        paths.filter((path) => path[0] === name).map((path) => path.slice(1)),
+      )
+      return found === undefined ? [] : [[name, found]]
+    }),
+  )
+}
+
+export function pickerOf(fields: unknown, names: readonly string[]): <Held extends object>(records: readonly Held[]) => Held[] {
+  if (fields === undefined) return (records) => [...records]
+  const given: readonly unknown[] = Array.isArray(fields) ? fields : [fields]
+  const unknown = given.find((each) => typeof each !== 'string' || !names.includes(each.split('.')[0] as string))
+  if (given.length === 0 || unknown !== undefined) return refuse('invalid_request', 400, `fields: ${given.length === 0 ? 'name at least one' : `${String(unknown)} is no field`} of these: ${names.join(', ')}`)
+  const paths = (given as readonly string[]).map((each) => each.split('.'))
+  return <Held extends object>(records: readonly Held[]) => records.map((record) => only(record, paths) as Held)
+}
 
 export function labelFiltersOf(label: unknown): LabelFilter[] {
   if (label === undefined) return []

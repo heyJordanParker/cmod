@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `board.tasks.list` and `board.inbox.items` take `fields`, so an app reads only what it draws. Every Board message carries its thread's `title`, and a title keeps a word in angle brackets.
+
 ### Changed
 
 - A role file takes a mod's setting as one line at its top, such as `history: linear`, the way an agent file does, and the agent's own line wins. **Breaking:** a role's `metadata` is no longer read, `cmod roles` names a role that still has it, and `Role.metadata` is now `Role.settings`.

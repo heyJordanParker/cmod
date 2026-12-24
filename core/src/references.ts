@@ -31,10 +31,14 @@ const untagged = (text: string): string => {
   return kept + text.slice(at)
 }
 
-export function threadLabel(text: string): string {
+export function titleOf(text: string): string {
   const title = replyPreview(untagged(text)).replace(/^[\s,:;]+/, '')
-  return (title === '' ? firstLine(text) : title).slice(0, labelLength)
+  return title === '' ? firstLine(text) : title
 }
+
+export const cutTitle = (title: string): string => title.slice(0, labelLength)
+
+export const threadLabel = (text: string): string => cutTitle(titleOf(text))
 
 const isTime = (id: string): boolean => {
   const at = new Date(id)
