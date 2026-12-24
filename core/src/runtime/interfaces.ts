@@ -20,6 +20,7 @@ import { conversationMethods, sessionMark } from './sessions.js'
 import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields, withStatus as withStatusFields } from './session-copies.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
 import { historyPrompt, spokenIn } from './handoff.js'
+import { saysMail } from './held-mail.js'
 import { unaborted } from './router.js'
 import { addressCall, connectRpc, httpAddressOf, isConnectionGone, RpcError, rpcCodes, rpcRoutes, RpcUnreached, type HttpFetch, type Peer, type RpcClient, type RpcClock, type RpcConnection, type RpcHandler, type RpcHttpAnswer, type RpcHttpRequest, type RpcMessage, type RpcRoutes } from './rpc.js'
 
@@ -1027,6 +1028,9 @@ export function routeSessions({
     if (registration.isHeadless !== true) after(lossGraceMs, () => void lost(registration.session).catch(report))
     if (registration.isEnded === true && registrationOf(registration.session) === undefined) afterPending(registration.session, () => forgetSession(registration.session))
   }
+  const forgetAll = (session: SessionId) => {
+    for (const [connection, registration] of registrations) if (registration.session === session) forget(connection)
+  }
   const names =[sessionsInterface, ...aliases]
 
   type Held = { readonly task: string; readonly claim: BoardClaim | undefined; readonly leaseMs: number }
@@ -1328,12 +1332,13 @@ export function routeSessions({
     }
     const answer = await acted(session, action, pausedWith === undefined ? input : null, context)
     if (action !== 'end') return answer
+    if (registrationOf(session) === undefined) settleMail(session)
     const unreached = await pauseTasks(await unstoppedTasksOf(session), session)
     const answered: Readonly<Record<string, unknown>> = isObject(answer) ? answer : {}
     const told = unreached.length === 0 ? answer : { ...answered, unreached }
     if (answered['ends'] !== 'now') return told
     const ending = await computer.ended(session, askedAt)
-    if (ending.isRunning === false) for (const [connection, registration] of registrations) if (registration.session === session) forget(connection)
+    if (ending.isRunning === false) forgetAll(session)
     return { ...answered, ...(unreached.length === 0 ? {} : { unreached }), ...ending }
   }
 
@@ -2102,15 +2107,21 @@ export function routeSessions({
     handing.delete(id)
   }
 
-  const isTakingMail = async (session: SessionId): Promise<boolean> => {
+  const isTakingMail = async (session: SessionId, waitedMs: number | undefined): Promise<boolean> => {
     const delivering = chains.get(session)
     if (delivering !== undefined) {
       await Promise.allSettled([delivering])
       return true
     }
-    const untaken = [...handing.values()].filter((each) => each.session === session && now() - each.at <= acceptMs)
+    const untaken = (await computer.queued(session)).filter((mail) => mail.state === 'held' || mail.state === 'starting')
     if (untaken.length === 0) return false
-    await Promise.race([Promise.all(untaken.map(({ taken }) => taken)), new Promise<void>((resolve) => after(acceptMs + 1, resolve))])
+    const handed = untaken.map((mail) => {
+      if (!handing.has(mail.id)) hand(mail, session, now())
+      return handing.get(mail.id)!
+    })
+    const left = acceptMs - (waitedMs ?? now() - Math.min(...handed.map(({ at }) => at)))
+    if (left < 0) return false
+    await Promise.race([Promise.all(handed.map(({ taken }) => taken)), new Promise<void>((resolve) => after(left + 1, resolve))])
     return true
   }
 
@@ -2309,6 +2320,18 @@ export function routeSessions({
     }
   }
 
+  const isInConversationOf = async (session: SessionId) => {
+    const read = await (async () => computer.read(session, 'messages', {}, registeredSession))().catch((error: unknown) => (report(error), []))
+    const said = (Array.isArray(read) ? read : []).flatMap((message: unknown) =>
+      isObject(message) && (message['type'] === Prompt || message['type'] === Note) && typeof message['text'] === 'string' ? [{ at: String(message['at']), text: message['text'] }] : [],
+    )
+    return (mail: Mail) => {
+      const after = said.filter((each) => Date.parse(each.at) >= Date.parse(mail.sentAt)).map((each) => each.text)
+      const text = labelledText(mail)
+      return mail.type === Note ? after.some((each) => each.includes(text)) : saysMail(after, mail.id, text)
+    }
+  }
+
   const askHeld = (session: SessionId) =>
     inOrder(session, async () => {
       const flying = (await computer.queued(session)).filter((mail) => mail.state === 'held' || mail.state === 'starting')
@@ -2316,13 +2339,12 @@ export function routeSessions({
       const registration = registrationOf(session)
       if (registration === undefined) {
         const found = await computer.session(session, registeredSession, toldAt(), 'askHeld')
-        const readAt = Math.max(Date.parse(found?.lastAt ?? '') || 0, Date.parse(found?.lastTurn?.at ?? '') || 0)
-        for (const mail of flying) {
-          const since = Date.parse(mail.stateAt ?? mail.sentAt)
-          if (found?.isRunning === true && now() - since < longestMs) continue
-          if (mail.state === 'held') await stated(mail, 'queued')
-          else if (readAt >= since) await finish(mail)
-          else if (now() - since >= wokenCheckMs) await notStarted(mail)
+        const sinceOf = (mail: Mail) => Date.parse(mail.stateAt ?? mail.sentAt)
+        const over = flying.filter((mail) => found?.isRunning !== true || now() - sinceOf(mail) >= longestMs)
+        const isInConversation = over.length === 0 || found === undefined ? () => false : await isInConversationOf(session)
+        for (const mail of over) {
+          if (isInConversation(mail)) await finish(mail)
+          else if (mail.state === 'held' || now() - sinceOf(mail) >= wokenCheckMs) await notStarted(mail)
         }
       } else {
         const answers = registration.tellsHeld === true ? await answersOf(registration, flying) : undefined
@@ -2341,6 +2363,8 @@ export function routeSessions({
       changed({ session, part: 'mail' })
       void deliver(session).catch(report)
     })
+
+  const settleMail = (session: SessionId) => void askHeld(session).then(() => deliver(session)).catch(report)
 
   const retargeted = (mail: Mail, session: SessionId): SessionId | undefined => {
     if (mail.post === undefined || mail.via.length > 0 || registrationOf(session) !== undefined) return undefined
@@ -3015,7 +3039,7 @@ export function routeSessions({
         inTerminal.delete(session)
         tellShown(session)
         lookedUp(session)
-        void askHeld(session).then(() => deliver(session)).catch(report)
+        settleMail(session)
         void (async () => {
           const agent = computer.agentOf(session)
           for (const other of await computer.queuedSessions()) if (other !== session && computer.agentOf(other) === agent) void deliver(other).catch(report)
@@ -3040,9 +3064,15 @@ export function routeSessions({
       if (method === sessionActs.stop) {
         const named = isObject(params) && SessionId.is(params['session']) ? params['session'] : registrations.get(connection)?.session
         if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.stop} stops the session it names, and it named none.`)
-        if (isObject(params) && params['takesMail'] === true && (await isTakingMail(named))) return { result: { isStopped: false, isTakingMail: true } }
+        const waitedMs = isObject(params) && typeof params['waitedMs'] === 'number' ? params['waitedMs'] : undefined
+        if (isObject(params) && params['takesMail'] === true && (await isTakingMail(named, waitedMs))) return { result: { isStopped: false, isTakingMail: true } }
         const message = endMessageOf(params) ?? (await computer.keptSessions(named))[0]?.end?.message
-        return { result: { isStopped: await computer.stop(named, endOf('end', isObject(params) && typeof params['by'] === 'string' ? params['by'] : undefined, message)) } }
+        const isStopped = await computer.stop(named, endOf('end', isObject(params) && typeof params['by'] === 'string' ? params['by'] : undefined, message))
+        if (isStopped) {
+          forgetAll(named)
+          settleMail(named)
+        }
+        return { result: { isStopped } }
       }
       if (method === sessionActs.exited) return { result: null }
       if (method === sessionActs.restart) {

@@ -417,7 +417,10 @@ export function serveConversations({
   router.add('turn.start', async (e, next) => {
     const agent = (e as typeof e & { readonly agentId?: string }).agentId ?? ''
     engineTurns.set(agent, e.turnId)
-    if (agent === '') turnMoved(true)
+    if (agent === '') {
+      endWaitsSince = undefined
+      turnMoved(true)
+    }
     return next(e)
   })
   router.add('turn.step', async (e, next) => {
@@ -1365,10 +1368,13 @@ export function serveConversations({
   }
 
   let endMessage: string | undefined
+  let endWaitsSince: number | undefined
   const exitNow = async (): Promise<void> => {
     endsAfterTurn = hasTurnToRun()
     if (endsAfterTurn) return
-    const { isStopped, isTakingMail } = await local.client.request<{ readonly isStopped: boolean; readonly isTakingMail?: true }>(sessionActs.stop, { session, takesMail: true, ...(endMessage === undefined ? {} : { message: endMessage }) })
+    const now = await claude.clock.now()
+    endWaitsSince ??= now
+    const { isStopped, isTakingMail } = await local.client.request<{ readonly isStopped: boolean; readonly isTakingMail?: true }>(sessionActs.stop, { session, takesMail: true, waitedMs: now - endWaitsSince, ...(endMessage === undefined ? {} : { message: endMessage }) })
     if (isTakingMail === true) return exitNow()
     if (!isStopped) throw new Error(`cmod serve stopped no process of session ${session}, so it still runs.`)
   }

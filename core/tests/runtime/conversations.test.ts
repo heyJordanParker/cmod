@@ -30,6 +30,7 @@ import { fakeFiles, ranged } from '../../src/testing/fake-files.js'
 import { fakeServe, memoryMail, retriesAtOnce, type FakeServe } from '../../src/testing/fake-serve.js'
 import { ifMissing } from '../../src/utils/paths.js'
 import { messageOf } from '../../src/utils/text.js'
+import { manualClock } from './manual-clock.js'
 
 declare function setTimeout(run: () => void, ms: number): unknown
 
@@ -1698,6 +1699,37 @@ test('an end asked while a prompt handed to the idle session is still on its way
 
   expect(asked).toEqual({ value: { ends: 'now' } })
   expect([beforeTaken, duringTurn, stops]).toEqual([[], [], ['test-session']])
+})
+
+test('an end waiting for a message the session never takes stops it 30 s after its turn ends, however long the turn ran and however often it is asked', async () => {
+  const clock = manualClock()
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' }, { clock })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.clock.now = async () => clock.now()
+  const stops: string[] = []
+  fake.fakes.serve.stop = async (session) => (stops.push(session), true)
+  const session = SessionId.parse('test-session')
+  fake.fakes.serve.queued = async () => [{ id: MailId.parse(1), session, to: session, type: 'prompt', text: 'Review the Plan', state: 'held', via: [], asUser: false, context: { tasks: [] }, sentAt: new Date(clock.now()).toISOString() }]
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  const end = () => served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'end', input: null }, caller: 'demo' })
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+  await router.dispatch('turn.start', { text: 'Deploy', turnId: 'turn-1' }, async () => ({}) as never)
+
+  await end()
+  clock.pass(4 * 60_000)
+  await router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Deployed.' } as never, async () => ({}))
+  await fake.settle()
+  const atTurnEnd = stops.length
+  clock.pass(20_000)
+  await end()
+  await fake.settle()
+  const askedAgain = stops.length
+  clock.pass(10_001)
+  await fake.settle()
+
+  expect([atTurnEnd, askedAgain]).toEqual([0, 0])
+  expect([...new Set(stops)]).toEqual(['test-session'])
 })
 
 test('an end with a message asks cmod serve to stop the session with that message, which it prints in the terminal once the process ended', async () => {

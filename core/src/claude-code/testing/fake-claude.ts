@@ -12,7 +12,7 @@ import { untagged } from '../../session/context/turn/message/note.js'
 import { elements } from './fake-elements.js'
 import { ranged, fakeFiles } from '../../testing/fake-files.js'
 import type { FileSystem } from '../../runtime/files.js'
-import { fakeHome, fakeServe, programSockets, type FakeServe } from '../../testing/fake-serve.js'
+import { fakeHome, fakeServe, programSockets, type FakeServe, type ServeClock } from '../../testing/fake-serve.js'
 import { harnessSessionInterface, type HarnessAct, type Implementation, type SessionComputer } from '../../runtime/interfaces.js'
 import { abortedWith, ownDispatch } from '../../testing/dispatch.js'
 
@@ -112,7 +112,7 @@ function fakeHarness({ claude, calls, fakes }: Pick<FakeClaude, 'claude' | 'call
   }
 }
 
-export function fakeClaude(plugin: { readonly name: string; readonly root: string }, served: { readonly board?: Implementation } = {}): FakeClaude {
+export function fakeClaude(plugin: { readonly name: string; readonly root: string }, served: { readonly board?: Implementation; readonly clock?: ServeClock } = {}): FakeClaude {
   const calls: TestCall[] = []
   const fakes: Fakes = { process: {}, fs: {}, http: {}, settings: {}, config: {}, command: {}, ui: {}, session: {}, prompt: {}, model: {}, agent: {}, clock: {}, cmod: {}, tool: {}, device: {}, serve: {}, harness: {} }
   const emptyDisk = fakeFiles({})
