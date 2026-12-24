@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { lstat, mkdir, readdir, readFile, readlink, rm, symlink } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, readlink, realpath, rm, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { isObject, readRecord, storeFolder } from '@cmodjs/core/src/records.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
@@ -10,7 +10,7 @@ import { recordNames, storePath, takeLock } from './store.js'
 
 export type Rule = { readonly name: string; readonly isGlobal: boolean; readonly text: string }
 
-export type LinkedRules = { readonly mod: string; readonly folder: string; readonly rules: readonly Rule[] }
+export type LinkedRules = { readonly mod: string; readonly folder: string; readonly source: string; readonly rules: readonly Rule[] }
 
 const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/
 
@@ -91,7 +91,7 @@ export async function syncRules(project: string, pluginDirs: readonly string[] =
   for (const { mod, folder, source } of on) {
     const rules = await readRules(source)
     for (const rule of rules) watched.add(join(source, `${rule.name}.md`))
-    linked.push({ mod, folder, rules: rules.filter((rule) => !isExcluded(join(folder, `${rule.name}.md`)) && !isExcluded(join(source, `${rule.name}.md`))) })
+    linked.push({ mod, folder, source: await realpath(source), rules: rules.filter((rule) => !isExcluded(join(folder, `${rule.name}.md`)) && !isExcluded(join(source, `${rule.name}.md`))) })
   }
   return { linked, placed, removed: [...new Set(removed)].filter((mod) => !placed.includes(mod) && !linked.some((each) => each.mod === mod)), watched: [...watched] }
 }

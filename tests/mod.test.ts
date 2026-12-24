@@ -49,7 +49,7 @@ async function prompt(tested: ReturnType<typeof testMod>, text: string): Promise
   return answered.context ?? []
 }
 
-type Synced = { linked: { mod: string; folder: string; rules: { name: string; isGlobal: boolean; text: string }[] }[]; placed: string[]; removed: string[] }
+type Synced = { linked: { mod: string; folder: string; source?: string; rules: { name: string; isGlobal: boolean; text: string }[] }[]; placed: string[]; removed: string[] }
 
 function answerRules(tested: ReturnType<typeof testMod>, answers: Synced[]): { readonly runs: number } {
   const counted = { runs: 0 }
@@ -336,6 +336,24 @@ test('a rule taken out of a mod that stays linked is withdrawn by a note, and it
   expect(started.additionalContext).toEqual([cmodNote(`${testDeviceNote}\n\nThe demo mod adds these rules from now on:\n\nWrite a test before each fix.\n\nUse the old API.`)])
   expect(noted).toEqual([cmodNote('These rules of the demo mod no longer apply:\n\nUse the old API.')])
   expect(appendedNotes(tested)).toEqual([])
+})
+
+test('rules linked while a session starts, which Claude Code then reads under the folder the link points to, are told in one note', async () => {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  const rules = [{ name: 'tests', isGlobal: true, text: 'Write a test before each fix.' }]
+  const cache = '/test/home/.claude/plugins/cache/fixtures/cmod/1.0.0/rules'
+  const own = { mod: 'cmod', folder: '/test/home/.claude/rules/cmod', source: cache, rules: [{ name: 'replies', isGlobal: true, text: 'Reply first.' }] }
+  answerRules(tested, [{ linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', source: '/test/mods/demo/rules', rules }, own], placed: ['demo', 'cmod'], removed: [] }])
+  startsAt(tested, startedAt)
+  const given = { blocks: [], instructionFiles: [{ path: '/test/mods/demo/rules/tests.md', content: 'Write a test before each fix.\n' }, { path: `${cache}/replies.md`, content: 'Reply first.\n' }] }
+
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await settled()
+  await claudeCodeOf(tested).fire('prompt.context', given as never, given as never)
+  await changeSettings(tested)
+  const noted = await prompt(tested, 'hello')
+
+  expect(noted).toEqual([])
 })
 
 const demoRules = (text: string) => ({ linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', rules: [{ name: 'tests', isGlobal: true, text }] }], placed: [], removed: [] })
