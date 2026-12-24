@@ -737,21 +737,34 @@ esac
   expect(readFileSync(join(home, 'hc-label'), 'utf8').trimEnd().split('\n')).toEqual(['label', 't9', 'cmod.session=stuck', 'herdr.tab=main', 'tab.order=3'])
 })
 
-const movedSession = async (home: string, how: 'ran cd in a shell command' | 'used /cd') => {
+const movedSession = async (home: string, how: 'ran cd in a shell command' | 'used /cd' | 'started in a git worktree' | 'was resumed from a git worktree before cmod kept its folder') => {
   const started = project(home)
   const file = join(home, projectFolder(home), 'moved.jsonl')
   const row = (uuid: string, cwd: string) => `${JSON.stringify({ type: 'user', uuid, sessionId: 'moved', timestamp: '2026-11-19T10:00:00.000Z', cwd, message: { role: 'user', content: 'Fix the login test' } })}\n`
   if (how === 'ran cd in a shell command') {
     const shell = join(started, 'sub')
     await writeFiles(home, { 'work/app/sub/.keep': '' })
-    return { file, given: started, shell, move: () => appendFile(file, row('shell', shell)) }
+    return { file, rows: transcript('moved', started), given: started, shell, registers: false, move: () => appendFile(file, row('shell', shell)) }
+  }
+  if (how === 'started in a git worktree' || how === 'was resumed from a git worktree before cmod kept its folder') {
+    const given = join(home, 'work/app-worktree')
+    const shell = join(given, 'sub')
+    const git = (...args: string[]) => spawned(['git', '-C', started, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { stdout: 'ignore', stderr: 'ignore' }).exited
+    await writeFiles(home, { 'work/app/.keep': '' })
+    await git('init', '-q')
+    await git('commit', '-q', '--allow-empty', '-m', 'first')
+    await git('worktree', 'add', '-q', given)
+    await writeFiles(home, { 'work/app-worktree/sub/.keep': '' })
+    return { file, rows: transcript('moved', started), given, shell, registers: how === 'started in a git worktree', move: () => appendFile(file, row('shell', shell)) }
   }
   const given = join(home, 'work/other')
   const moved = join(home, '.claude/projects', given.replace(/[^A-Za-z0-9]/g, '-'), 'moved.jsonl')
   return {
     file,
+    rows: transcript('moved', started),
     given,
     shell: started,
+    registers: true,
     move: async () => {
       await writeFiles(home, { 'work/other/.keep': '' })
       await mkdir(dirname(moved), { recursive: true })
@@ -761,14 +774,14 @@ const movedSession = async (home: string, how: 'ran cd in a shell command' | 'us
   }
 }
 
-for (const how of ['ran cd in a shell command', 'used /cd'] as const)
+for (const how of ['ran cd in a shell command', 'used /cd', 'started in a git worktree', 'was resumed from a git worktree before cmod kept its folder'] as const)
   for (const way of ['send', 'open', 'restart'] as const)
     test.concurrent(`cmod sessions ${way} starts a session that ${how} in the folder it was last given`, async () => {
       const home = await servedFiles(await temporaryHome())
       const stuck = way === 'restart' ? Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' }) : undefined
-      const { file, given, shell, move } = await movedSession(home, how)
+      const { file, rows, given, shell, registers, move } = await movedSession(home, how)
       await writeFiles(home, {
-        [file.slice(home.length + 1)]: transcript('moved', project(home)),
+        [file.slice(home.length + 1)]: rows,
         'bin/hc': `#!/bin/sh
 case "$1" in
   connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t1","pid":${stuck?.pid ?? 0},"labels":{"cmod.session":"moved"}}]}}' ;;
@@ -780,6 +793,11 @@ esac
       })
       const { act, stop } = await servedHome({}, home)
       await move()
+      if (registers) {
+        const plugin = connectRpc({ call: addressCall(bunFetch, `unix:${join(home, '.local/share/cmod/serve.sock')}`), handle: async () => null, clock: bunClock(true) })
+        await plugin.request('$/registerSession', { session: 'moved', project: given, cwd: shell })
+        await plugin.close()
+      }
       if (stuck !== undefined) await writeFiles(home, { '.claude/sessions/3.json': JSON.stringify({ pid: stuck.pid, sessionId: 'moved', cwd: shell, procStart: await procStartOf(stuck.pid), kind: 'interactive', status: 'idle' }) })
 
       await act(way, 'moved', way === 'send' ? { type: 'prompt', text: 'Run it again' } : null)
