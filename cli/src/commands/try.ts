@@ -1,18 +1,17 @@
-import { existsSync, realpathSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { NativeId } from '@cmodjs/core/src/ids.js'
 import { readRecord, storeFolder, type InstallRecord } from '@cmodjs/core/src/records.js'
 import { home, readText, tilde } from '../files.js'
-import { endServe } from '../harness-client.js'
-import { startSession } from '../claude.js'
+import { configRoot, endServe, syncRules, withHarness } from '../harness-client.js'
 import { installPackages, readPlugin, sourceOf, type Plugin } from '../plugin.js'
-import { run as runCommand } from '../process.js'
+import { run as runCommand, runAttached } from '../process.js'
 import { installProgram, readProgram, removeProgram } from '../program.js'
 import { startProgress } from '../progress.js'
-import { syncRules } from '../rules.js'
-import { configRoot, keepSettings, keptSettings } from '../settings.js'
 import { installCmodPlugin, setOptions } from './install.js'
 import { holdSignals, setupInTerminal } from './setup.js'
 import { teardownInTerminal } from './teardown.js'
@@ -72,6 +71,7 @@ export async function run(argv: string[]): Promise<number> {
   const clones: string[] = []
   const ownEnvironment = { ...process.env }
   const ownHome = home()
+  const ownConfigRoot = await configRoot()
   let isOwnHome = true
   const built: { readonly mod: string; readonly program: string }[] = []
   const setUp: string[] = []
@@ -102,6 +102,7 @@ export async function run(argv: string[]): Promise<number> {
     }
     if (hold.signal === undefined) await installCmodPlugin(progress)
     const pluginDirs = tried.map(({ plugin }) => plugin.root)
+    const folders = tried.map(({ plugin }) => ({ mod: plugin.name, root: plugin.root }))
     try {
       for (const { plugin, record } of tried) {
         const code = await setupInTerminal(plugin, progress)
@@ -111,8 +112,9 @@ export async function run(argv: string[]): Promise<number> {
         const options = optionsFor(plugin.name, values.option ?? [], tried.length)
         if (options.length > 0) await setOptions({ id: `${plugin.name}@inline`, installPath: plugin.root }, options, progress)
       }
-      await syncRules(process.cwd(), pluginDirs)
-      const exitCode = await startSession(forwarded, pluginDirs)
+      await syncRules(process.cwd(), folders)
+      const session = await withHarness('cmod try', (harness) => harness.launch({ kind: 'start', native: NativeId.parse(randomUUID()), cwd: process.cwd(), pluginDirs, args: forwarded, trial: { settingsFrom: { path: ownConfigRoot } } }))
+      const exitCode = await runAttached([session.program, ...session.args], { env: { ...process.env, ...session.env }, cwd: session.cwd })
       hold.signal = undefined
       return exitCode
     } finally {
@@ -139,21 +141,8 @@ function homeFolder(path: string): string {
 async function useHome(folder: string): Promise<void> {
   await mkdir(folder, { recursive: true })
   const real = realpathSync(folder)
-  const own = home()
-  if (real === realpathSync(own)) return
-  const kept = await keptSettings()
-  const keychains = join(own, 'Library/Keychains')
-  if (existsSync(keychains) && !existsSync(join(real, 'Library/Keychains'))) {
-    await mkdir(join(real, 'Library'), { recursive: true })
-    await symlink(keychains, join(real, 'Library/Keychains'))
-  }
-  if (process.env['CLAUDE_SECURESTORAGE_CONFIG_DIR'] === undefined && (process.env['CLAUDE_CONFIG_DIR'] || process.platform !== 'darwin')) {
-    process.env['CLAUDE_SECURESTORAGE_CONFIG_DIR'] = configRoot()
-  }
-  const profiles = join(process.env['XDG_CONFIG_HOME'] || join(own, '.config'), 'anthropic')
-  if (process.env['ANTHROPIC_CONFIG_DIR'] === undefined && existsSync(profiles)) process.env['ANTHROPIC_CONFIG_DIR'] = profiles
+  if (real === realpathSync(home())) return
   for (const name of ['CLAUDE_CONFIG_DIR', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME']) delete process.env[name]
   process.env['HOME'] = real
   process.env['PATH'] = [join(real, '.local/bin'), process.env['PATH']].filter(Boolean).join(':')
-  await keepSettings(kept)
 }

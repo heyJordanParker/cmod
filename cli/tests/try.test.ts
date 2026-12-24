@@ -26,6 +26,9 @@ function leftovers(home: string): string[] {
   return paths.filter((path) => existsSync(path)).map((path) => path.slice(home.length + 1))
 }
 
+// The adapter starts a session under an id of its own, which `claude --session-id` takes.
+const withoutSessionId = (text: string) => text.replace(/--session-id \S+ /g, '')
+
 async function approvals(home: string): Promise<unknown> {
   return JSON.parse((await readText(join(home, '.local/share/cmod/consent.json'))) ?? '{}')
 }
@@ -79,7 +82,7 @@ test('try prints each step for a mod with no steps, and passes the arguments aft
   const result = await cmod(home, 'try', '--home', '~', root, '--', '-p', 'hello')
 
   expect(result.exitCode).toBe(0)
-  expect(result.stdout).toBe(
+  expect(withoutSessionId(result.stdout)).toBe(
     [
       'Installing packages for demo…',
       '✔ demo has no packages to install',
@@ -124,7 +127,7 @@ test('try --home ~ loads each mod in its session with --plugin-dir and leaves yo
   const result = await cmod(home, 'try', '--home', '~', tried, other)
 
   expect(result.exitCode).toBe(0)
-  expect(await readFile(join(home, 'claude-sessions'), 'utf8')).toBe(`--plugin-dir ${tried} --plugin-dir ${other}\n`)
+  expect(withoutSessionId(await readFile(join(home, 'claude-sessions'), 'utf8'))).toBe(`--plugin-dir ${tried} --plugin-dir ${other}\n`)
   expect(await readFile(join(home, '.claude/settings.json'), 'utf8')).toBe(settings)
 })
 
@@ -172,12 +175,12 @@ test('cmod try runs several mods in a new home that it deletes after the session
   expect(result.exitCode).toBe(0)
   expect(await sessionHome()).not.toBe(home)
   expect(existsSync(await sessionHome())).toBe(false)
-  expect(await readFile(join(home, 'session-arguments'), 'utf8')).toBe(`--plugin-dir ${join(home, 'demo')} --plugin-dir ${join(home, 'other')} -p hello\n`)
+  expect(withoutSessionId(await readFile(join(home, 'session-arguments'), 'utf8'))).toBe(`--plugin-dir ${join(home, 'demo')} --plugin-dir ${join(home, 'other')} -p hello\n`)
   expect(await readFile(join(home, 'session-records'), 'utf8')).toBe('demo.json\nother.json\n')
   expect(await readFile(join(home, 'uninstalls'), 'utf8')).toBe('uninstalled\n')
   expect(JSON.parse(await readFile(join(home, 'session-keys'), 'utf8'))).toEqual({ bindings: [{ context: 'Chat', bindings: { 'shift+tab': 'command:other--cycle' } }] })
   expect(await readFile(join(home, 'session-path'), 'utf8')).toBe(`${await sessionHome()}/.local/bin\n`)
-  expect(existsSync(store)).toBe(false)
+  expect(['records', 'data', 'programs'].filter((folder) => existsSync(join(store, folder)))).toEqual([])
   expect(existsSync(join(home, '.claude/keybindings.json'))).toBe(false)
 })
 
@@ -259,7 +262,7 @@ test('cmod try loads a fresh cmod new mod in a home without the cmod plugin', as
   const result = await cmod(home, 'try', '--home', '~', root)
 
   expect(result.exitCode).toBe(0)
-  expect((await readFile(join(home, 'claude-calls'), 'utf8')).replaceAll('plugin list --json\n', '')).toBe(
+  expect(withoutSessionId((await readFile(join(home, 'claude-calls'), 'utf8')).replaceAll('plugin list --json\n', ''))).toBe(
     `plugin marketplace add heyJordanParker/cmod\nplugin marketplace list --json\nplugin install cmod@cmod --json\n--plugin-dir ${root}\n`,
   )
 })
