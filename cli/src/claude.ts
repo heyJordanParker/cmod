@@ -31,7 +31,12 @@ const validateTries = 10
 
 let startedBy: string | undefined
 
-export const claudeCode = (): string => (startedBy ??= present(process.env['CLAUDE_CODE_EXECPATH']) ?? parentClaudeCode() ?? 'claude')
+// A long-running adapter outlives the version of Claude Code that started it, which Claude Code deletes once it updates itself, so a path that is gone is found again.
+export function claudeCode(): string {
+  if (startedBy !== undefined && (startedBy === 'claude' || existsSync(startedBy))) return startedBy
+  startedBy = present(process.env['CLAUDE_CODE_EXECPATH']) ?? parentClaudeCode() ?? present(join(home(), '.local', 'bin', 'claude')) ?? 'claude'
+  return startedBy
+}
 
 const present = (path: string | undefined) => (path !== undefined && path !== '' && existsSync(path) ? path : undefined)
 
