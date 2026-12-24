@@ -441,7 +441,7 @@ test.concurrent('a send names the title, project, and device of the session it r
     { exitCode: 0, stdout: `Sent message 2 to ${reached('idle')}. It is idle, so it reads the note with its next prompt. cmod sessions read mail idle shows when it arrives.\n`, stderr: '' },
     { exitCode: 0, stdout: `Sent message 3 to ${reached('working')}. It is working, so it reads the message at its next tool call, or once its turn ends. cmod sessions read mail working shows when it arrives.\n`, stderr: '' },
     { exitCode: 0, stdout: `Sent message 4 to ${reached('asking')}. It waits for the person to answer permission prompt, so the message waits in its mail until then. cmod sessions read mail asking shows when it arrives.\n`, stderr: '' },
-    { exitCode: 0, stdout: `Sent message 5 to ${reached('unheld')}. No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does. cmod sessions read mail unheld shows when it arrives.\n`, stderr: '' },
+    { exitCode: 0, stdout: `Sent message 5 to ${reached('unheld')}. No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does, or until its turn ends while a command runs in its background. cmod sessions read mail unheld shows when it arrives.\n`, stderr: '' },
   ])
   expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toEqual([0, '', { id: 6, state: 'queued', isConnected: true, session: { id: 'idle', title: 'The idle one', project: home, isRunning: true, device: { id: device.id, name: device.name }, process: { status: 'ready' } }, startsTurn: true }])
 })
