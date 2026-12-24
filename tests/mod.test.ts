@@ -33,16 +33,12 @@ function testRemovals(installedPlugins: readonly string[] | null, userPlugins: R
     const answer = answers[argv[2] ?? ''] ?? { exitCode: 0, stdout: `missing ${argv[2]}\n`, stderr: '' }
     return { ...answer, isStdoutTruncated: false, isStderrTruncated: false }
   }
-  answerRules(tested, [{ linked: [], placed: [], removed: [], watched }])
+  answerRules(tested, [{ linked: [], placed: [], removed: [] }])
   return { tested, teardowns }
 }
 
-const watched = ['/test/home/.claude/settings.json']
-
 async function changeSettings(tested: ReturnType<typeof testMod>) {
-  const { write } = tested.fakes.fs
-  if (write === undefined) throw new Error('The test kit fakes no fs.write.')
-  await write('/test/home/.claude/settings.json', '{}')
+  await claudeCodeOf(tested).fire('ConfigChange', { source: 'user_settings', file_path: '/test/home/.claude/settings.json' })
 }
 
 async function prompt(tested: ReturnType<typeof testMod>, text: string): Promise<readonly string[]> {
@@ -53,7 +49,7 @@ async function prompt(tested: ReturnType<typeof testMod>, text: string): Promise
   return answered.context ?? []
 }
 
-type Synced = { linked: { mod: string; folder: string; rules: { name: string; isGlobal: boolean; text: string }[] }[]; placed: string[]; removed: string[]; watched: string[] }
+type Synced = { linked: { mod: string; folder: string; rules: { name: string; isGlobal: boolean; text: string }[] }[]; placed: string[]; removed: string[] }
 
 function answerRules(tested: ReturnType<typeof testMod>, answers: Synced[]): { readonly runs: number } {
   const counted = { runs: 0 }
@@ -90,8 +86,8 @@ test("a mod's global rules linked after Claude Code started reach Claude as one 
     { name: 'tests', isGlobal: true, text: 'Write a test before each fix.' },
     { name: 'sql', isGlobal: false, text: 'Quote every identifier.' },
   ]
-  const linked = { linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', rules }], placed: ['demo'], removed: [], watched }
-  const rulesRuns = answerRules(tested, [linked, { linked: [], placed: [], removed: ['demo'], watched }])
+  const linked = { linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', rules }], placed: ['demo'], removed: [] }
+  const rulesRuns = answerRules(tested, [linked, { linked: [], placed: [], removed: ['demo'] }])
   startsAt(tested, startedAt)
 
   const started = (await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })) as { readonly additionalContext?: readonly string[] }
@@ -268,25 +264,64 @@ test('a role changed since the launch is told again after a compaction, and one 
   expect(next).toEqual([])
 })
 
-test('a watched file that changes while cmod rules runs makes the next prompt run it again', async () => {
+test('a change that comes while cmod rules runs makes the next prompt run it again', async () => {
   const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
-  let changedAt = 0
-  tested.fakes.fs.stat = async () => ({ kind: 'file', size: 2, mtimeMs: changedAt, isLink: false })
-  const rulesRuns = answerRules(tested, [{ linked: [], placed: [], removed: [], watched }])
+  const rulesRuns = answerRules(tested, [{ linked: [], placed: [], removed: [] }])
+  const answered = tested.fakes.process.spawn
+  if (answered === undefined) throw new Error('The test kit fakes no process.spawn.')
+  let changing: Promise<unknown> | undefined
+  tested.fakes.process.spawn = (request) => {
+    if (request.argv[1] === 'rules') changing ??= claudeCodeOf(tested).fire('ConfigChange', { source: 'local_settings', file_path: '/test/project/.claude/settings.local.json' })
+    return answered(request)
+  }
 
-  changedAt = Date.now()
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
   await settled()
+  await changing
   expect(rulesRuns.runs).toBe(1)
   await prompt(tested, 'hello')
-  await settled()
+  await prompt(tested, 'again')
 
   expect(rulesRuns.runs).toBe(2)
 })
 
+test('a prompt with nothing changed asks for no rules file and runs no sync, and one after a plugin update, a change of the settings, or a plugin turned on runs it once and tells the new rule', async () => {
+  const enabled: Record<string, boolean> = { 'cmod@fixtures': true }
+  const { tested } = testRemovals(['cmod'], enabled)
+  const { tick } = watchedStore(tested)
+  const asked: string[] = []
+  const { stat } = tested.fakes.fs
+  if (stat === undefined) throw new Error('The test kit fakes no fs.stat.')
+  tested.fakes.fs.stat = async (path, options) => {
+    if (/settings[.\w]*\.json$|rules/.test(path)) asked.push(path)
+    return stat(path, options)
+  }
+  const rulesRuns = answerRules(tested, [demoRules('First.'), demoRules('Updated.'), demoRules('Set.'), demoRules('Turned on.')])
+  startsAt(tested, startedAt)
+  const told = (text: string) => [cmodNote(`The demo mod changed these rules, which apply from now on:\n\n${text}`)]
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await settled()
+  await prompt(tested, 'hello')
+
+  const quiet = await prompt(tested, 'again')
+  const afterQuiet = { runs: rulesRuns.runs, asked: [...asked] }
+  await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
+  await tick()
+  const updated = await prompt(tested, 'updated')
+  await claudeCodeOf(tested).fire('ConfigChange', { source: 'project_settings', file_path: '/test/project/.claude/settings.json' })
+  const set = await prompt(tested, 'set')
+  enabled['demo@demo'] = true
+  const turnedOn = await prompt(tested, 'turned on')
+  const after = await prompt(tested, 'after')
+
+  expect(afterQuiet).toEqual({ runs: 1, asked: [] })
+  expect([quiet, updated, set, turnedOn, after]).toEqual([[], told('Updated.'), told('Set.'), told('Turned on.'), []])
+  expect(rulesRuns.runs).toBe(4)
+})
+
 test('a rule taken out of a mod that stays linked is withdrawn by a note, and its other rules keep applying', async () => {
   const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
-  const linked = (rules: { name: string; isGlobal: boolean; text: string }[], placed: string[]) => ({ linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', rules }], placed, removed: [], watched })
+  const linked = (rules: { name: string; isGlobal: boolean; text: string }[], placed: string[]) => ({ linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', rules }], placed, removed: [] })
   const tests = { name: 'tests', isGlobal: true, text: 'Write a test before each fix.' }
   const old = { name: 'old-api', isGlobal: true, text: 'Use the old API.' }
   answerRules(tested, [linked([tests, old], ['demo']), linked([tests], [])])
@@ -303,7 +338,7 @@ test('a rule taken out of a mod that stays linked is withdrawn by a note, and it
   expect(appendedNotes(tested)).toEqual([])
 })
 
-const demoRules = (text: string) => ({ linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', rules: [{ name: 'tests', isGlobal: true, text }] }], placed: [], removed: [], watched })
+const demoRules = (text: string) => ({ linked: [{ mod: 'demo', folder: '/test/home/.claude/rules/demo', rules: [{ name: 'tests', isGlobal: true, text }] }], placed: [], removed: [] })
 
 const startedAfterReload = async (tested: ReturnType<typeof testMod>) => ((await claudeCodeOf(tested).fire('SessionStart', { source: 'resume' })) as { readonly additionalContext?: readonly string[] }).additionalContext
 
