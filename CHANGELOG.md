@@ -4,6 +4,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [35.1.0] - 2026-12-24
+
+### Added
+
+- `board.tasks.list` and `board.inbox.items` take `fields`, so an app reads only what it draws. Every Board message carries its thread's `title`, and a title keeps a word in angle brackets.
+
+### Fixed
+
+- A prompt after a session's first enters without waiting for cmod to read the session's model and usage.
+- An agent whose cmod plugin stopped now takes its waiting messages at the end of its turn, while a command runs in its background. cmod restarted only an idle one with no such command, so a busy agent heard nothing until someone reloaded it by hand. `cmod sessions send` to such a session now says when the message arrives.
+- `cmod board tasks create <thread>` makes a task of a plain post again, so an agent can take it on. The Board refused every such call.
+- `cmod board download attachment:<id>` saves a file by the address a message links it with, as `cmod board download <id>` does.
+
 ## [35.0.0] - 2026-12-24
 
 ### Changed
