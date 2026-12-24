@@ -15,10 +15,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - In a session an app hosts, such as Herdr, each view and page the app does not name in its `cmod/UI.show` list opens in Claude Code's own Sidebar, where every one of them opened nowhere. History, Roles, Accounts, and Machines open again, and Settings opens in the app. `cmod/UI.show` with `isHost` now says what the host draws, and an app that names none leaves all views to Claude Code.
 - A restart, an open, or a message to an ended session starts it in the folder it was started in or the one its last `/cd` took it to, a git worktree included, where it started in the folder of its last shell command.
 - A page you open with a typed command, such as `/accounts`, no longer stays on "Drawing …" after 30 quiet seconds until you resize the window. A typed command, and a mod's request to open a page, count as activity, so the page draws when its mod answers.
-- A service on Linux runs again at once after it stops or exits for an update, where it waited 10 seconds. A program that fails at each start still starts once in 10 seconds. An exit with code 0 of a program that was ready is no longer a failed start, so updates in a row no longer take a service off.
-- On Linux, cmod takes off a service that fails 5 times in a row, where the service stayed enabled and went on restarting.
-- A thread whose agent stopped working reaches it again. A claim renews only while its session is in a turn, waits at a question, or has a background command or subagent running. Once the claim lapses, the task is ready and its assignee hears it, where the claim renewed for as long as the session was open and told nobody.
-- A background command that ends in the middle of a turn leaves its session's job list, where it stayed and made an idle session look busy. A job that subagents also report is listed once, and a monitor stays listed after each event it reports.
 - A session that restarts or reloads stays one session: a message sent to it then enters it once it is up, where `cmod serve` started a second Claude Code process of it.
 - An update of cmod no longer leaves a computer without its Board and its sessions: `cmod serve` ends at once after it says it exits, and after 5 s at most, whatever it still holds open. It first answers the calls it took.
 - A `cmod` command run while `cmod serve` starts again waits for it up to 30 s, where it failed with `ECONNREFUSED`.
@@ -26,6 +22,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A session or a command no longer waits 30 s for an answer after `cmod serve` restarted, where its request stayed unsent.
 - A session list made while `cmod serve` restarts gives the provider it asks again 10 s of its own, where it left that provider out.
 - A background check of `cmod serve` that runs long as it exits no longer uses up the 5 s it has to answer the reads it took.
+
+## [33.21.1] - 2026-12-24
+
+### Fixed
+
+- A service on Linux runs again at once after it stops or exits for an update, where it waited 10 seconds. A program that fails at each start still starts once in 10 seconds. An exit with code 0 of a program that was ready is no longer a failed start, so updates in a row no longer take a service off.
+- On Linux, cmod takes off a service that fails 5 times in a row, where the service stayed enabled and went on restarting.
+- An agent's answer to another agent that tags nobody starts no turn of that agent. The post stays unread in its inbox.
+- A thread whose agent stopped working reaches it again. A claim renews only while its session is in a turn, waits at a question, or has a background command or subagent running. Once the claim lapses, the task is ready and its assignee hears it, where the claim renewed for as long as the session was open and told nobody.
+- A background command that ends in the middle of a turn leaves its session's job list, where it stayed and made an idle session look busy. A job that subagents also report is listed once, and a monitor stays listed after each event it reports.
 
 ## [33.21.0] - 2026-12-23
 
