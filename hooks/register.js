@@ -616,7 +616,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "34.4.0";
+var coreVersion = "34.5.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5240,6 +5240,9 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     onActiveChange: (listener) => pace?.onActiveChange(listener, (error) => report("session:onActiveChange", "The onActiveChange listener failed", error)) ?? { remove: () => {
       return;
     } },
+    onVisibleChange: (listener) => pace?.onVisibleChange(listener, (error) => report("session:onVisibleChange", "The onVisibleChange listener failed", error)) ?? { remove: () => {
+      return;
+    } },
     waitUntil(promise) {
       const id = globalThis.crypto.randomUUID();
       const hold = (isHeld) => call(conversationMethods.hold, { id, isHeld }).catch((error) => report(`session:hold`, isHeld ? "Cannot hold its session awake" : "Cannot let its session go", error));
@@ -5248,7 +5251,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       promise.then(letGo, letGo);
     }
   });
-  Object.defineProperty(currentSession, "isActive", { get: () => pace?.isActive ?? true, enumerable: true });
+  Object.defineProperties(currentSession, { isActive: { get: () => pace?.isActive ?? true, enumerable: true }, isVisible: { get: () => pace?.isVisible ?? true, enumerable: true } });
   const failedBefore = (session, event, change, error) => {
     const asked = decidersOf(session, event).filter((entry) => isInScope(entry.scope, session, change, isUnderIn(parents.get(session))) && (entry.matcher === undefined || matches(payloadOf(change), entry.matcher)));
     return asked.map((entry) => refusalOf(entry.options, beforeAnswerKeys[event], error)).find((answer) => answer !== undefined);
@@ -5643,6 +5646,11 @@ function heldMail(claude, folder, processId, tookInto) {
     isSeen: (mail) => taken.has(mail) || seen.has(mail),
     mark,
     written,
+    note(text) {
+      for (const [mail, held] of waiting)
+        if (held.text === text)
+          waiting.set(mail, { ...held, isNoted: true });
+    },
     async appended(row) {
       const ids = [...waiting, ...expected].filter(([mail, held]) => holds(row, mail, held)).map(([mail]) => mail);
       for (const id of ids)
@@ -5683,7 +5691,7 @@ function heldMail(claude, folder, processId, tookInto) {
       if (open.length === 0)
         return;
       const read = await readRows(open.map(([, held]) => held));
-      const shown = open.filter(([mail, held]) => isIn(read, mail, held)).map(([mail]) => mail);
+      const shown = open.filter(([mail, held]) => held.isNoted === true || isIn(read, mail, held)).map(([mail]) => mail);
       if (shown.length > 0)
         await mark(shown);
     },
@@ -8781,6 +8789,24 @@ function clockTime(at) {
 var restMs = 60000;
 var touchMs = 30000;
 var settleMs = 5000;
+function listening() {
+  const failures = new Map;
+  return {
+    add(listener, failed) {
+      failures.set(listener, failed);
+      return { remove: () => void failures.delete(listener) };
+    },
+    tell(value) {
+      for (const [listener, failed] of failures) {
+        try {
+          Promise.resolve(listener(value)).catch(failed);
+        } catch (error) {
+          failed(error);
+        }
+      }
+    }
+  };
+}
 function createRedraw(claude, failed = () => {
   return;
 }) {
@@ -8791,8 +8817,9 @@ function createRedraw(claude, failed = () => {
   const repeats = new Set;
   let beating;
   let touching;
-  const listeners = new Set;
-  const failures = new Map;
+  let isVisible = true;
+  const activeListeners = listening();
+  const visibleListeners = listening();
   const isFull = () => isActive || isOpen || isTouched;
   const flush = () => {
     const actions = [...held.values()];
@@ -8879,31 +8906,20 @@ function createRedraw(claude, failed = () => {
     tell(pace) {
       const wasFull = isFull();
       const before = isActive;
+      const wasVisible = isVisible;
       isActive = pace.isActive;
+      isVisible = pace.isVisible !== false;
       isOpen = pace.isOpen;
       settled(wasFull);
-      if (before === isActive)
-        return;
-      for (const listener of listeners) {
-        try {
-          Promise.resolve(listener(isActive)).catch(failures.get(listener));
-        } catch (error) {
-          failures.get(listener)?.(error);
-        }
-      }
+      if (before !== isActive)
+        activeListeners.tell(isActive);
+      if (wasVisible !== isVisible)
+        visibleListeners.tell(isVisible);
     },
-    onActiveChange(listener, failed) {
-      listeners.add(listener);
-      failures.set(listener, failed);
-      return {
-        remove() {
-          listeners.delete(listener);
-          failures.delete(listener);
-        }
-      };
-    }
+    onActiveChange: activeListeners.add,
+    onVisibleChange: visibleListeners.add
   };
-  return Object.defineProperty(Object.assign(redraw, methods), "isActive", { get: () => isActive, enumerable: true });
+  return Object.defineProperties(Object.assign(redraw, methods), { isActive: { get: () => isActive, enumerable: true }, isVisible: { get: () => isVisible, enumerable: true } });
 }
 
 // node_modules/@cmodjs/core/runtime/hotkeys.js
@@ -9465,14 +9481,16 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
   let isActive = true;
   let resting;
   const tellShown = (mod) => {
-    const shown = { ...shownBy.get(mod) ?? { open: [], shown: null, isFocused: false }, inApps: inApps.get(mod) ?? [], isActive };
+    const shown = { ...shownBy.get(mod) ?? { open: [], shown: null, isFocused: false }, inApps: inApps.get(mod) ?? [], isActive, isVisible: canSee };
     claude.cmod.call({ to: mod, method: partMethods.shown, input: plain(shown) }).catch((error) => claude.ui.warn(`pages:shown:${mod}`, `cmod: ${mod} did not hear which of its views and pages show: ${messageOf(error)}`));
   };
+  let wasTold = { isActive: true, isVisible: true };
   const settleActive = () => {
-    const was = isActive;
     isActive = canSee && isTouched;
-    tellPace({ isActive, isOpen: [...inApps.values()].some((ids) => ids.length > 0) });
-    if (was !== isActive)
+    tellPace({ isActive, isVisible: canSee, isOpen: [...inApps.values()].some((ids) => ids.length > 0) });
+    const was = wasTold;
+    wasTold = { isActive, isVisible: canSee };
+    if (was.isActive !== isActive || was.isVisible !== canSee)
       for (const mod of declared.keys())
         tellShown(mod);
   };
@@ -10100,7 +10118,7 @@ var stallMs = 60000;
 var settingsLoadMs = 500;
 var shellTools = ["Bash", "PowerShell"];
 var factsMs = 2000;
-var paceOf = (shown) => ({ isActive: shown.isActive !== false, isOpen: (shown.inApps?.length ?? 0) > 0 });
+var paceOf = (shown) => ({ isActive: shown.isActive !== false, isVisible: shown.isVisible !== false, isOpen: (shown.inApps?.length ?? 0) > 0 });
 async function roundsBarEnds(claude) {
   const path = preferencesPath(await cmodStore(claude));
   const text = await claude.fs.read(path).catch(ifMissing(undefined));
@@ -11799,6 +11817,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       const appended = await claude.session.append({ message: { type: "user", content: [{ type: "text", text }] } });
       if ("deny" in appended && typeof appended.deny === "string")
         throw new Error(`Claude Code refused the message: ${appended.deny}`);
+      mail.note(text);
       take(rowOfAppend({ uuid: appended.uuid, door: "note", origin: { kind: "plugin", name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ""), undefined).catch((error) => report("append", "Missed a message", error));
     }
     const entered = await claude.prompt.submit({ text: line ?? text, ...as === Person ? { asUser: true } : {} });
@@ -14232,7 +14251,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6e26rk/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-SJKlDS/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14667,7 +14686,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6e26rk/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-SJKlDS/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14857,7 +14876,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6e26rk/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-SJKlDS/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15206,7 +15225,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6e26rk/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-SJKlDS/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15939,7 +15958,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-6e26rk/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-SJKlDS/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
