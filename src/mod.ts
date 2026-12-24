@@ -668,7 +668,7 @@ export const cmodPlugin = defineMod({
           .call({ to: mod.name, method: conversationMethods.session, input: { session: await claude.session.id() } })
           .catch((error: unknown) => (/^no session \S+ on any of your devices\.$/.test(messageOf(error)) ? null : Promise.reject(error)))) as SessionData | null
         if (session === null) return undefined
-        const agent = session.agentType === undefined ? null : await agents.get(session.agentType, null)
+        const agent = session.agentType === undefined ? null : await agents.get(session.agentType, { path: session.project })
         return new Map((agent?.roles ?? []).map((role) => [role.name, role.instructions.trim()]))
       })().catch((error: unknown) => {
         rolesNow = undefined
