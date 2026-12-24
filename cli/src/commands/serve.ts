@@ -192,6 +192,7 @@ export async function serve(): Promise<number> {
     process.stderr.write(`cmod serve: process ${(await readdir(lock).catch(ifMissing([]))).join(', ')} already serves ${store}, and one cmod serve serves every session of this computer.\n`)
     return 1
   }
+  process.env['CMOD_SERVE'] = `${process.pid}:${store}`
   await keepReadMarks(store)
   await setAsideUnreadableLogs(store, report)
   await removeHerdrMod().catch((error: unknown) => report('removed no Herdr mod', error))
