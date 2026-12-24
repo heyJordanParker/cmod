@@ -654,6 +654,111 @@ test('the Board keeps every thread across a restart of cmod serve', async () => 
 })
 
 
+function mailbox() {
+  const mails: { readonly session: string; readonly post?: string; readonly key?: string; text: string; state: string }[] = []
+  const sessions: Partial<BoardSessions> = {
+    wake: async ({ session, post, key, text }) => {
+      if (key === undefined || !mails.some((mail) => mail.key === `${key}/${session}`)) mails.push({ session, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${session}` }), text, state: 'queued' })
+    },
+    mailsOf: (post) => mails.flatMap((mail, id) => (mail.post === post ? [{ id, session: mail.session, state: mail.state, at: '2026-12-11T09:00:00.000Z' }] : [])),
+    reword: async (_session, id, rewrite) => {
+      const mail = mails[id]!
+      if (mail.state !== 'queued') return false
+      mail.text = rewrite(mail.text)
+      return true
+    },
+  }
+  return {
+    sessions,
+    take: () => mails.forEach((mail) => (mail.state = 'taken')),
+    heard: () => mails.map((mail) => JSON.parse(mail.text.slice('<board-event>'.length, -'</board-event>'.length)) as { type: string; message: { text: string } }).map((event) => [event.type, event.message.text]),
+  }
+}
+
+const asked = `@[person+${worker}]`
+const settled = () => new Promise<void>((resolve) => void setImmediate(resolve))
+
+test("a person's edit of a post a session took sends it one message.edited event with the new words, and an agent's edit sends none", async () => {
+  const mail = mailbox()
+  const { board } = await boardOn({ sessions: mail.sessions })
+  const mine = await board.post(null, 'dev', `${asked} yes`)
+  const theirs = await board.post(lead, 'dev', `${asked} ship it`)
+  mail.take()
+
+  await board.edit(null, mine.id, `${asked} no`)
+  await board.edit(lead, theirs.id, `${asked} hold it`)
+  await settled()
+
+  expect(mail.heard().slice(2)).toEqual([['message.edited', `${asked} no`]])
+})
+
+test('an edit of a post that still waits for its session leaves it one message, with only the new words, whoever wrote the edit', async () => {
+  const mail = mailbox()
+  const { board } = await boardOn({ sessions: mail.sessions })
+  const mine = await board.post(null, 'dev', `${asked} yes`)
+  const theirs = await board.post(lead, 'dev', `${asked} ship it`)
+
+  await board.edit(null, mine.id, `${asked} no`)
+  await board.edit(lead, theirs.id, `${asked} hold it`)
+  await settled()
+
+  expect(mail.heard()).toEqual([
+    ['message.posted', `${asked} no`],
+    ['message.posted', `${asked} hold it`],
+  ])
+})
+
+test('two edits of a taken post before its session looks leave it one correction, with the last words', async () => {
+  const mail = mailbox()
+  const { board } = await boardOn({ sessions: mail.sessions })
+  const root = await board.post(null, 'dev', `${asked} yes`)
+  mail.take()
+
+  await board.edit(null, root.id, `${asked} no`)
+  await board.edit(null, root.id, `${asked} wait`)
+  await settled()
+
+  expect(mail.heard().slice(1)).toEqual([['message.edited', `${asked} wait`]])
+})
+
+test('an edit written on one computer reaches, once, the session that took the post on another', async () => {
+  const onMac = mailbox()
+  const onDevbox = mailbox()
+  const { mac, devbox, sync } = await linkedDevices(onMac.sessions, onDevbox.sessions)
+  const root = await mac.board.post(null, 'dev', `${asked} yes`)
+  onMac.take()
+  sync()
+  await settled()
+
+  await devbox.board.edit(null, root.id, `${asked} no`)
+  sync()
+  await settled()
+  sync()
+  await settled()
+
+  expect(onMac.heard().slice(1)).toEqual([['message.edited', `${asked} no`]])
+  expect(onDevbox.heard()).toEqual([])
+})
+
+test('a correction cmod serve stopped before sending is sent once at its next start', async () => {
+  const mail = mailbox()
+  const clock = fakeClock()
+  let isDown = false
+  const first = await boardOn({ clock, report: () => undefined, sessions: { ...mail.sessions, wake: async (wake) => (isDown ? Promise.reject(new Error('down')) : mail.sessions.wake!(wake)) } })
+  const root = await first.board.post(null, 'dev', `${asked} yes`)
+  mail.take()
+  isDown = true
+  await first.board.edit(null, root.id, `${asked} no`)
+  await settled()
+
+  await boardOn({ store: first.store, clock, sessions: mail.sessions })
+  await settled()
+  await boardOn({ store: first.store, clock, sessions: mail.sessions })
+  await settled()
+
+  expect(mail.heard().slice(1)).toEqual([['message.edited', `${asked} no`]])
+})
+
 test('a post with an idempotency key posts once, however often it is sent', async () => {
   const { board } = await boardOn()
   const first = await board.post(worker, 'dev', { text: 'once', id: 'deploy-7' })
@@ -4000,7 +4105,7 @@ function queueOf(clock: ReturnType<typeof fakeClock>) {
     turns,
     asked,
     sessions: {
-      mailsOf: (post: string) => ((asked.mails += 1), mails.filter((mail) => mail.post === post)),
+      mailsOf: (post: string) => ((asked.mails += 1), mails.flatMap((mail, id) => (mail.post === post ? [{ id, ...mail }] : []))),
       turnOf: (session: string) => turns.get(session),
       heldPostsOf: (session: string) => ((asked.heldPosts += 1), mails.filter((mail) => mail.session === session).map((mail) => mail.post)),
       hasMailWaiting: (session: string) => mails.some((mail) => mail.session === session && ['queued', 'sent', 'held', 'starting'].includes(mail.state)),

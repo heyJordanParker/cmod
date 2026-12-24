@@ -10,7 +10,7 @@ type Telling = { readonly authorOf: (actor: string) => Author; readonly cursorOf
 
 const resumes = new Set(['mention', 'review', 'task'])
 
-function wakeOf(log: Log, entry: ThreadEntry, session: string, { authorOf, cursorOf, titleOf }: Telling): Wake | undefined {
+export function wakeOf(log: Log, entry: ThreadEntry, session: string, { authorOf, cursorOf, titleOf }: Telling): Wake | undefined {
   const message = log.messages.get(entry.payload.id)
   if (message === undefined) return undefined
   const event = eventView(entry, cursorOf(entry), messageView(message, authorOf, titleOf ?? titlesIn(() => [log])), authorOf)

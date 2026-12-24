@@ -868,6 +868,7 @@ export type SessionRouting = {
   heldFor(session: SessionId): readonly string[]
   read(session: SessionId): Promise<SessionData | undefined>
   drain(session: SessionId): Promise<void>
+  reword(session: SessionId, mail: MailId, rewrite: (text: string) => string): Promise<boolean>
   ownerHolds(session: SessionId): Promise<boolean | 'unknown' | undefined>
   call<Result>(session: SessionId, action: string, input: unknown, context?: SessionContext): Promise<Result>
   changed(change: SessionsChange): void
@@ -2559,6 +2560,15 @@ export function routeSessions({
     void deliver(session).catch(report)
   }
 
+  const reword = (session: SessionId, id: MailId, rewrite: (text: string) => string) =>
+    inOrder(session, async () => {
+      const mail = (await computer.queued(session)).find((each) => each.id === id && each.state === 'queued')
+      if (mail === undefined) return false
+      await computer.amend(id, { text: rewrite(mail.text) })
+      changed({ session, part: 'mail' })
+      return true
+    })
+
   const expireQueued = async () => {
     for (const session of held.keys()) void settle(session).catch(report)
     for (const session of await computer.queuedSessions()) {
@@ -3322,6 +3332,7 @@ export function routeSessions({
       const found = await computer.session(session, registeredSession, toldAt(), 'routes')
       return found === undefined ? undefined : viewOf(found)
     },
+    reword,
     ownerHolds,
     restore,
     restoreSession: (session) => restoreSession(session, {}, false),

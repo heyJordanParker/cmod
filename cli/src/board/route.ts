@@ -17,7 +17,7 @@ import { createInbox, type Inbox, type Arrival } from './inbox.js'
 import { isModChannel, isThreadId, type Holder } from './ids.js'
 import { directoryOf, type Directory, type KnownAgent } from './directory.js'
 import { changesOf, labelsOf, type LabelChange } from './labels.js'
-import { isThreadEntry, hasReplied, rootOf, type BoardEntry, type Message, type Log } from './record.js'
+import { isThreadEntry, hasReplied, rootOf, type BoardEntry, type Message, type Log, type ThreadEntry } from './record.js'
 import { createChecks } from './blockers.js'
 import { createScheduler, runInShell, type Ran, type Scheduler, type Stored } from './schedules.js'
 import { createAliases } from './aliases.js'
@@ -26,7 +26,7 @@ import { boardActor, cursorText, eventView, isCursor, inboxFields, mentionsOf, m
 import { titleOf as wholeTitle } from '@cmodjs/core/src/references.js'
 import { createStatuses } from './status.js'
 import { waitingOf } from './waiting.js'
-import { wakesOf, type Wake } from './wake.js'
+import { wakeOf, wakesOf, type Wake } from './wake.js'
 import { deviceRestMs, deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
 import type { ReaderEntry } from './inbox.js'
 
@@ -50,7 +50,8 @@ export type BoardSessions = {
   readonly runs?: (session: string) => Promise<boolean>
   readonly works?: (session: string) => Promise<boolean>
   readonly projects?: () => Promise<readonly string[]>
-  readonly mailsOf?: (post: string) => readonly { readonly session: string; readonly state: string; readonly at: string }[]
+  readonly mailsOf?: (post: string) => readonly { readonly id: number; readonly session: string; readonly state: string; readonly at: string }[]
+  readonly reword?: (session: string, id: number, rewrite: (text: string) => string) => Promise<boolean>
   readonly turnOf?: (session: string) => { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined
   readonly heldPostsOf?: (session: string) => readonly string[]
   readonly hasMailWaiting?: (session: string) => boolean
@@ -275,19 +276,40 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
     const threads = entries.filter(isThreadEntry)
-    for (const wake of wakesOf(log, threads, arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [engine.deviceKey]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session), titleOf: engine.titleOf }))
-      await sessions.wake({ ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }).catch((error: unknown) => {
-        if (!(error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.refused))) throw error
-        report(error)
-      })
+    const telling = { authorOf, cursorOf: (entry: BoardEntry) => cursorText({ [engine.deviceKey]: entry.seq }), agentOf: sessions.agentOf ?? ((session: string) => session), titleOf: engine.titleOf }
+    for (const wake of wakesOf(log, threads, arrivals, (session) => running.has(session), telling)) await send(wake)
+    for (const entry of threads) if (entry.type === 'message.edited') await correct(log, entry, telling)
     options.database.putLocal(queuedSeq, Math.max(queuedUpTo(), ...entries.map((entry) => entry.seq)))
+  }
+  const send = (wake: Wake) =>
+    sessions.wake({ ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }).catch((error: unknown) => {
+      if (!(error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.refused))) throw error
+      report(error)
+    })
+  const correct = async (log: Log, entry: Extract<ThreadEntry, { type: 'message.edited' }>, telling: Parameters<typeof wakeOf>[3]) => {
+    const message = log.messages.get(entry.payload.id)
+    if (message === undefined) return
+    const post = aliases.out(entry.payload.id)
+    const mails = (sessions.mailsOf?.(post) ?? []).filter((mail) => mail.state !== 'failed' && mail.state !== 'withdrawn')
+    const renewed = (text: string) =>
+      text.startsWith('<board-event>') ? `<board-event>${JSON.stringify({ ...JSON.parse(text.slice('<board-event>'.length, -'</board-event>'.length)), message: messageView(message, authorOf, engine.titleOf) })}</board-event>` : text
+    const waiting = new Set<string>()
+    for (const mail of mails) if (mail.state === 'queued' && (await sessions.reword?.(mail.session, mail.id, renewed))) waiting.add(telling.agentOf(mail.session))
+    if (entry.payload.by.profile !== null) return
+    for (const mail of mails) {
+      const agent = telling.agentOf(mail.session)
+      if (waiting.has(agent) || (await sessions.holds(mail.session)) === false) continue
+      waiting.add(agent)
+      const wake = wakeOf(log, entry, agent, telling)
+      if (wake !== undefined) await send({ ...wake, key: `edit/${entry.at}/${post}` })
+    }
   }
   const catchUp = async () => {
     const log = engine.logOf(engine.holders()[0]!)
     const from = queuedUpTo()
     const missed = engine.stream
       .read<BoardEntry>('e/', from)
-      .filter(({ id }) => engine.stream.isOwn(id))
+      .filter(({ id, entry }) => engine.stream.isOwn(id) || entry.type === 'message.edited')
       .map(({ sequence, entry }) => ({ ...entry, seq: sequence }))
     if (log !== undefined && missed.length > 0) await queueWakes(log, missed, (await inbox.heard(log, missed)).filter(({ actor }) => !inbox.isPaused(actor)))
     isBehind = false
@@ -309,7 +331,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const key = engine.deviceKey
     const arrivals = isOwn ? (await inbox.heard(log, entries).catch((error: unknown) => (report(error), []))).filter(({ actor }) => !inbox.isPaused(actor)) : []
     inbox.noticed(log, entries)
-    if (isOwn) void queuePosts(() => (isBehind ? catchUp() : queueWakes(log, entries, arrivals)))
+    const sent = isOwn ? entries : entries.filter((entry) => entry.type === 'message.edited')
+    if (sent.length > 0) void queuePosts(() => (isBehind ? catchUp() : queueWakes(log, sent, arrivals)))
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
       const message = isThreadEntry(entry) ? log.messages.get(entry.payload.id) : undefined

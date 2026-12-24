@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A post you correct by editing it reaches each agent that already got it, with the new words. A message that still waits takes them instead.
+
 ### Fixed
 
 - A prompt with no rule changed no longer waits for cmod to check the time of every rules file.
