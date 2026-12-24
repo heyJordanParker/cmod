@@ -3982,6 +3982,24 @@ test.each([
   expect(answer).toEqual({ value: { 7: answered } })
 })
 
+test('messages that reach a resting session at once are all taken once one model request holds them, while their lines still wait in the queue', async () => {
+  const { tested, act } = await sessionHolding()
+  const ids = [7, 8, 9]
+  const mails = ids.map((id) => ({ id, text: tagged(id, `Post ${id}`) }))
+  const step = async (agentId?: string) => {
+    await claudeCodeOf(tested).fire('turn.step', { turnId: 'turn-1', index: 0, ...(agentId === undefined ? {} : { agentId }) } as never, {} as never)
+    await tested.settle()
+    return act('askHeld', { mails })
+  }
+
+  for (const { id, text } of mails) await act('askMail', { mail: { ...arrivedMail, id }, send: { type: 'prompt', text } })
+  await tested.settle()
+  const ofSubagent = await step('agent-1')
+  const ofSession = await step()
+
+  expect({ ofSubagent, ofSession }).toEqual({ ofSubagent: { value: { 7: 'held', 8: 'held', 9: 'held' } }, ofSession: { value: { 7: 'taken', 8: 'taken', 9: 'taken' } } })
+})
+
 test('a note message that started no turn is answered as taken by the row of the note itself', async () => {
   const { write, act } = await sessionHolding()
   write({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'cmod', content: [`Note from the demo mod:\n${tagged(7, 'Tests pass.')}`] } })
