@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { artifactPage, artifactsIn } from '../src/artifacts.js'
+import { artifactPage, artifactsIn, artifactViewportHeight } from '../src/artifacts.js'
 
 test('artifactsIn finds each artifact a post or a reply places, once, in order, and none in code', () => {
   const text = 'Chart:\n![Tests](artifact:ar_abcdefghijkl)\nAgain ![Tests](artifact:ar_abcdefghijkl) and ![Map](artifact:ar_mnopqrstuvwx)\n`![in code](artifact:ar_222222222222)`\n```\n![in a block](artifact:ar_333333333333)\n```\n![not an id](artifact:abc)'
@@ -24,4 +24,26 @@ test('artifactPage gives a page the colors of the app, a reply function, and its
 
 test('artifactPage refuses a color that would end its own style', () => {
   expect(() => artifactPage('<p>hi</p>', { appearance: 'light', colors: { background: '#fff}</style><script>x' } })).toThrow('theme color "background"')
+})
+
+test('artifactViewportHeight names a height that follows the window in a style block, a style attribute, and a style a script writes', () => {
+  expect(artifactViewportHeight('<style>body{min-height:100vh}</style>')).toBe('100vh')
+  expect(artifactViewportHeight('<div style="height: 50.5dvh">x</div>')).toBe('50.5dvh')
+  expect(artifactViewportHeight("<div style='height:2svh'>x</div>")).toBe('2svh')
+  expect(artifactViewportHeight('<div style="height:100&#118;h">x</div>')).toBe('100vh')
+  expect(artifactViewportHeight('<script>box.innerHTML = \'<div style="min-height:100vmax">x</div>\'</script>')).toBe('100vmax')
+  expect(artifactViewportHeight('<script>el.innerHTML = "<style>a{height:10lvh}</style>"</script>')).toBe('10lvh')
+  expect(artifactViewportHeight('<style>a{height:14px/3vb}</style>')).toBe('3vb')
+})
+
+test('artifactViewportHeight lets pass the same words in text, a comment, a picture, and a width unit', () => {
+  expect(artifactViewportHeight('<p>Use 100vh for full height</p>')).toBeUndefined()
+  expect(artifactViewportHeight('<!-- <style>a{height:100vh}</style> --><p>hi</p>')).toBeUndefined()
+  expect(artifactViewportHeight('<style>/* 100vh */ a{content:"100vh";width:100vw;height:50vmin}</style>')).toBeUndefined()
+  expect(artifactViewportHeight('<img src="data:image/png;base64,AAA1vhAAA"><div title="style=100vh">x</div>')).toBeUndefined()
+  expect(artifactViewportHeight('<style>.h-100vmax{color:red}</style>')).toBeUndefined()
+})
+
+test('artifactPage sets the system font under the page, so one that names a font keeps it', () => {
+  expect(artifactPage('<p>hi</p>', { appearance: 'light', colors: {} })).toContain(':where(body){font-family:system-ui,sans-serif}')
 })

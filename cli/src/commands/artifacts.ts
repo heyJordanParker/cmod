@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { artifactColors, artifactHeightScript, artifactPage, artifactText, type ArtifactTheme } from '@cmodjs/core/src/artifacts.js'
+import { artifactColors, artifactHeightScript, artifactPage, artifactText, artifactViewportHeight, type ArtifactTheme } from '@cmodjs/core/src/artifacts.js'
 import type { Artifact, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { withScript } from '../script.js'
@@ -77,7 +77,10 @@ export async function withPictures(html: string, folder: string): Promise<string
 async function fileOf(path: string | undefined) {
   if (path === undefined) throw new Error('cmod artifacts takes the path of an .html or .md file.')
   const bytes = await readFile(path)
-  const data = /\.html?$/i.test(path) ? Buffer.from(await withPictures(bytes.toString('utf8'), dirname(resolve(path)))) : bytes
+  const isHtml = /\.html?$/i.test(path)
+  const found = isHtml ? artifactViewportHeight(bytes.toString('utf8')) : undefined
+  if (found !== undefined) throw new Error(`The page uses ${found}, a height that follows its window. A client makes the page's frame as tall as the page says, so such a page grows without end. Let the content set the height, or use pixels.`)
+  const data = isHtml ? Buffer.from(await withPictures(bytes.toString('utf8'), dirname(resolve(path)))) : bytes
   return { data: new Uint8Array(data), name: basename(path), path: resolve(path) }
 }
 
