@@ -13,6 +13,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - Several updates of cmod in a row no longer remove the `cmod serve` service, and each new one starts at once.
 - A session list shows in `task` the task its agent holds a claim on, newest claim first, whether the session started with it or its agent claimed it with `cmod board tasks claim`, and the task it was started with when its agent holds none. Only the agent's own session shows it, a lapsed claim is no claim, and the list asks the Board once for every session.
+- A list of the Board's claimed tasks (`cmod board tasks list --state claimed`) reads the claims the Board keeps in memory by task, and no longer every task, so it takes 0.4 ms in place of 1.9 ms on a copy of the Board of a busy Mac, and a session list that asks it stays fast.
 - A program of cmod ends at once when its connection to `cmod serve` closes while `cmod serve` is gone. It kept retrying a refused address for up to 30 seconds, so a `cmod program` wrapper outlived its work.
 - A session that restarts or reloads stays one session: a message sent to it then enters it once it is up, where `cmod serve` started a second Claude Code process of it.
 - An update of cmod no longer leaves a computer without its Board and its sessions: `cmod serve` ends at once after it says it exits, and after 5 s at most, whatever it still holds open. It first answers the calls it took.

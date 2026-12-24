@@ -128,11 +128,12 @@ export type Log = {
   readonly labelChanges: Map<string, BoardLabelChange[]>
   readonly aliases: Map<string, string>
   readonly touched: Map<string, number>
+  readonly claimed: Set<string>
   readonly canon?: (actor: string) => string
   seq: number
 }
 
-export const emptyLog = (canon?: (actor: string) => string): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), ...(canon === undefined ? {} : { canon }), seq: 0 })
+export const emptyLog = (canon?: (actor: string) => string): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), ...(canon === undefined ? {} : { canon }), seq: 0 })
 
 export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
   log.entries.push(raw)
@@ -150,6 +151,8 @@ export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
   const changed = foldMessage(log, entry)
   if (changed === undefined) return undefined
   log.touched.set(rootOf(log, changed.id)?.id ?? changed.re ?? changed.id, entry.seq)
+  if (changed.task?.claim) log.claimed.add(changed.id)
+  else log.claimed.delete(changed.id)
   if (entry.type === 'message.posted' && changed.re === null) {
     const alias = aliasOfRoot(changed.id)
     if (!log.aliases.has(alias)) log.aliases.set(alias, changed.id)

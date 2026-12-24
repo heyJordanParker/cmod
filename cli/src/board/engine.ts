@@ -488,6 +488,12 @@ export function createLocalBoard(options: BoardOptions) {
 
   const byPlace = (left: { readonly at: number; readonly id: string }, right: { readonly at: number; readonly id: string }) => left.at - right.at || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
 
+  const claimedTasksOf = () =>
+    [...held.values()].flatMap((place) => [...place.log.claimed].flatMap((id) => {
+      const message = place.log.messages.get(id)
+      return message?.task !== undefined && !message.deleted ? [{ place, message: message as Message & { task: Task } }] : []
+    }))
+
   const tasksOf = () => [...held.values()].flatMap((place) => [...place.log.messages.values()].filter((message): message is Message & { task: Task } => message.task !== undefined && !message.deleted).map((message) => ({ place, message })))
 
   const blockedBy = (place: Held, task: Message & { task: Task }, acting: Acting, reason: string, kind: string | null, message: string | null) => write(place, [{ type: 'task.blocked', payload: { id: task.id, thread: task.id, kind, reason, message, by: acting.by } }])
@@ -1015,14 +1021,10 @@ export function createLocalBoard(options: BoardOptions) {
       const blockers = given['blockedBy'] === undefined ? undefined : blockerKeysOf(given['blockedBy'])
       const bound = typeof given['cursor'] === 'string' ? parsePage(given['cursor']) : undefined
       const inState = (task: Task) => (state === 'open' ? !finished(task.state) : state === 'all' ? true : state === 'ready' ? stateNow(task) === 'ready' : state === 'claimed' ? task.state === 'claimed' && !lapsed(task) : task.state === state)
-      const rows = tasksOf()
+      const rows = (state === 'claimed' ? claimedTasksOf() : tasksOf())
         .filter(({ message }) => inState(message.task) && (channel === undefined || inChannel(message.channel, channel)) && (owner === undefined || message.task.owner === owner) && (forGiven === undefined || (message.task.for !== null && canonOf(message.task.for) === forGiven) || (message.task.state === 'claimed' && !lapsed(message.task) && message.task.claim !== null && canonOf(message.task.claim.actor) === forGiven)) && (need === undefined || message.task.blockedBy.some((blocker) => blocker.kind === 'thread' && blocker.thread === need)) && (blockers === undefined || message.task.blockedBy.some((blocker) => blockers.includes(keyOf(blocker)))))
         .filter(({ message }) => matches(message, message, labels.length === 0 ? {} : { label: labels }, filterCaller, authorOf))
-        .map(({ place, message }) => {
-          const { replies } = threadOf(place.log, message)
-          const last = replies.at(-1)
-          return { message, replies: replies.length, last, at: Date.parse(message.createdAt), active: Date.parse((last ?? message).createdAt) }
-        })
+        .map(({ place, message }) => ({ message, at: Date.parse(message.createdAt), active: given['latest'] === true ? Date.parse((threadOf(place.log, message).replies.at(-1) ?? message).createdAt) : 0 }))
       const ordered = given['latest'] === true ? rows.sort((left, right) => left.active - right.active).slice(-limit) : rows.sort((left, right) => byPlace({ at: left.at, id: left.message.id }, { at: right.at, id: right.message.id })).filter((row) => bound === undefined || byPlace({ at: row.at, id: row.message.id }, { at: bound[0], id: bound[1] }) > 0).slice(0, limit)
       const lastRow = ordered.at(-1)
       return { tasks: ordered.map((row) => view(row.message)), cursor: lastRow === undefined ? (bound === undefined ? null : pageKey(bound[0], bound[1])) : pageKey(lastRow.at, lastRow.message.id) }

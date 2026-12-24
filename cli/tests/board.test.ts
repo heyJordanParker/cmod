@@ -77,6 +77,8 @@ type Board = {
   tasksList(as: string | null, query?: unknown): Promise<BoardTasks>
   tasksClaim(as: string | null, target: unknown, options?: unknown): Promise<BoardClaim | null>
   tasksComplete(as: string | null, id: string, proof?: unknown, result?: string): Promise<BoardMessage>
+  tasksRelease(as: string | null, id: string, proof: { readonly epoch: number; readonly token: string }): Promise<BoardMessage>
+  tasksRenew(as: string | null, id: string, proof: { readonly epoch: number; readonly token: string }, lease?: number): Promise<BoardClaim>
   tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string; readonly message?: string; readonly proof?: { readonly epoch: number; readonly token: string } }): Promise<BoardMessage>
   tasksBlockedBy(as: string | null, id: string, options: { readonly by: unknown; readonly proof?: unknown }): Promise<BoardMessage>
   tasksUnblock(as: string | null, id: string, options?: { readonly by?: unknown }): Promise<BoardMessage>
@@ -1063,6 +1065,36 @@ test('a claimed task is fenced: once its lease lapses, the old claim completes n
 
   await expect(board.tasksComplete(worker, task.id, { epoch: held.epoch, token: held.token }, 'done')).rejects.toThrow(`this claim on #${task.id} is over`)
   expect(await board.tasksClaim(lead, { channel: 'work', label: { step: 'fix' } })).toMatchObject({ task: { id: task.id }, epoch: held.epoch + 1 })
+})
+
+test('tasks list --state claimed answers the live claims from the log, so a claim shows once taken and no longer once released, completed, blocked, canceled, lapsed, or reopened by another, also after a restart', async () => {
+  const clock = fakeClock()
+  const first = await boardOn({ clock })
+  const { board } = first
+  const claimedIds = async (on: Board = board) => (await on.tasksList(null, { state: 'claimed', limit: 500 })).tasks.map((each) => each.id).toSorted()
+  const made = await Promise.all(['a', 'b', 'c', 'd', 'e', 'f'].map((text) => board.tasksCreate(lead, 'work', text)))
+  const ids = made.map(({ task }) => task.id)
+  const claims = [] as BoardClaim[]
+  for (const id of ids) claims.push((await board.tasksClaim(worker, id, { lease: 60 })) as BoardClaim)
+  const proof = (index: number) => ({ epoch: (claims[index] as BoardClaim).epoch, token: (claims[index] as BoardClaim).token })
+  const taken = await claimedIds()
+
+  await board.tasksRelease(worker, ids[0] as string, proof(0))
+  await board.tasksComplete(worker, ids[1] as string, proof(1), 'done')
+  await board.tasksBlock(worker, ids[2] as string, 'waits on the person', { kind: 'jordan', proof: proof(2) })
+  await board.tasksCancel(lead, ids[3] as string, 'not needed')
+  const afterEnds = await claimedIds()
+  await clock.advance(30_000)
+  await board.tasksRenew(worker, ids[4] as string, proof(4), 60)
+  await clock.advance(40_000)
+  const afterLapse = await claimedIds()
+  const restarted = await boardOn({ store: first.store, clock })
+  const afterRestart = await claimedIds(restarted.board)
+
+  expect(taken).toEqual(ids.toSorted())
+  expect(afterEnds).toEqual(ids.slice(4).toSorted())
+  expect(afterLapse).toEqual(ids.slice(4, 5))
+  expect(afterRestart).toEqual(ids.slice(4, 5))
 })
 
 test("a claim renews itself while its holder's session works, and lapses once it stops working, as a Kubernetes Lease holder renews while alive", async () => {
