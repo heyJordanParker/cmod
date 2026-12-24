@@ -59,7 +59,7 @@ Jordan can take back a wrong answer by editing it. He gives up nothing. An edit 
 ## UX
 
 1. Jordan presses a wrong answer. The agent gets it and starts.
-2. He edits that post in the web app or in Herdr, with the control each has today.
+2. He edits that post in the web app, with the control it has today.
 3. The agent gets the corrected post at its next tool call, or at once when it rests, and answers in the thread as it does for any post.
 
 No screen changes.
