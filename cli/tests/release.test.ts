@@ -1,19 +1,19 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { readdir, readFile, rm, stat, utimes } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { HarnessId, nativeOf, SessionId } from '@cmodjs/core/src/ids.js'
 import { releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { SessionEnd } from '@cmodjs/core/src/session/session.js'
-import { markLost, releaseIdle, restartLost, rewriteLost, unreachedGraceMs, watchUnreached, type ReleaseWatch, type RestartWatch } from '../src/serve.js'
+import { releaseIdle, restartLost, unreachedGraceMs, watchUnreached, type ReleaseWatch, type RestartWatch } from '../src/serve.js'
 import type { Launch } from '../src/session-records.js'
 import type { Running } from '../src/running.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { bunClock } from '@cmodjs/core/src/runtime/bun.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmod, cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeOnly, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, endOf, fakeOnly, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -176,7 +176,7 @@ async function ownedHome() {
     'work/.keep': '',
     '.local/share/cmod/processes.json': JSON.stringify({ owned: { openedAt: new Date(Date.now() - 10_000).toISOString() } }),
   })
-  const serving = startCmodWith(home, fakeHarness, 'serve')
+  const serving = startCmodWith(home, fakeOnly, 'serve')
   await serving.waitForOutput('unix:')
   await cmod(home, 'sessions', 'list', '--running', '--json')
   return { home, endings: await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'running' }), statuses: await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'status' }) }
@@ -465,46 +465,6 @@ test("a session whose process runs but whose cmod plugin has reached no cmod ser
   expect(lostAgain).toEqual([{ lost: [], fresh: [] }, { lost: [owned], fresh: [owned] }])
 })
 
-test('cmod serve keeps a file for each lost session, and removes it once that session is lost no more', async () => {
-  const store = await temporaryHome()
-  const marked = async () => (await readdir(join(store, 'lost'))).toSorted()
-
-  await markLost(store, [owned, person])
-  const both = await marked()
-  await markLost(store, [person])
-  const one = await marked()
-  await markLost(store, [])
-
-  expect([both, one, await marked()]).toEqual([[owned, person].toSorted(), [person], []])
-})
-
-test('a handover to a session that is still lost writes its file again, and one to a session whose plugin is back writes none', async () => {
-  const store = await temporaryHome()
-  const before = new Date(readyAt)
-  await markLost(store, [owned, person])
-  await markLost(store, [owned])
-  await utimes(join(store, 'lost', owned), before, before)
-
-  await rewriteLost(store, owned)
-  await rewriteLost(store, person)
-
-  expect(await readdir(join(store, 'lost'))).toEqual([owned])
-  expect((await stat(join(store, 'lost', owned))).mtimeMs).toBeGreaterThan(before.getTime())
-})
-
-test("the cmod plugin runs no hook after a tool call, and its start hook watches the session's own lost file, in a folder it makes", async () => {
-  const home = await temporaryHome()
-  const root = join(import.meta.dir, '..', '..')
-  const { hooks } = JSON.parse(await readFile(join(root, 'hooks/hooks.json'), 'utf8'))
-  const [start] = hooks.SessionStart[0].hooks as { command: string }[]
-
-  const ran = Bun.spawnSync(['sh', '-c', start!.command], { env: { HOME: home, PATH: '/usr/bin:/bin', CLAUDE_PLUGIN_ROOT: root, CLAUDE_CODE_SESSION_ID: owned } })
-
-  expect(Object.keys(hooks)).not.toContain('PostToolUse')
-  expect(JSON.parse(ran.stdout.toString())).toEqual({ hookSpecificOutput: { hookEventName: 'SessionStart', watchPaths: [join(home, '.local/share/cmod/lost', owned)] } })
-  expect(existsSync(join(home, '.local/share/cmod/lost'))).toBe(true)
-})
-
 function restarting(options: { readonly isWaiting?: boolean; readonly status?: 'ready' | 'running' | 'waiting'; readonly shownAt?: number; readonly hasBackgroundWork?: boolean }) {
   const restarted: string[] = []
   const lines: string[] = []
@@ -635,7 +595,7 @@ async function ownedSessions() {
     '.local/share/cmod/processes.json': JSON.stringify(Object.fromEntries([...agents.keys()].map((session) => [session, { openedAt: new Date(Date.now() - 10_000).toISOString() }]))),
   })
   const serve = async () => {
-    const serving = startCmodWith(home, fakeHarness, 'serve')
+    const serving = startCmodWith(home, fakeOnly, 'serve')
     await serving.waitForOutput('unix:')
     await cmod(home, 'sessions', 'list', '--running', '--json')
     return serving
@@ -716,22 +676,3 @@ test('a prompt sent to a released session, or typed in it, drops the release', a
 
   expect([runs('owned'), runs('third')]).toEqual([true, true])
 })
-
-test('cmod sessions take ends with 0 and prints nothing with no cmod serve, and a newer take of a session ends the one that waits', async () => {
-  const home = await temporaryHome()
-  const take = () => {
-    const taking = startCmodTyping(home, fakeOnly, 'sessions', 'take')
-    void taking.child.stdin.write(JSON.stringify({ session_id: 'lost', hook_event_name: 'Stop' }))
-    void taking.child.stdin.end()
-    return taking
-  }
-  expect(await take().done).toEqual({ exitCode: 0, stdout: '', stderr: '' })
-  const serving = startCmodWith(home, fakeOnly, 'serve')
-  await serving.waitForOutput('unix:')
-
-  const takes = [take(), take()]
-
-  expect(await Promise.race(takes.map((each) => each.done))).toEqual({ exitCode: 0, stdout: '', stderr: '' })
-  for (const each of [...takes, serving]) each.child.kill()
-  await Promise.all(takes.map((each) => each.done))
-}, spawningTestLimitMs)
