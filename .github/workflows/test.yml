@@ -53,7 +53,6 @@ jobs:
         shard: [1, 2, 3, 4]
     env:
       CMOD_TEST_SHARD: ${{ matrix.shard }}/4
-      CMOD_TIMINGS: dist/test-timings.json
     steps:
       - uses: actions/checkout@v7
 
@@ -67,10 +66,6 @@ jobs:
           bun install --cwd cli --frozen-lockfile
           bun run --cwd core build
           bun run --cwd cli test
-
-      - name: Print how long each test file took
-        if: always()
-        run: cat cli/dist/test-timings.json
 
   plugin:
     name: plugin
