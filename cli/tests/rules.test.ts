@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cmod, deleteTemporaryHomes, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
 import { excludeRules } from '../src/settings.js'
@@ -54,7 +54,7 @@ test("the cmod plugin's rules link to the copy Claude Code installed, whichever 
   expect(existsSync(join(home, 'claude-ran'))).toBe(false)
 })
 
-test("cmod rules sync links a mod's rules into Claude Code's rules folder, prints them, and tells every session only when it changed which rules are linked", async () => {
+test("cmod rules sync links a mod's rules into Claude Code's rules folder, prints them", async () => {
   const home = await temporaryHome()
   const root = await modWithRules(home, { 'demo@market': true })
 
@@ -80,10 +80,22 @@ test("cmod rules sync links a mod's rules into Claude Code's rules folder, print
     placed: ['demo'],
     removed: [],
   })
-  const told = join(home, '.local/share/cmod/store-changed')
-  const linkedAt = (await stat(told)).mtimeMs
   expect(JSON.parse((await cmod(home, 'rules', 'sync', '--json')).stdout)).toMatchObject({ placed: [], removed: [] })
-  expect((await stat(told)).mtimeMs).toBe(linkedAt)
+})
+
+test("cmod rules sync, which a prompt waits on, tells no session, and a setup that links an updated mod's rules tells every session", async () => {
+  const home = await temporaryHome()
+  await modWithRules(home, { 'demo@market': true })
+  const updated = join(home, 'mods/demo-next')
+  await writeFiles(updated, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.1.0' }), 'rules/tests.md': 'Watch the test fail first.\n' })
+  const told = join(home, '.local/share/cmod/store-changed')
+
+  const sync = await cmod(home, 'rules', 'sync')
+  const isToldBySync = existsSync(told)
+  const setup = await cmod(home, 'setup', updated)
+
+  expect([sync.exitCode, isToldBySync]).toEqual([0, false])
+  expect([setup.exitCode, setup.stderr, await readlink(join(home, '.claude/rules/demo')), existsSync(told)]).toEqual([0, '', join(updated, 'rules'), true])
 })
 
 test("a mod whose installed folder is gone leaves every other mod's rules linked", async () => {

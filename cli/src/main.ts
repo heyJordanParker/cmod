@@ -92,7 +92,8 @@ if (name === '--version' || name === '-v') {
       process.exitCode = await command.run(argv)
       if (process.exitCode === 0 && changesRules.includes(name)) {
         const { syncRules } = await import('./rules.js')
-        await syncRules(process.cwd())
+        const { placed, removed } = await syncRules(process.cwd())
+        if (!changesPlugins.includes(name) && placed.length + removed.length > 0) await (await import('./store.js')).markStoreChanged('plugins')
       }
     } catch (error) {
       const { interruptProgress } = await import('./progress.js')
