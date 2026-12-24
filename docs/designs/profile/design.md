@@ -28,6 +28,13 @@ Each agent that a session on the new profile starts runs on that profile, with t
 > agents SHOULD have a live link to their instructions
 > <cite>Jordan, 12-21</cite>
 
+> I should be able to start sessions wherever, I should be able to continue them wherever, I should be able to freely move sessions as I need them to.
+> <cite>Jordan, 11-10</cite>
+
+> – agents (folder based)
+> – roles (which I'm not sure we have instructions for but we should start to + roles should get frontmatter & everything)
+> <cite>Jordan, 12-24, on the blocks of the new setup</cite>
+
 ## Problem
 
 Jordan tries a new version of our instructions in one session, which runs on a Claude Code profile of its own. Each agent that session starts gets today's instructions, so he can't try the new ones with a team. On 12-24 an agent started from the new profile named the usual `CLAUDE.md` as its first file.
@@ -61,13 +68,17 @@ cmod keeps the profile a session runs on in that session's record. It starts the
 - He starts one session on the new profile, and its whole team follows the new instructions.
 - That holds after a restart, an update, and a night.
 - He logs in nowhere.
-- He gives up nothing. A session on the usual profile starts as it does today.
+- A project's own agent gets the new roles too, so no agent mixes the old and the new text.
+- He starts and moves such a session on every computer that has the profile, as any other.
+- A session on the usual profile starts as it does today.
+- One limit: a computer without the profile refuses the session and says so. The session then stays where it runs.
 
 ## UX
 
 1. He starts a session on the new profile.
 2. It starts an engineer. The engineer reads the new instructions.
 3. cmod releases both overnight. In the morning he writes to one, and it is still on the new instructions.
+4. He moves it to devbox. It goes on there, on devbox's copy of the new instructions.
 
 No screen changes.
 
@@ -93,11 +104,12 @@ flowchart TB
 4. **Does today's Architecture support it?** Yes. The permission mode already goes the same way, from the session's status to the sessions it starts.
 5. **One simple call?** No call changes. Nobody passes a profile, because the session that asks has one.
 
-- **cmod knows a profile only as a name the adapter gave.** For Claude Code the name is the folder. The usual profile has no name, so nothing is stored for it.
+- **cmod knows a profile only as a name the adapter gave.** For Claude Code the name is the folder's path under the home folder, so the same name finds the profile on every computer. The usual profile has no name, so nothing is stored for it.
 - **The adapter turns it into the launch.** It sets the config folder to the profile, the login to the usual one, and the plugin folder to the usual one. An empty value for the login is what Claude Code reads as the usual login, so the adapter passes it empty.
-- **Agents, Skills, hooks, and rules of the person come from the profile.** A named agent that the profile and the project don't have is refused by name, because the usual one would bring today's instructions back unseen.
+- **All of the person's instructions come from the profile.** cmod reads the person's roles and agents from `.agents` in the home folder. For a session on a profile it reads `.agents` in the profile's folder instead, with the same files and frontmatter. A project's own `.agents` counts as today.
+- **What the profile lacks is refused by name,** a named agent as well as a role that a project's agent lists. The usual one would bring today's instructions back unseen.
+- **A start on another computer and a move carry the profile's name,** and that computer uses its own copy. One without the folder refuses, and says which folder. It does so before anything moves, so the session keeps running where it is.
 - **The adapter lists the running sessions of each profile a record names,** because Claude Code keeps that list in the profile's folder.
-- **A profile whose folder is gone is refused,** with the folder in the message. So is a move to a computer without it.
 - **A session on the usual profile** makes no new read and no new call.
 
 The types stand in `core/src/session/session.ts` and `core/src/claude-code/types.ts`.
@@ -170,7 +182,7 @@ The types stand in `core/src/session/session.ts` and `core/src/claude-code/types
 
 ### Precedent
 
-VS Code. A profile copies its Profiles. Deviation: no command picks or lists profiles, because the person starts the first session of one with their harness.
+VS Code. A profile copies its Profiles. Deviation: no command picks or lists profiles, because the person starts the first session of one with their harness. Deviation: VS Code's Settings Sync copies profiles between computers, and cmod does not, as it copies none of today's instructions. Whoever releases a profile puts it on each computer.
 
 ### API
 
@@ -421,7 +433,9 @@ Where the login and the plugins live is the adapter's alone. The script that sta
 - `cli/tests/sessions.test.ts`: a session that told a profile starts an agent, and the launch holds the profile. The same after a release, a restart, a fork, and a message to it once it ended.
 - The same with no profile: the launch is what it is today.
 - The adapter's launch on a profile sets three variables, the login one empty, and on a folder that is gone it fails by name.
-- A named agent in the profile and in the usual folder: the profile's is read. One only in the usual folder is refused.
+- A named agent, and a role that a project's agent lists: with both in the profile and in the usual folder, the profile's text is read. With one only in the usual folder, the start is refused.
+- `cmod roles` for a session on a profile lists the profile's roles and none of the usual ones.
+- A start on another computer and a move hand it the profile's name. A computer without the folder refuses both, and the moved session still runs on the first one.
 - In real Claude Code, with a second profile whose `CLAUDE.md` holds a word of its own: an agent started from it answers that word, is logged in, and has cmod's plugin.
 
 ## Done when
@@ -429,7 +443,10 @@ Where the login and the plugins live is the adapter's alone. The script that sta
 - A session on the profile `parkerlabs` starts an agent with `cmod sessions start`, and the agent names that profile's `CLAUDE.md` as its first file, logged in.
 - The agent still does after `cmod sessions end` and a message.
 - `cmod sessions list --running` shows both.
+- An orchestrator of a project, started from that session, holds the text of the profile's `orchestrator` role and none of today's.
+- The session starts an agent on devbox that names devbox's copy of the profile's `CLAUDE.md` first, logged in. The session itself moves there and back, and does the same.
 
 ## Revisions
 
 - 1: the first.
+- 2: roles come from the profile, and a session on it starts and moves on every computer that has it. Jarvis refused 1 for both.
