@@ -920,7 +920,7 @@ function sessionLine(session: SessionData): string {
 
 function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note, isConnected: boolean | undefined): { readonly startsTurn?: boolean; readonly words: string } {
   if (!session.isRunning) return { startsTurn: true, words: 'It ended, so it resumes on the message.' }
-  if (isConnected === false) return { startsTurn: false, words: 'No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does.' }
+  if (isConnected === false) return { startsTurn: false, words: `No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does${type === Note ? '' : ', or until its turn ends while a command runs in its background'}.` }
   if (session.waitingFor !== undefined) return { startsTurn: false, words: `It waits for the person to answer ${session.waitingFor.dialog}, so the message waits in its mail until then.` }
   const status = session.process?.status
   if (status === 'running') return { startsTurn: false, words: type === Note ? 'It is working, so it reads the note with its next prompt.' : 'It is working, so it reads the message at its next tool call, or once its turn ends.' }
