@@ -2160,8 +2160,7 @@ export function routeSessions({
   const sentWithAsk = new Set<number>()
 
   const askOf = async (mail: Mail, registration: Registration, send?: object) => {
-    const here = await computer.session(registration.session, registeredSession, toldAt(), 'askOf')
-    const process = here === undefined ? undefined : (await viewOf(here)).process
+    const process = await processOf(registration.session)
     return { mail: mailSeenBy(mail, registration.session), ...(process === undefined ? {} : { process }), ...(send === undefined ? {} : { send }) }
   }
 
@@ -2693,6 +2692,8 @@ export function routeSessions({
     const open = own.filter((task) => !unheld.includes(task) || unheldRuns.has(task))
     return new Set([...open, ...owed.filter(owesWake)].map((task) => task.parent).filter((parent) => of === undefined || parent === of))
   }
+
+  const processOf = async (session: SessionId) => withStatus({ id: session, ...(await computer.status(session, toldAt())) }, registrationOf(session)).process
 
   const withStatus = <Listed extends StatusSource>(listed: Listed, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): Listed & SessionStatusData => {
     const shown = toldStatus(listed, registration)
@@ -3229,7 +3230,7 @@ export function routeSessions({
     providers,
     registeredSession,
     works: async (session: SessionId): Promise<boolean> => {
-      const { process } = withStatus({ id: session, ...(await computer.status(session, toldAt())) }, registrationOf(session))
+      const process = await processOf(session)
       return process !== undefined && (process.status === 'starting' || process.status === 'running' || process.status === 'waiting' || process.hasBackgroundWork === true)
     },
     turnOf: (session: string): { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined => {

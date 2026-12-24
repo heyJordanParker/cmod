@@ -4517,6 +4517,24 @@ const actedOf = (held: { readonly acted: unknown[] }) => (held.acted as [string,
 
 const askedOf = (held: { readonly acted: unknown[] }) => (held.acted as [string, { readonly mail: Record<string, unknown> }][]).filter(([action]) => action === 'askMail').map(([, input]) => input.mail)
 
+test('a session is asked about its mail with the process it runs as, while a read of its record is still out', async () => {
+  const watched = watchedMail()
+  const running = { pid: 4242, startedAt: '2026-11-20T10:00:00.000Z', status: 'ready' as const }
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: () => new Promise<undefined>(() => {}), status: () => ({ process: running }) } })
+  const worker = heldBy(fetch, 'worker', (_input, action) => (action === 'askMail' ? { sent: true } : null))
+  await worker.holdAsking()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Ship it.' })
+  await watched.deliveredTimes(1)
+
+  expect(actedOf(worker)[0]).toMatchObject(['askMail', { process: { pid: 4242 } }])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
 test('one prompt to a session whose cmod plugin asks beforeMail costs one $/act round trip, because the ask carries the send', async () => {
   const watched = watchedMail()
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
