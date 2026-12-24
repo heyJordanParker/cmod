@@ -845,7 +845,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         const base = launch?.started ?? indexed
         const found = launch === undefined || base === undefined ? (indexed ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })) : { ...base, ...indexed, id: session, isRunning: true, metadata: { ...indexed?.metadata, ...launch.started?.metadata }, ...(launch.started?.forkedFrom === undefined ? {} : { forkedFrom: launch.started.forkedFrom }) }
         if (found === undefined) return undefined
-        return sessionsData([withChoice(found)], device, visits, records, told)[0]
+        return sessionsData([withChoice({ ...(held?.agentType === undefined ? {} : { agentType: held.agentType }), ...found })], device, visits, records, told)[0]
       },
       launchedAt: (session) => {
         const launch = liveLaunch(session)

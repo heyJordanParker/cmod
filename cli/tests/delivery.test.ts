@@ -408,6 +408,21 @@ test('500 posts to 10 agents each enter once and in order while cmod serve and s
   expect(agents.map((agent) => agent.markers())).toEqual(agents.map(() => expected))
 }, 600_000)
 
+test('a session with no conversation yet answers with the agent it registered as and its roles', async () => {
+  const home = await homeWith(0)
+  await writeFiles(home, {
+    'work/app/.agents/roles/builder.md': '---\ndescription: Builds\n---\nBuild it.\n',
+    'work/app/.agents/agents/maker.md': '---\ndescription: Makes\nroles: [builder]\n---\nMake it.\n',
+  })
+  await serve(home)
+  const session = sessionOf(0)
+  await connected(home, async () => null).request('$/registerSession', { session, project: project(home), cwd: project(home), agentType: 'maker' })
+
+  const found = (await person(home).client.request('cmod/Sessions.session', [session])) as { readonly agentType?: string; readonly roles?: readonly { readonly name: string }[] }
+
+  expect([found.agentType, found.roles?.map((role) => role.name)]).toEqual(['maker', ['builder']])
+})
+
 test('a post that entered keeps when cmod serve asked its session and each stretch the session answered, after cmod serve restarts', async () => {
   const home = await homeWith(1)
   const first = await serve(home)

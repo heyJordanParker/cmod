@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `cmod check` type-checks a mod that depends on a second plugin. It skipped the type check and still ended with 0. It now ends with 1 when it cannot type-check a mod that has a `tsconfig.json`, and names a plugin the mod depends on that this computer does not have.
 - `telemetry` and `singleInstance` in an agent or a role file work on a computer that installed cmod before cmod had them. They did nothing there.
+- A mod in a new session reads the session's agent, roles, and settings. It read none until the session was started again, because `cmod serve` dropped the agent a session registered with.
 - Only a person's post that reaches nobody for an hour files a task, with the priority high. An agent's late message filed one too, which its orchestrator closed by hand.
 - A message reaches a running session sooner. `cmod serve` read the session's whole record before it asked the session's mods about the message. It now takes the running state it already holds.
 
