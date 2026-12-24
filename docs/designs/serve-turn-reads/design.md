@@ -28,6 +28,8 @@ The first two run at the start and the end of every turn of every agent.
 
 **A fifth read holds up every start of `cmod serve`.** An update restarts it, and the Board answers nobody until it has read its whole record. On a copy of Jordan's Board, `cmod serve` 34.1.0 took 21 seconds to answer its first read. It reads the 75,146 entries of the Board three times and the 158,129 read marks twice, and the read marks grew by 38,516 on 12-23 alone.
 
+**Each session start reads all 5,700 conversations again.** The cmod plugin runs `cmod sessions index` in a process of its own, from `src/mod.ts`, once the mods are set up. In one start on the busy Mac that process ran for 3.7 seconds. `cmod serve` already hears each change of a conversation file, and sweeps all of them every five minutes.
+
 ### Cause
 
 No index of `mail.sqlite` fits these questions, so SQLite opens each row to check it. The lookup of titles forgets that a session has no file here. And at the start, `open` in `cli/src/board/engine.ts` and in `cli/src/board/inbox.ts` reads a whole record only to see whether it is empty, and `catchUp` in `cli/src/board/route.ts` reads every entry to find the few after a number it knows.
@@ -55,7 +57,7 @@ Each start and end of a turn stops every other answer for up to 43 ms, and about
 
 ## Solution
 
-Each of the four reads opens only the rows it answers with. At its start, `cmod serve` reads the Board's record once.
+Each of the four reads opens only the rows it answers with. At its start, `cmod serve` reads the Board's record once. A session start no longer reads the conversations, because `cmod serve` does.
 
 ## User's perspective
 
@@ -84,6 +86,9 @@ cmod serve, the main thread
     └── titles           ~ searches the disk once for an unknown session
 mail.sqlite              + four indexes
 
+a session start
+└── cmod sessions index     - gone from the cmod plugin
+
 cmod serve, its start
 └── the Board
     ├── entries          ~ read once, in place of three times
@@ -99,6 +104,7 @@ cmod serve, its start
   the last was delivered. An index on `sessions (parent, wake)`, for finished tasks with a wake, serves it.
 - **A check for an empty record reads one row,** in the engine, the inbox, and the schedules.
 - **`catchUp` reads only the entries after the last one it queued,** through the `since` that `changes` in `cli/src/database.ts` already takes. The first start of a new Board asks the database for its newest number and reads no entry.
+- **The cmod plugin no longer runs `cmod sessions index`.** `cmod serve` is the one process that keeps the index current. The command stays for a person who runs it.
 - **`titles` asks the disk once for a session it does not know.** The index keeps the ids it searched for and did not find. It drops an id
   when it indexes that session, which the files watch and the sweep start for every new conversation file.
 
@@ -213,6 +219,36 @@ none
 
 `@cmodjs/core`, as today.
 
+## The cmod plugin, `src`
+
+### Capabilities
+
+None changes. The whole list:
+
+- A person can show or hide the Sidebar.
+- A person can open the views of a program that runs on this computer.
+- A person can turn a mod off or on, remove it, and finish its setup.
+- A person can read the Log of every mod's failures.
+- A person can copy a failure, report it, or ask Claude to report it.
+- A person can choose to see a toast for each error of a mod they installed.
+- A person can see a session as a map of its prompts, and jump to one.
+- A person can place each mod's widgets where they want them.
+- A person can reload a session after a plugin changed.
+- A person's running session can follow a rule or a role that changed since it started.
+- A mod can reach every other session.
+
+### Precedent
+
+VS Code's extension host, unchanged.
+
+### API
+
+none
+
+### Depends on
+
+`@cmodjs/core` and the cmod program, as today.
+
 ## The mod library, `core`
 
 ### Capabilities
@@ -271,6 +307,7 @@ none
 2. What finished tasks owe, read once for each parent.
 3. The title lookup.
 4. The Board's start.
+5. The index run of each session start, deleted.
 
 ## Verification
 
@@ -283,6 +320,7 @@ none
   title.
 - A test: a mail file of the version before gets the indexes, and keeps every row.
 - A test: opening a Board that holds entries, read marks, and schedules reads each of the three once in full, and a post that was not queued before the restart still wakes its reader.
+- A test: a session that starts with mods to set up runs no `cmod sessions index`.
 - By hand: the four reads on a copy of the real mail, before and after, posted with their times.
 
 ## Done when
@@ -293,5 +331,6 @@ none
 
 ## Revisions
 
+3. A session start no longer runs an index of its own, because `cmod serve` keeps the one index.
 2. The Board reads its record once at the start of `cmod serve`, because the same copy showed a start of 21 seconds.
 1. The first: the four reads a profile of 34.0.0 named.
