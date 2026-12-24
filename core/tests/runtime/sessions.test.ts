@@ -37,6 +37,17 @@ test("a new session's title is the first line of its first prompt, in sessions.c
   ])
 })
 
+test("a later prompt enters without waiting for the model and the usage of its session, and a mod's hook still sees its title", async () => {
+  const { tested, seen } = titles()
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await claudeCodeOf(tested).fire('UserPromptSubmit', { prompt: 'Fix the login bug' })
+  tested.fakes.session.usage = () => new Promise(() => {})
+
+  await claudeCodeOf(tested).fire('UserPromptSubmit', { prompt: 'Now add a test', session_title: 'Login fix' })
+
+  expect(seen.at(-1)?.current).toBe('Login fix')
+})
+
 test('the name Claude Code gives a session is its title', async () => {
   const { tested, seen } = titles()
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })

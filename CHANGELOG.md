@@ -8,6 +8,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `board.tasks.list` and `board.inbox.items` take `fields`, so an app reads only what it draws. Every Board message carries its thread's `title`, and a title keeps a word in angle brackets.
 
+### Fixed
+
+- A prompt after a session's first enters without waiting for cmod to read the session's model and usage.
+
 ## [35.0.0] - 2026-12-24
 
 ### Changed
