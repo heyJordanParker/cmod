@@ -8,18 +8,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `board.tasks.list` and `board.inbox.items` take `fields`, so an app reads only what it draws. Every Board message carries its thread's `title`, and a title keeps a word in angle brackets.
 
+## [35.0.0] - 2026-12-24
+
 ### Changed
 
 - A role file takes a mod's setting as one line at its top, such as `history: linear`, the way an agent file does, and the agent's own line wins. **Breaking:** a role's `metadata` is no longer read, `cmod roles` names a role that still has it, and `Role.metadata` is now `Role.settings`.
 
 ### Fixed
 
-- `cmod check` type-checks a mod that depends on a second plugin. It skipped the type check and still ended with 0. It now ends with 1 when it cannot type-check a mod that has a `tsconfig.json`, and names a plugin the mod depends on that this computer does not have.
-- `telemetry` and `singleInstance` in an agent or a role file work on a computer that installed cmod before cmod had them. They did nothing there.
-- A Board list with a saved view checks only the threads that changed since the last one, and no longer holds up `cmod serve`. An author without a title is looked up once a half minute, not once a post.
-- A mod in a new session reads the session's agent, roles, and settings. It read none until the session was started again, because `cmod serve` dropped the agent a session registered with.
-- Only a person's post that reaches nobody for an hour files a task, with the priority high. An agent's late message filed one too, which its orchestrator closed by hand.
 - A message reaches a running session sooner. `cmod serve` read the session's whole record before it asked the session's mods about the message. It now takes the running state it already holds.
+- A Board list with a saved view checks only the threads that changed since the last one, and no longer holds up `cmod serve`. An author without a title is looked up once a half minute, not once a post.
+- Only a person's post that reaches nobody for an hour files a task, with the priority high. An agent's late message filed one too, which its orchestrator closed by hand.
+- A mod in a new session reads the session's agent, roles, and settings. It read none until the session was started again, because `cmod serve` dropped the agent a session registered with.
+- `telemetry` and `singleInstance` in an agent or a role file work on a computer that installed cmod before cmod had them. They did nothing there.
+- `cmod check` type-checks a mod that depends on a second plugin. It skipped the type check and still ended with 0. It now ends with 1 when it cannot type-check a mod that has a `tsconfig.json`, and names a plugin the mod depends on that this computer does not have.
 
 ## [34.6.0] - 2026-12-24
 
