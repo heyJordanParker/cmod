@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { changePlugin, readPluginList } from '../claude.js'
+import { withHarness } from '../harness-client.js'
 import { startProgress } from '../progress.js'
 
 export const summary = 'Turn a plugin on in Claude Code.'
@@ -20,17 +20,19 @@ export async function switchPlugin(action: 'enable' | 'disable', argv: string[],
   const { positionals } = parseArgs({ args: argv, allowPositionals: true, options: {} })
   if (positionals.length !== 1) throw new Error(`cmod ${action} takes one name.\n\n${usage}`)
   const name = positionals[0] as string
-  const { installed: plugins, builtIn } = await readPluginList()
-  const matching = plugins.filter((plugin) => plugin.name === name || plugin.id === name)
-  const linked = matching.find((plugin) => plugin.isLinked)
-  if (linked !== undefined) throw new Error(`${linked.id} is linked from ${linked.installPath}, so Claude Code loads it in the sessions that work in its folder. cmod unlink stops loading it.`)
-  const installed = matching[0] ?? builtIn.find((plugin) => plugin.name === name || plugin.id === name)
-  if (installed === undefined) throw new Error(`No installed plugin is named ${name}. cmod list shows the installed plugins.`)
+  return withHarness(`cmod ${action}`, async (harness) => {
+    const named = (await harness.plugins()).filter((plugin) => plugin.name === name || plugin.id === name)
+    const matching = named.filter((plugin) => plugin.origin !== 'builtIn')
+    const linked = matching.find((plugin) => plugin.origin === 'linked')
+    if (linked !== undefined) throw new Error(`${linked.id} is linked from ${linked.folder?.path}, so Claude Code loads it in the sessions that work in its folder. cmod unlink stops loading it.`)
+    const installed = matching[0] ?? named[0]
+    if (installed === undefined) throw new Error(`No installed plugin is named ${name}. cmod list shows the installed plugins.`)
 
-  const progress = startProgress()
-  const word = action === 'enable' ? 'on' : 'off'
-  progress.step(`Turning ${installed.id} ${word}`)
-  await changePlugin(action, installed.id)
-  progress.succeed(`Turned ${installed.id} ${word} in Claude Code and every running session.`)
-  return 0
+    const progress = startProgress()
+    const word = action === 'enable' ? 'on' : 'off'
+    progress.step(`Turning ${installed.id} ${word}`)
+    await harness.changePlugin({ type: action, plugin: installed })
+    progress.succeed(`Turned ${installed.id} ${word} in Claude Code and every running session.`)
+    return 0
+  })
 }

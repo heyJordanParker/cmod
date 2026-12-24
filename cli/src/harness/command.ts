@@ -40,7 +40,14 @@ export type Adapter = {
   readonly translate: (record: Attributes) => Request | null
   readonly readExports: (exports: readonly string[], part: string, options?: Readonly<Record<string, unknown>>) => unknown
   readonly follow: (tell: (change: HarnessChange) => void, report: (error: unknown) => void) => { close(): void }
+  readonly plugins?: Partial<Pick<HarnessMethods, PluginMethodName>>
 }
+
+type HarnessMethods = Parameters<typeof provide<'cmod/Harness'>>[1]
+
+const pluginMethodNames = ['plugins', 'changePlugin', 'configurePlugin', 'link', 'unlink', 'validate', 'test', 'types', 'pluginFiles', 'releaseFiles', 'changeSettings', 'hotkeys', 'bindKeys', 'linkRules', 'configRoot'] as const
+
+type PluginMethodName = (typeof pluginMethodNames)[number]
 
 const adapters: Readonly<Record<string, Adapter>> = {
   [fake.fakeHarness]: {
@@ -91,6 +98,7 @@ export async function provideHarness(name: string, adapter: Adapter): Promise<ne
     importSession: adapter.importSession,
     translate: adapter.translate,
     readExports: (exports, part, options) => adapter.readExports(exports, part, options ?? {}),
+    ...adapter.plugins,
   })
   return new Promise<never>(() => undefined)
 }

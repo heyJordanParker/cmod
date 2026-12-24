@@ -356,6 +356,14 @@ export async function servedChanges(home: string) {
   return { serving, ...serveChanges(home) }
 }
 
+// A cmod serve whose adapter, the test program cmod-claude-code, answers, so a command that asks the adapter has one to ask.
+export async function servedAdapter(home: string) {
+  const serving = startCmod(home, 'serve')
+  await serving.waitForOutput('unix:')
+  await cmod(home, 'sessions', 'list', '--running', '--json')
+  return serving
+}
+
 export function serveChanges(home: string) {
   const heard = new Map<string, (payload: unknown) => unknown>()
   const client = connectRpc({
