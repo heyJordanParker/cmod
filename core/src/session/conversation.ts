@@ -41,6 +41,7 @@ export type SessionData = {
   readonly visitedAt?: string
   readonly device?: Pick<Device, 'id' | 'name'> | undefined
   readonly effort?: string
+  readonly profile?: string
   readonly process?: Pick<SessionProcess, 'pid' | 'startedAt'> & Partial<Pick<SessionProcess, 'id' | 'status' | 'statusSince' | 'jobs' | 'hasBackgroundWork' | 'runner' | 'isOwned'>>
   readonly release?: ReleasePolicy
   readonly pinned?: boolean

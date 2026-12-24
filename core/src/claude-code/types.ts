@@ -15,14 +15,14 @@ declare module 'claude-code' {
   interface CmodInterfaces {
     'cmod/Agents': {
       methods: {
-        list(project: string): { agents: AgentRecord[]; roles: Role[]; skills: Listed<SkillDefinition>[]; hooks: Listed<HarnessHook>[]; instructions: File[]; errors: string[] }
+        list(project: string, profile?: string): { agents: AgentRecord[]; roles: Role[]; skills: Listed<SkillDefinition>[]; hooks: Listed<HarnessHook>[]; instructions: File[]; errors: string[] }
         register(mod: string, agents: AgentDefinition[]): null
         registerSkills(mod: string, skills: SkillDefinition[]): null
         registerHooks(mod: string, hooks: HarnessHook[]): null
         registerInstructions(mod: string, files: File[]): null
         changed(mod: string): null
       }
-      events: { Change: Record<never, never>; List: { readonly project: Project } }
+      events: { Change: Record<never, never>; List: { readonly project: Project; readonly profile?: string } }
     }
     'cmod/Board': {
       methods: {
@@ -97,7 +97,7 @@ declare module 'claude-code' {
         end(session: string, input: { message?: string } | null, context?: { project?: string; caller?: string }): void
         startTask(session: string, task: TaskStartArgs, context?: { project?: string; caller?: string }): { id: string; title: string; openedBy: string; openedAt: string; agentType?: string; model?: string; forkedFrom?: string; isBackground?: true }
         start(task: SessionStartWire): ReturnType<CmodInterfaces['cmod/Sessions']['methods']['session']>
-        update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; repositoryUrl?: string | null; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null }, context?: { project?: string; caller?: string; task?: string }): void
+        update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; repositoryUrl?: string | null; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null; profile?: string }, context?: { project?: string; caller?: string; task?: string }): void
         open(session: string, input?: null, context?: { project?: string; caller?: string }): { id: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; jobs: readonly SessionJob[]; hasBackgroundWork: boolean; runner: ProcessRunner; isOwned: boolean }
         release(session: string, input?: null, context?: { project?: string; caller?: string }): void
         callTool(session: string, call: { name: string; input: Record<string, unknown> }, context?: { project?: string; caller?: string }): unknown
@@ -115,7 +115,7 @@ declare module 'claude-code' {
         capabilities(): { harness: string; canFork: boolean; canResume: boolean; sessionVariable?: string }
         end(session: SessionWire): { isEnded: boolean }
         translate(record: Attributes): Request | null
-        list(): HarnessRunning[]
+        list(profile?: string): HarnessRunning[]
         sessions(): HeldSession[]
         changes(native: string, options: { after: string | null }): ChangePage
         messages(native: string, places: string[]): (Unplaced | null)[]

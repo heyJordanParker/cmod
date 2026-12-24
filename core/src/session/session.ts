@@ -277,6 +277,7 @@ export type LaunchIntent = {
   readonly forkedFrom?: SessionId
   readonly metadata?: JsonValue
   readonly color?: string
+  readonly profile?: string
   readonly options?: Readonly<Record<string, string>>
   readonly pluginDirs?: readonly string[]
   readonly args?: readonly string[]
@@ -347,7 +348,7 @@ type StartSettings = {
 
 export type SessionStart = Omit<StartSettings, 'agentType'> & SessionPlace & { readonly agent?: Agent | AgentDefinition }
 
-export type SessionStartWire = StartSettings & SessionPlace & { readonly agent?: string; readonly definition?: AgentDefinition }
+export type SessionStartWire = StartSettings & SessionPlace & { readonly agent?: string; readonly definition?: AgentDefinition; readonly profile?: string }
 
 type SessionPlace = { readonly id?: SessionId; readonly prompt?: string; readonly title?: string; readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId; readonly isForeground?: true; readonly openedBy?: string; readonly task?: string; readonly fork?: { readonly source: SessionId; readonly at?: string }; readonly claims?: readonly string[]; readonly asAgent?: boolean; readonly forkedFrom?: SessionId; readonly pluginDirs?: readonly string[]; readonly args?: readonly string[]; readonly disablesInstalledPlugins?: boolean }
 
