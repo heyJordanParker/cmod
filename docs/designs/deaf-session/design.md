@@ -1,8 +1,8 @@
-# A session that lost its cmod plugin takes its messages between two turns
+# A session that lost its cmod plugin takes its messages while it works
 
 ## Request
 
-none. `cmod serve` filed it: seven Board posts waited for cmod's second builder, a session that works all day.
+none. `cmod serve` filed it: seven Board posts waited for cmod's second builder, a session that works all day. The project manager then asked why the same builder was late, after the first fix had shipped.
 
 ## Related requests
 
@@ -11,6 +11,8 @@ none
 ## Problem
 
 An orchestrator hands a builder its work by Board posts. A builder lost its cmod plugin at 12:49Z on 12-24 and took none of the seven posts sent since 13:01Z. It ended three turns in that time. A command it had started ran in its background each time, and that command's end started the next turn.
+
+The first revision handed the posts over at the end of a turn. The builder's next turn ran for 7 hours and 28 minutes, so 26 posts waited until 20:54Z. One held the repairs for a push of its that broke `main`, which stayed red for an hour while it built the next part.
 
 ### Cause
 
@@ -31,15 +33,15 @@ none
 
 ## Current state
 
-The posts wait until a person types `/reload-plugins` in the session, and that waits for the turn's end.
+The posts wait for the turn's end. A `Stop` hook then hands them over. A `/reload-plugins` a person types waits for the turn's end too.
 
 ## Solution
 
-The cmod plugin gets a shell hook on the end of a turn, beside the one it has on a session's start. When the session's cmod plugin is gone, the hook hands over the messages that wait. Claude Code runs a shell hook as a process of its own, so it still runs with the plugin off.
+The hook that hands over messages at the end of a turn also runs after each tool call. Claude Code gives the running agent what the hook prints before its next step, and the turn goes on. In a session whose plugin works, the hook only looks for one file and ends.
 
 ## User's perspective
 
-- An agent whose cmod plugin stopped takes its waiting messages at the end of its turn, and its background commands run on.
+- An agent whose cmod plugin stopped takes its waiting messages after its next tool call, and at the end of its turn, and its commands run on.
 - Text typed but not sent stays in the prompt.
 - An idle agent with nothing in its background is restarted, as today, because that brings its plugin back.
 - They give up one thing: the message reaches the agent as feedback of a hook, which Claude Code marks as not typed by a person. So the text says who wrote each message, and a Board post names its thread, where the agent reads it as the person's.
@@ -47,36 +49,42 @@ The cmod plugin gets a shell hook on the end of a turn, beside the one it has on
 ## UX
 
 1. A builder's cmod plugin stops while it works. A test runs in its background.
-2. Its turn ends. Within a second its session shows `Stop hook feedback`, and it starts on the waiting posts.
-3. The test ends later and reaches it as always.
+2. A post reaches its thread. After the builder's next tool call the post stands in its conversation, and it reads it before its next step.
+3. Its turn ends. A post that came since then starts the next turn within a second.
+4. The test ends later and reaches it as always.
 
 No `UX.md` changes.
 
 ## Architecture
 
 ```text
-Claude Code ends a turn
-└── hooks/hooks.json            + Stop: a command, asyncRewake, 4 h
-    └── cmod sessions take      + asks cmod serve, for the session on stdin
+cmod serve
+└── lost/<session>              + a file for each session whose plugin is gone, and only cmod serve writes it
+
+Claude Code ends a tool call
+└── hooks/hooks.json            + PostToolUse: a command, asyncRewake
+    ├── no lost/<session>       → ends, and starts no cmod
+    └── cmod sessions take        as at the end of a turn
         └── cmod serve
-            ├── plugin reached  → nothing, the hook ends at once
-            └── plugin gone     → waits for one of these
-                ├── a message, and background work runs → prints it, ends with 2
-                ├── the plugin is back                  → ends with 0
-                └── a newer hook asks for the session   → ends with 0
+            └── plugin gone       waits for a message
+                ├── a turn runs + , or background work runs → prints it, ends with 2
+                └── the plugin is back, or a newer hook asks → ends with 0
 ```
 
-- **The hook** is Claude Code's `asyncRewake`: it holds up no turn, and one that ends with 2 wakes the session with what it printed.
+- **`lost/<session>`** stands in the cmod store from the moment `routing.unreached` names the session, and goes when its plugin is back or its process ended. `cmod serve` empties the folder at its start. The name is `CLAUDE_CODE_SESSION_ID`, which Claude Code gives each hook.
+- **`handToTaker`** hands messages over when a turn runs, and no longer only beside background work. `turnOf` tells it.
+- **A subagent's tool call** runs the hook too. The hook ends when its input names an `agent_id`, so a message never enters a subagent.
+- **Each hook** is Claude Code's `asyncRewake`: it holds up no turn and no tool call. What one that ends with 2 printed enters the running turn, or starts one.
 - **Whether the plugin is gone** is `routing.registeredSession`, which `watchUnreached` reads today. A session without it for under `unreachedGraceMs` waits, because a plugin connects again after each start of `cmod serve`.
-- **Who takes a message.** With background work, the hook. With none, `restartLost`, unchanged. Claude Code calls a session idle while such a hook waits, so the hook never holds up a restart.
+- **Who takes a message.** With a turn or background work running, the hook. With neither, `restartLost`, unchanged. Claude Code calls a session idle while such a hook waits, so the hook never holds up a restart.
 - **A message is handed over once.** It goes from `queued` to `held` with the session's process, as a plugin's does. The check that `askHeld` runs for a session with no plugin finds it in the conversation and finishes it, or queues it again. That check has to know a hook's feedback as a message.
-- **Its text** is the one the plugin's prompt has, `<cmod-message>` and all. At most 8,000 characters go at once, and always one whole message. The rest go at the end of the turn they start.
+- **Its text** is the one the plugin's prompt has, with its `<cmod-message>` tag. At most 8,000 characters go at once, and always one whole message. The rest go after the next tool call.
 - **With no `cmod serve`**, the hook ends with 0.
 - **The Log line** no longer tells a person to run `/reload-plugins`.
 
-**What it costs:** one start of the cmod program per turn, 0.04 s and 0.02 s of processor time, after the turn. Only a session without its plugin keeps the process.
+**What it costs:** one `sh` per tool call, about 12 ms at a load of 80, and nobody waits for it. One start of the cmod program per turn, as today. A session without its plugin also starts one per tool call, 0.04 s and 0.02 s of processor time.
 
-**What is stored:** nothing new.
+**What is stored:** the empty file `lost/<session>`.
 
 1. **One Precedent?** Yes, VS Code. Its language client restarts a server that stopped, and work in its terminals runs on, because they are processes of their own.
 2. **Do the Modules' Precedents still hold?** Yes.
@@ -157,6 +165,7 @@ No line changes:
 - A person can see which posts they have not opened.
 - A person can choose which threads reach their inbox, and clear any of them.
 - A person can post in a thread, and an agent gets it.
+- A person can correct a post they sent, and the agent that got it hears the correction.
 - A person can tag anyone by name, or by a session's short id, and the tag reaches the agent that runs under that name now.
 - A person can set the name the Board shows for them.
 - An agent can publish a page or a Markdown document as an artifact, update it in place, and place it in a post or a reply.
@@ -195,9 +204,14 @@ none
 
 ## Plan
 
-1. The hook, the command, and the handover, after which a busy agent takes its posts.
+1. Shipped: the hook at the end of a turn, the command, and the handover.
+2. `lost/<session>`, the hook after a tool call, and the handover in a running turn, after which an agent takes its posts within a long turn.
 
 ## Verification
+
+Run on Claude Code 2.1.358 with Haiku, before revision 2: a session ran seven commands one after another, with a hook on each tool call that printed a message and ended with 2 once. The message stood in the conversation after the first command, in the same turn, and the other six commands ran.
+
+Then with Sonnet and a real Board post that added a command to the task: three of three sessions ran the added command. In three more a hook that holds up the tool call handed the same post over, and all three ran it too. So the hook that holds nothing up stays. Claude Code writes the text with the summary `Stop hook feedback` after a tool call as well, so `messagesOf` reads it as today.
 
 Run on Claude Code 2.1.358 with a fake model, before this design: a plugin whose hook spun for 90 seconds was turned off after 20. Its shell hook on the turn's end still ran, woke the idle session within a second, and left a half-written prompt in place.
 
@@ -206,14 +220,18 @@ Run on Claude Code 2.1.358 with a fake model, before this design: a plugin whose
 - A lost session with background work and a waiting message: the command prints it and ends with 2, and a second one prints nothing.
 - A reached session: it ends with 0 at once.
 - A lost session with no background work: it prints nothing, and the session is restarted.
+- A lost session in a turn, with no background work: the command prints the message and ends with 2.
+- A session gets `lost/<session>` once it is lost, and loses it once its plugin is back, and once its process ended.
+- The hook of a session with no such file starts no cmod program, and neither does one whose input names an `agent_id`.
 - A message handed over and found in the conversation is finished. One not found is queued again.
 
-In a real session in a hidden terminal, with the cmod plugin stopped as mods-off did: start `sleep 600` in the background, type half a line, and post to its thread.
+In a real session in a hidden terminal, with the cmod plugin stopped as mods-off did: start `sleep 600` in the background, type half a line, and post to its thread. Then let one turn run commands of 10 seconds each, and post again while it runs.
 
 ## Done when
 
-In that run the agent answers the post within 10 seconds of its turn's end, `sleep` still runs, and the half line stands in the prompt.
+In that run the agent answers the post within 10 seconds of its turn's end, `sleep` still runs, and the half line stands in the prompt. The second post stands in the conversation after the tool call that ran when it came, and the turn goes on.
 
 ## Revisions
 
+- 2: hands messages over within a turn too, because a turn of over 7 hours never reached the hook at its end.
 - 1: the first.
