@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [34.0.0] - 2026-12-24
+
+### Added
+
+- A harness adapter's types name the profile a session runs on: `intent.profile` in `launch`, `list(profile)`, and `profile` in `cmod/Agents` and `cmod/Sessions.update`. cmod itself passes no profile yet, so every session starts as before.
+
 ### Removed
 
 - **Breaking:** cmod and its mods no longer run on Intel Macs. A mod needs no program for one, and a release leaves out one that its build still writes. On an Intel Mac, the installer and `cmod update` say that cmod runs on Macs with Apple silicon.
