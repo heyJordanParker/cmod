@@ -3552,18 +3552,37 @@ function queueOf(clock: ReturnType<typeof fakeClock>) {
   const mails: { post: string; session: string; state: string; at: string }[] = []
   const turns = new Map<string, { isOpen: boolean; endedAt: number | undefined }>()
   const at = () => new Date(clock.now()).toISOString()
+  const asked = { heldPosts: 0, mails: 0 }
   return {
     mails,
     turns,
+    asked,
     sessions: {
-      mailsOf: (post: string) => mails.filter((mail) => mail.post === post),
+      mailsOf: (post: string) => ((asked.mails += 1), mails.filter((mail) => mail.post === post)),
       turnOf: (session: string) => turns.get(session),
-      heldPostsOf: (session: string) => mails.filter((mail) => mail.session === session).map((mail) => mail.post),
+      heldPostsOf: (session: string) => ((asked.heldPosts += 1), mails.filter((mail) => mail.session === session).map((mail) => mail.post)),
+      hasMailWaiting: (session: string) => mails.some((mail) => mail.session === session && ['queued', 'sent', 'held', 'starting'].includes(mail.state)),
     },
     hold: (post: string, session: string, state = 'held') => void mails.push({ post, session, state, at: at() }),
     run: (session: string) => void turns.set(session, { isOpen: true, endedAt: undefined }),
   }
 }
+
+test('the end of a turn lists the posts of its session once and works out each thread once, however many posts it holds', async () => {
+  const clock = fakeClock()
+  const queue = queueOf(clock)
+  const { board, served } = await boardOn({ clock, sessions: queue.sessions })
+  const root = await board.post(null, 'dev', `@[person+${worker}] one`)
+  const replies = await Promise.all(Array.from({ length: 30 }, (_, at) => board.reply(null, root.id, `@[person+${worker}] ${at}`)))
+  queue.run(worker)
+  for (const post of [root, ...replies]) queue.hold(post.id, worker, 'taken')
+  Object.assign(queue.asked, { heldPosts: 0, mails: 0 })
+  queue.turns.set(worker, { isOpen: false, endedAt: clock.now() })
+  served.turnChanged(worker)
+
+  expect(queue.asked.heldPosts).toBe(1)
+  expect(queue.asked.mails).toBeLessThanOrEqual(2 * (replies.length + 1))
+})
 
 const shownIn = async (board: Board, id: string) => (await board.thread(null, id)).statuses.map((status) => status.actor).sort()
 
