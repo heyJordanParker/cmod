@@ -467,7 +467,7 @@ test("a test states which devices run its program's copies, and devices() lists 
     }),
     {
       programs: [
-        { program: 'recall', fetch: (request) => (heard.push(`here ${request.method} ${request.path}`), { status: 200, text: 'here' }) },
+        { program: 'recall', fetch: () => ({ status: 200, text: 'here' }) },
         { program: 'recall', device: { id: 'devbox-id', name: 'devbox' }, fetch: (request) => (heard.push(`devbox ${request.method} ${request.path} ${request.body ?? ''}`), { status: 200, text: 'devbox' }) },
       ],
     },
@@ -477,16 +477,14 @@ test("a test states which devices run its program's copies, and devices() lists 
   const running = await handle?.devices()
   const there = await handle?.ready({ device: 'devbox' })
   const answer = await http.fetch(`${there?.url}/search?q=retry`, { method: 'POST', body: '{"limit":3}', ...(there?.socketPath === undefined ? {} : { socketPath: there.socketPath }) })
-  const here = await handle?.ready({ device: running?.find((each) => each.name !== 'devbox')?.id ?? '' })
-  const local = await http.fetch(`${here?.url}/health`, { method: 'GET', ...(here?.socketPath === undefined ? {} : { socketPath: here.socketPath }) })
 
   expect(running).toHaveLength(2)
   expect(running?.map((each) => each.name)).toContain('devbox')
-  expect([answer.status, answer.text, local.status, local.text]).toEqual([200, 'devbox', 200, 'here'])
-  expect(heard).toEqual(['devbox POST /search?q=retry {"limit":3}', 'here GET /health'])
+  expect([answer.status, answer.text]).toEqual([200, 'devbox'])
+  expect(heard).toEqual(['devbox POST /search?q=retry {"limit":3}'])
 })
 
-test("ready({ device }) asks for the address of a device's copy once when it names that device by its id, and again for its name, for this computer, and after a failed ask", async () => {
+test("ready({ device }) asks for the address of a device's copy once when it names that device by its id, and again for its name and after a failed ask, and reads this computer's own record with no ask", async () => {
   let handle: Program | undefined
   const tested = testMod(
     defineMod({
@@ -502,16 +500,17 @@ test("ready({ device }) asks for the address of a device's copy once when it nam
       ],
     },
   )
+  tested.fakes.process.spawn = () => written([{ stream: 'stdout', text: 'unix:/tmp/recall.sock\n' }], false)
   await tested.start()
   const running = (await handle?.devices()) ?? []
-  const here = running.find((each) => each.name !== 'devbox')?.id ?? ''
+  const here = running.find((each) => each.name !== 'devbox')
 
-  const byId = [await handle?.ready({ device: 'devbox-id' }), await handle?.ready({ device: 'devbox-id' }), await handle?.ready({ device: 'devbox-id' })]
+  const byId = await Promise.all(Array.from({ length: 1000 }, () => handle?.ready({ device: 'devbox-id' })))
   const byName = [await handle?.ready({ device: 'devbox' }), await handle?.ready({ device: 'devbox' })]
-  const local = [await handle?.ready({ device: here }), await handle?.ready({ device: here })]
+  const local = [await handle?.ready({ device: here?.id ?? '' }), await handle?.ready({ device: here?.name ?? '' }), await handle?.ready()]
   const failed = [await handle?.ready({ device: 'nowhere' }).catch((error: Error) => error.message), await handle?.ready({ device: 'nowhere' }).catch((error: Error) => error.message)]
 
-  expect([byId[1] === byId[0], byId[2] === byId[0], byName[1] === byName[0], local[1] === local[0], failed]).toEqual([true, true, false, false, ['cmod reaches no device nowhere.', 'cmod reaches no device nowhere.']])
+  expect([new Set(byId).size, byName[1] === byName[0], local[0] === local[2], local[1] === local[2], local[2], failed]).toEqual([1, false, true, true, { url: 'http://localhost', socketPath: '/tmp/recall.sock' }, ['cmod reaches no device nowhere.', 'cmod reaches no device nowhere.']])
 })
 
 test('two isService programs with one executable in a mod throw at mod.use, so the computer runs one copy', async () => {

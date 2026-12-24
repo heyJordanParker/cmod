@@ -197,7 +197,7 @@ export function program(options: {
     }
 
     const serveds = () => interfaces.serveProvider(programsInterface) as InterfaceProvider<typeof programsInterface>
-    // An address that names the device asked for holds through a restart of cmod serve, so it is asked for once. A device asked for by its name, this computer's address, and a failed ask are asked for again, because a name can move to another computer and a program can restart on another port.
+    // An address that names the device asked for holds through a restart of cmod serve, so it is asked for once. A device asked for by its name and a failed ask are asked for again, because a name can move to another computer. This computer's own id or name reads the program's record, as ready() does, so a program that restarted on another port is found.
     const forwardedTo = new Map<string, Promise<Address>>()
     const forwarded = async (device: string): Promise<Address> => {
       const kept = forwardedTo.get(device)
@@ -288,9 +288,12 @@ export function program(options: {
       get state() {
         return state
       },
-      ready(options) {
-        if (options?.device !== undefined) return isElected ? forwarded(options.device) : Promise.reject(notElected(`ready({ device })`))
-        return state === 'running' && isFollowing ? instanceFile().then(track).then(answer) : answer()
+      async ready(options) {
+        const here = () => (state === 'running' && isFollowing ? instanceFile().then(track).then(answer) : answer())
+        if (options?.device === undefined) return here()
+        if (!isElected) throw notElected(`ready({ device })`)
+        const own = await claude.device.read()
+        return options.device === own.id || options.device === own.name ? here() : forwarded(options.device)
       },
       devices() {
         return isElected ? serveds().devices(mod.name, basename(executable)) : Promise.reject(notElected('devices()'))

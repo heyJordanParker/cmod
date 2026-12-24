@@ -2742,6 +2742,38 @@ test("the address of a program on another device names its device, mod, and prog
   await devices.close()
 })
 
+test("a request to a program on another device reaches it with its path as the mod sent it, a mod and program whose names hold / ? and % are named by their decoded names, and a program that goes away and comes back answers at the same address", async () => {
+  const heard: unknown[] = []
+  let isAway = true
+  const recall = {
+    route: async (request: RpcHttpRequest) => {
+      if (isAway) throw new Error('connection refused')
+      heard.push([request.method, request.path])
+      return { status: 200, json: { found: ['retry'] } }
+    },
+  } as unknown as RpcRoutes
+  const devices = linkedDevices(noSessions, noSessions, { '/store/instances/recall/recall.json': JSON.stringify({ pid: 1, started: '2026-12-17T00:00:00.000Z', address: 'unix:/run/recall.sock' }) }, { '/run/recall.sock': recall })
+  const session = devices.connect(devices.mac, 'recall')
+  await devices.linked()
+  const programs = session.mod.serveProvider('cmod/Programs') as unknown as { forward(mod: string, program: string, device: string): Promise<{ readonly url: string }> }
+  const get = (url: string) => devices.mac.fetch(url, { method: 'GET', socketPath: '/store/serve.sock' })
+
+  const there = (await programs.forward('recall', 'recall', devboxDevice.id)).url
+  const oddSession = devices.connect(devices.mac, 'a/b?c%d')
+  const odd = (await (oddSession.mod.serveProvider('cmod/Programs') as unknown as typeof programs).forward('a/b?c%d', 'e/f?g%h', devboxDevice.id)).url
+  const away = await get(`${there}/files/a`)
+  isAway = false
+  const back = await get(`${there}/files/a`)
+  await get(`${there}/files/a%2Fb%20c%3Fd?q=1`)
+  await get(`${there}/files/100%?q=%`)
+  await get(`${there}`)
+  const named = await get(`${odd}/files/a`)
+
+  expect([away.status, back.status, heard]).toEqual([502, 200, [['GET', '/files/a'], ['GET', '/files/a%2Fb%20c%3Fd?q=1'], ['GET', '/files/100%?q=%'], ['GET', '/']]])
+  expect([odd, named.status, String((named as { text?: string }).text ?? '')]).toEqual([`http://localhost/programs/${encodeURIComponent(devboxDevice.id)}/a%2Fb%3Fc%25d/e%2Ff%3Fg%25h`, 502, expect.stringContaining("a/b?c%d's e/f?g%h program")])
+  await devices.close()
+})
+
 test("a session lists another device's sessions over the message channel, and a message to one of them reaches that device", async () => {
   const started: unknown[] = []
   let woke = () => undefined as void

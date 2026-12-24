@@ -1218,7 +1218,8 @@ export function routeSessions({
   const forwarded = async (request: RpcHttpRequest): Promise<RpcHttpAnswer> => {
     const rest = request.path.slice(forwardPath.length)
     const query = rest.indexOf('?')
-    const [device, mod, program, ...path] = (query === -1 ? rest : rest.slice(0, query)).split('/').map(decodedPart)
+    const [rawDevice, rawMod, rawProgram, ...path] = (query === -1 ? rest : rest.slice(0, query)).split('/')
+    const [device, mod, program] = [rawDevice, rawMod, rawProgram].map((part) => (part === undefined ? undefined : decodedPart(part)))
     if (device === undefined || device === '' || mod === undefined || mod === '' || program === undefined || program === '') return { status: 404, json: { error: `cmod serve forwards nothing at ${forwardPath}${rest}. An address is ${forwardPath}<device>/<mod>/<program>.` } }
     try {
       const on = await programsOn(device)
