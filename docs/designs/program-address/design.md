@@ -3,7 +3,7 @@
 ## Problem
 
 `cmod serve` answers every session of a computer on one thread, so each call it need not get makes every other session wait.
-Source: #th_nzbbhhbyzizi, from Jordan's request in #th_2dvc6yekgv24.
+Source: Jordan's request that a call to a program on another computer take one hop.
 
 totalrecall holds each chat on one computer, devbox, and its sessions on the Mac reach it with `ready({ device })`. From #time:2026-12-23T03:43Z to
 #time:2026-12-23T07:00Z, `cmod serve` on Jordan's Mac answered `cmod/Programs.forward` 80,551 times and carried 80,007 requests to devbox, and to no
