@@ -17,6 +17,10 @@ runs:
       with:
         node-version: 24
 
+    - name: Install agent-browser, which draws cmod artifacts preview
+      shell: bash
+      run: npm install --global agent-browser@0.45.1
+
     - name: Write the types of Claude Code ${{ inputs.claude-code }}
       if: inputs.claude-code != ''
       shell: bash

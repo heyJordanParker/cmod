@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -8,6 +8,7 @@ import { artifactViewportHeight } from '@cmodjs/core/src/artifact-height.js'
 import { artifactColors, artifactHeightScript, artifactPage, artifactText, type ArtifactTheme } from '@cmodjs/core/src/artifacts.js'
 import type { Artifact, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
+import { capture } from '../process.js'
 import { withScript } from '../script.js'
 
 export const summary = "Publish a page or a Markdown document as an artifact, read its versions, and see a page before it is published."
@@ -48,14 +49,14 @@ const colors = {
   light: { background: '#ffffff', foreground: '#0a0a0a', card: '#ffffff', 'card-foreground': '#0a0a0a', muted: '#f5f5f5', 'muted-foreground': '#737373', primary: '#171717', 'primary-foreground': '#fafafa', border: '#e5e5e5', destructive: '#dc2626', 'chart-1': '#2563eb', 'chart-2': '#059669', 'chart-3': '#d97706', 'chart-4': '#db2777', 'chart-5': '#7c3aed' },
 } as const
 
-const chromePaths = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']
-
 const count = (text: string | undefined, name: string): number | undefined => {
   if (text === undefined) return undefined
   const value = Number(text)
   if (!Number.isInteger(value) || value < 1) throw new Error(`--${name} takes a whole number from 1.`)
   return value
 }
+
+const nextFrame = 'new Promise((done)=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(1))))'
 
 const pictureTypes: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.svg': 'image/svg+xml' }
 
@@ -141,85 +142,38 @@ export async function run(argv: string[]): Promise<number> {
   })
 }
 
+type BrowserStep = { readonly success: boolean; readonly error: string | null; readonly result: { readonly result?: unknown; readonly errors?: readonly { readonly text: string }[]; readonly messages?: readonly { readonly type: string; readonly text: string }[] } | null }
+
 type Preview = { readonly picture: string | null; readonly height: number | null; readonly errors: readonly string[]; readonly text: string }
 
 async function preview(file: { readonly data: Uint8Array; readonly name: string }, width: number, scale: number, appearance: 'light' | 'dark'): Promise<Preview> {
   const source = Buffer.from(file.data).toString('utf8')
   if (/\.(?:md|markdown)$/i.test(file.name)) return { picture: null, height: null, errors: [], text: `${file.name} is Markdown: a client draws its text, so it has no picture. ${artifactText('text/markdown', source).length} characters.` }
   if (!/\.html?$/i.test(file.name)) throw new Error(`${file.name} is not an .html or .md file.`)
-  const chrome = chromePaths.find((path) => existsSync(path)) ?? process.env['CHROME_PATH']
-  if (chrome === undefined || !existsSync(chrome)) throw new Error('cmod artifacts preview needs Google Chrome or Chromium, and found none.')
+  const agentBrowser = Bun.which('agent-browser', { PATH: process.env['PATH'] ?? '' })
+  if (agentBrowser === null) throw new Error('cmod artifacts preview needs agent-browser, and finds none on PATH. Install it with npm install -g agent-browser, then agent-browser install.')
   const folder = await mkdtemp(join(tmpdir(), 'cmod-artifact-'))
   const theme: ArtifactTheme = { appearance, colors: colors[appearance] }
   const page = join(folder, 'page.html')
   const picture = join(folder, 'preview.png')
   await writeFile(page, artifactPage(source, theme))
-  const child = spawn(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${join(folder, 'profile')}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' })
+  const session = `c${randomUUID().slice(0, 8)}`
+  const browse = async (commands: readonly (readonly string[])[]) => {
+    const { stdout, stderr } = await capture([agentBrowser, '--session', session, 'batch', '--bail', '--json'], { stdin: { text: JSON.stringify(commands) } })
+    const steps = stdout.trim() === '' ? [] : [JSON.parse(stdout) as BrowserStep | BrowserStep[]].flat()
+    const failed = steps.find((each) => !each.success)
+    if (failed !== undefined || steps.length < commands.length) throw new Error(`agent-browser drew no picture of the page: ${failed?.error ?? (stderr.trim() || stdout.trim())}`)
+    return steps.map((each) => each.result)
+  }
+  const viewport = (height: number) => ['set', 'viewport', String(width), String(height), String(scale)]
   try {
-    const port = await debuggingPort(join(folder, 'profile', 'DevToolsActivePort'))
-    const targets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[]
-    const target = targets.find((each) => each.type === 'page')
-    if (target === undefined) throw new Error('Chrome opened no page.')
-    const cdp = await connect(target.webSocketDebuggerUrl)
-    const errors: string[] = []
-    cdp.on('Runtime.exceptionThrown', (params) => errors.push(String(((params['exceptionDetails'] as { exception?: { description?: string }; text?: string }).exception?.description ?? (params['exceptionDetails'] as { text?: string }).text) ?? 'an error')))
-    cdp.on('Log.entryAdded', (params) => {
-      const entry = params['entry'] as { level: string; text: string }
-      if (entry.level === 'error') errors.push(entry.text)
-    })
-    await cdp.send('Runtime.enable')
-    await cdp.send('Log.enable')
-    await cdp.send('Page.enable')
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 600, deviceScaleFactor: scale, mobile: false })
-    const loaded = cdp.once('Page.loadEventFired')
-    await cdp.send('Page.navigate', { url: `file://${page}` })
-    await loaded
-    await new Promise((done) => setTimeout(done, 400))
-    const measured = (await cdp.send('Runtime.evaluate', { expression: artifactHeightScript, returnByValue: true })) as { result: { value: number } }
-    const height = measured.result.value
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false })
-    const shot = (await cdp.send('Page.captureScreenshot', { format: 'png' })) as { data: string }
-    await writeFile(picture, Buffer.from(shot.data, 'base64'))
-    cdp.close()
+    const [, , , measured] = await browse([viewport(600), ['open', `file://${page}`], ['wait', '400'], ['eval', artifactHeightScript]])
+    const height = measured?.result as number
+    const [, , , thrown, logged] = await browse([viewport(height), ['eval', nextFrame], ['screenshot', picture], ['errors'], ['console']])
+    const errors = [...(thrown?.errors ?? []).map((each) => each.text), ...(logged?.messages ?? []).filter((each) => each.type === 'error').map((each) => each.text)]
     return { picture, height, errors, text: [`picture: ${picture}`, `height: ${height}`, errors.length === 0 ? 'errors: none' : `errors:\n${errors.map((each) => `  ${each}`).join('\n')}`].join('\n') }
   } finally {
-    child.kill()
-    await new Promise((done) => setTimeout(done, 100))
-    await rm(join(folder, 'profile'), { recursive: true, force: true })
+    await capture([agentBrowser, '--session', session, 'close'])
     await rm(page, { force: true })
-  }
-}
-
-async function debuggingPort(path: string): Promise<number> {
-  for (let tries = 0; tries < 100; tries += 1) {
-    if (existsSync(path)) return Number((await readFile(path, 'utf8')).split('\n')[0])
-    await new Promise((done) => setTimeout(done, 100))
-  }
-  throw new Error('Chrome did not start.')
-}
-
-async function connect(url: string) {
-  const socket = new WebSocket(url)
-  await new Promise<void>((done, fail) => {
-    socket.onopen = () => done()
-    socket.onerror = () => fail(new Error('Chrome refused the connection.'))
-  })
-  let next = 0
-  const waiting = new Map<number, (value: unknown) => void>()
-  const heard = new Map<string, ((params: Record<string, unknown>) => void)[]>()
-  socket.onmessage = (event) => {
-    const message = JSON.parse(String(event.data)) as { id?: number; result?: unknown; error?: { message: string }; method?: string; params?: Record<string, unknown> }
-    if (message.id !== undefined) waiting.get(message.id)?.(message.error === undefined ? message.result : Promise.reject(new Error(message.error.message)))
-    else if (message.method !== undefined) for (const listener of heard.get(message.method) ?? []) listener(message.params ?? {})
-  }
-  return {
-    send: (method: string, params: Record<string, unknown> = {}) => new Promise<unknown>((done, fail) => {
-      next += 1
-      waiting.set(next, (value) => (value instanceof Promise ? value.then(done, fail) : done(value)))
-      socket.send(JSON.stringify({ id: next, method, params }))
-    }),
-    on: (method: string, listener: (params: Record<string, unknown>) => void) => void heard.set(method, [...(heard.get(method) ?? []), listener]),
-    once: (method: string) => new Promise<void>((done) => heard.set(method, [...(heard.get(method) ?? []), () => done()])),
-    close: () => socket.close(),
   }
 }
