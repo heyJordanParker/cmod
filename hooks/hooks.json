@@ -13,6 +13,18 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=\"${XDG_DATA_HOME:-$HOME/.local/share}/cmod/programs/cmod\"; [ -x \"$p\" ] || exit 0; exec \"$p\" sessions take",
+            "asyncRewake": true,
+            "timeout": 14400
+          }
+        ]
+      }
     ]
   }
 }

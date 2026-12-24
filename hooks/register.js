@@ -117,8 +117,9 @@ function firstLine(text) {
   return text.split(`
 `).find((line) => line.trim() !== "")?.trim() ?? "";
 }
+var drawnTags = /<\/?(?:mark|kbd|ins|del|small|icon|progress|header|cite|details|summary|br|sub|sup)(?![\w-])[^<>]*>/gi;
 function replyPreview(text) {
-  const lines = text.replace(/<\/?[A-Za-z][^<>]*>/g, "").split(`
+  const lines = text.replace(drawnTags, "").split(`
 `);
   const isTableRule = (line) => /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*$/.test(line);
   const plain = lines.filter((line) => !/^\s*(`{3,}|~{3,})/.test(line) && !isTableRule(line)).map(plainLine);
@@ -616,7 +617,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "35.0.0";
+var coreVersion = "35.1.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -3460,6 +3461,8 @@ var ContextEnd = "contextEnd";
 var Message = "message";
 var pluginNote = "plugin_note";
 var queuedCommand = "queued_command";
+var stopHookFeedback = "Stop hook feedback";
+var mailBlocks = new RegExp(`<${mailTag} [^]*</${mailTag}>`);
 var skillPrefix = "Base directory for this skill:";
 var rowTypes = ["user", "assistant", "attachment", "system"];
 var queuedPeerFraming = /^<cross-session-message [^>]*?\bfrom-name="([^"]*)"/;
@@ -3591,6 +3594,9 @@ function unplacedOf(row, isInTask) {
     return [{ ...base, type: Skill, name: basename3(text.slice(skillPrefix.length).split(`
 `)[0]?.trim() ?? ""), text }];
   if (text.startsWith("<task-notification")) {
+    const fed = tagOf(text, "summary") === stopHookFeedback ? mailBlocks.exec(text)?.[0] : undefined;
+    if (fed !== undefined)
+      return [{ ...base, type: Prompt, text: fed, from: { type: Mod, name: cmodPluginName }, images: [] }];
     const result = resultOf(text);
     const task = tagOf(text, "task-id");
     const openedBy = tagOf(text, "tool-use-id");
@@ -5473,7 +5479,7 @@ var parsed = (line) => {
 var bodyOf = (labelled) => labelled.slice(labelled.indexOf(">") + 1).replace(new RegExp(`</${mailTag}>[^]*$`), "").trim();
 function saysMail(said, mail, text) {
   if (!mailIdsIn(text).includes(mail))
-    return said.includes(text);
+    return said.some((each) => each === text || mailIdsIn(each).includes(mail) && each.includes(text));
   const line = mailLineOf(text);
   const body = bodyOf(text);
   return said.some((each) => line !== undefined && each.split(`
@@ -6187,6 +6193,7 @@ var sessionActs = {
   starter: "$/starter",
   stop: "$/stop",
   restart: "$/restart",
+  take: "$/take",
   act: "$/act",
   changed: "$/changed",
   status: "$/status",
@@ -11229,6 +11236,13 @@ async function createMod(definition, runtime) {
     followed = { id, title: title ?? "", project: modState.root, cwd, model, harness: claudeCodeHarness, isHeadless, metadata: {}, startedAt: new Date(usage.startedAt).toISOString(), ...forkedFrom === undefined ? {} : { forkedFrom }, ...agentType === undefined ? {} : { agentType } };
     client.follow(followed);
   };
+  const followPrompted = async (id, title) => {
+    if (followed?.id !== id)
+      return followCurrent(id, title);
+    followed = { ...followed, title: title ?? "", project: modState.root, cwd };
+    client.follow(followed);
+    followCurrent(id, title).catch((error) => report({ id: "cmod:current", message: "Kept the details of the session from before", error }));
+  };
   router.add("classic.SessionStart", async (e, next) => {
     agentType = e.agent_id === undefined ? e.agent_type ?? agentType : agentType;
     const previous = followed?.id;
@@ -11251,11 +11265,11 @@ async function createMod(definition, runtime) {
   });
   router.add("classic.UserPromptSubmit", async (e, next) => {
     staleCwd = undefined;
-    await followSession();
-    if (e.session_id !== await claude.session.id())
+    const [, own] = await Promise.all([followSession(), claude.session.id()]);
+    if (e.session_id !== own)
       return next(e);
     const isPerson = e.source === undefined || e.source === "user" || e.source === "sdk";
-    await followCurrent(SessionId.parse(e.session_id), e.session_title || (isPerson && !hasEarlierPrompts && client.sessions.current.title === "" ? firstLine(e.prompt) : undefined)).catch((error) => report({ id: "cmod:current", message: "Kept the details of the session from before", error }));
+    await followPrompted(SessionId.parse(e.session_id), e.session_title || (isPerson && !hasEarlierPrompts && client.sessions.current.title === "" ? firstLine(e.prompt) : undefined)).catch((error) => report({ id: "cmod:current", message: "Kept the details of the session from before", error }));
     return next(e);
   });
   for (const event of ["classic.PostToolUse", "classic.PostToolUseFailure"]) {
@@ -14180,7 +14194,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-h7S0aO/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-bP4Tkr/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14615,7 +14629,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-h7S0aO/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-bP4Tkr/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14805,7 +14819,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-h7S0aO/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-bP4Tkr/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15154,7 +15168,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-h7S0aO/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-bP4Tkr/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15887,7 +15901,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-h7S0aO/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-bP4Tkr/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
