@@ -76,14 +76,14 @@ type Board = {
   tasksCreate(as: string | null, target: unknown, input?: unknown): Promise<{ task: BoardMessage; claim?: BoardClaim }>
   tasksList(as: string | null, query?: unknown): Promise<BoardTasks>
   tasksClaim(as: string | null, target: unknown, options?: unknown): Promise<BoardClaim | null>
-  tasksComplete(as: string | null, id: string, proof: unknown, result?: string): Promise<BoardMessage>
+  tasksComplete(as: string | null, id: string, proof?: unknown, result?: string): Promise<BoardMessage>
   tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string; readonly message?: string; readonly proof?: { readonly epoch: number; readonly token: string } }): Promise<BoardMessage>
   tasksBlockedBy(as: string | null, id: string, options: { readonly by: unknown; readonly proof?: unknown }): Promise<BoardMessage>
   tasksUnblock(as: string | null, id: string, options?: { readonly by?: unknown }): Promise<BoardMessage>
   tasksFail(as: string | null, id: string, proof: unknown, reason: string): Promise<BoardMessage>
   tasksAssign(as: string | null, id: string, actor: string): Promise<BoardMessage>
-  tasksCancel(as: string | null, id: string, reason: string): Promise<BoardMessage>
-  tasksReopen(as: string | null, id: string, reason: string): Promise<BoardMessage>
+  tasksCancel(as: string | null, id: string, reason?: string): Promise<BoardMessage>
+  tasksReopen(as: string | null, id: string, reason?: string): Promise<BoardMessage>
   inboxItems(as: string | null, query?: unknown): Promise<BoardInboxPage>
   inboxMark(as: string | null, id: string, options?: unknown): Promise<unknown>
   inboxDone(as: string | null, id: string): Promise<unknown>
@@ -3834,4 +3834,96 @@ test('the end of a thread does not answer an item', async () => {
   await board.tasksCancel(lead, id, 'replaced')
 
   expect(await answeredOf(board, id)).toBe(false)
+})
+
+const closedOf = async (board: Board, id: string) => {
+  const message = (await board.thread(null, id)).message as BoardMessage & { closed?: { by: string; as: string } }
+  return [message.closed === undefined ? null : [message.closed.by, message.closed.as], message.task?.['state'] ?? null, message.labels['board.task'] ?? null]
+}
+
+test('a person and an agent close a plain post as completed or canceled and open it again, with no proof and no reason, and a closed post is no task', async () => {
+  const { board } = await boardOn()
+  const first = await board.post(lead, 'dev', 'talk about the checkout')
+  const second = await board.post(lead, 'dev', 'another thought')
+  const reply = await board.reply(worker, first.id, 'a reply')
+
+  await board.tasksComplete(null, first.id)
+  await board.tasksCancel(worker, second.id)
+  const closed = [await closedOf(board, first.id), await closedOf(board, second.id)]
+  const again = await board.tasksComplete(null, first.id).then(() => 'closed', (error: Error) => error.message)
+  const onReply = await board.tasksComplete(null, reply.id).then(() => 'closed', (error: Error) => error.message)
+  await board.tasksReopen(worker, first.id)
+  await board.tasksReopen(null, second.id)
+
+  expect(closed).toEqual([[['person', 'completed'], null, null], [[`person+${worker}`, 'canceled'], null, null]])
+  expect([again, onReply]).toEqual([`#${first.id} is closed as completed`, `#${reply.id} is a reply, and only a thread closes`])
+  expect([await closedOf(board, first.id), await closedOf(board, second.id)]).toEqual([[null, null, null], [null, null, null]])
+  expect((await board.tasksList(lead, { channel: 'dev' })).tasks).toEqual([])
+  expect((await board.thread(null, first.id)).replies.map((each) => each.text)).toEqual(['a reply'])
+})
+
+test('a person and an agent complete and cancel a task in any open state with no proof and no reason, and an old claim proves nothing on a task another session holds now', async () => {
+  const { board } = await boardOn()
+  const ready = (await board.tasksCreate(lead, 'dev', 'ready work')).task
+  const waiting = (await board.tasksCreate(lead, 'dev', { text: 'waiting work', needs: [ready.id] })).task
+  const held = (await board.tasksCreate(lead, 'dev', 'held work')).task
+  const old = (await board.tasksClaim(worker, held.id)) as BoardClaim
+  await (board as unknown as { tasksRelease: (as: string, id: string, proof: { epoch: number; token: string }) => Promise<unknown> }).tasksRelease(worker, held.id, { epoch: old.epoch, token: old.token })
+  const now = (await board.tasksClaim(lead, held.id, { lease: 3600 })) as BoardClaim
+
+  const stale = await board.tasksComplete(worker, held.id, { epoch: old.epoch, token: old.token }).then(() => 'completed', (error: Error) => error.message)
+  await board.tasksComplete(null, held.id)
+  await board.tasksCancel(worker, waiting.id)
+  await board.tasksComplete(lead, ready.id)
+
+  expect([stale, now.epoch]).toEqual([`this claim on #${held.id} is over: claim it again`, old.epoch + 1])
+  expect(await Promise.all([held, waiting, ready].map(async (each) => (await board.thread(null, each.id)).message.task?.['state']))).toEqual(['completed', 'canceled', 'completed'])
+})
+
+test('closing a post frees a task blocked by a reply in it, and a reopened post is the post it was', async () => {
+  const { board } = await boardOn()
+  const post = await board.post(lead, 'dev', 'the question')
+  const asked = await board.reply(lead, post.id, 'which one?')
+  const { task } = await board.tasksCreate(lead, 'dev', { text: 'wait for the answer', needs: [asked.id] })
+
+  await board.tasksComplete(null, post.id)
+
+  expect([(await board.thread(null, task.id)).message.task?.['state'], (await closedOf(board, post.id))[0]]).toEqual(['ready', ['person', 'completed']])
+})
+
+test('a reopened task with no reason posts no reply, and one with a reason posts it', async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'dev', 'work')
+  await board.tasksCancel(null, task.id)
+
+  await board.tasksReopen(null, task.id)
+  await board.tasksCancel(null, task.id)
+  await board.tasksReopen(null, task.id, 'needed after all')
+
+  expect((await board.thread(null, task.id)).replies.map((reply) => reply.text)).toEqual(['Reopened: needed after all'])
+})
+
+test('cmod board tasks complete, cancel, and reopen close a plain post and open it again, a task completes with a claim file left from a claim that lapsed, and read says who closed a post', async () => {
+  const home = await temporaryHome()
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  const as = (...args: string[]) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: lead }, 'board', ...args)
+  const post = JSON.parse((await as('post', 'work', 'talk about the build', '--json')).stdout) as BoardMessage
+  const task = (JSON.parse((await as('tasks', 'create', 'work', 'fix the build', '--json')).stdout) as { task: BoardMessage }).task
+
+  const completed = await as('tasks', 'complete', post.id)
+  const closedText = (await as('read', post.id)).stdout
+  const reopened = await as('tasks', 'reopen', post.id)
+  const canceled = await as('tasks', 'cancel', post.id)
+  const canceledText = (await as('read', post.id)).stdout
+  const claimed = await as('tasks', 'claim', task.id)
+  const kept = await readFile(claimFile(task.id).replace(storeFolder(process.env), storeFolder({ HOME: home })), 'utf8')
+  await as('tasks', 'release', task.id)
+  await writeFile(claimFile(task.id).replace(storeFolder(process.env), storeFolder({ HOME: home })), kept)
+  const lapsed = await as('tasks', 'complete', task.id)
+  serving.child.kill()
+  await serving.child.exited
+
+  expect([completed.stderr, reopened.stderr, canceled.stderr, claimed.stderr, lapsed.stderr]).toEqual(['', '', '', '', ''])
+  expect([closedText, canceledText].map((text) => /closed {2}(completed|canceled) · by /.exec(text)?.[1])).toEqual(['completed', 'canceled'])
 })

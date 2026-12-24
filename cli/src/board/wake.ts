@@ -1,3 +1,4 @@
+import { isClosed } from './blockers.js'
 import { sessionOfActor } from './identity.js'
 import type { Arrival } from './inbox.js'
 import { rootOf, type BoardEntry, type Log, type ThreadEntry } from './record.js'
@@ -6,8 +7,6 @@ import { eventView, messageView, titlesIn, type Author, type Titles } from './vi
 export type Wake = { readonly session: string; readonly text: string; readonly post?: string; readonly key?: string; readonly byPerson?: true }
 
 type Telling = { readonly authorOf: (actor: string) => Author; readonly cursorOf: (entry: BoardEntry) => string; readonly agentOf: (session: string) => string; readonly titleOf?: Titles }
-
-const finished = new Set(['completed', 'failed', 'canceled'])
 
 const resumes = new Set(['mention', 'review', 'task'])
 
@@ -31,7 +30,7 @@ export function wakesOf(log: Log, entries: readonly ThreadEntry[], arrivals: rea
   }
   const isOpen = (entry: ThreadEntry) => {
     const root = rootOf(log, entry.payload.id)
-    return root === undefined || root.task === undefined || !finished.has(root.task.state)
+    return root === undefined || !isClosed(root)
   }
   for (const entry of entries) {
     if (entry.type !== 'message.posted' || !isOpen(entry)) continue

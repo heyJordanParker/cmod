@@ -97,6 +97,7 @@ export function messageView(message: Message, authorOf: (actor: string) => Autho
     author: authorOf(message.by.actor),
     references: referencesOf(message.text, authorOf, titleOf),
     ...(message.schedule === undefined ? {} : { schedule: { ...message.schedule } }),
+    ...(message.closed === undefined || message.deleted ? {} : { closed: { ...message.closed } }),
     ...(message.task === undefined || message.deleted ? {} : { task: { ...message.task, blockedBy: message.task.blockedBy.map((blocker) => viewOf(blocker, authorOf)), needs: message.task.blockedBy.flatMap((blocker) => (blocker.kind === 'thread' ? [blocker.thread] : [])), claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, closed: message.task.closed ?? null, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
   }
 }

@@ -45,7 +45,7 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
       claim: async (target, options) => served().tasksClaim(await asCaller(), target, options),
       renew: async (claim, lease) => served().tasksRenew(await asCaller(), claim.task.id, proof(claim), lease),
       release: async (claim) => served().tasksRelease(await asCaller(), claim.task.id, proof(claim)),
-      complete: async (claim, result) => served().tasksComplete(await asCaller(), claim.task.id, proof(claim), result),
+      complete: async (target, result) => served().tasksComplete(await asCaller(), typeof target === 'string' ? target : target.task.id, typeof target === 'string' ? undefined : proof(target), result),
       fail: async (claim, reason) => served().tasksFail(await asCaller(), claim.task.id, proof(claim), reason),
       block: async (target: string | BoardClaim, given: string | { by: BoardBlockedBy }, options?: { kind?: string; message?: string }) => {
         const id = typeof target === 'string' ? target : target.task.id

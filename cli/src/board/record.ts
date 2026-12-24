@@ -53,6 +53,7 @@ export type Message = {
   editedAt: string | null
   schedule?: { id: string; n: number }
   task?: Task
+  closed?: { at: string; by: string; as: 'completed' | 'canceled' }
   version: number
   revision: number
   deleted: boolean
@@ -89,12 +90,12 @@ export type ThreadEntry =
   | Of<'task.claimed', OnTask & ByWhom & { readonly epoch: number; readonly until: string; readonly token: string }>
   | Of<'task.renewed', OnTask & ByWhom & { readonly epoch: number; readonly until: string }>
   | Of<'task.expired', OnTask & { readonly epoch: number }>
-  | Of<'task.completed', OnTask & ByWhom & { readonly epoch: number; readonly result: string | null }>
+  | Of<'task.completed', OnTask & ByWhom & { readonly epoch: number | null; readonly result: string | null }>
   | Of<'task.failed', OnTask & ByWhom & { readonly epoch: number; readonly reason: string }>
   | Of<'task.blocked', OnTask & ByWhom & { readonly kind: string | null; readonly reason: string; readonly message?: string | null }>
   | Of<'task.unblocked', OnTask & ByWhom>
-  | Of<'task.canceled', OnTask & ByWhom & { readonly reason: string }>
-  | Of<'task.reopened', OnTask & ByWhom & { readonly reason: string }>
+  | Of<'task.canceled', OnTask & ByWhom & { readonly reason: string | null }>
+  | Of<'task.reopened', OnTask & ByWhom & { readonly reason: string | null }>
   | Of<'thread.adopted', OnMessage & { readonly epoch: number; readonly from: string }>
 
 export type PostedEntry = Extract<ThreadEntry, { readonly type: 'message.posted' }>
@@ -284,10 +285,22 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
       return message
     case 'task.created': {
       if (message.re !== null || message.task !== undefined) return undefined
+      delete message.closed
       const { needs, by } = entry.payload
       message.task = { state: needs.length > 0 ? 'waiting' : 'ready', owner: by.principal, by: by.actor, for: entry.payload.for, blockedBy: needs.map((thread) => ({ kind: 'thread', thread, by: by.actor, since: entry.at })), epoch: 0, claim: null, blocked: null, result: null, reason: null }
       return labeled(message)
     }
+    case 'task.completed':
+    case 'task.canceled':
+      if (message.task !== undefined) return foldTask(message.task, entry) ? labeled(message) : undefined
+      if (message.closed !== undefined || message.re !== null) return undefined
+      message.closed = { at: entry.at, by: entry.payload.by.actor, as: entry.type === 'task.completed' ? 'completed' : 'canceled' }
+      return message
+    case 'task.reopened':
+      if (message.task !== undefined) return foldTask(message.task, entry) ? labeled(message) : undefined
+      if (message.closed === undefined) return undefined
+      delete message.closed
+      return message
     default:
       return message.task !== undefined && foldTask(message.task, entry) ? labeled(message) : undefined
   }
@@ -348,7 +361,7 @@ function foldTask(task: Task, entry: TaskEntry): boolean {
       task.claim = null
       return true
     case 'task.completed':
-      if (!holds(task, entry.payload.epoch)) return false
+      if (entry.payload.epoch === null ? isFinished(task.state) : !holds(task, entry.payload.epoch)) return false
       task.state = 'completed'
       task.claim = null
       task.result = entry.payload.result

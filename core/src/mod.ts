@@ -178,6 +178,7 @@ export type BoardMessage = {
   author: { kind: string; handle: string; name: string; avatar: string | null }
   references: BoardReference[]
   task?: Record<string, JsonValue>
+  closed?: { at: string; by: string; as: 'completed' | 'canceled' }
 }
 
 export type BoardReference = FoundReference & { label: string }
@@ -442,13 +443,13 @@ export type Imports = {
       claim(target: BoardClaimTarget, options?: { lease?: number; token?: string }): Promise<BoardClaim | null>
       renew(claim: BoardClaim, lease?: number): Promise<BoardClaim | null>
       release(claim: BoardClaim): Promise<BoardMessage>
-      complete(claim: BoardClaim, result?: string): Promise<BoardMessage>
+      complete(target: string | BoardClaim, result?: string): Promise<BoardMessage>
       fail(claim: BoardClaim, reason: string): Promise<BoardMessage>
       block(target: string | BoardClaim, by: { by: BoardBlockedBy }): Promise<BoardMessage>
       block(target: string | BoardClaim, reason: string, options?: { kind?: string; message?: string }): Promise<BoardMessage>
       unblock(id: string, options?: { by?: BoardBlockedBy }): Promise<BoardMessage>
-      cancel(id: string, reason: string): Promise<BoardMessage>
-      reopen(id: string, reason: string): Promise<BoardMessage>
+      cancel(id: string, reason?: string): Promise<BoardMessage>
+      reopen(id: string, reason?: string): Promise<BoardMessage>
       assign(id: string, actor: string | null): Promise<BoardMessage>
     }
     readonly inbox: BoardInbox
@@ -600,7 +601,7 @@ export const board: Imports['board'] = {
     claim: (target, options) => bound().board.tasks.claim(target, options),
     renew: (claim, lease) => bound().board.tasks.renew(claim, lease),
     release: (claim) => bound().board.tasks.release(claim),
-    complete: (claim, result) => bound().board.tasks.complete(claim, result),
+    complete: (target, result) => bound().board.tasks.complete(target, result),
     fail: (claim, reason) => bound().board.tasks.fail(claim, reason),
     block: (target: string | BoardClaim, given: string | { by: BoardBlockedBy }, options?: { kind?: string; message?: string }) => (typeof given === 'string' ? bound().board.tasks.block(target, given, options) : bound().board.tasks.block(target, given)),
     unblock: (id, options) => bound().board.tasks.unblock(id, options),

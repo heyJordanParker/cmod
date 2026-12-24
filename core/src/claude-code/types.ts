@@ -56,13 +56,13 @@ declare module 'claude-code' {
         tasksClaim(as: string | null, target: BoardClaimTarget, options?: { lease?: number; token?: string }): BoardClaim | null
         tasksRenew(as: string | null, id: string, proof: { epoch: number; token: string }, lease?: number): BoardClaim | null
         tasksRelease(as: string | null, id: string, proof: { epoch: number; token: string }): BoardMessage
-        tasksComplete(as: string | null, id: string, proof: { epoch: number; token: string }, result?: string): BoardMessage
+        tasksComplete(as: string | null, id: string, proof?: { epoch: number; token: string }, result?: string): BoardMessage
         tasksFail(as: string | null, id: string, proof: { epoch: number; token: string }, reason: string): BoardMessage
         tasksBlock(as: string | null, id: string, reason: string, options?: { kind?: string; message?: string; proof?: { epoch: number; token: string } }): BoardMessage
         tasksBlockedBy(as: string | null, id: string, options: { by: BoardBlockedBy; proof?: { epoch: number; token: string } }): BoardMessage
         tasksUnblock(as: string | null, id: string, options?: { by?: BoardBlockedBy }): BoardMessage
-        tasksCancel(as: string | null, id: string, reason: string): BoardMessage
-        tasksReopen(as: string | null, id: string, reason: string): BoardMessage
+        tasksCancel(as: string | null, id: string, reason?: string): BoardMessage
+        tasksReopen(as: string | null, id: string, reason?: string): BoardMessage
         tasksAssign(as: string | null, id: string, actor: string | null): BoardMessage
         labels(as: string | null): BoardLabels
         poll(as: string | null, query?: BoardEventsQuery): BoardEvents

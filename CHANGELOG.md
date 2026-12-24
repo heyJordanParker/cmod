@@ -9,6 +9,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - **Breaking:** cmod and its mods no longer run on Intel Macs. A mod needs no program for one, and a release leaves out one that its build still writes. On an Intel Mac, the installer and `cmod update` say that cmod runs on Macs with Apple silicon.
 - **Breaking:** a row of `sessions.list` and of `cmod sessions list --json` has no `branches` and no `instance`. A session an agent started names the session that started it in `parent`, and `sessions.get(id).instance` and the answer of `session(id)` still name the session an `asAgent` session joined.
 
+### Added
+
+- A person or an agent closes any thread with `board.tasks.complete(id)`, `board.tasks.cancel(id)`, and `board.tasks.reopen(id)`, and `cmod board tasks complete`, `cancel`, and `reopen`, with no proof and no reason. A plain post, a waiting task, a ready one, and one another session claims all close. A closed post carries `closed` with who closed it, when, and as `completed` or `canceled`, has no task, and is in no `tasks list`. `board.tasks.complete` takes a thread id or a claim, and a claim's proof still has to be the current one. `cmod board read` shows who closed a post.
+
 ### Fixed
 
 - `ready({ device })` of a program on another computer asks `cmod serve` once, when it names the device by its id, instead of before every request. The address now names its device, mod, and program, so it holds through a restart of `cmod serve`, and no longer ends with it.

@@ -56,7 +56,7 @@ Tasks:
   tasks claim <id>                  or --ready <channel> [--label k[=v|w]|!k|k!=v]... [--from <owner>]... [--wait 10m]; [--lease 15m]
   tasks renew <id> [--lease 15m]
   tasks release <id>                hands your claim back at once
-  tasks complete <id> [<result>]
+  tasks complete <id> [<result>]    closes any thread as completed: a plain post, or a task in any open state
   tasks fail <id> <reason>
   tasks block <id> --by <what>...   blocks it until each one ends, then its assignee hears it is ready:
                                     jordan or an agent    they post in the thread (an agent by its id, short id, or name)
@@ -66,8 +66,8 @@ Tasks:
                                     until the command exits 0, run here now and every 10 minutes
   tasks unblock <id> [--by <what>]  lifts every block, or one
   tasks --blocked-by <what>         the open tasks blocked by one person, agent, thread, or post
-  tasks cancel <id> <reason>
-  tasks reopen <id> <reason>        a completed, failed, or canceled task goes back to ready
+  tasks cancel <id> [<reason>]      closes any thread as canceled
+  tasks reopen <id> [<reason>]      a closed post is open again, and a completed, failed, or canceled task is ready
   tasks assign <id> [<profile>|--pool]
 
 Inbox:
@@ -247,11 +247,19 @@ const blockersOf = (values: Values): (string | BoardCheck)[] => {
 
 const taskLine = (message: BoardMessage) => {
   const task = message.task as Record<string, unknown> | undefined
-  if (task === undefined) return []
+  if (task === undefined) return message.closed === undefined ? [] : [`      closed  ${message.closed.as} · by ${message.closed.by} · ${timeLabel(message.closed.at)}`]
   const claim = task['claim'] as { readonly actor: string; readonly until: string } | null
   const held = heldFor(task)
   const parts = [String(task['state']), ...(held === undefined ? [] : [held]), ...(claim === null ? [] : [`by ${claim.actor}`, `until ${claim.until}`]), ...(task['for'] === null ? [] : [`for ${String(task['for'])}`])]
   return [`      task  ${parts.join(' · ')}`]
+}
+
+// The kept claim proves a completion only while somebody claims the task now: a file from a claim that lapsed or was released proves nothing and is left out.
+async function claimedNow(board: Served, as: string | null, id: string) {
+  const kept = await claimOf(id)
+  if (kept === undefined) return undefined
+  const claim = ((await board.thread(as, id)).message.task as { readonly state?: string; readonly claim?: { readonly until: string } | null } | undefined)?.claim
+  return claim !== null && claim !== undefined && Date.parse(claim.until) > Date.now() ? kept : undefined
 }
 
 const sizeText = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
@@ -665,8 +673,7 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
       if (first === undefined) throw new Error(`cmod board tasks ${verb} takes the task's id.`)
       const note = more.join(' ')
       if (verb === 'fail' && note === '') throw new Error('cmod board tasks fail takes a reason.')
-      const proof = await heldClaim(first)
-      const done = verb === 'complete' ? await board.tasksComplete(as, first, proof, note === '' ? undefined : note) : await board.tasksFail(as, first, proof, note)
+      const done = verb === 'complete' ? await board.tasksComplete(as, first, await claimedNow(board, as, first), note === '' ? undefined : note) : await board.tasksFail(as, first, await heldClaim(first), note)
       await dropClaim(first)
       out(done, `${verb === 'complete' ? 'completed' : 'failed'} #${first}`)
       return 0
@@ -697,14 +704,14 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
     }
     case 'cancel': {
       const reason = more.join(' ')
-      if (first === undefined || reason === '') throw new Error("cmod board tasks cancel takes the task's id and a reason.")
-      out(await board.tasksCancel(as, first, reason), `canceled #${first}`)
+      if (first === undefined) throw new Error("cmod board tasks cancel takes the thread's id.")
+      out(await board.tasksCancel(as, first, reason === '' ? undefined : reason), `canceled #${first}`)
       return 0
     }
     case 'reopen': {
       const reason = more.join(' ')
-      if (first === undefined || reason === '') throw new Error("cmod board tasks reopen takes the task's id and a reason.")
-      out(await board.tasksReopen(as, first, reason), `reopened #${first}`)
+      if (first === undefined) throw new Error("cmod board tasks reopen takes the thread's id.")
+      out(await board.tasksReopen(as, first, reason === '' ? undefined : reason), `reopened #${first}`)
       return 0
     }
     case 'assign': {
