@@ -1,9 +1,12 @@
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { NativeId } from '@cmodjs/core/src/ids.js'
+import { providers } from '@cmodjs/core/src/mod.js'
+import { storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { relinkPluginFolders } from '../../src/claude.js'
 import { provideHarness } from '../../src/harness/command.js'
+import { configRoot as claudeRoot } from '../../src/settings.js'
 import { bindKeys, changePlugin, changeSettings, configRoot, configurePlugin, hotkeys, link, linkRules, plugins, test, types, unlink, validate } from './plugins.js'
 import { keepLogin } from './trial.js'
 import { capabilities, detach, exportSession, followClaudeCode, fork, importIndexed, launch, list, openFromLastCompaction, readExports, translate, trustFolder, end } from './adapter.js'
@@ -35,6 +38,32 @@ await provideHarness(claudeCodeHarness, {
   importSession: importIndexed,
   translate,
   readExports: (exports, part, options) => readExports(exports, part, options ?? {}),
-  follow: followClaudeCode,
+  follow: (tell, report) => {
+    const followed = followClaudeCode(tell, report)
+    const watched = watchPlugins(report)
+    return { close: () => (followed.close(), watched.close()) }
+  },
   plugins: { plugins: (folder) => plugins(folder ?? undefined), changePlugin, configurePlugin, link, unlink, validate, test, types, changeSettings, hotkeys, bindKeys, linkRules, configRoot },
 })
+
+function pluginsFile(): string {
+  return join(claudeRoot(), 'plugins', 'installed_plugins.json')
+}
+
+// Tells cmod's store of a plugin installed or removed outside cmod, as an adapter does for its harness.
+function watchPlugins(report: (error: unknown) => void): { close(): void } {
+  const file = pluginsFile()
+  const stampOf = () => {
+    const found = statSync(file, { throwIfNoEntry: false })
+    return found === undefined ? '' : `${found.mtimeMs} ${found.size} ${found.ino}`
+  }
+  let stamp = stampOf()
+  const looking = setInterval(() => {
+    const now = stampOf()
+    if (now === stamp) return
+    stamp = now
+    void providers(storeInterface).then(([store]) => store?.changed('plugins'), report)
+  }, 200)
+  looking.unref()
+  return { close: () => clearInterval(looking) }
+}

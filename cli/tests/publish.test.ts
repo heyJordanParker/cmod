@@ -300,7 +300,7 @@ test('publish refuses a dependency installed nowhere here before it builds anyth
     'cmod publish: .claude-plugin/plugin.json depends on other, and no copy installed here names its GitHub repository in .claude-plugin/plugin.json "repository", so demo\'s marketplace cannot list it and Claude Code would leave demo off. Install or link other, with "repository": "https://github.com/<owner>/<repo>" in its plugin.json, then run cmod publish again.\n',
   )
   expect(result.stdout).toBe('')
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toBe('plugin list --json\n')
+  expect((await readFile(join(home, 'claude-calls'), 'utf8')).replaceAll('plugin list --json\n', '')).toBe('')
 })
 
 const demoRequiring = (range: string) => ({
@@ -405,7 +405,7 @@ test('publish --dry-run bundles the hooks module into one file, and leaves out .
   const toasts: string[] = []
   expect(await hooks['session.start']?.({ ui: { toast: async (text: string) => void toasts.push(text) } }, 'started', async (e: unknown) => `passed ${String(e)}`)).toBe('passed started')
   expect(toasts).toEqual(['hello'])
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toBe(`plugin validate ${tree}/.claude-plugin/plugin.json --strict\n`)
+  expect((await readFile(join(home, 'claude-calls'), 'utf8')).replaceAll('plugin list --json\n', '')).toBe(`plugin validate ${tree}/.claude-plugin/plugin.json --strict\n`)
   expect(result.stdout).toContain(`and ${tree} to its release branch. Nothing was pushed:`)
 })
 

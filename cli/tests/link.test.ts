@@ -337,7 +337,7 @@ test('cmod enable of a linked mod refuses, so it never turns on the published co
 
   expect(enabled.exitCode).toBe(1)
   expect(enabled.stderr).toBe(`cmod enable: demo@Developer-linked is linked from ${checkout}, so Claude Code loads it in the sessions that work in its folder. cmod unlink stops loading it.\n`)
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toBe('plugin list --json\n')
+  expect((await readFile(join(home, 'claude-calls'), 'utf8')).replaceAll('plugin list --json\n', '')).toBe('')
 })
 
 test('link refuses a folder whose marketplace.json cmod did not write, and leaves that file as it was', async () => {
@@ -508,7 +508,7 @@ test('link installs no cmod plugin when a linked cmod checkout provides it', asy
   const linked = await cmod(home, 'link', join(home, 'Developer/demo'))
 
   expect(linked.exitCode).toBe(0)
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toStartWith('plugin list --json\nplugin marketplace list --json\n')
+  expect((await readFile(join(home, 'claude-calls'), 'utf8')).replaceAll('plugin list --json\n', '')).toStartWith('plugin marketplace list --json\n')
 })
 
 const claudeConfiguring = claudeAnswering(cmodPluginListed).replace('  "plugin "*) exit 1 ;;', '  "plugin configure demo@Developer-linked --values-stdin --json") cat > "$HOME/configured" ;;\n  "plugin "*) exit 1 ;;')

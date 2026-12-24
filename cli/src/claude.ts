@@ -4,11 +4,12 @@ import { existsSync, readlinkSync } from 'node:fs'
 import { copyFile, cp, lstat, mkdtemp, readdir, realpath, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { isObject, withMetadataEntry, type JsonValue, type Metadata } from '@cmodjs/core/src/records.js'
+import { isObject } from '@cmodjs/core/src/records.js'
 import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { version as cmodVersion } from '../package.json'
 import { home, readJson, readText, tilde, writeAtomically } from './files.js'
+import { cmodPluginEntry } from './commands/publish.js'
 import { readPlugin, type Plugin } from './plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from './process.js'
 import { loadsIn } from './harness-client.js'
@@ -21,11 +22,6 @@ export type BuiltInPlugin = { id: string; name: string; enabled: boolean }
 
 export type Marketplace = { name: string; source: string; repo?: string; path?: string; installLocation?: string }
 
-export const cmodPluginEntry = {
-  name: 'cmod',
-  description: 'Claude Mod Manager: runs the uninstall step of each mod Claude Code removes',
-  source: { source: 'url', url: 'https://github.com/heyJordanParker/cmod.git', ref: 'release' },
-}
 
 const claudeApiMs = 600_000
 
@@ -487,41 +483,6 @@ export function startSession(args: readonly string[], pluginDirs: readonly strin
   return runAttached([claudeCode(), ...pluginDirArguments(pluginDirs), ...args])
 }
 
-export function jsonOf(given: string): JsonValue {
-  try {
-    return JSON.parse(given) as JsonValue
-  } catch (error) {
-    if (error instanceof SyntaxError) return given
-    throw error
-  }
-}
-
-export function pairOf(given: string, command: string, flag: string, shape: string): readonly [string, string] {
-  const split = given.indexOf('=')
-  if (split < 1) throw new Error(`${command} takes ${flag} ${shape}, not ${given}.`)
-  return [given.slice(0, split), given.slice(split + 1)]
-}
-
-export function givenMetadataOf(given: readonly string[] | undefined, command: string): Metadata | undefined {
-  if (given === undefined || given.length === 0) return undefined
-  return given.reduce<Metadata>((metadata, each) => {
-    const [name, value] = pairOf(each, command, '--metadata', '<name>=<json>')
-    return withMetadataEntry(metadata, name, jsonOf(value))
-  }, {})
-}
-
-export function metadataFilterOf(given: readonly string[] | undefined, command: string): Metadata | undefined {
-  if (given === undefined || given.length === 0) return undefined
-  return given.reduce<Record<string, JsonValue>>((wanted, each) => {
-    const [path, value] = pairOf(each, command, '--metadata', '<name>.<key>=<json>')
-    const dot = path.indexOf('.')
-    if (dot < 0) return { ...wanted, [path]: jsonOf(value) }
-    const name = path.slice(0, dot)
-    const entry = wanted[name]
-    return { ...wanted, [name]: { ...(isObject(entry) ? entry : {}), [path.slice(dot + 1)]: jsonOf(value) } }
-  }, {})
-}
-
 async function listAgents(...flags: string[]): Promise<Record<string, unknown>[]> {
   const command = ['agents', '--json', ...flags]
   const { exitCode, stdout, stderr } = await capture([claudeCode(), ...command])
@@ -538,18 +499,6 @@ export async function backgroundAgents(): Promise<{ readonly id: string; readonl
 
 export function pluginDirArguments(pluginDirs: readonly string[]): string[] {
   return pluginDirs.flatMap((dir) => ['--plugin-dir', dir])
-}
-
-export function optionValues(given: readonly string[] | undefined, userConfig: Readonly<Record<string, unknown>>, plugin: string): Record<string, string> {
-  const values: Record<string, string> = {}
-  for (const pair of given ?? []) {
-    const split = pair.indexOf('=')
-    const key = pair.slice(0, split)
-    if (split <= 0) throw new Error(`--option ${pair} is not key=value. Write it as --option ${pair || 'key'}=value.`)
-    if (!Object.hasOwn(userConfig, key)) throw new Error(`${plugin} has no option ${key}. Its options are: ${Object.keys(userConfig).join(', ') || 'none'}.`)
-    values[key] = pair.slice(split + 1)
-  }
-  return values
 }
 
 function parse(text: string, command: string): unknown {
