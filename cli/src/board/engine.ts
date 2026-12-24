@@ -184,11 +184,15 @@ const notHeld = (id: string): never => {
 
 export type PostInput = { readonly text: string; readonly labels: Labels; readonly noSync: boolean; readonly key: string | null; readonly attachments: readonly BoardAttachment[]; readonly after?: string }
 
+function idempotencyKeyOf(id: unknown): string | undefined {
+  if (id !== undefined && (typeof id !== 'string' || id.length === 0 || id.length > 200)) return refuse('invalid_request', 400, 'id: an id is 1 to 200 characters')
+  return id
+}
+
 function postInputOf(input: unknown, isReply: boolean): PostInput {
   const given = typeof input === 'string' ? { text: input } : typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : refuse('invalid_request', 400, 'a post is its text, or { text, labels?, noSync?, id? }')
   if (!isReply && given['after'] !== undefined) return refuse('invalid_request', 400, 'after: `after` is for replies: a new thread has nothing before it')
-  const key = given['id']
-  if (key !== undefined && (typeof key !== 'string' || key.length === 0 || key.length > 200)) return refuse('invalid_request', 400, 'id: an id is 1 to 200 characters')
+  const key = idempotencyKeyOf(given['id'])
   return { text: textOf(given['text']), labels: labelsOf(given['labels']), noSync: given['noSync'] === true, key: key ?? null, attachments: attachmentsOf(given['attachments']), ...(typeof given['after'] === 'string' ? { after: given['after'] } : {}) }
 }
 
@@ -1091,21 +1095,22 @@ export function createLocalBoard(options: BoardOptions) {
       const lease = leaseOf(given['lease'])
       const token = typeof given['token'] === 'string' ? given['token'] : randomBytes(16).toString('base64url')
       if (wantsClaim && forActor !== null && forActor !== acting.by.actor) return refuse('task_assigned', 409, `the task would be assigned to ${forActor}: nothing was made`)
-      const taskEntries = (id: string, causes: readonly Cause[], noun: string): { readonly entries: Written[]; readonly claim?: { readonly epoch: number; readonly until: string } } => {
+      const taskEntries = (id: string, causes: readonly Cause[], noun: string, key?: string): { readonly entries: Written[]; readonly claim?: { readonly epoch: number; readonly until: string } } => {
         if (wantsClaim && causes.length > 0) return refuse('task_waiting', 409, `${noun} would be blocked by ${causes.map((cause) => nameOf(cause, authorOf)).join(', ')}: ${noun === 'the task' ? 'nothing was made' : "it wasn't made a task"}`)
-        const created: Written = { type: 'task.created', payload: { id, thread: id, needs: [], for: forActor, by: acting.by } }
+        const created: Written = { type: 'task.created', payload: { id, thread: id, needs: [], for: forActor, by: acting.by, ...(key === undefined ? {} : { key }) } }
         if (!wantsClaim) return { entries: [created, ...(causes.length === 0 ? [] : [{ type: 'task.blockedByAdded', payload: { id, thread: id, added: causes, by: acting.by } } as Written])] }
         const until = new Date(now() + lease * 1000).toISOString()
         return { entries: [created, { type: 'task.claimed', payload: { id, thread: id, epoch: 1, until, token: hashOf(token), by: acting.by } }], claim: { epoch: 1, until } }
       }
       const blockersGiven = [...(Array.isArray(given['needs']) ? given['needs'] : given['needs'] === undefined ? [] : [given['needs']]), ...(Array.isArray(given['blockedBy']) ? given['blockedBy'] : given['blockedBy'] === undefined ? [] : [given['blockedBy']])]
       if (typeof target !== 'string') {
-        for (const key of ['text', 'labels', 'noSync', 'attachments', 'id']) if (given[key] !== undefined) return refuse('invalid_request', 400, `${key}: a task made of a thread keeps the thread as it is`)
+        for (const key of ['text', 'labels', 'noSync', 'attachments']) if (given[key] !== undefined) return refuse('invalid_request', 400, `${key}: a task made of a thread keeps the thread as it is`)
+        const key = idempotencyKeyOf(given['id'])
         const place = heldFor(target.re)
         const message = messageIn(place.log, target.re)
         if (message.re !== null) return refuse('invalid_request', 400, `#${message.id} is a reply: a task is a thread, so name its root, #${message.re}`)
-        if (message.task !== undefined) return refuse('already_a_task', 409, `#${message.id} is a task already`)
-        const made = taskEntries(message.id, causesFor(blockersGiven, message.id), `#${message.id}`)
+        if (message.task !== undefined) return key !== undefined && message.taskKey === key ? { task: view(message) } : refuse('already_a_task', 409, `#${message.id} is a task already`)
+        const made = taskEntries(message.id, causesFor(blockersGiven, message.id), `#${message.id}`, key)
         await write(place, made.entries)
         return { task: view(message), ...(made.claim === undefined ? {} : { claim: claimed(place, message.id, made.claim.epoch, token, made.claim.until) }) }
       }

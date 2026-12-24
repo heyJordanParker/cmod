@@ -406,6 +406,8 @@ export async function recordedRunning(home: string, files: Record<string, string
 
 export const fakeHarness = { CMOD_HARNESSES: 'claude-code,fake' }
 
+export const fakeOnly = { CMOD_HARNESSES: 'fake' }
+
 export async function fakeSession(home: string, native: string, fields: Readonly<Record<string, unknown>> = {}): Promise<void> {
   const path = join(home, `.local/share/cmod/harness-fake/${native}.json`)
   await mkdir(dirname(path), { recursive: true })

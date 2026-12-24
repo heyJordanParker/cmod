@@ -40,6 +40,7 @@ export type Task = {
 export type Message = {
   id: string
   key: string | null
+  taskKey?: string
   channel: string
   text: string
   re: string | null
@@ -81,7 +82,7 @@ export type ThreadEntry =
   | Of<'thread.moved', OnMessage & ByWhom & { readonly from: string; readonly to: string }>
   | Of<'reaction.added' | 'reaction.removed', OnMessage & ByWhom & { readonly emoji: string }>
   | Of<'labels.changed', OnMessage & ByWhom & { readonly set: Labels; readonly unset: readonly string[] }>
-  | Of<'task.created', OnTask & ByWhom & { readonly needs: readonly string[]; readonly for: string | null }>
+  | Of<'task.created', OnTask & ByWhom & { readonly needs: readonly string[]; readonly for: string | null; readonly key?: string }>
   | Of<'task.assigned', OnTask & ByWhom & { readonly for: string | null }>
   | Of<'task.blockedByAdded', OnTask & ByWhom & { readonly added: readonly Cause[] }>
   | Of<'task.blockedByRemoved', OnTask & ByWhom & { readonly removed: readonly string[]; readonly because?: string }>
@@ -322,7 +323,8 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
     case 'task.created': {
       if (message.re !== null || message.task !== undefined) return undefined
       delete message.closed
-      const { needs, by } = entry.payload
+      const { needs, by, key } = entry.payload
+      if (key !== undefined) message.taskKey = key
       message.task = { state: needs.length > 0 ? 'waiting' : 'ready', owner: by.principal, by: by.actor, for: entry.payload.for, blockedBy: needs.map((thread) => ({ kind: 'thread', thread, by: by.actor, since: entry.at })), epoch: 0, claim: null, blocked: null, result: null, reason: null }
       return labeled(message)
     }
