@@ -6,11 +6,11 @@ A script ran [the rule](rule.md) on this Mac's records.
 
 The inbox change, `e3af4b2` in dotfiles, with 6 hours on each side. 42 tasks finished before and 70 after. Its fix came after 5.5 hours. Each number is for one finished task.
 
-| Cost | Before | After | Moves before as big |
+| Cost | Before | After | Moves before that rose as much |
 | --- | --- | --- | --- |
 | Jarvis | $2.51 | $5.98 | 0 of 21 |
-| project manager | $0.84 | $2.11 | 1 of 20 |
-| a finished task, all agents | $14.03 | $18.14 | 11 of 21 |
+| project manager | $0.84 | $2.11 | 0 of 20 |
+| a finished task, all agents | $14.03 | $18.14 | 6 of 21 |
 
 | Jarvis's cost, by what started its turns | Before | After |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ The inbox change, `e3af4b2` in dotfiles, with 6 hours on each side. 42 tasks fin
 | typed, a command, or a schedule | $0.45 | $0.83 |
 
 - **Jarvis is where to look.** Its cost rose most of all agents, and most of that rise came from posts that don't tag it.
-- **It proves nothing alone.** 23 agents had 10 moves or more to compare with. In the 21 steps before, 1 of them on average made its largest move.
+- **It proves nothing alone.** 23 agents had 10 moves or more to compare with. In the 21 steps before, 2 of them on average made their largest rise or fall.
 - **How turns were split:** 337 by the text they ran, 2,223 by time, because their conversations did not hold it yet. In the last 6 hours before this trial, all 1,485 turns came from a session with its texts recorded.
 - **Other changes:** 10 more after it and 3 before it.
 
@@ -28,13 +28,13 @@ The inbox change, `e3af4b2` in dotfiles, with 6 hours on each side. 42 tasks fin
 
 `3e2b4a6` stops a cleared inbox item from waking its reader. 74 tasks finished in the 6 hours before and 64 in the 6 hours after.
 
-| Cost | Before | After | Moves before as big |
+| Cost | Before | After | Moves before that fell as much |
 | --- | --- | --- | --- |
-| Jarvis | $5.96 | $2.47 | 1 of 20 |
-| project manager | $2.00 | $1.21 | 3 of 19 |
-| a finished task, all agents | $18.66 | $10.09 | 7 of 20 |
+| Jarvis | $5.96 | $2.47 | 0 of 20 |
+| project manager | $2.00 | $1.21 | 1 of 19 |
+| a finished task, all agents | $18.66 | $10.09 | 3 of 20 |
 
-The 1 move as big is the rise of the inbox change itself. Jarvis's cost from posts that don't tag it fell from $2.28 to $0.95. The same number went up with the change and down with its fix, which one comparison can't show.
+One move of Jarvis's before was as large, and it is the rise of the inbox change itself, so a count of both directions called this fix ordinary. Jarvis's cost from posts that don't tag it fell from $2.28 to $0.95. The same number went up with the change and down with its fix, which one comparison can't show.
 
 ## Why only costs have a count
 
