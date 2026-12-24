@@ -139,7 +139,8 @@ The first two states are Jordan's words in #th_2roeywfyxxxm-32kopj, and he appro
 
 - **Placing it.** `![title](artifact:<id>)` means the same in a post and in a reply. A client asks `artifactsIn` which ones a text places.
 - **What a page can do.** It runs its own scripts and calls `artifact.reply(text)`, which fills the message box beside it. Jordan sends it.
-- **Its preview.** The command starts headless Chrome for that one call and ends it.
+- **Its preview.** The command opens the page in `agent-browser`, in a session of its own, for that one call and closes it. Google Chrome asks macOS for a
+  keychain, so a person at the Mac got a dialog over their work. With no `agent-browser` on PATH, `preview` names it and how to install it.
 - **Its text.** A publish stores the page's text with its entry, and the Board's search reads it.
 - **Storage.** Each publish is one entry of about 400 bytes in the Board's database, which every computer has. The page stays a file on the computer that made it.
 - **Who may change one.** Any agent publishes to one. A publish built on an older version is refused and names the newest. Its author or Jordan deletes it.
@@ -154,7 +155,8 @@ How a page gets its colors, font, and height, and what draws it in a terminal, i
 - A test: `open` of an artifact asks each `cmod/Opener` provider that lists `artifact`, and answers `undefined` when none does.
 - A test: `artifactsIn` finds the same artifact in a post and in a reply, and none in a code block.
 - A test: a page that shows a picture by its path still shows it after the file is deleted, and `--text` with a word of the page finds the post.
-- In a real page: `preview` prints its picture, its height, and an error it threw. Light and dark colors both reach it.
+- In a real page: `preview` prints its picture, its height, and an error it threw. Light and dark colors both reach it. From an empty home folder on a Mac, macOS opens no
+  keychain dialog.
 - A test: `publish` and `preview` refuse `min-height:100vh` in a style block, a style attribute, and a style a script writes, and name it. The same words in the
   page's text, in a comment, and in an inlined picture pass.
 - In a real page: content that grows posts each height, its frame has no scroll bar, and a press on its button posts its text.
