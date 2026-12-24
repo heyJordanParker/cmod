@@ -4389,3 +4389,23 @@ test('cmod sessions list --running shows in task the Board task a session claime
 
   expect([before, claimed, released]).toEqual([null, made.task.id, null])
 })
+
+test('cmod board tasks create makes a task of a plain post, answers the same key with that task, and refuses another key', async () => {
+  const home = await temporaryHome()
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  const as = (...args: string[]) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: worker }, ...args)
+  const post = JSON.parse((await as('board', 'post', 'work', 'ship the fix', '--json')).stdout) as { id: string }
+
+  const first = await as('board', 'tasks', 'create', post.id, '--for', worker, '--idempotency-key', 'take-on')
+  const again = await as('board', 'tasks', 'create', post.id, '--for', worker, '--idempotency-key', 'take-on')
+  const other = await as('board', 'tasks', 'create', post.id)
+  const claimed = await as('board', 'tasks', 'claim', post.id)
+  serving.child.kill()
+  await serving.child.exited
+
+  expect([first.stderr, again.stderr, claimed.stderr]).toEqual(['', '', ''])
+  expect([first.stdout, again.stdout]).toEqual([`#${post.id}\n`, `#${post.id}\n`])
+  expect(other.stderr).toContain(`#${post.id} is a task already`)
+  expect(claimed.stdout).toContain(`#${post.id}  yours until`)
+})
