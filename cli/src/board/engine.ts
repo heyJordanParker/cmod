@@ -9,8 +9,9 @@ import { createPictures, madeOf, type BoardRepository, type PictureDocument } fr
 import { ifMissing } from '../files.js'
 import type { Database } from '../database.js'
 import { createStream, type Streamed } from './stream.js'
-import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
-import { emptyLog, foldEntry, isThreadEntry, rootOf, threadOf, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
+import { artifactText } from '@cmodjs/core/src/artifacts.js'
+import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newArtifactId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
+import { emptyLog, foldEntry, isThreadEntry, rootOf, threadOf, type ArtifactState, type ArtifactType, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { hashtagChanges } from './asks.js'
 import { causesOf, isAnswer, isClosed, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
@@ -614,29 +615,86 @@ export function createLocalBoard(options: BoardOptions) {
     cursor: { get: () => Number(database.getLocal(picturesCursor) ?? 0), set: (sequence) => database.putLocal(picturesCursor, sequence) },
   })
 
+  const upload = async (as: string | null, file: unknown): Promise<BoardAttachment> => {
+    actorOf(as)
+    const given = typeof file === 'object' && file !== null ? (file as Record<string, unknown>) : refuse('invalid_request', 400, 'an upload is { data, name, type? }, with data in base64')
+    if (typeof given['data'] !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(given['data'])) return refuse('invalid_request', 400, 'data: a file is its bytes in base64')
+    const bytes = Buffer.from(given['data'], 'base64')
+    if (bytes.length > attachmentBytesMax) return refuse('file_too_large', 413, `data: a file is at most ${attachmentBytesMax / 1024 / 1024} MB`)
+    const name = fileNameOf(given['name'])
+    const id = `${device.device}-f${randomBytes(16).toString('hex')}`
+    const type = mediaTypeOf(given['type'], name)
+    const made = pictures.isPicture(type) ? await madeOf(bytes) : undefined
+    if (made !== undefined) {
+      const picture: BoardAttachment = { id, name, type: 'image/webp', size: made.full.length }
+      await pictures.keep(id, made)
+      database.put({ id: attachmentKey(id), body: { attachment: picture, at: isoNow() }, base: null })
+      return picture
+    }
+    const stored: BoardAttachment = { id, name, type, size: bytes.length }
+    database.put({ id: attachmentKey(stored.id), body: { attachment: stored, data: given['data'] }, base: null })
+    return stored
+  }
+
+  const artifactMediaOf = (name: string): ArtifactType => (/\.html?$/i.test(name) ? 'text/html' : /\.(?:md|markdown)$/i.test(name) ? 'text/markdown' : refuse('invalid_request', 400, `name: an artifact is an .html or .md file, not ${JSON.stringify(name)}`))
+  const artifactHeld = (id: unknown): ArtifactState => {
+    const found = typeof id === 'string' ? place.log.artifacts.get(id) : undefined
+    return found === undefined || found.isDeleted ? refuse('artifact_not_found', 404, `artifact not found: ${String(id)}`) : found
+  }
+  const artifactNewest = (held: ArtifactState) => Math.max(...held.versions.keys())
+  const artifactRow = (held: ArtifactState) => ({ id: held.id, title: held.title, type: held.kind, version: artifactNewest(held), by: authorOf(held.by.actor), createdAt: held.createdAt, updatedAt: held.updatedAt })
+
   return {
     deviceKey: device.device,
     stream,
     titleOf,
-    async upload(as: string | null, file: unknown): Promise<BoardAttachment> {
-      actorOf(as)
-      const given = typeof file === 'object' && file !== null ? (file as Record<string, unknown>) : refuse('invalid_request', 400, 'an upload is { data, name, type? }, with data in base64')
-      if (typeof given['data'] !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(given['data'])) return refuse('invalid_request', 400, 'data: a file is its bytes in base64')
-      const bytes = Buffer.from(given['data'], 'base64')
-      if (bytes.length > attachmentBytesMax) return refuse('file_too_large', 413, `data: a file is at most ${attachmentBytesMax / 1024 / 1024} MB`)
+    upload,
+    artifactTextOf: (id: string) => place.log.artifacts.get(id)?.text,
+    artifactPlaced: (id: string) => {
+      const held = place.log.artifacts.get(id)
+      return held === undefined || held.isDeleted ? undefined : { id, title: held.title, type: held.kind, version: artifactNewest(held) }
+    },
+    async artifactPublish(as: string | null, input: unknown) {
+      const { acting } = caller(as)
+      const given = typeof input === 'object' && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>) : refuse('invalid_request', 400, 'an artifact is published with { data, name, title?, to?, from? }')
       const name = fileNameOf(given['name'])
-      const id = `${device.device}-f${randomBytes(16).toString('hex')}`
-      const type = mediaTypeOf(given['type'], name)
-      const made = pictures.isPicture(type) ? await madeOf(bytes) : undefined
-      if (made !== undefined) {
-        const picture: BoardAttachment = { id, name, type: 'image/webp', size: made.full.length }
-        await pictures.keep(id, made)
-        database.put({ id: attachmentKey(id), body: { attachment: picture, at: isoNow() }, base: null })
-        return picture
-      }
-      const stored: BoardAttachment = { id, name, type, size: bytes.length }
-      database.put({ id: attachmentKey(stored.id), body: { attachment: stored, data: given['data'] }, base: null })
-      return stored
+      const kind = artifactMediaOf(name)
+      const title = given['title'] === undefined ? undefined : typeof given['title'] === 'string' && given['title'].trim() !== '' && given['title'].length <= 200 && !given['title'].includes('\n') ? given['title'].trim() : refuse('invalid_request', 400, 'title: 1 to 200 characters on one line')
+      const held = given['to'] === undefined ? undefined : artifactHeld(given['to'])
+      const from = given['from']
+      if (from !== undefined && (held === undefined || typeof from !== 'number' || !Number.isInteger(from))) return refuse('invalid_request', 400, 'from: the version a publish builds on, and it needs to')
+      if (held !== undefined && from !== undefined && from !== artifactNewest(held)) return refuse('artifact_stale', 409, `${held.id} is at version ${artifactNewest(held)}, so a publish built on version ${String(from)} is refused. Read version ${artifactNewest(held)} and publish again from it.`)
+      const stored = await upload(as, { data: given['data'], name, type: kind })
+      const text = artifactText(kind, Buffer.from(given['data'] as string, 'base64').toString('utf8'))
+      const id = held?.id ?? newArtifactId()
+      const version = held === undefined ? 1 : artifactNewest(held) + 1
+      await channelWrite({ type: 'artifact.published', payload: { id, version, title: title ?? held?.title ?? name.replace(/\.[^.]+$/, ''), type: kind, file: stored.id, text, by: acting.by } })
+      return artifactRow(artifactHeld(id))
+    },
+    async artifactRead(as: string | null, id: string, options?: unknown) {
+      actorOf(as)
+      const held = artifactHeld(id)
+      const asked = typeof options === 'object' && options !== null ? (options as Record<string, unknown>)['version'] : undefined
+      if (asked !== undefined && (typeof asked !== 'number' || !Number.isInteger(asked) || asked < 1)) return refuse('invalid_request', 400, 'version: a whole number from 1')
+      const version = asked === undefined ? artifactNewest(held) : asked
+      const found = held.versions.get(version) ?? refuse('artifact_not_found', 404, `${id} has no version ${version}`)
+      const row = artifactRow(held)
+      return { id, title: row.title, type: held.kind, version, text: Buffer.from(storedOf(found.file).data ?? '', 'base64').toString('utf8') }
+    },
+    async artifactVersions(as: string | null, id: string) {
+      actorOf(as)
+      return [...artifactHeld(id).versions].sort(([one], [other]) => one - other).map(([version, each]) => ({ version, by: authorOf(each.by.actor), createdAt: each.at }))
+    },
+    async artifacts(as: string | null) {
+      actorOf(as)
+      return [...place.log.artifacts.values()].filter((held) => !held.isDeleted).sort((one, other) => other.updatedAt.localeCompare(one.updatedAt)).map(artifactRow)
+    },
+    async artifactDelete(as: string | null, id: string) {
+      const { acting } = caller(as)
+      const held = artifactHeld(id)
+      if (acting.by.actor !== acting.by.principal && acting.by.actor !== held.by.actor) return refuse('forbidden', 403, "only the artifact's author or the person deletes it")
+      await channelWrite({ type: 'artifact.deleted', payload: { id, by: acting.by } })
+      return { ok: true as const }
     },
     async attachment(as: string | null, id: string): Promise<BoardAttachment> {
       actorOf(as)

@@ -1,7 +1,8 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { appendFile, chmod, rm, utimes } from 'node:fs/promises'
+import { appendFile, chmod, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openStore } from '../src/database.js'
 import { claudeCodeHarness, sessionMetadataOf, settingsRow } from '@cmodjs/core/src/records.js'
@@ -759,6 +760,31 @@ test.concurrent('cmod board profile --name makes the Board show that name for ea
   expect([named.stdout, named.stderr]).toEqual(['named Jordan\n', ''])
   expect(refused.stderr).toContain('name: 1 to 64 characters')
   expect((JSON.parse(read.stdout) as { readonly message: { readonly author: { readonly name: string } } }).message.author.name).toBe('Jordan')
+})
+
+test.concurrent('cmod artifacts publishes a page twice, reads both versions, refuses a stale publish, and a post that places it is found by a word of the page', async () => {
+  const { home, stop } = await servedHome()
+  const inside = { CLAUDE_CODE_SESSION_ID: 'older' }
+  const folder = await mkdtemp(join(tmpdir(), 'artifacts-'))
+  const page = join(folder, 'tests.html')
+  await writeFile(page, '<h1>Deploy latency</h1>')
+
+  const first = JSON.parse((await cmodWith(home, inside, 'artifacts', 'publish', page, '--title', 'Latency', '--json')).stdout) as { readonly id: string; readonly version: number }
+  await writeFile(page, '<h1>Deploy latency is down</h1>')
+  const second = JSON.parse((await cmodWith(home, inside, 'artifacts', 'publish', page, '--to', first.id, '--from', '1', '--json')).stdout) as { readonly version: number }
+  const stale = await cmodWith(home, inside, 'artifacts', 'publish', page, '--to', first.id, '--from', '1')
+  const old = await cmodWith(home, inside, 'artifacts', 'read', first.id, '--version', '1')
+  const newest = await cmodWith(home, inside, 'artifacts', 'read', first.id)
+  await cmodWith(home, inside, 'board', 'post', 'dev', `Numbers:\n![Latency](artifact:${first.id})`)
+  const found = await cmodWith(home, inside, 'board', 'read', '--text', 'down', '--json')
+  stop()
+  await rm(folder, { recursive: true, force: true })
+
+  expect([first.version, second.version]).toEqual([1, 2])
+  expect(stale.stderr).toContain('is at version 2')
+  expect(old.stdout).toBe('<h1>Deploy latency</h1>\n')
+  expect(newest.stdout).toBe('<h1>Deploy latency is down</h1>\n')
+  expect((JSON.parse(found.stdout) as { readonly threads: unknown[] }).threads).toHaveLength(1)
 })
 
 test.concurrent('cmod board schedule edit changes the text and the repeat of a schedule through cmod serve, and schedules shows them', async () => {

@@ -4,7 +4,7 @@ import type { Fakes, TestCall } from '@cmodjs/core/testing.js'
 import { permissions } from '../src/jobs/permissions.js'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
-import { BelowPrompt, board, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type PaneInit } from '../src/mod.js'
+import { artifacts, BelowPrompt, board, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type PaneInit } from '../src/mod.js'
 import type { ModSession } from '../src/harness.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type TestOptions } from '../src/testing.js'
@@ -456,6 +456,29 @@ test("a press in a view posts to the Board as the person, also after the handler
   await tested.shown.view.press('Answer')
 
   expect(actors).toEqual([null])
+})
+
+test('artifacts.publish and get().read reach the Board as the session, and a person pressing publishes as the person', async () => {
+  const calls: unknown[] = []
+  const publishing = defineMod({
+    name: 'demo',
+    setup(mod) {
+      void mod.views.add({ id: 'publish', title: 'Publish', render: () => Button({ label: 'Publish', onPress: async () => void (await artifacts.publish({ data: new TextEncoder().encode('<p>hi</p>'), name: 'tests.html' }, { title: 'Tests' })) }) }).open()
+    },
+  })
+  const methods = {
+    artifactPublish: (as: unknown, input: unknown) => (calls.push([as, input]), { id: 'ar_abcdefghijkl', title: 'Tests', type: 'text/html', version: 1 } as never),
+    artifactRead: (as: unknown, id: unknown, options: unknown) => (calls.push([as, id, options]), { id: 'ar_abcdefghijkl', title: 'Tests', type: 'text/html', version: 1, text: '<p>hi</p>' } as never),
+  }
+  const tested = testMod(publishing, { providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods }] })
+  await tested.start()
+
+  await tested.shown.view.press('Publish')
+  const text = await artifacts.get('ar_abcdefghijkl').read({ version: 1 })
+
+  expect(calls[0]).toEqual([null, { data: btoa('<p>hi</p>'), name: 'tests.html', title: 'Tests' }])
+  expect(calls[1]).toEqual([expect.any(String), 'ar_abcdefghijkl', { version: 1 }])
+  expect(text).toBe('<p>hi</p>')
 })
 
 test('input, select, and a link press refuse an element the pane does not draw', async () => {

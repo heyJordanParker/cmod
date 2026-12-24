@@ -109,6 +109,11 @@ type Board = {
   channels(as: string | null, query?: unknown): Promise<BoardChannels>
   labels(as: string | null): Promise<BoardLabels>
   profile(as: string | null, change: unknown): Promise<{ name: string }>
+  artifactPublish(as: string | null, input: unknown): Promise<Record<string, unknown>>
+  artifactRead(as: string | null, id: string, options?: unknown): Promise<Record<string, unknown>>
+  artifactVersions(as: string | null, id: string): Promise<Record<string, unknown>[]>
+  artifacts(as: string | null): Promise<Record<string, unknown>[]>
+  artifactDelete(as: string | null, id: string): Promise<{ ok: true }>
   createChannel(as: string | null, path: string, options?: unknown): Promise<{ channel: BoardChannel; created: boolean }>
   renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel>
   archiveChannel(as: string | null, path: string): Promise<BoardChannel>
@@ -212,6 +217,79 @@ test("a person names themself once, and every post of theirs shows the name, a p
   expect((await devbox.board.thread(null, browser.id)).message.author.name).toBe('Jordan')
   await expect(mac.board.profile(null, { name: '' })).rejects.toThrow('name:')
   await expect(mac.board.profile(null, { name: 'Jo @[x]' })).rejects.toThrow('name:')
+})
+
+const pageOf = (text: string) => ({ data: Buffer.from(text).toString('base64'), name: 'tests.html' })
+
+test('an agent publishes a page and publishes it again to the same id, every version stays readable, a stale publish names the newest, and only its author or the person deletes it', async () => {
+  const { board } = await boardOn()
+
+  const first = await board.artifactPublish(worker, { ...pageOf('<p>one</p>'), title: 'Tests' })
+  const id = first['id'] as string
+  const second = await board.artifactPublish(lead, { ...pageOf('<p>two</p>'), to: id, from: 1 })
+
+  expect(id).toMatch(/^ar_[a-z2-7]{12}$/)
+  expect([first['version'], second['version'], second['title'], second['type']]).toEqual([1, 2, 'Tests', 'text/html'])
+  expect((await board.artifactRead(null, id))['text']).toBe('<p>two</p>')
+  expect((await board.artifactRead(null, id, { version: 1 }))['text']).toBe('<p>one</p>')
+  expect((await board.artifacts(null)).map((each) => [each['id'], each['version']])).toEqual([[id, 2]])
+  expect((await board.artifactVersions(null, id)).map((each) => each['version'])).toEqual([1, 2])
+  await expect(board.artifactPublish(worker, { ...pageOf('<p>late</p>'), to: id, from: 1 })).rejects.toThrow('is at version 2')
+  await expect(board.artifactPublish(worker, { data: pageOf('x').data, name: 'notes.txt' })).rejects.toThrow('.html or .md')
+  await expect(board.artifactRead(null, id, { version: 3 })).rejects.toThrow('no version 3')
+  await expect(board.artifactDelete(lead, id)).rejects.toThrow('only the artifact')
+  await board.artifactDelete(worker, id)
+  expect(await board.artifacts(null)).toEqual([])
+  await expect(board.artifactRead(null, id)).rejects.toThrow('artifact not found')
+})
+
+test('a post that places an artifact carries its title and newest version, and a code span places none', async () => {
+  const { board } = await boardOn()
+  const { id } = (await board.artifactPublish(worker, { ...pageOf('<p>one</p>'), title: 'Tests' })) as { id: string }
+  await board.artifactPublish(worker, { ...pageOf('<p>two</p>'), to: id })
+
+  const placed = await board.post(worker, 'dev', `Green:\n![Tests](artifact:${id})\n\`![no](artifact:${id})\``)
+  const plain = await board.post(worker, 'dev', 'nothing here')
+
+  expect(placed['artifacts']).toEqual([{ id, title: 'Tests', type: 'text/html', version: 2 }])
+  expect(plain['artifacts']).toBeUndefined()
+})
+
+test('a second device reads both versions of an artifact the first published', async () => {
+  const { mac, devbox, sync, told } = await linkedDevices()
+  const first = await mac.board.artifactPublish(worker, { ...pageOf('<p>one</p>'), title: 'Tests' })
+  await mac.board.artifactPublish(worker, { ...pageOf('<p>two</p>'), to: first['id'] })
+  sync()
+  expect(told.mac.filter((event) => event.type === 'artifact.published').map((event) => event.payload['version'])).toEqual([1, 2])
+  expect((await devbox.board.inboxItems(worker)).items).toEqual([])
+
+  expect((await devbox.board.artifactRead(null, first['id'] as string, { version: 1 }))['text']).toBe('<p>one</p>')
+  expect((await devbox.board.artifactRead(null, first['id'] as string))['text']).toBe('<p>two</p>')
+})
+
+test('a search for a word of an artifact finds the post that places it, on every device', async () => {
+  const { mac, devbox, sync } = await linkedDevices()
+  const { id } = (await mac.board.artifactPublish(worker, { ...pageOf('<html><style>.x{}</style><body><h1>Deploy latency</h1><script>var hidden = 1</script></body></html>'), title: 'Tests' })) as { id: string }
+  const placed = await mac.board.post(worker, 'dev', `Numbers:\n![Tests](artifact:${id})`)
+  await mac.board.post(worker, 'dev', 'something else')
+  sync()
+
+  const found = async (board: typeof mac.board, text: string) => (await board.threads(null, { text })).threads.map(({ message }) => message.id)
+
+  expect(await found(mac.board, 'latency')).toEqual([placed.id])
+  expect(await found(devbox.board, 'LATENCY')).toEqual([placed.id])
+  expect(await found(mac.board, 'hidden')).toEqual([])
+})
+
+test('an artifact.published event tells a client the id, title, type and version of each new version', async () => {
+  const told: BoardEvent[] = []
+  const { board } = await boardOn({ told: (event) => void told.push(event) })
+
+  const { id } = (await board.artifactPublish(worker, { ...pageOf('<p>one</p>'), title: 'Tests' })) as { id: string }
+  await board.artifactPublish(worker, { ...pageOf('<p>two</p>'), to: id })
+
+  expect(told.filter((event) => event.type === 'artifact.published').map((event) => Object.keys(event.payload).sort())).toEqual([['by', 'id', 'title', 'type', 'version'], ['by', 'id', 'title', 'type', 'version']])
+  expect(told.filter((event) => event.type === 'artifact.published').map((event) => [event.payload['id'], event.payload['version'], event.payload['title'], event.payload['type']])).toEqual([[id, 1, 'Tests', 'text/html'], [id, 2, 'Tests', 'text/html']])
 })
 
 test('a post and its replies read back as one thread, each by the session that wrote it', async () => {
