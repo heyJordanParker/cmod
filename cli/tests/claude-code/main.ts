@@ -4,7 +4,7 @@ import { NativeId } from '@cmodjs/core/src/ids.js'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { relinkPluginFolders } from '../../src/claude.js'
 import { provideHarness } from '../../src/harness/command.js'
-import { changePlugin, configurePlugin, link, plugins, unlink } from './plugins.js'
+import { changePlugin, configurePlugin, link, plugins, test, types, unlink, validate } from './plugins.js'
 import { capabilities, detach, exportSession, followClaudeCode, fork, importIndexed, launch, list, openFromLastCompaction, readExports, translate, trustFolder, end } from './adapter.js'
 
 const [verb, ...rest] = Bun.argv.slice(2)
@@ -34,5 +34,5 @@ await provideHarness(claudeCodeHarness, {
   translate,
   readExports: (exports, part, options) => readExports(exports, part, options ?? {}),
   follow: followClaudeCode,
-  plugins: { plugins: (folder) => plugins(folder ?? undefined), changePlugin, configurePlugin, link, unlink },
+  plugins: { plugins: (folder) => plugins(folder ?? undefined), changePlugin, configurePlugin, link, unlink, validate, test, types },
 })

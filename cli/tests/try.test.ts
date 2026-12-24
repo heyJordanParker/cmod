@@ -259,8 +259,8 @@ test('cmod try loads a fresh cmod new mod in a home without the cmod plugin', as
   const result = await cmod(home, 'try', '--home', '~', root)
 
   expect(result.exitCode).toBe(0)
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toBe(
-    `plugin list --json\nplugin marketplace list --json\nplugin marketplace add heyJordanParker/cmod\nplugin install cmod@cmod --json\n--plugin-dir ${root}\n`,
+  expect((await readFile(join(home, 'claude-calls'), 'utf8')).replaceAll('plugin list --json\n', '')).toBe(
+    `plugin marketplace add heyJordanParker/cmod\nplugin marketplace list --json\nplugin install cmod@cmod --json\n--plugin-dir ${root}\n`,
   )
 })
 

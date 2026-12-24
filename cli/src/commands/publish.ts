@@ -7,7 +7,8 @@ import { version as coreVersion } from '@cmodjs/core/package.json'
 import { bundleOptions, isObject, scriptPaths } from '@cmodjs/core/src/records.js'
 import { changelogSections } from '@cmodjs/core/src/utils/changelog.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { cmodPluginEntry, validatePlugin } from '../claude.js'
+import { cmodPluginEntry } from '../claude.js'
+import { releaseRefusal } from '../harness-client.js'
 import { installedPlugins } from '../harness-client.js'
 import { readJson, tilde, writeAtomically } from '../files.js'
 import { readPlugin, type Plugin } from '../plugin.js'
@@ -134,7 +135,7 @@ export async function run(argv: string[]): Promise<number> {
   progress.succeed(`Built ${tree} from ${isDirty ? 'the working tree, with its uncommitted changes' : 'HEAD'}, ${contents}${bundle === undefined ? '' : `, and the hooks module and its packages bundled into hooks/${bundle}`}`)
 
   progress.step('Checking the release with claude plugin validate --strict')
-  const failure = await validatePlugin(tree)
+  const failure = await releaseRefusal(tree)
   if (failure !== undefined) throw new Error(failure)
   progress.succeed('claude plugin validate --strict passed on the release')
 

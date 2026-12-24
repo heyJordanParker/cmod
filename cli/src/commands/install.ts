@@ -1,15 +1,13 @@
-import { existsSync, realpathSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { isObject } from '@cmodjs/core/src/records.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { addMarketplace, changePlugin, installRelease as pinRelease, listMarketplaces, optionValues } from '../claude.js'
-import { configurePlugin, installedPlugins, type InstalledPlugin } from '../harness-client.js'
+import { optionValues } from '../claude.js'
+import { changedPlugin, configurePlugin, installedPlugins, withHarness, type InstalledPlugin } from '../harness-client.js'
 import { readJson, tilde } from '../files.js'
 import { holdCmod } from '../hold.js'
 import { readDeclared, readPlugin, sourceOf, usesCmod } from '../plugin.js'
 import { startProgress, type Progress } from '../progress.js'
-import { turnOnUpdates, updatesToTurnOnFor } from '../settings.js'
 import { noteNextStep, setupInTerminal } from './setup.js'
 
 export const summary = "Install any plugin through Claude Code, and run a mod's install step."
@@ -61,16 +59,9 @@ export async function run(argv: string[]): Promise<number> {
   }
   const source = sourceOf(argument)
 
-  progress.step(`Adding the marketplace ${tilde(source.text)}`)
-  await addMarketplace(source.text)
-  const marketplace = (await listMarketplaces()).find((entry) =>
-    source.type === 'path' ? entry.path !== undefined && existsSync(entry.path) && realpathSync(entry.path) === source.text : entry.repo === source.text,
-  )
-  if (marketplace?.installLocation === undefined) throw new Error(`Claude Code added ${source.text} but claude plugin marketplace list does not show where it saved it.`)
-  progress.succeed(`Added the marketplace ${marketplace.name}`)
-
-  const name = await modIn(`${marketplace.installLocation}/.claude-plugin/marketplace.json`, chosen, argument)
-  return installPlugin(`${name}@${marketplace.name}`, options, progress)
+  progress.step(`Installing ${tilde(source.text)} into Claude Code`)
+  const installed = await changedPlugin({ type: 'install', source: source.type === 'path' ? { type: 'folder', folder: { path: source.text } } : { type: 'github', repository: source.text }, ...(chosen === undefined ? {} : { name: chosen }) })
+  return installedPlugin(installed, options, progress)
 }
 
 async function installByName(argument: string, options: readonly string[], progress: Progress): Promise<number> {
@@ -82,11 +73,7 @@ async function installByName(argument: string, options: readonly string[], progr
     progress.skip(`${installed.id} is linked from ${installed.installPath}, so saving its files updates it.`)
     return 0
   }
-  const at = argument.lastIndexOf('@')
-  const marketplaceName = at > 0 ? argument.slice(at + 1) : undefined
-  if (marketplaceName !== undefined && (await listMarketplaces()).some((marketplace) => marketplace.name === marketplaceName)) return installPlugin(argument, options, progress)
-  const name = at > 0 ? argument.slice(0, at) : argument
-  throw new Error(`Claude Code holds no plugin named ${argument}. Install one from <owner/repo>, a path such as ./${name}, or ${name}@<marketplace> of a marketplace Claude Code has added. cmod list shows every plugin.`)
+  return installPlugin(argument, options, progress)
 }
 
 async function installRelease(mod: string, version: string, options: readonly string[], progress: Progress): Promise<number> {
@@ -95,20 +82,16 @@ async function installRelease(mod: string, version: string, options: readonly st
     return holdCmod(version, progress)
   }
   progress.step(`Installing ${mod} ${version} into Claude Code`)
-  const id = await pinRelease(mod, version)
-  return installedPlugin(id, options, progress)
+  return installedPlugin(await changedPlugin({ type: 'install', name: mod, version }), options, progress)
 }
 
-async function installPlugin(id: string, options: readonly string[], progress: Progress): Promise<number> {
-  progress.step(`Installing ${id} into Claude Code`)
-  await changePlugin('install', id)
-  return installedPlugin(id, options, progress)
+async function installPlugin(name: string, options: readonly string[], progress: Progress): Promise<number> {
+  progress.step(`Installing ${name} into Claude Code`)
+  return installedPlugin(await changedPlugin({ type: 'install', name }), options, progress)
 }
 
-async function installedPlugin(id: string, options: readonly string[], progress: Progress): Promise<number> {
-  const installed = (await installedPlugins()).find((plugin) => plugin.id === id)
-  if (installed === undefined) throw new Error(`Claude Code installed ${id} but claude plugin list does not show it.`)
-  progress.succeed(`Installed ${id} into Claude Code`)
+async function installedPlugin(installed: InstalledPlugin, options: readonly string[], progress: Progress): Promise<number> {
+  progress.succeed(`Installed ${installed.id} into Claude Code`)
   if (!(await usesCmod(installed.installPath, installed.name))) {
     await setOptions(installed, options, progress)
     return 0
@@ -144,47 +127,33 @@ export async function installCmodPlugin(progress: Progress): Promise<boolean> {
   if (cmods.some((plugin) => plugin.isLinked)) return false
   const [cmod] = cmods
   if (cmod !== undefined) {
-    await changePlugin('install', cmod.id)
+    await changedPlugin({ type: 'install', name: cmod.id })
     if (!cmod.enabled) {
       progress.step('Turning the cmod plugin on')
-      await changePlugin('enable', cmod.id)
+      await withHarness('cmod', async (harness) => {
+        const held = (await harness.plugins()).find((plugin) => plugin.id === cmod.id && plugin.project?.path === cmod.projectPath)
+        if (held === undefined) throw new Error(`Claude Code lists no ${cmod.id} to turn on.`)
+        await harness.changePlugin({ type: 'enable', plugin: held })
+      })
       progress.succeed(`Turned ${cmod.id} on in Claude Code`)
     }
     await followUpdates(progress)
     return false
   }
   progress.step('Installing the cmod plugin into Claude Code')
-  if (!(await listMarketplaces()).some((marketplace) => marketplace.name === 'cmod')) {
-    await addMarketplace('heyJordanParker/cmod').catch((error: unknown) => {
-      throw new Error(`${messageOf(error)}\nLink the cmod checkout first: cmod link <checkout>`)
-    })
-  }
-  await changePlugin('install', 'cmod@cmod')
+  await changedPlugin({ type: 'install', source: { type: 'github', repository: 'heyJordanParker/cmod' }, name: 'cmod' }).catch((error: unknown) => {
+    throw new Error(`${messageOf(error)}\nLink the cmod checkout first: cmod link <checkout>`)
+  })
   progress.succeed('Installed cmod@cmod into Claude Code')
   await followUpdates(progress)
   return true
 }
 
+// The cmod plugin follows the releases of its marketplace, as the Claude Code adapter turns on for any plugin.
 export async function followUpdates(progress: Progress): Promise<void> {
-  const marketplace = await updatesToTurnOnFor('cmod')
-  if (marketplace === undefined) return
-  await turnOnUpdates(marketplace)
-  progress.succeed(`cmod now updates automatically from the ${marketplace} marketplace. Turn it off in /plugin, Marketplaces.`)
-}
-
-async function modIn(manifestPath: string, chosen: string | undefined, source: string): Promise<string> {
-  const manifest = await readJson(manifestPath)
-  const plugins = isObject(manifest) && Array.isArray(manifest['plugins']) ? manifest['plugins'].filter(isObject).map((plugin) => String(plugin['name'])) : []
-  if (chosen !== undefined) {
-    if (!plugins.includes(chosen)) throw new Error(`${source} lists no plugin named ${chosen}. It lists ${plugins.join(', ') || 'none'}.`)
-    return chosen
-  }
-  const mods = plugins.filter((name) => name !== 'cmod')
-  const candidates = mods.length > 0 ? mods : plugins
-  if (candidates.length === 0) throw new Error(`${manifestPath} lists no plugin, so there is nothing to install.`)
-  if (candidates.length > 1) {
-    const shown = candidates.length > 10 ? [...candidates.slice(0, 10), `and ${candidates.length - 10} more`] : candidates
-    throw new Error(`${source} lists several plugins: ${shown.join(', ')}. Name the one to install after it, such as cmod install ${source} ${candidates[0]}.`)
-  }
-  return candidates[0] as string
+  const updated = await withHarness('cmod', async (harness) => {
+    const cmod = (await harness.plugins()).find((plugin) => plugin.id === 'cmod@cmod' && plugin.origin !== 'builtIn')
+    return cmod === undefined || cmod.isAutoUpdated ? undefined : harness.changePlugin({ type: 'autoUpdate', plugin: cmod })
+  })
+  if (updated?.isAutoUpdated) progress.succeed('cmod now updates automatically from the cmod marketplace. Turn it off in /plugin, Marketplaces.')
 }

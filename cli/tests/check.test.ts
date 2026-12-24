@@ -163,7 +163,7 @@ test('cmod check type-checks a mod that depends on a second plugin beside a stan
   expect(checked.stdout).toContain('✔ tsc 7.0.2 found no type errors with tsconfig.json\n')
   expect(JSON.parse(await readFile(join(home, 'stand-in/.claude-plugin/plugin.json'), 'utf8'))).toEqual({ name: 'helper', version: '0.3.0', types: './types/index.d.ts' })
   expect(existsSync(join(home, 'stand-in/hooks'))).toBe(false)
-  expect(missing.stdout).toContain('✘ demo depends on helper, which this computer does not have\n    fix: Install helper with cmod install <owner/repo>, then run cmod check again.\n')
+  expect(missing.stdout).toContain('✘ demo depends on helper, which this computer does not have.\n    fix: Install helper with cmod install <owner/repo>, then run the command again.\n')
   expect(missing.exitCode).toBe(1)
 })
 
@@ -485,7 +485,7 @@ test('cmod check on a machine without Claude Code writes the cmod dependency, fa
   const result = await cmodOnPath(home, join(home, 'only-git'), 'check', root)
 
   expect(result.stdout).toContain('Pinning the cmod plugin…\n✔ Wrote the cmod dependency ">=4.3.3"')
-  expect(result.stdout).toContain('Building and validating the release…\n✘ Building and validating the release could not run\n    fix: claude is not on PATH. Install it, then run the command again.\n')
+  expect(result.stdout).toContain('Building and validating the release…\n✘ Building and validating the release could not run\n    fix: No harness is set up here. Install its cmod adapter with the harness\'s own plugin command.\n')
   expect(result.stdout).toContain('Checking the plugin name…\n')
   expect(result.exitCode).toBe(1)
   expect(await dependenciesOf(root)).toEqual([{ name: 'cmod', version: '>=4.3.3' }])

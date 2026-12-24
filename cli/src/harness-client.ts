@@ -1,5 +1,5 @@
 import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
-import type { Plugin } from '@cmodjs/core/src/plugins.js'
+import type { Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ifMissing } from './files.js'
@@ -71,6 +71,31 @@ export async function endServe(store: string): Promise<void> {
   const until = performance.now() + serveEndMs
   while (holders.length > 0 && performance.now() < until && (await readdir(lock).catch(ifMissing([] as string[]))).length > 0) await new Promise((resolve) => setTimeout(resolve, 50))
 }
+
+// Changes the plugins Claude Code holds, and answers the plugin the change left.
+export async function changedPlugin(change: PluginChange): Promise<InstalledPlugin> {
+  const plugin = await withHarness('cmod', (harness) => harness.changePlugin(change))
+  if (plugin === null) throw new Error(`The adapter answered no plugin for a ${change.type}.`)
+  return installedFrom(plugin)
+}
+
+// Whether a copy of a plugin loads in a folder: one for every project does, and one for a project does in its folders.
+export function loadsIn(plugin: Pick<InstalledPlugin, 'projectPath'>, folder: string): boolean {
+  return plugin.projectPath === undefined || folder === plugin.projectPath || folder.startsWith(`${plugin.projectPath}/`)
+}
+
+// Why Claude Code refuses to load a checkout as cmod link loads it, or undefined when it loads it.
+export async function loadRefusal(root: string): Promise<string | undefined> {
+  return (await withHarness('cmod', (harness) => harness.validate({ path: root }, 'link')))?.refuse
+}
+
+// Why Claude Code's strict validation refuses a release folder, or undefined when it passes.
+export async function releaseRefusal(root: string): Promise<string | undefined> {
+  return (await withHarness('cmod', (harness) => harness.validate({ path: root }, 'release')))?.refuse
+}
+
+// Claude Code stops a validation at its own time or memory limit, which a loaded computer reaches, and the adapter says it did not finish.
+export const isValidatorUnfinished = (error: unknown): error is Error => error instanceof Error && error.message.includes('claude plugin validate did not finish in')
 
 export type InstalledPlugin = { id: string; name: string; version: string; origin: Plugin['origin']; projectPath?: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
 

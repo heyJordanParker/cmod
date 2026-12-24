@@ -8,8 +8,7 @@ import { isAtLeast, isObject, scriptPaths, scriptsSha256 } from '@cmodjs/core/sr
 import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { formatOf, readMetadata, sidecarSuffix } from '@cmodjs/core/src/utils/metadata.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { addClaudeApi, loadRefusal, loadsIn, MissingDependency, testPlugin, validatePlugin, ValidatorUnfinished } from '../claude.js'
-import { installedPlugins, NoHarness, type InstalledPlugin } from '../harness-client.js'
+import { installedPlugins, isValidatorUnfinished, loadRefusal, loadsIn, NoHarness, releaseRefusal, withHarness, type InstalledPlugin } from '../harness-client.js'
 import { listFiles, readJson, readText, writeAtomically, type WriteText } from '../files.js'
 import { cmodFloor, cmodRangeOf, installPackages, raisedCmodRange, readDeclared, readPlugin, writeCmodFloor, writeHotkeys, writeUserConfig, writeVersion, type Declared, type Plugin } from '../plugin.js'
 import { bunArgv, capture, run as runCommand } from '../process.js'
@@ -383,7 +382,7 @@ async function checkCheckoutLoads(plugin: Plugin): Promise<Result> {
 }
 
 function unfinishedOr(error: unknown): Result {
-  if (error instanceof ValidatorUnfinished) return { status: 'fail', text: error.message, fix: 'Nothing in the mod is wrong that Claude Code reported. Run cmod check again once the computer is less busy.' }
+  if (isValidatorUnfinished(error)) return { status: 'fail', text: error.message, fix: 'Nothing in the mod is wrong that Claude Code reported. Run cmod check again once the computer is less busy.' }
   throw error
 }
 
@@ -392,7 +391,7 @@ async function checkRelease(plugin: Plugin): Promise<Result> {
   try {
     const release = await buildRelease(plugin, output).catch((error: unknown) => messageOf(error))
     if (typeof release === 'string') return { status: 'fail', text: release, fix: 'Fix each error, then run cmod check again.' }
-    const failure = await validatePlugin(release.tree).catch(unfinishedOr)
+    const failure = await releaseRefusal(release.tree).catch(unfinishedOr)
     if (typeof failure === 'object') return failure
     if (failure !== undefined) return { status: 'fail', text: `The release cmod publish would build fails claude plugin validate --strict:\n${failure.split('\n').map((line) => `      ${line}`).join('\n')}`, fix: 'Fix each error and warning it names, then run cmod check again.' }
     return { status: 'pass', text: `Built the release as cmod publish builds it${release.bundle === undefined ? '' : `, with the hooks module and its packages bundled into hooks/${release.bundle}`}, and claude plugin validate --strict passed on it` }
@@ -401,13 +400,25 @@ async function checkRelease(plugin: Plugin): Promise<Result> {
   }
 }
 
+const typesFolder = join('.claude-plugin', 'types')
+
+// The types stay when Claude Code wrote them whole, because writing them again runs a Claude Code session.
+async function isWritten(folder: string): Promise<boolean> {
+  return existsSync(join(folder, 'tsconfig.json')) && (await readdir(folder, { recursive: true })).every((entry) => existsSync(join(folder, entry)))
+}
+
 async function checkTypes(plugin: Plugin): Promise<Result> {
   if (!existsSync(join(plugin.root, 'tsconfig.json'))) return { status: 'skip', text: 'The mod has no tsconfig.json, so it needs no Claude Code types' }
-  try {
-    await addClaudeApi(plugin)
-  } catch (error) {
-    if (!(error instanceof MissingDependency)) throw error
-    return { status: 'fail', text: error.message, fix: error.fix }
+  const folder = join(plugin.root, typesFolder)
+  if (!(await isWritten(folder))) {
+    const files = await withHarness('cmod check', (harness) => harness.types({ path: plugin.root })).catch((error: unknown) => {
+      const [text = '', ...fix] = messageOf(error).split('. ')
+      if (!text.includes('which this computer does not have')) throw error
+      return { text: `${text}.`, fix: fix.join('. ') }
+    })
+    if ('fix' in files) return { status: 'fail', text: files.text, fix: files.fix }
+    await rm(folder, { recursive: true, force: true })
+    for (const { path, text } of files) await writeAtomically(join(plugin.root, path), text)
   }
   return { status: 'pass', text: 'Claude Code wrote the types the mod compiles against' }
 }
@@ -447,13 +458,13 @@ async function checkTests(plugin: Plugin): Promise<Result> {
 }
 
 async function checkPluginTests(plugin: Plugin): Promise<Result> {
-  if (!(await testFiles(plugin)).some((test) => test.isKitTest)) return { status: 'skip', text: 'No test imports claude-code/testing, so claude plugin test had nothing to run' }
-  const result = await testPlugin(plugin.root)
-  if (result.exitCode !== 0) return { status: 'fail', text: `claude plugin test failed:\n${indent(result.stdout + result.stderr)}`, fix: 'Fix the failing tests, then run cmod check again.' }
+  const result = await withHarness('cmod check', (harness) => harness.test({ path: plugin.root }))
+  if ('refuse' in result) return { status: 'fail', text: `claude plugin test failed:\n${indent(result.refuse)}`, fix: 'Fix the failing tests, then run cmod check again.' }
+  if (!result.hasTests) return { status: 'skip', text: 'No test imports claude-code/testing, so claude plugin test had nothing to run' }
   return { status: 'pass', text: 'claude plugin test passed' }
 }
 
-async function testFiles(plugin: Plugin): Promise<{ path: string; isKitTest: boolean }[]> {
+export async function testFiles(plugin: Plugin): Promise<{ path: string; isKitTest: boolean }[]> {
   const tests = []
   const root = await testRoot(plugin.root)
   if (!existsSync(root)) return []

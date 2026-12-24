@@ -26,6 +26,10 @@ if (action === "add") {
   const file = flag === "--scope" && scope === "local" ? localFile : userFile
   const settings = read(file)
   known[name] = { source, installLocation: isFolder ? value : config + "/plugins/marketplaces/" + name }
+  if (!isFolder) {
+    fs.mkdirSync(known[name].installLocation + "/.claude-plugin", { recursive: true })
+    fs.writeFileSync(known[name].installLocation + "/.claude-plugin/marketplace.json", JSON.stringify({ name, plugins: [{ name }] }))
+  }
   write(file, { ...settings, extraKnownMarketplaces: { ...settings.extraKnownMarketplaces, [name]: { source } } })
 } else {
   delete known[value]

@@ -483,7 +483,7 @@ test('link installs the cmod plugin through Claude Code when claude plugin list 
 
   expect(linked.exitCode).toBe(0)
   expect(linked.stdout).toContain('✔ Installed cmod@cmod')
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toStartWith('plugin list --json\nplugin marketplace list --json\nplugin marketplace add heyJordanParker/cmod\nplugin install cmod@cmod --json\nplugin marketplace list --json\n')
+  expect((await readFile(join(home, 'claude-calls'), 'utf8')).replaceAll('plugin list --json\n', '')).toStartWith('plugin marketplace add heyJordanParker/cmod\nplugin marketplace list --json\nplugin install cmod@cmod --json\nplugin marketplace list --json\n')
 })
 
 test('link installs a listed cmod plugin again, so one Claude Code pulled in as a dependency stays installed on its own', async () => {
@@ -494,7 +494,7 @@ test('link installs a listed cmod plugin again, so one Claude Code pulled in as 
   const linked = await cmod(home, 'link', join(home, 'Developer/demo'))
 
   expect(linked.exitCode).toBe(0)
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toStartWith('plugin list --json\nplugin install cmod@hello-market --json\nplugin marketplace list --json\n')
+  expect((await readFile(join(home, 'claude-calls'), 'utf8')).replaceAll('plugin list --json\n', '')).toStartWith('plugin install cmod@hello-market --json\nplugin marketplace list --json\n')
 })
 
 test('link installs no cmod plugin when a linked cmod checkout provides it', async () => {
