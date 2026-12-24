@@ -804,7 +804,7 @@ esac
       if (stuck !== undefined) await writeFiles(home, { '.claude/sessions/3.json': JSON.stringify({ pid: stuck.pid, sessionId: 'moved', cwd: shell, procStart: await procStartOf(stuck.pid), kind: 'interactive', status: 'idle' }) })
 
       await act(way, 'moved', way === 'send' ? { type: 'prompt', text: 'Run it again' } : null)
-      await until(() => existsSync(join(home, 'hc-args')))
+      await until(() => existsSync(join(home, 'hc-args')) && readFileSync(join(home, 'hc-args'), 'utf8').includes('--cwd\n'))
       stop()
       stuck?.kill()
 
