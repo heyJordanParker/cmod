@@ -162,7 +162,7 @@ test('a mod on for the user but off for one project keeps its rules out of that 
 
   await writeFiles(home, { 'work/app/.claude/settings.local.json': JSON.stringify({ enabledPlugins: { 'demo@market': true }, claudeMdExcludes: [`${join(home, '.claude/rules/demo')}/**`] }) })
 
-  expect(JSON.parse((await cmod(home, 'rules', 'sync', '--project', project, '--json')).stdout)).toMatchObject({ linked: [{ mod: 'demo' }] })
+  expect(JSON.parse((await cmod(home, 'rules', 'sync', '--project', project, '--json')).stdout)).toMatchObject({ linked: [{ mod: 'demo', rules: [{ name: 'sql' }, { name: 'tests' }] }] })
   expect(JSON.parse(await readFile(local, 'utf8'))).toEqual({ enabledPlugins: { 'demo@market': true } })
 })
 

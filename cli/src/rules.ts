@@ -37,9 +37,10 @@ export async function syncRules(project: string, pluginDirs: readonly string[] =
   const userRules = join(configRoot(), 'rules')
   const projectRules = join(project, '.claude', 'rules')
   const projectLocal = join(project, '.claude', 'settings.local.json')
-  const [user, here] = await Promise.all([settingsOf([settingsPath()]), settingsOf([join(project, '.claude', 'settings.json'), projectLocal])])
-  const isExcluded = (path: string) => [...user.excluded, ...here.excluded].some((glob) => glob.match(path))
+  const projectSettings = [join(project, '.claude', 'settings.json'), projectLocal]
+  const [user, here] = await Promise.all([settingsOf([settingsPath()]), settingsOf(projectSettings)])
   const names = await recordNames()
+  const on: { readonly mod: string; readonly folder: string; readonly source: string }[] = []
   const linked: LinkedRules[] = []
   const placed: string[] = []
   const removed: string[] = []
@@ -81,13 +82,17 @@ export async function syncRules(project: string, pluginDirs: readonly string[] =
           removed.push(mod)
         }
       }
-      if (link === undefined || !isHere) continue
-      const rules = await readRules(source)
-      for (const rule of rules) watched.add(join(source, `${rule.name}.md`))
-      linked.push({ mod, folder: link, rules: rules.filter((rule) => !isExcluded(join(link, `${rule.name}.md`)) && !isExcluded(join(source, `${rule.name}.md`))) })
+      if (link !== undefined && isHere) on.push({ mod, folder: link, source })
     }
     for (const entry of recorded.filter((each) => !names.includes(each.mod) && each.mod !== cmodPluginName)) await drop(entry)
   })
+  const excluded = (await Promise.all([settingsOf([settingsPath()]), settingsOf(projectSettings)])).flatMap((settings) => settings.excluded)
+  const isExcluded = (path: string) => excluded.some((glob) => glob.match(path))
+  for (const { mod, folder, source } of on) {
+    const rules = await readRules(source)
+    for (const rule of rules) watched.add(join(source, `${rule.name}.md`))
+    linked.push({ mod, folder, rules: rules.filter((rule) => !isExcluded(join(folder, `${rule.name}.md`)) && !isExcluded(join(source, `${rule.name}.md`))) })
+  }
   return { linked, placed, removed: [...new Set(removed)].filter((mod) => !placed.includes(mod) && !linked.some((each) => each.mod === mod)), watched: [...watched] }
 }
 
