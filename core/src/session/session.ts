@@ -304,12 +304,13 @@ export type SessionFacts = {
   readonly effort: string | null
 }
 
-export type PlacedChange = { readonly change: SessionChange; readonly place: string | null; readonly request?: Request }
+export type PlacedChange = { readonly change: SessionChange; readonly place: string | null; readonly request?: Request & { readonly cacheCreationHour?: number; readonly isFast?: boolean } }
 
 export type ChangePage = {
   readonly changes: readonly PlacedChange[]
   readonly places?: string
   readonly session: SessionFacts
+  readonly state: ConversationState
   readonly cursor: string
   readonly isRestart: boolean
   readonly isLast: boolean
