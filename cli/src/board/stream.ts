@@ -7,7 +7,8 @@ export type Stream = {
   readonly device: string
   next(): number
   append<Entry extends { readonly at: string }>(stream: string, entries: readonly Entry[]): Streamed<Entry>[]
-  read<Entry>(prefix: string): Streamed<Entry>[]
+  has(prefix: string): boolean
+  read<Entry>(prefix: string, since?: number): Streamed<Entry>[]
   isOwn(id: string): boolean
   observe(ids: readonly string[]): void
 }
@@ -55,9 +56,10 @@ export function createStream(database: Database, device: string): Stream {
       database.putLocal(clock, latest)
       return written.map(({ sequence, document }): Streamed<Entry> => ({ id: document.id, device, sequence, entry: document.body as unknown as Entry }))
     },
-    read: <Entry>(prefix: string) =>
+    has: (prefix) => database.changes({ prefix, limit: 1 }).length > 0,
+    read: <Entry>(prefix: string, since = 0) =>
       database
-        .changes({ prefix })
+        .changes({ prefix, since })
         .filter(({ document }) => !document.isDeleted)
         .map(({ sequence, document }): Streamed<Entry> => ({ id: document.id, device: deviceOfKey(document.id), sequence, entry: document.body as Entry }))
         .sort((one, other) => (one.id < other.id ? -1 : one.id > other.id ? 1 : 0)),

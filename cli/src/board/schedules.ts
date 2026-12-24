@@ -325,7 +325,7 @@ export function createScheduler(options: SchedulerOptions) {
     },
 
     async open(): Promise<void> {
-      if (stream.read('s/').length === 0) {
+      if (!stream.has('s/')) {
         const files = [join(store, 'board', 'schedules.jsonl'), ...(await listLineFiles(join(store, 'sessions'))).filter((file) => file.endsWith('/schedules.jsonl')).map((file) => join(store, 'sessions', file))]
         for (const file of files) {
           const session = file.startsWith(join(store, 'sessions')) ? file.split('/').at(-2) : undefined

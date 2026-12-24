@@ -23,7 +23,9 @@ export function hashtagChanges(text: string, labels: Labels): { readonly set: La
 
 export const askLabelOf = (message: Message): AskLabel | null => askLabels.find((label) => message.labels[label] !== undefined) ?? null
 
-export const isTag = (message: Message): boolean => !message.deleted && message.by.actor !== person && message.text.toLowerCase().includes(person) && mentionsOf(message.text).has(person)
+const personNamed = new RegExp(`@\\[?${person}`, 'i')
+
+export const isTag = (message: Message): boolean => !message.deleted && message.by.actor !== person && personNamed.test(message.text) && mentionsOf(message.text).has(person)
 
 export const asks = (message: Message): boolean => isTag(message) && askLabelOf(message) !== null
 

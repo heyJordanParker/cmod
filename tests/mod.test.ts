@@ -1850,9 +1850,9 @@ test('a session started with a linked mod starts cmod watch only while no watche
 
 const askCmod = (tested: ReturnType<typeof cmodAnswering>['tested'], caller: string, method: string, input: unknown) => tested.fire('cmod.call', { to: 'cmod', method, input, caller })
 
-test("the sessions service asks cmod serve with each request's options, and the session start indexes the conversations", async () => {
+test("the sessions service asks cmod serve with each request's options", async () => {
   const session = { id: SessionId.parse('s1'), title: 'Rename the tree pane', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-10-11T10:00:00.000Z', lastAt: '2026-10-11T10:05:00.000Z', isRunning: false, device: { id: DeviceId.parse('5f0e8c2a9b7d4e31a6c4d2b0e8f71a93'), name: 'test-computer' } }
-  const { tested, spawned } = cmodAnswering({})
+  const { tested } = cmodAnswering({})
   const asked: unknown[] = []
   tested.fakes.serve.sessions = (scope) => (asked.push(['sessions', scope]), [session])
   tested.fakes.serve.read = (id, part, options) => (asked.push(['read', id, part, options]), part === 'state' ? null : [])
@@ -1869,25 +1869,15 @@ test("the sessions service asks cmod serve with each request's options, and the 
     ['read', 's1', 'messages', { project: '/work/app', task: 'a7', after: 'm9', last: 5 }],
     ['search', 'deploy', { project: '/work/app', before: { session: 's1', id: 'm9' }, record: {} }],
   ])
-  expect(spawned).toEqual([[cmodProgram, 'sessions', 'index']])
 })
 
-test('the session start builds the history index while one mod besides cmod is set up, whatever consent.json holds', async () => {
-  const { tested, spawned } = cmodAnswering({}, { ...demoSetUp, [`${store}/consent.json`]: '{}' })
-  await tested.start()
-  await tested.settle()
-
-  expect(spawned).toEqual([[cmodProgram, 'sessions', 'index']])
-})
-
-test('the session start builds no history index while no mod besides cmod is set up', async () => {
-  const { tested, spawned } = cmodAnswering({}, {})
+test('a session start with mods set up reads no conversations, because cmod serve keeps the index', async () => {
+  const { tested, spawned } = cmodAnswering({})
   await tested.start()
   await tested.settle()
 
   expect(spawned).toEqual([])
 })
-
 test("the updateSettings call runs cmod settings update for the mod, and a refusal comes back as the deny with cmod's last error line", async () => {
   const { tested, spawned } = cmodAnswering({ 'settings update demo': { code: 1, stderr: 'demo is not set up. Run cmod install demo first.\n' } })
   const update = (mod: string, values: Record<string, unknown>) => tested.fire('cmod.call', { to: 'cmod', method: 'updateSettings', input: { mod, source: 'project', project: '/work/app', values } })

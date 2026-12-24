@@ -279,8 +279,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const log = engine.logOf(engine.holders()[0]!)
     const from = queuedUpTo()
     const missed = engine.stream
-      .read<BoardEntry>('e/')
-      .filter(({ id, sequence }) => engine.stream.isOwn(id) && sequence > from)
+      .read<BoardEntry>('e/', from)
+      .filter(({ id }) => engine.stream.isOwn(id))
       .map(({ sequence, entry }) => ({ ...entry, seq: sequence }))
     if (log !== undefined && missed.length > 0) await queueWakes(log, missed, (await inbox.heard(log, missed)).filter(({ actor }) => !inbox.isPaused(actor)))
     isBehind = false
@@ -368,7 +368,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     await engine.open()
     engine.startPictures()
     await inbox.open()
-    if (options.database.getLocal(queuedSeq) === null) options.database.putLocal(queuedSeq, Math.max(0, ...engine.stream.read('e/').map(({ sequence }) => sequence)))
+    if (options.database.getLocal(queuedSeq) === null) options.database.putLocal(queuedSeq, options.database.info().sequence)
     else void queuePosts(catchUp)
     for (const { actor, until } of inbox.pauses()) holdPause(actor, until)
     for (const { actor, thread, until } of inbox.snoozes()) holdSnooze(actor, thread, until)
