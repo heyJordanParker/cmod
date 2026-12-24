@@ -486,6 +486,34 @@ test("a test states which devices run its program's copies, and devices() lists 
   expect(heard).toEqual(['devbox POST /search?q=retry {"limit":3}', 'here GET /health'])
 })
 
+test("ready({ device }) asks for the address of a device's copy once when it names that device by its id, and again for its name, for this computer, and after a failed ask", async () => {
+  let handle: Program | undefined
+  const tested = testMod(
+    defineMod({
+      name: 'recall',
+      setup(mod) {
+        handle = mod.use(program({ command: ['recall'], isService: true }))
+      },
+    }),
+    {
+      programs: [
+        { program: 'recall', fetch: () => ({ status: 200, text: 'here' }) },
+        { program: 'recall', device: { id: 'devbox-id', name: 'devbox' }, fetch: () => ({ status: 200, text: 'devbox' }) },
+      ],
+    },
+  )
+  await tested.start()
+  const running = (await handle?.devices()) ?? []
+  const here = running.find((each) => each.name !== 'devbox')?.id ?? ''
+
+  const byId = [await handle?.ready({ device: 'devbox-id' }), await handle?.ready({ device: 'devbox-id' }), await handle?.ready({ device: 'devbox-id' })]
+  const byName = [await handle?.ready({ device: 'devbox' }), await handle?.ready({ device: 'devbox' })]
+  const local = [await handle?.ready({ device: here }), await handle?.ready({ device: here })]
+  const failed = [await handle?.ready({ device: 'nowhere' }).catch((error: Error) => error.message), await handle?.ready({ device: 'nowhere' }).catch((error: Error) => error.message)]
+
+  expect([byId[1] === byId[0], byId[2] === byId[0], byName[1] === byName[0], local[1] === local[0], failed]).toEqual([true, true, false, false, ['cmod reaches no device nowhere.', 'cmod reaches no device nowhere.']])
+})
+
 test('two isService programs with one executable in a mod throw at mod.use, so the computer runs one copy', async () => {
   const tested = testMod(
     defineMod({
