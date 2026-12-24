@@ -9,6 +9,7 @@ import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEve
 import { aliasOfRoot } from '../src/board/aliases.js'
 import { claimFile } from '../src/board/claims.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
+import { runInShell, sessionShells } from '../src/board/schedules.js'
 import { openStore, type Database, type Store } from '../src/database.js'
 import { boardDatabase, createStream, deviceOfKey } from '../src/board/stream.js'
 import { deviceWaitMs, openBoard, readBoard, type BoardOptions, type BoardPeer, type BoardRepository, type BoardSessions } from '../src/board/route.js'
@@ -2016,6 +2017,14 @@ test("a run schedule posts what its command printed at each send, and keeps the 
   expect(ran).toEqual(['cat loop.md in /work'])
   expect(await repliesOf(board, root.id)).toEqual(['loop.md says: fix the flaky test\n'])
   expect(await readFile(join(store, 'schedules', made.id, '0.log'), 'utf8')).toBe('loop.md says: fix the flaky test\n')
+})
+
+test('the shell of a schedule counts as the session that owns the schedule while its command runs', async () => {
+  const ran = runInShell('true', tmpdir(), 10_000, 'planner')
+  const during = [...sessionShells.values()]
+  await ran
+
+  expect([during.map(String), [...sessionShells.values()].map(String)]).toEqual([['planner'], []])
 })
 
 test("a run schedule whose command prints nothing posts nothing and counts a skipped send, as cron mails nothing for a job that prints nothing, and a failing run still posts its exit", async () => {

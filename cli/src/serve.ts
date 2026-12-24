@@ -42,7 +42,8 @@ import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { keptWhenListFailed, runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
 import { stepNotes, timedStep, workLine } from './worklog.js'
-import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTerminal } from './process.js'
+import { sessionShells } from './board/schedules.js'
+import { capture, cmodArgv, environmentOf, isAlive, isTypedInto, parentPids, spawn, terminalOf, writeToTerminal } from './process.js'
 import { tearDownEndedDevelopmentMods } from './development-mods.js'
 import { hasExited, programsFolder, stopCopy } from './program.js'
 import { heldCmodVersion, startTime } from './store.js'
@@ -1013,8 +1014,9 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         }
         return null
       },
-      async starter(pid) {
-        const pids = new Map(running.map((entry) => [entry.pid, entry.session]))
+      async starter(pid, registered) {
+        await refreshForRead()
+        const pids = new Map([...(registered ?? []), ...running.map((entry) => [entry.pid, entry.session] as const), ...sessionShells])
         const parents = await parentPids()
         for (let each = parents.get(pid), steps = 0; each !== undefined && each > 1 && steps < 64; each = parents.get(each), steps += 1) {
           const session = pids.get(each)
@@ -1024,7 +1026,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
           const session = pids.get(each)
           if (session !== undefined) return session
         }
-        return undefined
+        const parent = parents.get(pid)
+        if (parent === undefined) return undefined
+        const carried = await carriedBy(pid)
+        return carried === undefined || (await isTypedInto(parent)) ? undefined : carried
       },
       ended,
       async remove(session, context, registeredSession) {
@@ -1160,6 +1165,14 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     if (names.length !== 1 || name === undefined) throw new Error(`The export files come from ${names.join(' and ')}, and cmod reads the files of one harness at a time.`)
     return harnessNamed(localHarnesses, name)
   }
+  const carriedBy = async (pid: number): Promise<SessionId | undefined> => {
+    const listed = running.find((entry) => entry.pid === pid)
+    if (listed !== undefined) return listed.carries === undefined ? undefined : sessionOfNative(listed.carries)
+    const variables = (await Promise.all((await localHarnesses()).map((harness) => harness.capabilities()))).flatMap(({ sessionVariable }) => (sessionVariable === undefined ? [] : [sessionVariable]))
+    const environment = variables.length === 0 ? '' : await environmentOf(pid)
+    const carried = variables.map((variable) => new RegExp(`(?:^|[\\s\\0])${variable}=([^\\s\\0]+)`).exec(environment)?.[1]).find((value) => SessionId.is(value))
+    return carried === undefined ? undefined : SessionId.parse(carried)
+  }
   const summaryOf = (each: Running) => ({ status: JSON.stringify([each.status, each.waitingFor]), name: each.title })
   let known = new Map<SessionId, ReturnType<typeof summaryOf>>()
   const runningListeners = new Set<() => void>()
@@ -1167,6 +1180,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const settled = () => Promise.all([harnessesStarted, hearing])
   const readWaiters: (() => void)[] = []
   const readRunning = (next: readonly Running[], heard: readonly Running[]) => {
+    const pidsBefore = new Set(running.map((each) => each.pid))
     listedByHarness = new Set(next.map((each) => each.session))
     launches = records.launches().map((each) => {
       const listed = each.listedAt === undefined ? heard.find((entry) => entry.session === each.session && (each.pid === undefined || entry.pid === each.pid)) : undefined
@@ -1192,6 +1206,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       if (before === undefined || after === undefined) {
         if (after === undefined) forgetSession(session)
         routing.changed({ session, part: 'running' })
+        const listed = before === undefined ? running.find((each) => each.session === session) : undefined
+        if (listed !== undefined && !pidsBefore.has(listed.pid) && records.launchOf(session) === undefined) void routing.started(session, listed.pid).catch((error: unknown) => report('found no session that started a session', error))
         continue
       }
       if (before.status !== after.status) routing.changed({ session, part: 'status' })

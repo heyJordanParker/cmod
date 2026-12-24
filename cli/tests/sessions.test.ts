@@ -242,6 +242,55 @@ test.concurrent('cmod sessions list and search with --timeout 1s leave out a ses
   expect([searched.exitCode, searched.stderr]).toEqual([0, `${JSON.stringify({ skipped: [{ device: device.name, reason: 'timeout' }] })}\n`])
 })
 
+const printedPid = async (child: { readonly stdout: ReadableStream<Uint8Array> }) => Number(new TextDecoder().decode((await child.stdout.getReader().read()).value).trim())
+
+const started = () => ({ id: 'bg-1', title: 'Walk', openedBy: '', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true })
+
+test.concurrent('a script under a session starts that session\'s background task with the session variable unset, so does a command that only carries the variable, and a command a person types into an interactive shell starts none', async () => {
+  const { home, acted, stop } = await servedSessions({ planner: { startBackgroundTask: started } }, { isFake: true })
+  const env = { ...environment(home), ...outside }
+  const agent = spawned(['sh', '-c', 'read go; "$0" sessions start "Walk." --title Walk; exit $?', cmodBinary], { cwd: home, env, stdin: 'pipe', stdout: 'pipe' })
+  await fakeRunning(home, { planner: { pid: agent.pid } })
+  void agent.stdin.write('go\n')
+  void agent.stdin.end()
+  const walked = [await agent.exited, await new Response(agent.stdout).text()]
+  const carried = await cmodWith(home, { ...outside, CMOD_FAKE_SESSION: 'planner' }, 'sessions', 'start', 'Carried.', '--title', 'Carried')
+  const person = spawned(['sh', '-i'], { cwd: home, env: { ...env, CMOD_FAKE_SESSION: 'planner' }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+  void person.stdin.write(`"${cmodBinary}" task start "Typed." --title Typed\nexit\n`)
+  void person.stdin.end()
+  const typed = await new Response(person.stderr).text()
+  stop()
+
+  expect([walked, carried.exitCode, carried.stderr]).toEqual([[0, 'bg-1  Walk\n'], 0, ''])
+  expect(acted).toEqual([
+    ['planner', 'startBackgroundTask', { prompt: 'Walk.', title: 'Walk', isBackground: true }],
+    ['planner', 'startBackgroundTask', { prompt: 'Carried.', title: 'Carried', isBackground: true }],
+  ])
+  expect(typed).toContain('cmod task: cmod task start runs inside a session, whose task it starts, and cmod serve finds none that started this command.\n')
+})
+
+test.concurrent('a session cmod hears only from its harness lists under the session whose process is above its own, or under the one it carries unless a person typed it into an interactive shell', async () => {
+  const { home, stop } = await servedSessions({}, { isFake: true })
+  const env = environment(home)
+  const agent = spawned(['sh', '-c', 'sleep 60 & echo $!; wait'], { env, stdout: 'pipe' })
+  const tmuxed = spawned(['sleep', '60'])
+  const person = spawned(['sh', '-i'], { env, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' })
+  void person.stdin.write("sh -c 'echo $$; exec sleep 60'\n")
+  void person.stdin.flush()
+  const [below, typed] = [await printedPid(agent), await printedPid(person)]
+  await fakeRunning(home, { planner: { pid: agent.pid } })
+  const carries = { harness: 'fake', id: 'planner' }
+  await fakeRunning(home, { below: { pid: below }, typed: { pid: typed, carries }, carried: { pid: tmuxed.pid, carries } })
+  const parents = async () => Object.fromEntries((JSON.parse((await cmodWith(home, outside, 'sessions', 'list', '--running', '--every-project', '--json')).stdout) as { readonly id: string; readonly parent?: string }[]).map((session) => [session.id, session.parent]))
+  let listed = await parents()
+  for (let asked = 0; asked < 40 && (listed['below'] === undefined || listed['carried'] === undefined); asked += 1) listed = await parents()
+  stop()
+  process.kill(below)
+  process.kill(typed)
+
+  expect(listed).toEqual({ planner: undefined, below: 'planner', typed: undefined, carried: 'planner' })
+})
+
 test.concurrent('cmod sessions start hands --harness, each --metadata entry, and every flag start does not know, in camelCase, to this session\'s background task, harnesses lists the harness of every cmod/Harness provider, and an entry name no mod could have starts nothing', async () => {
   const { home, acted, stop } = await servedSessions({ planner: { startBackgroundTask: () => ({ id: 'codex-1', title: 'Upgrade', openedBy: '', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true }) } })
   await writeFiles(home, { 'codex.ts': codexProgram, 'bin/codex-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/codex.ts"\n` })
@@ -492,10 +541,10 @@ test.concurrent('cmod sessions refuses an empty session id, and a fork with no p
 test.concurrent("cmod sessions end stops a session no cmod plugin holds yet, a background one with claude stop and any other with SIGTERM to its Claude Code", async () => {
   const background = '515854d9-0c1a-4f2e-9d3b-6a7e8f901234'
   const { home, servePid, stop } = await servedSessions({})
-  const worker = spawned(['sleep', '60'])
+  const [holder, worker] = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
   await writeFiles(home, {
     'bin/claude': '#!/bin/sh\n[ "$1" = stop ] || exit 1\nholder=$(/bin/ps -o ppid= -p "$PPID" | tr -d \' \')\nprintf \'%s\\n\' "$(/bin/ps -o ppid= -p "$holder" | tr -d \' \')" "$@" > "$HOME/stopped"\nrm "$HOME/.claude/sessions/1.json"\necho "stopped $2"\n',
-    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: background, cwd: home, procStart: await procStartOf(process.pid), kind: 'bg', jobId: '515854d9' }),
+    '.claude/sessions/1.json': JSON.stringify({ pid: holder.pid, sessionId: background, cwd: home, procStart: await procStartOf(holder.pid), kind: 'bg', jobId: '515854d9' }),
     '.claude/sessions/2.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await procStartOf(worker.pid), kind: 'interactive' }),
   })
 

@@ -63,6 +63,7 @@ export const conversationMethods = {
   currentSession: 'cmod:currentSession',
   harnesses: 'cmod:harnesses',
   start: 'cmod:start',
+  starter: 'cmod:starter',
 } as const
 
 export type ToldMetadata = SessionMetadata & Pick<SessionData, 'roles' | 'roleSettings'> & { readonly session: SessionId; readonly agent?: string }

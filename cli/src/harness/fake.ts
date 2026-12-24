@@ -11,7 +11,7 @@ import { cmodArgv, isAlive } from '../process.js'
 
 export const fakeHarness = HarnessId.parse('fake') as HarnessId & 'fake'
 
-export const capabilities: HarnessCapabilities = { harness: fakeHarness, canFork: false, canResume: true }
+export const capabilities: HarnessCapabilities & { readonly sessionVariable: string } = { harness: fakeHarness, canFork: false, canResume: true, sessionVariable: 'CMOD_FAKE_SESSION' }
 
 const statuses: readonly unknown[] = ['starting', 'ready', 'running', 'waiting', 'stopped', 'error'] satisfies ProcessStatus[]
 
@@ -26,6 +26,7 @@ type FakeSession = {
   readonly startedAt: string
   readonly waitingFor?: string
   readonly hasBackgroundWork?: boolean
+  readonly carries?: HarnessRunning['native']
 }
 
 export function fakeFolder(): string {
@@ -47,7 +48,7 @@ function readSession(path: string): FakeSession | undefined {
     throw error
   }
   const isValid = (each: unknown): each is Record<string, unknown> => isObject(each) && NativeId.is(each['native']) && typeof each['cwd'] === 'string' && statuses.includes(each['status']) && typeof each['startedAt'] === 'string' && (each['pid'] === undefined || typeof each['pid'] === 'number') && (each['title'] === undefined || typeof each['title'] === 'string') && (each['waitingFor'] === undefined || typeof each['waitingFor'] === 'string') && (each['hasBackgroundWork'] === undefined || typeof each['hasBackgroundWork'] === 'boolean')
-  if (!isValid(row)) throw new Error(`${path} is not a fake harness session: it holds { native, cwd, status, startedAt } and may hold title, pid, waitingFor, and hasBackgroundWork, with status one of ${statuses.join(', ')}.`)
+  if (!isValid(row)) throw new Error(`${path} is not a fake harness session: it holds { native, cwd, status, startedAt } and may hold title, pid, waitingFor, hasBackgroundWork, and carries, with status one of ${statuses.join(', ')}.`)
   if (!path.endsWith(`/${row['native']}.json`)) throw new Error(`${path} names the session ${String(row['native'])}, so it must be called ${String(row['native'])}.json.`)
   return row as unknown as FakeSession
 }
@@ -78,6 +79,7 @@ export function list(): HarnessRunning[] {
       ...(session.status === 'waiting' && session.waitingFor !== undefined ? { waitingFor: { dialog: session.waitingFor } } : {}),
       cwd: session.cwd,
       ...(session.title === undefined ? {} : { title: session.title }),
+      ...(session.carries === undefined ? {} : { carries: session.carries }),
       isHosted: true,
     }))
 }

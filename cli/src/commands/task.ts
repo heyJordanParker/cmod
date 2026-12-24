@@ -7,8 +7,8 @@ import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversatio
 import { givenMetadataOf } from '../claude.js'
 import { harnessFieldsOf } from '../launch.js'
 import { startingHere } from '../lookup.js'
-import { withScript, withServe } from '../script.js'
-import { SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
+import { starterOfThisCommand, withScript, withServe } from '../script.js'
+import { SubagentId } from '@cmodjs/core/src/ids.js'
 
 export const summary = 'Start a task in a new background Claude Code session, or stop one.'
 
@@ -18,9 +18,9 @@ export const help = `Usage: cmod task start <prompt> --title <title> [--clone [-
 Start a subagent in a new background Claude Code session, for the sessions.start
 a mod writes with parent.
 
-The subagent belongs to the session this command runs in, which Claude Code names
-in CLAUDE_CODE_SESSION_ID. The new session starts fresh on the prompt, or with
---clone on a fork of that session's conversation, or with --from of another
+The subagent belongs to the session this command runs in, which cmod serve finds
+as it finds the starter of cmod sessions start. The new session starts fresh on
+the prompt, or with --clone on a fork of that session's conversation, or with --from of another
 session's, which cmod writes as a new transcript: the whole conversation, or with
 --at its first message through the message with that id, and nothing after it.
 The copied session is only the fork's source: it gets no mail of the task. --agent and --model pick the agent
@@ -75,14 +75,16 @@ export async function run(argv: string[]): Promise<number> {
   const handed = { ...fields, ...(values.agent === undefined ? {} : { agentType: values.agent }), ...(values.model === undefined ? {} : { model: values.model }) }
   if (values.at !== undefined && !values.clone) throw new Error('cmod task start --at takes --clone, because it names the last message of the fork.')
   if (values.from !== undefined && !values.clone) throw new Error('cmod task start --from takes --clone, because it names the session the fork copies.')
-  const given = process.env['CLAUDE_CODE_SESSION_ID']
-  if (given === undefined || given === '') throw new Error('cmod task start runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.')
-  const session = SessionId.parse(given)
   const cwd = resolve(values.cwd ?? process.cwd())
   const metadata = givenMetadataOf(values.metadata, 'cmod task start')
-  const fork = values.clone ? { source: values.from === undefined ? session : await startingHere(values.from), ...(values.at === undefined ? {} : { at: values.at }) } : undefined
-  const asked = { harness: values.harness ?? claudeCodeHarness, title, prompt, cwd, ...handed, parent: session, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }), ...(fork === undefined ? {} : { fork }) }
-  const opened = await withScript('task', cwd, (script) => (script.serve(sessionsInterface) as { start(task: unknown): Promise<SessionData> }).start(asked))
+  const from = values.from === undefined ? undefined : await startingHere(values.from)
+  const { opened, fork } = await withScript('task', cwd, async (script) => {
+    const session = await starterOfThisCommand(script)
+    if (session === undefined) throw new Error('cmod task start runs inside a session, whose task it starts, and cmod serve finds none that started this command.')
+    const fork = values.clone ? { source: from ?? session, ...(values.at === undefined ? {} : { at: values.at }) } : undefined
+    const asked = { harness: values.harness ?? claudeCodeHarness, title, prompt, cwd, ...handed, parent: session, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }), ...(fork === undefined ? {} : { fork }) }
+    return { opened: await (script.serve(sessionsInterface) as { start(task: unknown): Promise<SessionData> }).start(asked), fork }
+  })
   const started: TaskData = { id: SubagentId.parse(opened.id), title: opened.title, ...(values.agent === undefined ? {} : { agentType: values.agent }), ...(values.model === undefined ? {} : { model: values.model }), openedBy: '', openedAt: opened.startedAt, isBackground: true, ...(fork === undefined ? {} : { forkedFrom: fork.source }) }
   process.stdout.write(values.json ? `${JSON.stringify(started)}\n` : `${started.id}  ${started.title}\n`)
   return 0

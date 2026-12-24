@@ -665,8 +665,9 @@ test.concurrent('a session started in a plain terminal and quit while cmod serve
 test.concurrent('a session that told cmod its profile resumes on it, starts its agents and a fork of it on it, and cmod sessions list --running shows the ones running there', async () => {
   const profile = '.claude/profiles/next'
   const home = await servedFiles(await temporaryHome())
-  const onIt = JSON.stringify({ pid: process.pid, sessionId: 'onit', cwd: project(home), kind: 'interactive', entrypoint: 'cli' })
+  const onIt = JSON.stringify({ pid: spawned(['sleep', '60']).pid, sessionId: 'onit', cwd: project(home), kind: 'interactive', entrypoint: 'cli' })
   await writeFiles(home, { [`${projectFolder(home)}/onit.jsonl`]: transcript('onit', project(home)), [`${profile}/sessions/2.json`]: onIt })
+  await rm(join(home, '.claude/sessions/1.json'))
   const { act, mailChanges, stop } = await servedHome({}, home)
   const nextMailChange = await mailChanges('ended')
   const child = '11111111-2222-4333-8444-555555555555'

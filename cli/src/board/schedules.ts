@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 import type { BoardMessage } from '@cmodjs/core/src/mod.js'
 import { nextCron, parseCron, type Cron } from './cron.js'
 import { attachmentsOf, type LocalBoard } from './engine.js'
@@ -481,11 +482,15 @@ export function createScheduler(options: SchedulerOptions) {
   }
 }
 
+export const sessionShells = new Map<number, SessionId>()
+
 export async function runInShell(command: string, folder: string, limitMs: number, session?: string): Promise<Ran> {
   const { CLAUDE_CODE_SESSION_ID: _, ...env } = process.env
   const child = Bun.spawn([process.env['SHELL'] ?? '/bin/sh', '-lc', command], { cwd: folder, env: session === undefined ? env : { ...env, CLAUDE_CODE_SESSION_ID: session }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+  if (session !== undefined && SessionId.is(session)) sessionShells.set(child.pid, session)
   const timer = setTimeout(() => child.kill('SIGKILL'), limitMs)
   const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
   clearTimeout(timer)
+  sessionShells.delete(child.pid)
   return { exit, output: stderr === '' ? stdout : `${stdout}${stdout.endsWith('\n') || stdout === '' ? '' : '\n'}${stderr}` }
 }

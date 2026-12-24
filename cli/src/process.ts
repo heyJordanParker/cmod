@@ -1,6 +1,8 @@
 import { closeSync, constants, openSync, writeSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { parseEvent, type RunnerEvent } from '@cmodjs/core/src/records.js'
+import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 
 export function currentSession(env: Readonly<Record<string, string | undefined>>): SessionId | undefined {
   const id = env['CLAUDE_CODE_SESSION_ID']
@@ -142,6 +144,30 @@ export async function parentPids(): Promise<ReadonlyMap<number, number>> {
     const [pid, parent] = line.trim().split(/\s+/).map(Number)
     return pid !== undefined && parent !== undefined && Number.isInteger(pid) && Number.isInteger(parent) ? [[pid, parent] as const] : []
   }))
+}
+
+const interactiveShells: readonly string[] = ['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'tcsh', 'csh']
+
+async function hasTerminals(pid: number): Promise<boolean> {
+  const isLinux = process.platform === 'linux'
+  const { stdout } = await capture(isLinux ? ['readlink', `/proc/${pid}/fd/0`, `/proc/${pid}/fd/2`] : ['/usr/sbin/lsof', '-a', '-p', String(pid), '-d', '0,2', '-Fn'])
+  const files = stdout.split('\n').flatMap((line) => (isLinux ? [line.trim()] : line.startsWith('n') ? [line.slice(1)] : [])).filter((file) => file !== '')
+  return files.length === 2 && files.every((file) => /^\/dev\/(tty|pts\/)/.test(file))
+}
+
+export async function isTypedInto(pid: number): Promise<boolean> {
+  const { stdout } = await capture(['/bin/ps', '-o', 'args=', '-p', String(pid)])
+  const [program = '', ...words] = stdout.trim().split(/\s+/)
+  if (!interactiveShells.includes(program.replace(/^-/, '').split('/').at(-1) ?? '')) return false
+  const flags = words.filter((word) => /^-[a-zA-Z]+$/.test(word)).map((word) => word.slice(1))
+  if (flags.some((flag) => flag.includes('i'))) return true
+  if (flags.some((flag) => flag.includes('c')) || words.some((word) => !word.startsWith('-') && !word.startsWith('+'))) return false
+  return hasTerminals(pid)
+}
+
+export async function environmentOf(pid: number): Promise<string> {
+  if (process.platform === 'linux') return readFile(`/proc/${pid}/environ`, 'utf8').catch(ifMissing(''))
+  return (await capture(['/bin/ps', '-E', '-ww', '-o', 'command=', '-p', String(pid)])).stdout
 }
 
 export function isAlive(pid: number): boolean {
