@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [35.2.0] - 2026-12-24
+
+### Added
+
+- A post you correct by editing it reaches each agent that already got it, with the new words. A message that still waits for its agent takes them instead, so the agent reads only those.
+
+### Fixed
+
+- A prompt no longer waits for cmod to check the time of every rules file when no rule changed.
+
 ## [35.1.0] - 2026-12-24
 
 ### Added

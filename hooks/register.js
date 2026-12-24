@@ -617,7 +617,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "35.1.0";
+var coreVersion = "35.2.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -14194,7 +14194,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-bP4Tkr/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-x4f9ku/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14629,7 +14629,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-bP4Tkr/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-x4f9ku/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14819,7 +14819,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-bP4Tkr/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-x4f9ku/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15168,7 +15168,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-bP4Tkr/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-x4f9ku/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15675,10 +15675,13 @@ var cmodPlugin = defineMod({
     };
     const startWatching = () => void watchIfLinked().catch((error) => report({ id: "watch", message: "Could not read which mods are linked", error }));
     startWatching();
+    let ruleChanges = 0;
     engineOf(mod).onStoreChange((part) => {
       const isAll = part === undefined;
-      if (isAll || part === "plugins" || part === "links")
+      if (isAll || part === "plugins" || part === "links") {
+        ruleChanges += 1;
         startWatching();
+      }
       if (isAll || part === "pluginsOff")
         followPluginsOff();
       if (isAll || part === "buildFailures")
@@ -15687,6 +15690,7 @@ var cmodPlugin = defineMod({
       Promise.all(reads).catch((error) => report({ id: "store", message: "Could not read the cmod store again", error }));
     });
     settings.onChange({ source: "user" }, () => checkChanges());
+    settings.onChange(() => void (ruleChanges += 1));
     sessions.current.onPrompt(() => checkChanges());
     const tearDown = async (name) => {
       const { exitCode, stdout, stderr } = await process.run(["cmod", "teardown", name, "--events"], { timeoutMs: longestMs });
@@ -15730,15 +15734,13 @@ var cmodPlugin = defineMod({
       launch = e.source;
       return next(e);
     });
-    const changedAt = async (paths) => Promise.all(paths.map(async (path) => (await claude.fs.stat(path).catch(ifMissing(undefined)))?.mtimeMs ?? 0));
     const followRules = async () => {
       const project = await claude.session.root();
-      if (synced?.project === project && (await changedAt(synced.watched)).join(",") === synced.stamp)
+      const state = JSON.stringify([project, ruleChanges, (await claude.settings.read())["enabledPlugins"] ?? null]);
+      if (state === synced)
         return [];
-      const startedAt = await claude.clock.now();
       const result = JSON.parse(await runCmod(claude, ["rules", "sync", "--project", project, "--plugin", claude.plugin.root, "--json"], await claude.session.id()));
-      const times = await changedAt(result.watched);
-      synced = { project, watched: result.watched, stamp: times.some((at) => at >= startedAt - 1000) ? "" : times.join(",") };
+      synced = state;
       return rulesNotes(result);
     };
     const rulesNotes = (result) => {
@@ -15901,7 +15903,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-bP4Tkr/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-x4f9ku/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
