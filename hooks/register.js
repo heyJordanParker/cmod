@@ -616,7 +616,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "34.2.0";
+var coreVersion = "34.3.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1129,6 +1129,9 @@ function attachedPathOf(text) {
 }
 // node_modules/@cmodjs/core/session/context/turn/message/notice.js
 var Notice = "notice";
+// node_modules/@cmodjs/core/artifacts.js
+var artifactHeightScript = "Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height,document.body.getBoundingClientRect().bottom+parseFloat(getComputedStyle(document.body).marginBottom)))";
+var sizeScript = `(()=>{const send=(message)=>parent.postMessage(message,'*');window.artifact={reply:(text)=>send({type:'artifact.reply',text:String(text)})};const size=()=>send({type:'artifact.size',height:${artifactHeightScript}});addEventListener('load',size);new ResizeObserver(size).observe(document.documentElement)})()`;
 // node_modules/@cmodjs/core/references.js
 var monthLength = 30 * 86400000;
 // node_modules/@cmodjs/core/runtime/deadline.js
@@ -3080,6 +3083,21 @@ function base64Of(bytes) {
 function bytesOf(base64) {
   const text = atob(base64);
   return Uint8Array.from(text, (character) => character.charCodeAt(0));
+}
+
+// node_modules/@cmodjs/core/runtime/artifacts.js
+function createModArtifacts({ served, session, isPersonActing }) {
+  const writer = async () => isPersonActing() ? null : await session();
+  return {
+    publish: async ({ data, name }, options) => served().artifactPublish(await writer(), { data: base64Of(data), name, ...options }),
+    get: (id) => ({
+      read: async (options) => (await served().artifactRead(await session(), id, options)).text,
+      versions: async () => served().artifactVersions(await session(), id),
+      delete: async () => void await served().artifactDelete(await writer(), id)
+    }),
+    list: async () => served().artifacts(await session()),
+    onPublish: (listener) => served().onEvent({ type: "artifact.published" }, (event) => listener({ id: event.payload["id"], title: event.payload["title"], type: event.payload["type"], version: event.payload["version"] }))
+  };
 }
 
 // node_modules/@cmodjs/core/runtime/metadata.js
@@ -10497,6 +10515,11 @@ ${String(asked.input.session)}`, asked);
     async told() {
       await told?.();
     },
+    touch() {
+      runtime?.redraw.touch();
+      if (mod !== undefined)
+        engineOf(mod).parts?.touch();
+    },
     async start(claudeCalls, read) {
       if (runtime !== undefined)
         return;
@@ -10798,6 +10821,7 @@ async function createMod(definition, runtime) {
         return listener({ session: SessionId.parse(session) });
       })
     },
+    artifacts: createModArtifacts({ served: () => provided.serveProvider(boardInterface), session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
     board: createModBoard({ served: () => provided.serveProvider(boardInterface), session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
     mods: {
       isLoaded: async (name) => await claude.cmod.call({ to: cmodPluginName, method: loadedMethod, input: { name } }) === true
@@ -11264,7 +11288,7 @@ function createModRuntime(session, definition, ui, parts = {}) {
   };
   const handler = Object.assign(handle, { failed });
   const names = [...Object.keys(harnessEvents), "client"];
-  return Object.fromEntries(names.map((name) => [name, handler]));
+  return Object.assign(Object.fromEntries(names.map((name) => [name, handler])), { touch: () => lifecycle.touch() });
 }
 
 // node_modules/@cmodjs/core/runtime/conversations.js
@@ -13616,6 +13640,10 @@ function startMod($, eventInput, passOn) {
 function routeToMod(_$, eventInput, passOn) {
   return recordHook(passOn.event, () => performance.now(), (timed) => handlerOf(passOn.event)(passOn.event, eventInput, timed(passOn)));
 }
+function touchedByPress(_$, eventInput, passOn) {
+  runtime.touch();
+  return passOn(eventInput);
+}
 function routeFailure(_$, eventInput, passOn) {
   return handlerOf(passOn.event).failed(passOn.event, eventInput, passOn);
 }
@@ -13652,6 +13680,7 @@ function registerCmodPlugin(addHook, definition, options, drawing = {}) {
   addHook("turn.start", routeToMod).catch(routeFailure);
   addHook("turn.step", hearStep);
   addHook("turn.complete", routeToMod).catch(routeFailure);
+  addHook("ui.press", { plugin: "*" }, touchedByPress);
 }
 function registerHooks(addHook, definition, options, serve) {
   permissionCheck = undefined;
@@ -14199,7 +14228,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zxdS4t/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-MDFmZC/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14634,7 +14663,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zxdS4t/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-MDFmZC/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14824,7 +14853,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zxdS4t/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-MDFmZC/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15173,7 +15202,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zxdS4t/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-MDFmZC/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15906,7 +15935,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-zxdS4t/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-MDFmZC/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

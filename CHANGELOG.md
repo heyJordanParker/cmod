@@ -4,6 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [34.3.0] - 2026-12-24
+
+### Added
+
+- Artifacts, small live pages an agent publishes once and keeps current, for apps to draw beside its text. No app draws them yet. `cmod artifacts publish <file>` or `artifacts.publish` publishes an `.html` or `.md` file, and `--to <id>` publishes it again as the next version of the same artifact. `--from <n>` refuses a publish built on an older version. A picture of the computer that the page names is stored inside it.
+- `![title](artifact:<id>)` places an artifact in a post or a reply. `cmod board read --text <word>` finds a post by the words of the artifact it places.
+- `cmod artifacts read <id> [--version <n>]` and `artifacts.get(id).read` read any version from any of the person's computers. A page stays on the computer that published it, so a read fails with that computer's name while it is off.
+- `cmod artifacts preview <file>` shows a page as a picture, with its height and the errors it threw, before it is published.
+- For an app that draws artifacts: `artifactsIn(markdown)` finds the ones a text places, a message's `artifacts` holds each one's id, title, type, and version, and `artifacts.onPublish` hears each new version. `artifactPage(html, theme)` gives a page the app's colors, `artifact.reply(text)` for its buttons, and a message with its height.
+
+### Fixed
+
+- A press on something another mod drew counts as use of the session, so its lines keep their pace while a person only presses, such as to open a block in a reply.
+
 ## [34.2.0] - 2026-12-24
 
 ### Added
