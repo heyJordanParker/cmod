@@ -34,6 +34,7 @@ async function marketplaceHome(plugins: Record<string, Record<string, string>>):
     'market/.claude-plugin/marketplace.json': JSON.stringify({ name: 'market', owner: { name: 'test' }, plugins: [...Object.keys(plugins), 'cmod'].map((name) => ({ name, source: `./${name}` })) }),
     'available/cmod@cmod': cmodPlugin,
     'installed/cmod@cmod': cmodPlugin,
+    'cmod-market/.claude-plugin/marketplace.json': JSON.stringify({ name: 'cmod', owner: { name: 'test' }, plugins: [{ name: 'cmod', source: './cmod' }] }),
     'setup/bootstrap.sh': bootstrap,
   }
   for (const [name, pluginFiles] of Object.entries(plugins)) {
@@ -48,7 +49,7 @@ case "$*" in
     printf '['
     for entry in "$HOME"/installed/*@*; do [ -f "$entry" ] && printf '%s%s' "$separator" "$(cat "$entry")" && separator=','; done
     echo ']' ;;
-  "plugin marketplace list --json") echo '${JSON.stringify([{ name: 'market', source: 'directory', path: market, repo: 'owner/market', installLocation: market }])}' ;;
+  "plugin marketplace list --json") echo '${JSON.stringify([{ name: 'market', source: 'directory', path: market, repo: 'owner/market', installLocation: market }, { name: 'cmod', source: 'github', repo: 'heyJordanParker/cmod', installLocation: join(home, 'cmod-market') }])}' ;;
   "plugin marketplace add "*) ;;
   "plugin install "*" --json") cp "$HOME/available/$3" "$HOME/installed/$3" && echo '{"outcome":"ok","message":"${claudeCodeLine}"}' ;;
   "plugin uninstall "*" --json") rm "$HOME/installed/$3" && echo '{"outcome":"ok"}' ;;
@@ -116,7 +117,7 @@ test('install <name> names the fix when Claude Code holds no such plugin', async
   const result = await cmod(home, 'install', 'demo@nowhere')
 
   expect(result.exitCode).toBe(1)
-  expect(result.stderr).toBe('cmod install: Claude Code holds no plugin named demo@nowhere. Install one from <owner/repo>, a path such as ./demo, or demo@<marketplace> of a marketplace Claude Code has added. cmod list shows every plugin.\n')
+  expect(result.stderr).toBe('cmod install: Claude Code holds no plugin named demo@nowhere, and has added no marketplace that demo@nowhere names.\n')
 })
 
 test('cmod install <name> of a linked plugin says it is linked, and asks Claude Code to install nothing', async () => {
@@ -197,7 +198,7 @@ test('install <path> of a marketplace with several mods names them, and installs
   const asked = await cmod(home, 'install', market)
 
   expect(asked.exitCode).toBe(1)
-  expect(asked.stderr).toBe(`cmod install: ${market} lists several plugins: demo, other. Name the one to install after it, such as cmod install ${market} demo.\n`)
+  expect(asked.stderr).toBe(`cmod install: ${market} lists several plugins: demo, other. Name the one to install.\n`)
 
   const chosen = await cmod(home, 'install', market, 'other')
 
@@ -215,7 +216,7 @@ test('install <path> of a marketplace with more than 10 plugins names the first 
 
   expect(asked.exitCode).toBe(1)
   expect(asked.stderr).toBe(
-    `cmod install: ${market} lists several plugins: plugin-1, plugin-2, plugin-3, plugin-4, plugin-5, plugin-6, plugin-7, plugin-8, plugin-9, plugin-10, and 2 more. Name the one to install after it, such as cmod install ${market} plugin-1.\n`,
+    `cmod install: ${market} lists several plugins: plugin-1, plugin-2, plugin-3, plugin-4, plugin-5, plugin-6, plugin-7, plugin-8, plugin-9, plugin-10, and 2 more. Name the one to install.\n`,
   )
 })
 
@@ -671,7 +672,7 @@ test('cmod update of a plugin whose new version adds steps installs the cmod plu
   expect(result.stdout).toContain('✔ Installed cmod@cmod into Claude Code\n')
   expect(result.stdout).toContain('✔ demo 0.2.0 is ready\n  Start Claude Code to use demo. In a session that is already open, run /reload-plugins once, so it loads the cmod plugin and demo.\n')
   expect(await readFile(join(storeOf(home), 'data/demo/runs'), 'utf8')).toBe('ran\n')
-  expect(await claudeChanges(home)).toBe('plugin update demo@market --scope user --json\nplugin marketplace list --json\nplugin marketplace add heyJordanParker/cmod\nplugin install cmod@cmod --json\n')
+  expect(await claudeChanges(home)).toBe('plugin update demo@market --scope user --json\nplugin marketplace add heyJordanParker/cmod\nplugin marketplace list --json\nplugin install cmod@cmod --json\n')
 })
 
 test('installing the cmod plugin turns on its updates, unless the person chose', async () => {

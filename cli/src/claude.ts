@@ -11,14 +11,11 @@ import { version as cmodVersion } from '../package.json'
 import { home, readJson, readText, tilde, writeAtomically } from './files.js'
 import { readPlugin, type Plugin } from './plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from './process.js'
+import { loadsIn } from './harness-client.js'
 import { configRoot, indentation, linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
 import { changeLinks, storePath, type LinksChange } from './store.js'
 
 export type InstalledPlugin = { id: string; name: string; version: string; scope: string; projectPath?: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
-
-export function loadsIn(plugin: Pick<InstalledPlugin, 'projectPath'>, folder: string): boolean {
-  return plugin.projectPath === undefined || folder === plugin.projectPath || folder.startsWith(`${plugin.projectPath}/`)
-}
 
 export type BuiltInPlugin = { id: string; name: string; enabled: boolean }
 
