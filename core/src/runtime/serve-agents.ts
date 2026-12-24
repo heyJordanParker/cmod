@@ -108,42 +108,53 @@ function answeredOf(answer: unknown, project: Project): Registered[] {
 
 const askAgainMs = 30_000
 
+export const keptAs = (project: string, profile: string | undefined): string => (profile === undefined ? project : `${profile}\n${project}`)
+
+export function registeredOn(registered: readonly Registered[], kept: string, root: string | undefined): readonly Registered[] {
+  const answered = new Set(registered.flatMap(({ mod, project }) => (project?.path === kept ? [mod] : [])))
+  return registered.flatMap((each) => {
+    if (each.project?.path === kept) return [{ ...each, project: root === undefined ? null : { path: root } }]
+    return each.project === null && !answered.has(each.mod) ? [each] : []
+  })
+}
+
 export type AgentsSources = {
-  readonly catalog: (project: string) => Catalog | Promise<Catalog>
+  readonly catalog: (project: string, profile?: string) => Catalog | Promise<Catalog>
   readonly keep: (registered: Registered) => boolean
-  readonly ask: (project: Project) => Promise<readonly unknown[]>
+  readonly ask: (project: Project, profile?: string) => Promise<readonly unknown[]>
   readonly changed: () => void
   readonly now: () => number
   readonly report: (error: unknown) => void
 }
 
-export function serveAgents({ catalog, keep, ask, changed, now, report }: AgentsSources): { readonly implementation: Implementation; askFor(project: string): Promise<void> } {
+export function serveAgents({ catalog, keep, ask, changed, now, report }: AgentsSources): { readonly implementation: Implementation; askFor(project: string, profile?: string): Promise<void> } {
   const asking = new Map<string, Promise<void>>()
   let askedAt = new Map<string, number>()
-  const askOnce = async (path: string) => {
-    const project = { path }
+  const askOnce = async (project: string, profile: string | undefined) => {
+    const kept = { path: keptAs(project, profile) }
     let isChanged = false
-    for (const answer of await ask(project)) {
+    for (const answer of await ask({ path: project }, profile)) {
       try {
-        for (const each of answeredOf(answer, project)) isChanged = keep(each) || isChanged
+        for (const each of answeredOf(answer, kept)) isChanged = keep(each) || isChanged
       } catch (error) {
         report(error)
       }
     }
     if (isChanged) changed()
   }
-  const askFor = (project: string): Promise<void> => {
+  const askFor = (project: string, profile?: string): Promise<void> => {
     if (project === '') return Promise.resolve()
     const asks = askedAt
-    const lastAt = asks.get(project)
+    const key = keptAs(project, profile)
+    const lastAt = asks.get(key)
     if (lastAt !== undefined && now() - lastAt < askAgainMs) return Promise.resolve()
     const asked =
-      asking.get(project) ??
-      askOnce(project).finally(() => {
-        asking.delete(project)
-        asks.set(project, now())
+      asking.get(key) ??
+      askOnce(project, profile).finally(() => {
+        asking.delete(key)
+        asks.set(key, now())
       })
-    asking.set(project, asked)
+    asking.set(key, asked)
     if (lastAt === undefined) return asked
     void asked.catch(report)
     return Promise.resolve()
@@ -154,9 +165,9 @@ export function serveAgents({ catalog, keep, ask, changed, now, report }: Agents
     return null
   }
   const implementation: Implementation = {
-    async list(project: string) {
-      await askFor(project)
-      const { declared: _declared, ...read } = await catalog(project)
+    async list(project: string, profile?: string) {
+      await askFor(project, profile)
+      const { declared: _declared, ...read } = await catalog(project, profile)
       return read
     },
     register: (mod: string, agents: unknown) => register({ mod, project: null, kind: 'agents', items: agentsOf(agents) }),

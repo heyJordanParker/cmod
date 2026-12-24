@@ -24,8 +24,8 @@ export const capabilities: HarnessCapabilities = { harness: claudeCodeHarness, c
 
 const sdkEntrypoint = 'sdk-cli'
 
-export function runningFolder(): string {
-  return join(configRoot(), 'sessions')
+export function runningFolder(profile?: string): string {
+  return join(profile === undefined ? configRoot() : join(homedir(), profile), 'sessions')
 }
 
 type RunningEntry = { readonly session: SessionId; readonly cwd: string; readonly pid: number; readonly entrypoint: string; readonly kind?: string; readonly jobId?: string; readonly name?: string; readonly status?: ClaudeCodeStatus; readonly waitingFor?: string; readonly statusAt?: number; readonly startedAt?: number }
@@ -39,17 +39,15 @@ let startedAsRecorded = new Map<string, boolean>()
 
 let recordNames: { readonly folder: string; readonly changedAt: bigint; readonly names: readonly string[] } | undefined
 
-function recordFiles(): readonly string[] {
-  const folder = runningFolder()
+function recordFiles(folder = runningFolder()): readonly string[] {
   const changedAt = statSync(folder, { bigint: true, throwIfNoEntry: false })?.mtimeNs
   if (changedAt === undefined) return []
   if (recordNames?.folder !== folder || recordNames.changedAt !== changedAt) recordNames = { folder, changedAt, names: readdirSync(folder).filter((name) => name.endsWith('.json')) }
   return recordNames.names
 }
 
-function runningEntries(): RunningEntry[] {
-  const folder = runningFolder()
-  const files = recordFiles()
+function runningEntries(folder = runningFolder()): RunningEntry[] {
+  const files = recordFiles(folder)
   for (const name of registryRecords.keys()) if (!files.includes(name)) registryRecords.delete(name)
   const alive = files.flatMap((name) => {
     const record = registryRecordOf(join(folder, name), registryRecords.get(name))
@@ -134,8 +132,9 @@ function startTimes(pids: readonly number[]): Map<number, string> {
   )
 }
 
-export function list(): HarnessRunning[] {
-  return runningEntries()
+export function list(profile?: string): HarnessRunning[] {
+  if (profile !== undefined && !existsSync(join(homedir(), profile))) throw new Error(`This computer has no profile ${profile}.`)
+  return runningEntries(runningFolder(profile))
     .filter((entry) => entry.entrypoint !== sdkEntrypoint)
     .map((entry): HarnessRunning => {
       const { status, hasBackgroundWork } = claudeCodeProcess(entry.status)

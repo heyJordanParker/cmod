@@ -15,6 +15,7 @@ export type SessionStarted = { readonly by?: SessionId; readonly task?: string; 
 export type SessionRecord = {
   readonly device?: SessionDevice
   readonly agentType?: string
+  readonly profile?: string
   readonly harness?: string
   readonly cwd?: string
   readonly root?: string
@@ -92,6 +93,11 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
       const found = recordOf(session)
       if (found.device?.id !== device.id || found.root !== root) change(session, (record) => ({ ...record, device: { id: device.id, name: device.name }, root }))
     },
+    profileOf: (session: SessionId): string | undefined => recordOf(session).profile,
+    keepProfile(session: SessionId, profile: string): void {
+      if (recordOf(session).profile !== profile) change(session, (record) => ({ ...record, profile }))
+    },
+    profiles: (): readonly string[] => [...new Set([...records.values()].flatMap((record) => (record.profile !== undefined && isHome(record) ? [record.profile] : [])))],
     agentTypeOf: (session: SessionId): string | undefined => recordOf(session).agentType,
     chooseAgentType(session: SessionId, agentType: string): void {
       if (recordOf(session).agentType !== agentType) change(session, (record) => ({ ...record, agentType }))

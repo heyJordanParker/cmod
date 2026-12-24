@@ -27,7 +27,7 @@ export type Harness = {
   launch(intent: LaunchIntent): Promise<LaunchSpec>
   fork(source: NativeId, options: { readonly at?: string; readonly native?: string }): Promise<string>
   end(session: SessionData): Promise<{ readonly isEnded: boolean }>
-  list(): Promise<readonly HarnessRunning[]>
+  list(profile?: string): Promise<readonly HarnessRunning[]>
   translate(record: Attributes): Promise<ModelRequest | null>
   exportSession(native: NativeId, to: { readonly path: string; readonly since?: string; readonly isAll?: boolean }, signal?: AbortSignal): Promise<{ readonly cursor: string }>
   importSession(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }): Promise<{ readonly native: string }>
@@ -69,6 +69,7 @@ export type SessionStart = {
   readonly fields?: Readonly<Record<string, string>>
   readonly metadata?: JsonValue
   readonly color?: string
+  readonly profile?: string
   readonly parent?: SessionId
   readonly startedBy?: SessionId
   readonly fork?: { readonly source: SessionId; readonly at?: string }
@@ -93,7 +94,7 @@ export function harnessThrough(call: (method: string, args: readonly unknown[], 
     launch: (intent) => call('launch', [intent]) as Promise<LaunchSpec>,
     fork: (source, options) => call('fork', [source, options]) as Promise<string>,
     end: (session) => call('end', [session]) as Promise<{ readonly isEnded: boolean }>,
-    list: () => call('list', []) as Promise<readonly HarnessRunning[]>,
+    list: (profile) => call('list', profile === undefined ? [] : [profile]) as Promise<readonly HarnessRunning[]>,
     translate: (record) => call('translate', [record]) as Promise<ModelRequest | null>,
     exportSession: (native, to, signal) => call('exportSession', [native, to], signal) as Promise<{ readonly cursor: string }>,
     importSession: (from) => call('importSession', [from]) as Promise<{ readonly native: string }>,
@@ -124,6 +125,7 @@ export async function startSession(harnesses: (name: string) => Promise<readonly
     ...(Object.keys(options).length === 0 ? {} : { options }),
     ...(start.metadata === undefined ? {} : { metadata: start.metadata }),
       ...(start.color === undefined ? {} : { color: start.color }),
+    ...(start.profile === undefined ? {} : { profile: start.profile }),
     ...(start.parent === undefined ? {} : { parent: start.parent }),
     ...(forkedFrom === undefined ? {} : { forkedFrom }),
     isBackground: parentTerminal === undefined && !hasHerdrCore(),
@@ -133,7 +135,7 @@ export async function startSession(harnesses: (name: string) => Promise<readonly
   return { started: { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }, ...(ran.terminal === undefined ? {} : { terminal: ran.terminal }) }
 }
 
-export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[]; readonly checkouts?: readonly string[]; readonly isBranch?: boolean; readonly unwritten?: StartedAs }, pidOf: PidOf, withAgent: WithAgent): Promise<string | undefined> {
+export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly profile?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[]; readonly checkouts?: readonly string[]; readonly isBranch?: boolean; readonly unwritten?: StartedAs }, pidOf: PidOf, withAgent: WithAgent): Promise<string | undefined> {
   const harness = await harnessNamed(harnesses, resumed.harness)
   const { session, prompt, model, agentType, effort, options, owner } = resumed
   const checkout = existsSync(resumed.cwd) ? undefined : await findCheckout(resumed.checkouts ?? [])
@@ -143,7 +145,7 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   if (resumed.pluginDirs !== undefined) await prepareDevelopment(session, resumed.pluginDirs)
   const developed = (await readJson(developmentPath(storeFolder(process.env), session))) as { readonly pluginDirs?: readonly string[] } | undefined
   const pluginDirs = resumed.pluginDirs ?? developed?.pluginDirs
-  const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }), ...resumed.unwritten }
+  const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(resumed.profile === undefined ? {} : { profile: resumed.profile }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }), ...resumed.unwritten }
   const ran = await run(resumed.harness, await timedStep('launch spec', async () => harness.launch({ ...(await withAgent(intent, session)), telemetry: { endpoint: telemetryEndpoint() } })), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)))
   return ran.terminal
 }

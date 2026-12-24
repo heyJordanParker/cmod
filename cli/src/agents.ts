@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
-import type { AgentDefinition } from '@cmodjs/core/src/agent.js'
+import { dirname, join, resolve as resolvePath } from 'node:path'
+import { AgentFile, AgentFolder, type AgentDefinition, type AgentRecord } from '@cmodjs/core/src/agent.js'
 import type { SessionId } from '@cmodjs/core/src/ids.js'
+import { keptAs, registeredOn } from '@cmodjs/core/src/runtime/serve-agents.js'
 import { readSteps, recordsFolder, storeFolder } from '@cmodjs/core/src/records.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { LaunchIntent } from '@cmodjs/core/src/session/session.js'
@@ -15,6 +16,8 @@ import { isMissing } from '@cmodjs/core/src/utils/paths.js'
 const read = new Map<string, { readonly signature: string; readonly file: CatalogFile }>()
 
 const homeOf = (): string => process.env['HOME'] ?? homedir()
+
+export const profileFolder = (profile: string): string => resolvePath(homeOf(), profile)
 
 // A file in place of a folder is as missing as a folder that is gone, as isMissing counts it.
 function statOf(path: string): ReturnType<typeof statSync> | undefined {
@@ -94,12 +97,18 @@ function declaredSettings(): DeclaredSettings[] {
 export type WithAgent = (intent: LaunchIntent, session: SessionId) => Promise<LaunchIntent>
 
 export type AgentCatalogs = {
-  catalogFor(folder: string | undefined): Catalog
-  withRoles<Data extends Pick<SessionData, 'id' | 'agentType' | 'project' | 'cwd'>>(sessions: readonly Data[]): (Data & Pick<SessionData, 'roles' | 'roleSettings'>)[]
+  catalogFor(folder: string | undefined, profile?: string): Catalog
+  withRoles<Data extends Pick<SessionData, 'id' | 'agentType' | 'project' | 'cwd' | 'profile'>>(sessions: readonly Data[]): (Data & Pick<SessionData, 'roles' | 'roleSettings'>)[]
   withAgent(intent: LaunchIntent, session: SessionId): LaunchIntent
 }
 
 const instructionsText = ({ instructions }: AgentDefinition): string => (typeof instructions === 'string' ? instructions : instructions.map(({ path }) => (fileAt(path)?.body ?? '').trim()).filter((text) => text !== '').join('\n\n'))
+
+function listedRoles({ definedBy }: AgentRecord): readonly string[] {
+  const path = definedBy.type === AgentFile ? definedBy.file.path : definedBy.type === AgentFolder ? join(definedBy.folder.path, 'AGENT.md') : undefined
+  const listed = path === undefined ? undefined : fileAt(path)?.data['roles']
+  return Array.isArray(listed) ? listed.map(String) : []
+}
 
 export function agentCatalogs({ registered, definedFor }: { readonly registered: () => readonly Registered[]; readonly definedFor: (session: SessionId) => AgentDefinition | undefined }): AgentCatalogs {
   const definitionOf = (session: SessionId, agentType: string | undefined) => {
@@ -118,12 +127,24 @@ export function agentCatalogs({ registered, definedFor }: { readonly registered:
       sources: () => (once ??= { registered: registered(), declared: declaredSettings() }),
     }
   }
-  const catalogIn = (folder: string | undefined, read: ReturnType<typeof readOnce>): Catalog => {
-    const home = homeOf()
-    const root = folder === undefined || folder === '' ? undefined : projectRootOf(folder)
-    return catalogOf({ found: [...new Set([home, root])].flatMap((base) => (base === undefined ? [] : read.base(base))).concat(agentsFilesOf(home, root).flatMap((path) => read.file(path) ?? [])), home, ...(root === undefined ? {} : { root }), ...read.sources() })
+  const catalogIn = (folder: string | undefined, profile: string | undefined, read: ReturnType<typeof readOnce>): Catalog => {
+    const home = profile === undefined ? homeOf() : profileFolder(profile)
+    const project = folder === undefined || folder === '' ? undefined : projectRootOf(folder)
+    const root = profile !== undefined && project === homeOf() ? undefined : project
+    const { registered, declared } = read.sources()
+    return catalogOf({ found: [...new Set([home, root])].flatMap((base) => (base === undefined ? [] : read.base(base))).concat(agentsFilesOf(home, root).flatMap((path) => read.file(path) ?? [])), home, ...(root === undefined ? {} : { root }), registered: profile === undefined ? registered : registeredOn(registered, keptAs(project ?? '', profile), root), declared })
   }
-  const catalogFor = (folder: string | undefined): Catalog => catalogIn(folder, readOnce())
+  const catalogFor = (folder: string | undefined, profile?: string): Catalog => catalogIn(folder, profile, readOnce())
+  const refuseLacked = (profile: string, cwd: string, agentType: string | undefined, catalog: Catalog) => {
+    if (!existsSync(profileFolder(profile))) throw new Error(`This computer has no profile ${profile}: ${profileFolder(profile)} is gone.`)
+    const agent = catalog.agents.find((each) => each.name === agentType)
+    if (agent === undefined) {
+      if (catalogFor(cwd).agents.some((each) => each.name === agentType)) throw new Error(`The profile ${profile} has no agent ${agentType}. Add it to ${profileFolder(profile)}/.agents/agents.`)
+      return
+    }
+    const lacked = listedRoles(agent).find((name) => !catalog.roles.some((role) => role.name === name))
+    if (lacked !== undefined) throw new Error(`The profile ${profile} has no role ${lacked}, which the agent ${agent.name} lists. Add it to ${profileFolder(profile)}/.agents/roles.`)
+  }
   return {
     catalogFor,
     withRoles(sessions) {
@@ -131,15 +152,18 @@ export function agentCatalogs({ registered, definedFor }: { readonly registered:
       const read = readOnce()
       return sessions.map((session) => {
         const folder = session.cwd || session.project
-        const catalog = catalogs.get(folder) ?? catalogIn(folder, read)
-        catalogs.set(folder, catalog)
+        const key = `${session.profile ?? ''}\n${folder}`
+        const catalog = catalogs.get(key) ?? catalogIn(folder, session.profile, read)
+        catalogs.set(key, catalog)
         const { roles, settings } = resolve(catalog, session.agentType, definitionOf(session.id, session.agentType))
         return { ...session, roles, roleSettings: settings }
       })
     },
     withAgent(intent, session) {
       const defined = definitionOf(session, intent.agentType)
-      const resolved = resolve(catalogFor(intent.cwd), intent.agentType, defined)
+      const catalog = catalogFor(intent.cwd, intent.profile)
+      if (intent.profile !== undefined && defined === undefined) refuseLacked(intent.profile, intent.cwd, intent.agentType, catalog)
+      const resolved = resolve(catalog, intent.agentType, defined)
       const agent = defined ?? resolved.agent
       const instructions = instructionsOf(resolved.roles, agent === null ? '' : instructionsText(agent))
       const permissions = permissionsOfRoles(resolved.roles)

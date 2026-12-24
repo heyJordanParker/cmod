@@ -2491,3 +2491,60 @@ test.concurrent('a session started in a plain terminal and quit while cmod serve
 
   expect({ running, states: [...new Set(states)], started: starts(home) }).toEqual({ running: undefined, states: ['exited'], started: 0 })
 })
+
+test.concurrent('a session that told cmod its profile resumes on it, starts its agents and a fork of it on it, and cmod sessions list --running shows the ones running there', async () => {
+  const profile = '.claude/profiles/next'
+  const home = await servedFiles(await temporaryHome())
+  const onIt = JSON.stringify({ pid: process.pid, sessionId: 'onit', cwd: project(home), kind: 'interactive', entrypoint: 'cli' })
+  await writeFiles(home, { [`${projectFolder(home)}/onit.jsonl`]: transcript('onit', project(home)), [`${profile}/sessions/2.json`]: onIt })
+  const { act, mailChanges, stop } = await servedHome({}, home)
+  const nextMailChange = await mailChanges('ended')
+  const child = '11111111-2222-4333-8444-555555555555'
+
+  await act('update', 'onit', { profile })
+  await act('update', 'ended', { profile })
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Go', '--title', 'Child', '--parent', 'ended', '--id', child, '--cwd', project(home))
+  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Try it.', '--title', 'Copy', '--fork', 'ended', '--parent', 'none')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
+  stop()
+
+  expect([started.stderr, forked.stderr]).toEqual(['', ''])
+  expect(readFileSync(join(home, 'launches'), 'utf8').trimEnd().split('\n').map((line) => line.replace(/ [0-9a-f]{8}-\S+ /, ' new '))).toEqual([`resume ended ${profile}`, `start new ${profile}`, `resume new ${profile}`])
+  const rows = JSON.parse(listed.stdout) as readonly { readonly id: string; readonly profile?: string }[]
+  expect(rows.filter(({ id }) => id === 'onit').map(({ profile }) => profile)).toEqual([profile])
+})
+
+test.concurrent("a session on a profile runs on that profile's roles and agents, and cmod refuses by name an agent or a role that only the usual folder holds", async () => {
+  const profile = '.claude/profiles/next'
+  const home = await servedFiles(await temporaryHome())
+  const role = (text: string) => `---\ndescription: ${text}\n---\n${text}\n`
+  const agent = (role: string) => `---\nroles: [${role}]\n---\n`
+  await writeFiles(home, {
+    '.agents/roles/lead.md': role('usual lead'),
+    '.agents/roles/scribe.md': role('usual scribe'),
+    '.agents/agents/helper.md': agent('lead'),
+    [`${profile}/.agents/roles/lead.md`]: role('next lead'),
+    'work/app/.agents/agents/boss.md': agent('lead'),
+    'work/app/.agents/agents/writer.md': agent('scribe'),
+  })
+  const { act, stop } = await servedHome({}, home)
+  await act('update', 'ended', { profile })
+  const start = (name: string, id: string) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Go', '--title', name, '--agent-type', name, '--parent', 'ended', '--id', id, '--cwd', project(home))
+
+  const boss = await start('boss', '11111111-2222-4333-8444-555555555551')
+  const helper = await start('helper', '11111111-2222-4333-8444-555555555552')
+  const writer = await start('writer', '11111111-2222-4333-8444-555555555553')
+  const roles = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'ended' }, 'roles', '--cwd', project(home), '--json')
+  stop()
+
+  expect(boss.stderr).toBe('')
+  expect(readFileSync(join(home, 'launch-instructions'), 'utf8')).toBe('next lead')
+  expect([helper.stderr, writer.stderr]).toEqual([
+    `cmod sessions: The profile ${profile} has no agent helper. Add it to ${home}/${profile}/.agents/agents.\n`,
+    `cmod sessions: The profile ${profile} has no role scribe, which the agent writer lists. Add it to ${home}/${profile}/.agents/roles.\n`,
+  ])
+  expect((JSON.parse(roles.stdout) as { readonly roles: readonly { readonly name: string; readonly instructions: string }[] }).roles.map(({ name, instructions }) => [name, instructions])).toEqual([['lead', 'next lead']])
+})

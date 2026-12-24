@@ -43,6 +43,8 @@ const noSessions: Computer = {
   ran: async () => undefined,
   dropClaims: async () => undefined,
   starter: async () => undefined,
+  profileOf: () => undefined,
+  keepProfile: async () => {},
   adoptAgent: () => undefined,
   sessions: () => [],
   session: () => undefined,
@@ -103,7 +105,7 @@ function manualClock() {
   }
 }
 
-function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, terminalRecords, board, hasExited = async () => false, onProvidersChange, onIntake, onTurn, onStuck }: { readonly onStuck?: (mail: Mail) => Promise<void>; readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly terminalRecords?: (session: SessionId) => TerminalRecord | undefined; readonly board?: Implementation; readonly hasExited?: ProgramReach['hasExited']; readonly onProvidersChange?: (name: string) => Promise<void>; readonly onIntake?: (mail: Mail) => void; readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void } = {}) {
+function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, terminalRecords, board, agents, hasExited = async () => false, onProvidersChange, onIntake, onTurn, onStuck }: { readonly onStuck?: (mail: Mail) => Promise<void>; readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly terminalRecords?: (session: SessionId) => TerminalRecord | undefined; readonly board?: Implementation; readonly agents?: Implementation; readonly hasExited?: ProgramReach['hasExited']; readonly onProvidersChange?: (name: string) => Promise<void>; readonly onIntake?: (mail: Mail) => void; readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void } = {}) {
   const computer: SessionComputer = { ...memoryMail(), ...given }
   const files = {
     list: async (path: string) => {
@@ -123,7 +125,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
   const reportedTimes = (count: number) => new Promise<void>((resolve) => (reported.length >= count ? resolve() : waiting.push({ count, resolve })))
   const fetch: HttpFetch = (url, init) => fetchOf((socketPath) => (socketPath === '/store/serve.sock' ? serve.routes : programs[socketPath ?? '']))(url, init)
   const clock = manualClock()
-  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, note: (text) => void noted.push(text), programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(terminalRecords === undefined ? {} : { terminalRecords }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }), ...(onIntake === undefined ? {} : { onIntake }), ...(onTurn === undefined ? {} : { onTurn }), ...(onStuck === undefined ? {} : { onStuck }) })
+  const serve = routeSessions({ computer, ...(agents === undefined ? {} : { agents }), device: async () => device, now: clock.now, after: clock.after, report, note: (text) => void noted.push(text), programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(terminalRecords === undefined ? {} : { terminalRecords }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }), ...(onIntake === undefined ? {} : { onIntake }), ...(onTurn === undefined ? {} : { onTurn }), ...(onStuck === undefined ? {} : { onStuck }) })
   const connect = (name: string, provider?: ProviderIdentity) => {
     const listeners = interfaceListeners({ report })
     let served: ServedProviders | undefined
@@ -269,6 +271,20 @@ test("a Board post asks only the beforePost listeners of the session that posts,
   const answers = await serve.ask(boardInterface, 'Post', { session: 's1', action: 'post', target: 'dev', text: 'deployed' }, clock.after, SessionId.parse('s1'))
 
   expect(answers).toEqual([{ text: 'deployed [checked]' }])
+})
+
+test("cmod/Agents.list answers a session on a profile for that profile, and a usual session as before", async () => {
+  const asked: unknown[] = []
+  const { serve, fetch } = servedComputer({}, {}, { agents: { list: async (...args: unknown[]) => (asked.push(args), null) }, computer: { ...noSessions, profileOf: (session) => (session === 's1' ? '.claude/profiles/next' : undefined) } })
+  for (const session of ['s1', 's2']) {
+    const client = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+    await client.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app' })
+    await client.request('cmod/Agents.list', ['/work/app'])
+    await client.close()
+  }
+
+  expect(asked).toEqual([['/work/app', '.claude/profiles/next'], ['/work/app']])
+  serve.close()
 })
 
 test("a beforePost listener that passes its time is named in the Log with the session that holds it", async () => {
@@ -7387,6 +7403,33 @@ test("a move hands the session and the device it names to the cmod/Move provider
   await app.close()
   await anyhost.client.close()
   serve.close()
+})
+
+test("a move of a session on a profile is refused by name when the other computer has no folder for it, before the cmod/Move provider hears of it", async () => {
+  const devices = linkedDevices(noSessions, { ...noSessions, profileOf: () => '.claude/profiles/next' })
+  const asked: unknown[] = []
+  const adapter = devices.devbox.connect('cmod-claude-code', { mod: 'cmod-claude-code', program: 'harness' })
+  adapter.served.provide('cmod/Harness', { list: (profile?: string) => {
+    asked.push(profile)
+    throw new Error(`devbox has no profile ${profile}.`)
+  } })
+  await adapter.client.request('$/providers', { interface: 'cmod/Harness' })
+  const moves: unknown[] = []
+  const anyhost = devices.mac.connect('anyhost', { mod: 'anyhost', program: 'anyhost' })
+  anyhost.served.provide('cmod/Move', { move: (session: string) => (moves.push(session), null) })
+  await anyhost.client.request('$/providers', { interface: 'cmod/Move' })
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  const refused = await app.request(methodName(sessionsInterface, 'move'), ['origin', { to: 'devbox' }]).catch((error: unknown) => (error as Error).message)
+
+  expect(refused).toContain('devbox has no profile .claude/profiles/next.')
+  expect([asked, moves]).toEqual([['.claude/profiles/next'], []])
+  await app.close()
+  await adapter.client.close()
+  await anyhost.client.close()
+  await devices.close()
 })
 
 test("a fork whose source no device holds, but a third provider answers for, starts with that provider's messages up to the message it names", async () => {

@@ -266,3 +266,20 @@ test('skills.onChange runs when a mod registers Skills', async () => {
 
   expect(heard).toEqual(['changed'])
 })
+
+test("a list for a profile holds what a mod answers for that profile and the profile's own roles, and none of what the mod registered for every project", async () => {
+  const agent = (name: string) => ({ name, description: name, roles: [], instructions: 'Work.', model: null, effort: null, color: null, tools: null, settings: {} })
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { projectRoot: '/work/app', files: { '/test/home/.agents/roles/usual.md': role('Usual', [], 'u'), '/test/home/.claude/profiles/next/.agents/roles/next.md': role('Next', [], 'n') } })
+  await tested.start()
+  const [catalog] = await providers('cmod/Agents')
+  catalog?.beforeList(({ profile }) => ({ mod: 'demo', agents: [agent(profile === undefined ? 'usual-answer' : 'next-answer')] }))
+  await tested.settle()
+  await catalog?.register('demo', [agent('registered')])
+  await tested.settle()
+
+  const next = await catalog?.list('/work/app', '.claude/profiles/next')
+  const usual = await catalog?.list('/work/app')
+
+  expect([next?.agents.map((each) => each.name), next?.roles.map((each) => each.name)]).toEqual([['next-answer'], ['next']])
+  expect([usual?.agents.map((each) => each.name), usual?.roles.map((each) => each.name)]).toEqual([['registered', 'usual-answer'], ['usual']])
+})
