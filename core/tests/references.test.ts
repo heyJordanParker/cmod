@@ -131,6 +131,10 @@ test("a thread's title is its first line of words, with no tag code and no Markd
     '@[person+ag_b6jsagi5gben]\n\n## The `session_list_all` read is slow <mark>New</mark>',
     'Ask @[person+ag_b6jsagi5gben] about #th_wqt4qei6rmkf',
     '@[person+ag_b6jsagi5gben]',
+    '@[person+ag_b6jsagi5gben] & the notifications button is half done',
+    '@[person+ag_b6jsagi5gben] and @[person] Ship the fix',
+    'And the next post begins with and',
+    'Ask @[person+ag_b6jsagi5gben] and then wait',
   ].map(threadLabel)
 
   expect(titles).toEqual([
@@ -139,6 +143,10 @@ test("a thread's title is its first line of words, with no tag code and no Markd
     'The session_list_all read is slow New',
     'Ask about #th_wqt4qei6rmkf',
     '@[person+ag_b6jsagi5gben]',
+    'the notifications button is half done',
+    'Ship the fix',
+    'And the next post begins with and',
+    'Ask and then wait',
   ])
 })
 

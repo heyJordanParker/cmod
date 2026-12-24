@@ -13,9 +13,26 @@ const written = /@\[person(?:\+([^\]\s]+))?\]|(?<!\w)#(?:channel:(\w[\w-]*(?:\/\
 
 const labelLength = 80
 
+const joiner = /^\s*(?:&|and\b)\s*/
+
+const isOpening = (before: string) => /^(?:[\s,:;&]|and\b)*$/.test(before)
+
+/** A text without the agents and people it is sent to, and without the `&` or `and` that joined a tag to the next tag or to the words after an opening tag. */
+const untagged = (text: string): string => {
+  const tags = references(text).filter(({ kind }) => kind === 'agent' || kind === 'person')
+  let kept = ''
+  let at = 0
+  for (const { start, end } of tags) {
+    kept += text.slice(at, start)
+    const joined = joiner.exec(text.slice(end))?.[0]
+    const isJoining = joined !== undefined && (isOpening(kept) || text.slice(end + joined.length).startsWith('@['))
+    at = isJoining ? end + joined.length : end
+  }
+  return kept + text.slice(at)
+}
+
 export function threadLabel(text: string): string {
-  const untagged = references(text).reduceRight((left, { kind, start, end }) => (kind === 'agent' || kind === 'person' ? `${left.slice(0, start)}${left.slice(end)}` : left), text)
-  const title = replyPreview(untagged).replace(/^[\s,:;]+/, '')
+  const title = replyPreview(untagged(text)).replace(/^[\s,:;]+/, '')
   return (title === '' ? firstLine(text) : title).slice(0, labelLength)
 }
 
