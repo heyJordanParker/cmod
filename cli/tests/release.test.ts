@@ -7,7 +7,7 @@ import { HarnessId, nativeOf, SessionId } from '@cmodjs/core/src/ids.js'
 import { releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { SessionEnd } from '@cmodjs/core/src/session/session.js'
-import { releaseIdle, unreachedGraceMs, watchUnreached, type ReleaseWatch } from '../src/serve.js'
+import { releaseIdle, restartLost, unreachedGraceMs, watchUnreached, type ReleaseWatch, type RestartWatch } from '../src/serve.js'
 import type { Launch } from '../src/session-records.js'
 import type { Running } from '../src/running.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
@@ -448,21 +448,78 @@ test('cmod sessions update --pinned and --resting keep the marks across a serve 
   expect([before, kept, await marksOf()]).toEqual([[false, false], [true, true], [false, false]])
 })
 
-test("a session whose process runs but whose cmod plugin has reached no cmod serve for 5 minutes is told once, and again only after its plugin came back and was lost again", () => {
+test("a session whose process runs but whose cmod plugin has reached no cmod serve for 2 minutes is lost at each check, and told once until its plugin came back and was lost again", () => {
   const unreached = watchUnreached(unreachedGraceMs)
   const reached = new Set<SessionId>()
   const at = (minutes: number) => unreached(readyAt + minutes * 60_000, [owned, person], (session) => reached.has(session))
   reached.add(person)
 
-  const told = [at(0), at(4), at(5), at(6)]
+  const told = [at(0), at(1), at(2), at(3)]
   reached.add(owned)
-  const back = at(7)
+  const back = at(4)
   reached.delete(owned)
-  const lostAgain = [at(8), at(13)]
+  const lostAgain = [at(5), at(7)]
 
-  expect(told).toEqual([[], [], [owned], []])
-  expect(back).toEqual([])
-  expect(lostAgain).toEqual([[], [owned]])
+  expect(told).toEqual([{ lost: [], fresh: [] }, { lost: [], fresh: [] }, { lost: [owned], fresh: [owned] }, { lost: [owned], fresh: [] }])
+  expect(back).toEqual({ lost: [], fresh: [] })
+  expect(lostAgain).toEqual([{ lost: [], fresh: [] }, { lost: [owned], fresh: [owned] }])
+})
+
+function restarting(options: { readonly isWaiting?: boolean; readonly status?: 'ready' | 'running' | 'waiting'; readonly shownAt?: number; readonly hasBackgroundWork?: boolean }) {
+  const restarted: string[] = []
+  const lines: string[] = []
+  let now = readyAt
+  const check = restartLost()
+  const watch: RestartWatch = {
+    now: () => now,
+    policy: async () => releasePolicyOf({}),
+    read: async (session) => {
+      const data = dataOf(session)
+      return { ...data, process: { ...data.process!, status: options.status ?? 'ready', hasBackgroundWork: options.hasBackgroundWork ?? false } }
+    },
+    shownAt: () => options.shownAt,
+    isWaiting: async () => options.isWaiting ?? true,
+    restart: async (session) => void restarted.push(session),
+    report: (line) => void lines.push(line),
+  }
+  return { restarted, lines, advance: (ms: number) => void (now += ms), check: (lost: readonly SessionId[]) => check(watch, lost) }
+}
+
+test('restartLost restarts an idle session no plugin reaches when a message waits for it, and gives its plugin a minute to connect again before it looks again', async () => {
+  const { restarted, advance, check } = restarting({})
+
+  const first = await check([owned])
+  advance(30_000)
+  const early = await check([owned])
+  advance(30_000)
+
+  expect([first, early, await check([owned]), restarted]).toEqual([[owned], [], [owned], [owned, owned]])
+})
+
+test('restartLost leaves a session alone that has no message waiting, is in a turn, waits at a dialog, runs background work, or was shown in the last 90 seconds', async () => {
+  const cases = [{ isWaiting: false }, { status: 'running' as const }, { status: 'waiting' as const }, { hasBackgroundWork: true }, { shownAt: readyAt - 30_000 }]
+  const results = []
+  for (const each of cases) {
+    const { restarted, check } = restarting(each)
+    results.push([await check([owned]), restarted])
+  }
+
+  expect(results).toEqual(cases.map(() => [[], []]))
+})
+
+test('restartLost restarts a session at most 3 times in 5 minutes, says so once, and starts again once its plugin was back', async () => {
+  const { restarted, lines, advance, check } = restarting({})
+
+  for (let checks = 0; checks < 5; checks += 1) {
+    await check([owned])
+    advance(60_000)
+  }
+  await check([])
+  advance(10 * 60_000)
+  await check([owned])
+
+  expect(restarted).toEqual([owned, owned, owned, owned])
+  expect(lines.length).toBe(1)
 })
 
 test('releaseIdle releases a process cmod launched once /branch or /clear gave it another session id, because cmod owns the process, not the id', async () => {
