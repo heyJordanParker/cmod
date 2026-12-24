@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { existsSync, writeFileSync } from 'node:fs'
-import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { readSteps, scriptsSha256, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
@@ -29,6 +29,7 @@ export const cmodOfStep = 'cmod=$PPID; [ "$(ps -o comm= -p $cmod)" = sh ] && cmo
 export async function deleteTemporaryHomes(): Promise<void> {
   const made = homes.splice(0)
   await Promise.all([...started.splice(0).map((stop) => stop()), ...made.map(stopFakeService)])
+  await endServesIn(made)
   const left = await stopLeftIn(made)
   for (const home of made) await removeTemporary(home)
   if (left.length > 0) throw new Error(`These processes still ran in a test home after their tests ended, so cmod's tests killed them:\n${left.join('\n')}`)
@@ -42,6 +43,19 @@ const runningIn = async (made: readonly string[]): Promise<string[]> =>
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => made.some((home) => line.includes(home)))
+
+// A cmod command that found no serve started one, which outlives it, so the test ends it before the programs it started.
+async function endServesIn(made: readonly string[]): Promise<void> {
+  for (const home of made) {
+    for (const holder of await readdir(join(storeFolder({ HOME: home }), 'serve.lock')).catch(ifMissing([]))) {
+      try {
+        process.kill(Number(holder), 'SIGTERM')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+      }
+    }
+  }
+}
 
 function killLines(lines: readonly string[]): void {
   for (const line of lines) {

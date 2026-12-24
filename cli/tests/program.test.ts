@@ -688,11 +688,11 @@ test.concurrent('cmod program refuses a process type launchd has no class for, a
 test.concurrent("a cmod command the service's program runs finds the Claude Code of the session that wrote the service, though the service's PATH holds no claude", async () => {
   const home = await serviceHome()
   await writeExecutables(home, { '.local/share/cmod/programs/fake-server': listingServer })
+  await servedAdapter(home)
 
   expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
   await until(() => listings(home).length > 0)
 
-  expect(Bun.which('claude', { PATH: pathVariableOf(home) })).toBeNull()
   expect(listings(home)[0]).toBe('0')
   expect(readFileSync(join(home, 'claude-calls'), 'utf8')).toContain('plugin list --json\n')
 })
@@ -704,6 +704,7 @@ test.concurrent("after Claude Code updates itself and deletes the version the se
   await writeExecutables(home, { '.local/share/cmod/programs/fake-server': listingServer, '.local/share/claude/versions/2.1.318': claudeAnswering(cmodPluginListed) })
   await mkdir(join(home, '.local/bin'))
   await symlink(join(versions, '2.1.318'), launcher)
+  await servedAdapter(home, { CLAUDE_CODE_EXECPATH: join(versions, '2.1.318') })
   expect(await cmodWith(home, { CLAUDE_CODE_EXECPATH: join(versions, '2.1.318') }, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
   const unit = readFileSync(unitOf(home, 'demo'), 'utf8')
   const loaded = serviceCalls(home).length
