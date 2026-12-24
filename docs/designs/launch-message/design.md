@@ -58,6 +58,8 @@ none
 - **The wait is counted from the end of the turn,** because that is the first moment the session can take a message. Claude Code starts the next prompt of its queue in the same second.
   The session keeps that moment with its pending end, so asking again does not move it. A turn that starts for a message ends the wait, and its own end begins a new one.
 - **30 s after the turn's end with no new turn,** the message is not with Claude Code. The session ends, and the message goes back to the queue with a try.
+- **A message sent while the session stops goes out as soon as the stop is over.** `cmod serve` then delivers the session's waiting messages, which starts it again. Today
+  such a message waits for the next pass over the queue, up to 3 minutes later.
 - **An ended session's conversation decides.** `askHeld` searches it as a running session does: a `user` row with the message's tag and its whole body, or its line in a
   `user` or `queued_command` row. A tool's result that shows the id does not count, as in the conversation of 69127. A message sent as the person enters as plain text, so it is found as today: a `user` row after
   the time it was sent that holds its whole text.
@@ -76,12 +78,14 @@ Tests in `core/tests/runtime/interfaces.test.ts` and `cli/tests/delivery.test.ts
 - A session with a pending end and a message it never takes ends 30 s after its turn, however often it asks.
 - A message sent as the person started the session and was answered before a kill: `taken`, and no second start. The same one killed before its turn: started again.
 - A session is killed after a turn on the starting message, before it reported. The message is `taken`, with no second start.
+- A message sent while `cmod sessions end` still runs starts the session once the end is over, with no pass over the queue in between.
 
 In real Claude Code sessions, in a home of their own, first on 33.15.0 and then on the fix. Each run starts an ended session with one message, holds it there until a post of
 another thread has begun the first turn, and lets that turn end the session after more than 60 s, as in the two that were lost:
 
 - On 33.15.0 the starting message is lost in each of 5 runs. A run that loses none does not count, and the holding is wrong.
 - On the fix, each of the 10 messages in 5 runs has one turn.
+- A message sent at the moment of `cmod sessions end` has its turn within 30 s. On 34.1.0 it took 39 and 56 s.
 
 ## Done when
 
@@ -92,3 +96,4 @@ The tests and the runs pass, and it is in a release.
 1. The starting message went first, before posts of other threads. That made every post wait for it.
 2. The end waits for the starting message, because cmod had ended a session it had itself given a message.
 3. The wait counts from the end of the turn, because no session takes a message during one. Counted from the hand-over, it had run out before both lost messages could enter.
+4. A message sent during a stop goes out when the stop is over, because two real runs on 34.1.0 left it waiting for the next pass over the queue.
