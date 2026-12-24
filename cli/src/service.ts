@@ -8,6 +8,7 @@ import { claudeCodeLauncher } from './claude.js'
 import { home, ifMissing, readJson, readText, tilde, writeAtomically } from './files.js'
 import { capture, run } from './process.js'
 import { programsFolder } from './program.js'
+import { modLock, takeLock } from './store.js'
 
 type Service = { readonly label: string; readonly unit: string; readonly environment?: Readonly<Record<string, string>> }
 
@@ -15,7 +16,8 @@ type Manager = {
   unit(label: string): string
   text(mod: string, executable: string, label: string, argv: readonly string[], environment: Readonly<Record<string, string>>, log: string, processType: ProcessType | undefined, sockets: readonly SocketAddress[]): string
   companion?(unit: string, sockets: readonly SocketAddress[]): { readonly path: string; readonly text: string }
-  start(label: string, unit: string, isChanged: boolean, hasSocket: boolean): Promise<void>
+  rewritten?(text: string): string
+  start(label: string, unit: string, isChanged: boolean, socket: { readonly isChanged: boolean } | undefined): Promise<void>
   remove(label: string, unit: string): Promise<void>
   hasTaken(label: string): Promise<boolean>
   loadedUnit(label: string): Promise<string | undefined>
@@ -46,12 +48,13 @@ export async function startService(mod: string, command: readonly string[], vari
     const kept = written === undefined ? {} : Object.fromEntries(sessionNames.filter((name) => !variables.includes(name)).map((name) => [name, written[name]]))
     const environment = environmentOf(own)
     const before = await readText(unit)
-    const isChanged = before !== textOf(environmentOf({ ...own, ...kept })) || (companion !== undefined && (await readText(companion.path)) !== companion.text)
+    const isSocketChanged = companion !== undefined && (await readText(companion.path)) !== companion.text
+    const isChanged = before !== textOf(environmentOf({ ...own, ...kept })) || isSocketChanged
     if (isChanged || written === undefined) await writeAtomically(record, `${JSON.stringify({ label, unit, environment } satisfies Service)}\n`)
     if (isChanged && before !== undefined) await noteService(log, `rewrote ${label}: ${changedLine(before, textOf(environment))}`)
     if (isChanged) await writeAtomically(unit, textOf(environment), { mode: 0o600 })
     if (isChanged && companion !== undefined) await writeAtomically(companion.path, companion.text, { mode: 0o600 })
-    await manager.start(label, unit, isChanged, sockets.length > 0)
+    await manager.start(label, unit, isChanged, sockets.length === 0 ? undefined : { isChanged: isSocketChanged })
     return { label, status: manager.status(label, log) }
   } catch (error) {
     if (await manager.hasTaken(label)) {
@@ -63,6 +66,28 @@ export async function startService(mod: string, command: readonly string[], vari
     process.stderr.write(`cmod program: ${executable} of ${mod} runs only while a session is open, because this computer did not take it as a service: ${messageOf(error)}\n`)
     return undefined
   }
+}
+
+export async function rewriteServices(): Promise<void> {
+  if (manager.rewritten === undefined) return
+  const store = storeFolder(process.env)
+  let isRewritten = false
+  for (const mod of await readdir(dirname(serviceFolder(store, 'cmod'))).catch(ifMissing<string[]>([]))) {
+    const lock = await takeLock(modLock(mod))
+    try {
+      for (const { name, label, unit } of await recordedServices(mod)) {
+        const before = await readText(unit)
+        const after = before === undefined ? undefined : manager.rewritten(before)
+        if (before === undefined || after === undefined || after === before) continue
+        await noteService(serviceLogPath(store, mod, name), `rewrote ${label}: ${changedLine(before, after)}`)
+        await writeAtomically(unit, after, { mode: 0o600 })
+        isRewritten = true
+      }
+    } finally {
+      await lock[Symbol.asyncDispose]()
+    }
+  }
+  if (isRewritten) await run(['systemctl', '--user', 'daemon-reload'])
 }
 
 export async function holdsPort(mod: string, executable: string, port: number): Promise<boolean> {
@@ -228,47 +253,42 @@ const socketUnitOf = (unit: string) => unit.replace(/\.service$/, '.socket')
 
 const quoted = (text: string) => `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', '\\n').replaceAll('%', '%%')}"`
 
+const systemdUnit = (description: string, run: readonly string[]) => ['[Unit]', description, 'StartLimitIntervalSec=0', '', '[Service]', ...run, 'Restart=always', 'RestartSec=100ms', '', '[Install]', 'WantedBy=default.target', ''].join('\n')
+
 const systemd: Manager = {
   unit: (label) => join(process.env['XDG_CONFIG_HOME'] || join(home(), '.config'), 'systemd', 'user', `${label}.service`),
   text: (mod, executable, _label, argv, environment) =>
-    [
-      '[Unit]',
-      `Description=${executable} of the ${mod} mod, which cmod runs`,
-      'StartLimitIntervalSec=0',
-      '',
-      '[Service]',
-      `ExecStart=${argv.map((each) => quoted(each).replaceAll('$', '$$')).join(' ')}`,
-      ...Object.entries(environment).map(([name, value]) => `Environment=${quoted(`${name}=${value}`)}`),
-      'Restart=always',
-      'RestartSec=100ms',
-      '',
-      '[Install]',
-      'WantedBy=default.target',
-      '',
-    ].join('\n'),
+    systemdUnit(`Description=${executable} of the ${mod} mod, which cmod runs`, [`ExecStart=${argv.map((each) => quoted(each).replaceAll('$', '$$')).join(' ')}`, ...Object.entries(environment).map(([name, value]) => `Environment=${quoted(`${name}=${value}`)}`)]),
+  rewritten(text) {
+    const lines = text.split('\n')
+    return systemdUnit(lines.find((line) => line.startsWith('Description=')) ?? '', lines.filter((line) => /^(ExecStart|Environment)=/.test(line)))
+  },
   companion: (unit, sockets) => ({
     path: socketUnitOf(unit),
     text: ['[Unit]', `Description=Socket of ${basename(unit, '.service')}, which cmod holds for every restart of its program`, '', '[Socket]', ...sockets.map((socket) => `ListenStream=${'path' in socket ? socket.path.replaceAll('%', '%%') : `127.0.0.1:${socket.port}`}`), 'SocketMode=0600', '', '[Install]', 'WantedBy=sockets.target', ''].join('\n'),
   }),
-  async start(label, _unit, isChanged, hasSocket) {
+  async start(label, _unit, isChanged, socket) {
     if (!isChanged) {
-      if (hasSocket) await run(['systemctl', '--user', 'start', `${label}.socket`])
+      if (socket) await run(['systemctl', '--user', 'start', `${label}.socket`])
       await run(['systemctl', '--user', 'start', `${label}.service`])
       return
     }
     await run(['systemctl', '--user', 'daemon-reload'])
-    if (hasSocket) await run(['systemctl', '--user', 'enable', `${label}.socket`])
+    if (socket) await run(['systemctl', '--user', 'enable', `${label}.socket`])
     await run(['systemctl', '--user', 'enable', `${label}.service`])
-    if (hasSocket) {
-      await run(['systemctl', '--user', 'stop', `${label}.service`])
-      await run(['systemctl', '--user', 'restart', `${label}.socket`])
+    if (socket) {
+      if (socket.isChanged || (await capture(['systemctl', '--user', 'is-active', '--quiet', `${label}.socket`])).exitCode !== 0) {
+        await run(['systemctl', '--user', 'stop', `${label}.socket`])
+        await run(['systemctl', '--user', 'stop', `${label}.service`])
+      }
+      await run(['systemctl', '--user', 'start', `${label}.socket`])
     }
     await run(['systemctl', '--user', 'restart', `${label}.service`])
   },
   async remove(label, unit) {
     const hasSocket = (await readText(socketUnitOf(unit))) !== undefined
-    await run(['systemctl', '--user', 'disable', '--now', `${label}.service`])
     if (hasSocket) await run(['systemctl', '--user', 'disable', '--now', `${label}.socket`])
+    await run(['systemctl', '--user', 'disable', '--now', `${label}.service`])
     await rm(unit, { force: true })
     await rm(socketUnitOf(unit), { force: true })
     await run(['systemctl', '--user', 'daemon-reload'])

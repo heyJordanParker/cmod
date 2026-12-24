@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, statSync, utimesSync, watch } from 'node:fs'
-import { chmod, mkdir, rm, symlink } from 'node:fs/promises'
+import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
@@ -580,6 +580,38 @@ test.concurrent('a service with a socket writes Sockets into its launchd plist a
   expect((await cmod(home, 'program', 'demo', '--remove-service', '--', 'fake-server')).exitCode).toBe(0)
 
   expect([existsSync(unitOf(home, 'demo')), existsSync(socketUnit)]).toEqual([false, false])
+})
+
+test.concurrent.skipIf(isMac)('a systemd service with a socket that is rewritten restarts while its socket still listens, one whose socket changed closes it before the program stops, and removing it closes it first', async () => {
+  const home = await serviceHome()
+  const [first, second] = [join(home, '.local/share/cmod/demo.sock'), join(home, '.local/share/cmod/other.sock')]
+  const [service, socket] = [`${label(home, 'demo')}.service`, `${label(home, 'demo')}.socket`]
+  const callsOf = async (...args: string[]) => {
+    const before = serviceCalls(home).length
+    expect((await cmod(home, 'program', 'demo', ...args)).exitCode).toBe(0)
+    return serviceCalls(home).slice(before)
+  }
+  const reloaded = ['systemctl --user daemon-reload', `systemctl --user enable ${socket}`, `systemctl --user enable ${service}`]
+  await callsOf('--service', '--socket', first, '--', 'fake-server', '--port', '1')
+
+  expect(await callsOf('--service', '--socket', first, '--', 'fake-server', '--port', '2')).toEqual([...reloaded, `systemctl --user is-active --quiet ${socket}`, `systemctl --user start ${socket}`, `systemctl --user restart ${service}`])
+  expect(await callsOf('--service', '--socket', second, '--', 'fake-server', '--port', '2')).toEqual([...reloaded, `systemctl --user stop ${socket}`, `systemctl --user stop ${service}`, `systemctl --user start ${socket}`, `systemctl --user restart ${service}`])
+  expect(await callsOf('--remove-service', '--', 'fake-server')).toEqual([`systemctl --user disable --now ${socket}`, `systemctl --user disable --now ${service}`, 'systemctl --user daemon-reload'])
+})
+
+test.concurrent.skipIf(isMac)("cmod serve writes each systemd service again with its own template, so a computer where no terminal opens gets an update's service files", async () => {
+  const home = await serviceHome()
+  expect((await cmod(home, 'program', 'demo', '--service', '--', 'fake-server', '--port', '0')).exitCode).toBe(0)
+  const written = readFileSync(unitOf(home, 'demo'), 'utf8')
+  await writeFile(unitOf(home, 'demo'), written.replace('StartLimitIntervalSec=0\n', '').replace('RestartSec=100ms', 'RestartSec=1s'))
+  const loaded = serviceCalls(home).length
+
+  const serving = startCmod(home, 'serve')
+  await until(() => serviceCalls(home).slice(loaded).includes('systemctl --user daemon-reload'))
+
+  expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toBe(written)
+  serving.child.kill('SIGTERM')
+  await serving.done
 })
 
 test.concurrent("cmod serve's service holds serve.sock even when the session that writes it, on an older cmod plugin, passes no --socket", async () => {

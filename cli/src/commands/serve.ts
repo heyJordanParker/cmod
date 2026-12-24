@@ -14,6 +14,7 @@ import { labelRunners, removeHerdrMod } from '../herdr.js'
 import { openIndex } from '../history.js'
 import { cmodArgv, whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, readHere, serveApps, serveSessions } from '../serve.js'
+import { rewriteServices } from '../service.js'
 import { isNewerCmodInstalled, markStoreChanged, readSecret, storeSecret, takeLock } from '../store.js'
 import { readTailnet, serveOnTailnet, stopServing } from '../tailnet.js'
 
@@ -195,6 +196,7 @@ export async function serve(): Promise<number> {
   await setAsideUnreadableLogs(store, report)
   await removeHerdrMod().catch((error: unknown) => report('removed no Herdr mod', error))
   void labelRunners().catch((error: unknown) => report('labeled no runner terminal', error))
+  void rewriteServices().catch((error: unknown) => report('did not write its services again', error))
   const index = openIndex()
   const sessions = serveSessions({ device: await readHere(report), index, adapters: (harnesses ?? []).filter((name) => name === fakeHarness).map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), harnesses, report, otlpFd: passedSockets.find(({ name }) => name === otlpSocket)?.fd })
   const loop = { lateMs: 0, at: performance.now() }
