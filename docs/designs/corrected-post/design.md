@@ -18,7 +18,31 @@ A question, answered in his thread. This design changes nothing for it.
 
 ## Related requests
 
-Jarvis fills this in.
+Jordan, 21 December, on Proposals in a thread's main reply:
+
+> those can be edited instead of a long-ass reply (do we have history of those? do we need history? precedent?)
+
+Jordan, 22 December:
+
+> also my replies reaching the owner in 15 seconds is a little dodgy; that should be pretty much instant (the message gets sent instantly in <.25s & then the owner SEES that message when its turn ends or whenever it can, depending on the Harness)
+
+Jordan, 23 December, on "An agent you quote is told.":
+
+> WHY? THIS IS OVERENGINEERED AS F*CK. THIS IS SIMPLY A F*CKING QUOTE.
+
+Jordan, 23 December, typed in a Dent session:
+
+> continue; misclick
+
+Jordan, 24 December, four posts within 8 seconds:
+
+> C
+
+> no.
+
+> wait
+
+> I misclicked
 
 ## Problem
 
@@ -155,8 +179,6 @@ none
 #### The Board
 
  - A person can post, reply, react, and send files.
--- A person can correct a post they sent, and the agent that got it hears the correction. (not built)
-+- A person can correct a post they sent, and the agent that got it hears the correction.
  - A person can open any picture of the Board.
  - A person can read a thread as a tree of its replies.
  - A person can group threads in channels, and save a view of them.
@@ -175,6 +197,8 @@ none
  - A person can find a post by a word of the artifact it places.
  - An app can read only the parts of a task or an Inbox item that it draws.
  - An agent can do all of this too.
+-- A person can correct a post they sent, and the agent that got it hears the correction. (not built)
++- A person can correct a post they sent, and the agent that got it hears the correction.
  - An agent can ask a person, and is woken by the answer.
  - A person has an account, and no app or agent is taken for them. (not built)
  - An agent can test the Board and its apps as a test user. (not built)
@@ -235,3 +259,5 @@ On an installed cmod, Jordan's post is taken by a session, the post is edited wi
 ## Revisions
 
 - 1: the first.
+- 2: plainer wording.
+- 3: his related requests. The Capability stands below "An agent can do all of this too", because an agent's own correction starts no turn.
