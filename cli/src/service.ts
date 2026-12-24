@@ -46,7 +46,7 @@ export async function startService(mod: string, command: readonly string[], vari
     if (service !== undefined && service.label !== label && (await manager.loadedUnit(service.label)) === service.unit) await manager.remove(service.label, service.unit)
     const written = service?.label === label ? service.environment : undefined
     const kept = written === undefined ? {} : Object.fromEntries(sessionNames.filter((name) => !variables.includes(name)).map((name) => [name, written[name]]))
-    const environment = environmentOf(own)
+    const environment = environmentOf(written === undefined ? own : { ...own, CLAUDE_CONFIG_DIR: written['CLAUDE_CONFIG_DIR'] })
     const before = await readText(unit)
     const isSocketChanged = companion !== undefined && (await readText(companion.path)) !== companion.text
     const isChanged = before !== textOf(environmentOf({ ...own, ...kept })) || isSocketChanged

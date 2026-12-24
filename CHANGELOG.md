@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - The name of a link to a thread no longer starts with the `&` or `and` that joined the tag it follows, so a post that opens with a tag and `&` is linked by its first word.
+- An update of cmod no longer moves `cmod serve` or a mod's program to the Claude Code profile of the session that ran it.
 
 ## [34.0.0] - 2026-12-24
 

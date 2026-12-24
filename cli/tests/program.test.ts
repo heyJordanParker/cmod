@@ -987,6 +987,20 @@ test.concurrent("a cmod program --service whose command changed rewrites the ser
   expect(noted[0]).toContain(isMac ? 'was "<string>1</string>", now "<string>2</string>"' : '--port')
 })
 
+test.concurrent.each(['', 'usual'])("a rewrite keeps the Claude Code config folder %j the service was written with, though a session on a second profile runs it", async (folder) => {
+  const home = await serviceHome()
+  const usual = folder === '' ? '' : join(home, folder)
+  const profile = join(home, 'second-profile')
+  expect(await cmodWith(home, { CLAUDE_CONFIG_DIR: usual }, 'program', 'demo', '--service', '--', 'fake-server', '--port', '1')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
+
+  expect(await cmodWith(home, { CLAUDE_CONFIG_DIR: profile }, 'program', 'demo', '--service', '--', 'fake-server', '--port', '2')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
+
+  const unit = readFileSync(unitOf(home, 'demo'), 'utf8')
+  const record = JSON.parse(readFileSync(join(home, '.local/share/cmod/services/demo/fake-server.json'), 'utf8')) as { environment: Record<string, string> }
+  expect(unit).toContain(isMac ? '<string>2</string>' : '"2"')
+  expect([unit.includes(profile), record.environment['CLAUDE_CONFIG_DIR'] ?? '']).toEqual([false, usual])
+})
+
 test.concurrent("a mod whose declared environment value changed rewrites the service and loads it again once the service manager let the old one go", async () => {
   const home = await serviceHome()
   expect(await cmodWith(home, { DEMO_DEVICE: 'mac-1' }, 'program', 'demo', '--service', '--env', 'DEMO_DEVICE', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
