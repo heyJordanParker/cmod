@@ -18,9 +18,20 @@ const adapterStartMs = 15_000
 const serveRestarts = 3
 const serveEndMs = 8000
 
+function isAlive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 // A command that finds no cmod serve starts one that outlives it, as docker starts dockerd, and returns once serve listens.
 async function startedServe(name: string): Promise<void> {
   if ((await waitForServe(100, () => undefined, 0)) === undefined) return
+  // Every program a cmod serve runs inherits CMOD_SERVE, its process and its store. Such a program that finds no answer there asks a serve that is up and does not answer, so a second serve would only end up beside it.
+  const [pid = '', ...place] = (process.env['CMOD_SERVE'] ?? '').split(':')
+  if (place.join(':') === storeFolder(process.env) && isAlive(Number(pid))) throw new Error(`cmod serve ${pid} serves ${place.join(':')} and does not answer, so no second one starts.`)
   // cmod serve ends when the process that started it ends, so a shell that waits on it starts it, and the command may end.
   const started = Bun.spawn(['/bin/sh', '-c', '"$@" & wait', 'cmod', ...cmodArgv(), 'serve'], { env: process.env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true })
   started.unref()
