@@ -2720,6 +2720,28 @@ test("a mod's session code finds the devices its program runs on, and reaches th
   await devices.close()
 })
 
+test("the address of a program on another device names its device, mod, and program, so a cmod serve that never gave it out forwards a request to it", async () => {
+  const heard: unknown[] = []
+  const recall = {
+    route: async (request: RpcHttpRequest) => {
+      heard.push([request.method, request.path])
+      return { status: 200, json: { found: ['retry'] } }
+    },
+  } as unknown as RpcRoutes
+  const devices = linkedDevices(noSessions, noSessions, { '/store/instances/recall/recall.json': JSON.stringify({ pid: 1, started: '2026-12-17T00:00:00.000Z', address: 'unix:/run/recall.sock' }) }, { '/run/recall.sock': recall })
+  const session = devices.connect(devices.mac, 'recall')
+  await devices.linked()
+  const programs = session.mod.serveProvider('cmod/Programs') as unknown as { forward(mod: string, program: string, device: string): Promise<{ readonly url: string; readonly socketPath?: string }> }
+
+  const there = await programs.forward('recall', 'recall', devboxDevice.id)
+  const byHand = `http://localhost/programs/${encodeURIComponent(devboxDevice.id)}/recall/recall`
+  const answer = await devices.mac.fetch(`${byHand}/search?q=a%2Fb`, { method: 'GET', socketPath: '/store/serve.sock' })
+  const unknown = await devices.mac.fetch('http://localhost/programs/nowhere/recall/recall/search', { method: 'GET', socketPath: '/store/serve.sock' })
+
+  expect([there.url, answer.status, heard, unknown.status]).toEqual([byHand, 200, [['GET', '/search?q=a%2Fb']], 502])
+  await devices.close()
+})
+
 test("a session lists another device's sessions over the message channel, and a message to one of them reaches that device", async () => {
   const started: unknown[] = []
   let woke = () => undefined as void

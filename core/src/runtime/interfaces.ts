@@ -676,6 +676,15 @@ export type ProgramAddress = { readonly url: string; readonly socketPath?: strin
 
 export const forwardPath = '/programs/'
 
+function decodedPart(part: string): string {
+  try {
+    return decodeURIComponent(part)
+  } catch (error) {
+    if (error instanceof URIError) return ''
+    throw error
+  }
+}
+
 const unforwardedHeaders = new Set(['host', 'content-length', 'connection', 'authorization'])
 
 const forwardedHeaders = (headers: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(headers).filter(([name]) => !unforwardedHeaders.has(name.toLowerCase())))
@@ -1166,8 +1175,6 @@ export function routeSessions({
     if (found?.device === undefined) throw new RpcError(rpcCodes.invalidParams, `cmod reaches no device ${asked}.`)
     return { ...found, device: found.device }
   }
-  const forwards = new Map<string, { readonly mod: string; readonly program: string; readonly device: string }>()
-  const forwardTokens = new Map<string, string>()
   const programMethods = {
     running: async (mod: string, program: string) => (await addressHere(mod, program)) !== undefined,
     fetch: async (mod: string, program: string, request: ForwardedRequest) => {
@@ -1194,11 +1201,7 @@ export function routeSessions({
         if (address === undefined) throw new RpcError(rpcCodes.invalidParams, `${mod}'s ${program} program does not run on ${target.device.name}.`)
         return httpAddressOf(address)
       }
-      const key = `${mod}\n${program}\n${target.device.id}`
-      const token = forwardTokens.get(key) ?? `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll('-', '')
-      forwardTokens.set(key, token)
-      forwards.set(token, { mod, program, device: target.device.id })
-      return { url: `http://localhost${forwardPath}${token}`, socketPath: serveSocketPath(reachOf().store) }
+      return { url: `http://localhost${forwardPath}${[target.device.id, mod, program].map(encodeURIComponent).join('/')}`, socketPath: serveSocketPath(reachOf().store) }
     },
   }
   const programMethodOf = (method: string) => {
@@ -1214,18 +1217,16 @@ export function routeSessions({
   }
   const forwarded = async (request: RpcHttpRequest): Promise<RpcHttpAnswer> => {
     const rest = request.path.slice(forwardPath.length)
-    const end = rest.search(/[/?]/)
-    const token = end === -1 ? rest : rest.slice(0, end)
-    const path = end === -1 ? '/' : rest[end] === '?' ? `/${rest.slice(end)}` : rest.slice(end)
-    const target = forwards.get(token)
-    if (target === undefined) return { status: 404, json: { error: `cmod serve forwards nothing at ${forwardPath}${token}, so ask the program's ready({ device }) again.` } }
+    const query = rest.indexOf('?')
+    const [device, mod, program, ...path] = (query === -1 ? rest : rest.slice(0, query)).split('/').map(decodedPart)
+    if (device === undefined || device === '' || mod === undefined || mod === '' || program === undefined || program === '') return { status: 404, json: { error: `cmod serve forwards nothing at ${forwardPath}${rest}. An address is ${forwardPath}<device>/<mod>/<program>.` } }
     try {
-      const on = await programsOn(target.device)
-      const sent: ForwardedRequest = { method: request.method, path, headers: request.headers, ...(request.method === 'GET' || request.method === 'HEAD' ? {} : { body: await request.text() }) }
-      const answer = (await providers.call({ interface: programsInterface, method: 'fetch', args: [target.mod, target.program, sent], ...on })) as { readonly status: number; readonly text: string }
+      const on = await programsOn(device)
+      const sent: ForwardedRequest = { method: request.method, path: `/${path.join('/')}${query === -1 ? '' : rest.slice(query)}`, headers: request.headers, ...(request.method === 'GET' || request.method === 'HEAD' ? {} : { body: await request.text() }) }
+      const answer = (await providers.call({ interface: programsInterface, method: 'fetch', args: [mod, program, sent], ...on })) as { readonly status: number; readonly text: string }
       return { status: answer.status, body: answer.text }
     } catch (error) {
-      return { status: 502, json: { error: `cmod serve could not reach ${target.mod}'s ${target.program} program on another device: ${messageOf(error)}` } }
+      return { status: 502, json: { error: `cmod serve could not reach ${mod}'s ${program} program on another device: ${messageOf(error)}` } }
     }
   }
 

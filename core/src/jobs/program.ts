@@ -2,7 +2,7 @@ import type { InterfaceName, InterfaceProvider, Job } from '../mod.js'
 import { developmentPath, developmentProgramPath, instancePath, processTypes, type ProcessType } from '../records.js'
 import { cmodPluginName, isUnanswered } from '../runtime/dependencies.js'
 import { engineOf } from '../runtime/engine.js'
-import { interfaceMethods, programsInterface, providerHoldMs, type ProviderIdentity } from '../runtime/interfaces.js'
+import { forwardPath, interfaceMethods, programsInterface, providerHoldMs, type ProviderIdentity } from '../runtime/interfaces.js'
 import { cmodStore, isHeld } from '../runtime/programs.js'
 import { ifMissing } from '../utils/paths.js'
 import { messageOf } from '../utils/text.js'
@@ -197,6 +197,22 @@ export function program(options: {
     }
 
     const serveds = () => interfaces.serveProvider(programsInterface) as InterfaceProvider<typeof programsInterface>
+    // An address that names the device asked for holds through a restart of cmod serve, so it is asked for once. A device asked for by its name, this computer's address, and a failed ask are asked for again, because a name can move to another computer and a program can restart on another port.
+    const forwardedTo = new Map<string, Promise<Address>>()
+    const forwarded = async (device: string): Promise<Address> => {
+      const kept = forwardedTo.get(device)
+      if (kept !== undefined) return kept
+      const asking = serveds().forward(mod.name, basename(executable), device)
+      forwardedTo.set(device, asking)
+      try {
+        const address = await asking
+        if (!address.url.startsWith(`http://localhost${forwardPath}${encodeURIComponent(device)}/`)) forwardedTo.delete(device)
+        return address
+      } catch (error) {
+        forwardedTo.delete(device)
+        throw error
+      }
+    }
     const notElected = (call: string) => new Error(`${mod.name}: ${call} needs the ${executable} program to run as singleInstance or isService, because only one copy of a program runs on each device.`)
 
     const follow = async (file: string) => {
@@ -273,7 +289,7 @@ export function program(options: {
         return state
       },
       ready(options) {
-        if (options?.device !== undefined) return isElected ? serveds().forward(mod.name, basename(executable), options.device) : Promise.reject(notElected(`ready({ device })`))
+        if (options?.device !== undefined) return isElected ? forwarded(options.device) : Promise.reject(notElected(`ready({ device })`))
         return state === 'running' && isFollowing ? instanceFile().then(track).then(answer) : answer()
       },
       devices() {
