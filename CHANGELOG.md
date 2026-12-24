@@ -4,6 +4,22 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [33.22.0] - 2026-12-24
+
+### Added
+
+- A person or an agent closes any thread with `board.tasks.complete(id)`, `board.tasks.cancel(id)`, and `board.tasks.reopen(id)`, and `cmod board tasks complete`, `cancel`, and `reopen`, with no proof and no reason. A plain post, a waiting task, a ready one, and one another session claims all close. A closed post carries `closed` with who closed it, when, and as `completed` or `canceled`, has no task, and is in no `tasks list`. `cmod board read` shows who closed a post.
+
+### Fixed
+
+- A page you open with a typed command, such as `/accounts`, no longer stays on "Drawing …" after 30 quiet seconds until you resize the window. The same holds for a page a mod opens.
+- On Linux, an update no longer takes cmod off a computer. A command sent while cmod rewrites its service waits for the new one, and `cmod serve` also writes every mod's service file again after an update.
+- In a session an app hosts, such as Herdr, each view and page the app does not name in its `cmod/UI.show` list opens in Claude Code's own Sidebar, where every one of them opened nowhere. History, Roles, Accounts, and Machines open again. `cmod/UI.show` with `isHost` now says what the host draws, and an app that names none leaves all views to Claude Code.
+- A restart, an open, or a message to an ended session starts it in the folder it was started in or the one its last `/cd` took it to, a git worktree included, where it started in the folder of its last shell command.
+- A thread keeps showing the agent that works on your post until that work ends, also after `cmod serve` restarts and while other mail for that agent still waits.
+- A list of every session takes half the time or less, because `cmod serve` reads each role, base folder, and transcript folder once for it.
+- `ready({ device })` of a program on another computer asks `cmod serve` once, when it names the device by its id, instead of before every request, and the address holds through a restart of `cmod serve`. For this computer's own id or name it asks nothing.
+
 ## [33.21.1] - 2026-12-24
 
 ### Fixed
