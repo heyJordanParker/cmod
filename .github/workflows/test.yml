@@ -12,25 +12,16 @@ on:
         default: ''
 
 jobs:
-  test:
+  static:
+    name: static
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/prepare
         with:
-          bun-version: 1.4.4
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
-      - name: Write the types of Claude Code ${{ inputs.claude-code }}
-        if: inputs.claude-code != ''
-        run: |
-          types/write-claude-code.sh "${{ inputs.claude-code }}"
-          git diff --stat -- types
+          claude-code: ${{ inputs.claude-code }}
 
       - uses: actions/upload-artifact@v7
         if: inputs.claude-code != ''
@@ -42,7 +33,7 @@ jobs:
             types/claude-code-tools/
             types/claude-code-mcp/
 
-      - name: Test the lint rules, @cmodjs/core, and @cmodjs/cli
+      - name: Test the lint rules and @cmodjs/core, and check @cmodjs/core and @cmodjs/cli
         run: |
           bun install --cwd lint --frozen-lockfile
           bun install --cwd core --frozen-lockfile
@@ -51,16 +42,70 @@ jobs:
           (cd core && bun test)
           bun run --cwd cli check
           bun run --cwd core check
+
+  cli:
+    name: cli ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      CMOD_TEST_SHARD: ${{ matrix.shard }}/4
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/prepare
+        with:
+          claude-code: ${{ inputs.claude-code }}
+
+      - name: Restore how long each test file took
+        uses: actions/cache@v6
+        with:
+          path: cli/dist/test-timings.json
+          key: cli-timings-${{ matrix.shard }}-${{ github.run_id }}
+          restore-keys: cli-timings-
+
+      - name: Test @cmodjs/cli, a quarter of its test files, the longest first
+        run: |
+          bun install --cwd core --frozen-lockfile
+          bun install --cwd cli --frozen-lockfile
           bun run --cwd core build
           bun run --cwd cli test
 
+  plugin:
+    name: plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/prepare
+        with:
+          claude-code: ${{ inputs.claude-code }}
+
       - name: Test the cmod plugin on this @cmodjs/core
         run: |
+          bun install --cwd core --frozen-lockfile
+          bun run --cwd core build
           bun install --frozen-lockfile
+          bun install --cwd cli --frozen-lockfile
           (cd core && bun pm pack --quiet --destination "$RUNNER_TEMP")
           rm -rf node_modules/@cmodjs/core
           mkdir node_modules/@cmodjs/core
           tar -xzf "$RUNNER_TEMP"/cmodjs-core-*.tgz -C node_modules/@cmodjs/core --strip-components=1
           bun run test
           bun x tsc --noEmit
+          bun install --cwd lint --frozen-lockfile
           OXLINT_TSGOLINT_PATH=lint/node_modules/.bin/tsgolint lint/node_modules/.bin/oxlint --type-aware --deny-warnings src hooks setup tests
+
+  test:
+    name: test
+    needs: [static, cli, plugin]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail when a suite failed
+        run: |
+          [ "${{ needs.static.result }}" = success ] && [ "${{ needs.cli.result }}" = success ] && [ "${{ needs.plugin.result }}" = success ]
