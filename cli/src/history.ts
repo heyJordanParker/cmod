@@ -269,8 +269,10 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
   const writes = counted(startIndexWorker(ran))
   const written = <Method extends keyof IndexWrites>(method: Method) => ((...args: readonly unknown[]) => writes.ask(method, args)) as Asked<IndexWrites>[Method]
   const listeners = new Set<(sessions: readonly SessionId[]) => void>()
+  const untranscribed = new Set<string>()
   const told = (sessions: readonly SessionId[]): SessionId[] => {
     const changed = [...new Set(sessions)]
+    for (const session of changed) untranscribed.delete(session)
     if (changed.length > 0) for (const listener of listeners) listener(changed)
     return changed
   }
@@ -371,7 +373,12 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     async titles(sessions) {
       const found = await readTitles(sessions)
       const held = new Set(found.map((row) => row.id))
-      const unread = sessions.filter((session) => !held.has(session) && SessionId.is(session) && hasTranscript(session, ''))
+      const unread = sessions.filter((session) => {
+        if (held.has(session) || untranscribed.has(session) || !SessionId.is(session)) return false
+        if (hasTranscript(session, '')) return true
+        untranscribed.add(session)
+        return false
+      })
       const indexed = await Promise.all(
         unread.map(async (session) => {
           noting('getSession', 'titleOf')

@@ -114,6 +114,32 @@ test('a read of a session the index does not hold yet waits for its whole first 
   }
 })
 
+test('a title asked for a session with no conversation file searches the folders once, and answers once the index reads that file', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const session = '0b7c2f4e-1111-4222-8333-944445555666'
+  const rows = [{ type: 'user', uuid: 'u0', timestamp: at(0), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Upgrade' } }, { type: 'custom-title', customTitle: 'Upgrade', sessionId: session }]
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const index = openIndex()
+  try {
+    const asked = await index.titles([session])
+    await writeFiles(home, { [`${projectFolder(project)}/${session}.jsonl`]: lines(rows) })
+    const beforeIndexed = await index.titles([session])
+    await index.indexSessions([SessionId.parse(session)])
+    const indexed = await index.titles([session])
+
+    expect([asked, beforeIndexed, indexed]).toEqual([[], [], [{ id: session, title: 'Upgrade' }]])
+  } finally {
+    await index.close()
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
+
 test('a read of a session whose first index stopped after its first batch waits for the whole session, however short the wait the index allows', async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
