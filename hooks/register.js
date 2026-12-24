@@ -605,7 +605,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "34.0.0";
+var coreVersion = "34.1.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -721,7 +721,7 @@ var mailTag = "cmod-message";
 var mailLinePattern = /^Message \d+(?:(?: from |: ).+)?$/m;
 var settingCommands = { color: "color" };
 var chosenSettings = ["title", "model", "effort", "agentType"];
-var textSettings = [...chosenSettings, ...Object.keys(settingCommands)];
+var textSettings = [...chosenSettings, ...Object.keys(settingCommands), "profile"];
 function updateOf(input) {
   if (!isObject(input))
     throw new Error("update takes { title, color, model, effort, agentType, metadata, pinned, resting, repositoryUrl }.");
@@ -1316,6 +1316,16 @@ var settings = {
   local: { read: () => bound().settings.local.read(), update: (values) => bound().settings.local.update(values) },
   beforeChange: (matcherOrListener, listener) => bound().settings.beforeChange(matcherOrListener, listener),
   onChange: (matcherOrListener, listener) => bound().settings.onChange(matcherOrListener, listener)
+};
+var agents = {
+  list: () => bound().agents.list(),
+  get: (name, project) => bound().agents.get(name, project),
+  register: (definitions) => bound().agents.register(definitions),
+  onChange: (listener) => bound().agents.onChange(listener)
+};
+var roles = {
+  list: () => bound().roles.list(),
+  onChange: (listener) => bound().roles.onChange(listener)
 };
 var fs = {
   read: (path) => bound().fs.read(path),
@@ -12690,10 +12700,10 @@ ${target}`;
   };
   const update = async (caller, input) => {
     const changes = updateOf(input);
-    const chosen = chosenOf(changes);
-    if (Object.keys(chosen).length > 0)
-      await actOn(session, "update", chosen, { caller });
-    const { metadata } = changes;
+    const { metadata, profile } = changes;
+    const served = { ...chosenOf(changes), ...profile === undefined ? {} : { profile } };
+    if (Object.keys(served).length > 0)
+      await actOn(session, "update", served, { caller });
     if (metadata !== undefined)
       withMetadataEntry((await heldMetadata()).metadata, caller, metadata);
     for (const [setting, command] of Object.entries(settingCommands)) {
@@ -14166,7 +14176,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-I9xQ12/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-c1c0I2/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14601,7 +14611,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-I9xQ12/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-c1c0I2/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14791,7 +14801,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-I9xQ12/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-c1c0I2/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15140,9 +15150,9 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-I9xQ12/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-c1c0I2/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
-var cmodSession = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession };
+var cmodSession = { tip: null, rules: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
 function versionsByName(versions) {
   const named = new Map;
@@ -15697,8 +15707,10 @@ var cmodPlugin = defineMod({
     let following = Promise.resolve();
     let synced;
     let fresh;
+    let launch;
     router.add("classic.SessionStart", (e, next) => {
       fresh = e.source === "startup" || e.source === "clear" || e.source === "compact" ? e.source : undefined;
+      launch = e.source;
       return next(e);
     });
     const changedAt = async (paths) => Promise.all(paths.map(async (path) => (await claude.fs.stat(path).catch(ifMissing(undefined)))?.mtimeMs ?? 0));
@@ -15756,8 +15768,45 @@ var cmodPlugin = defineMod({
       await following;
       return notes;
     };
+    let rolesNow;
+    roles.onChange(() => void (rolesNow = undefined));
+    const readRoles = () => rolesNow ??= (async () => {
+      const session = await claude.cmod.call({ to: mod.name, method: conversationMethods.session, input: { session: await claude.session.id() } }).catch((error) => /^no session \S+ on any of your devices\.$/.test(messageOf(error)) ? null : Promise.reject(error));
+      if (session === null)
+        return;
+      const agent = session.agentType === undefined ? null : await agents.get(session.agentType, { path: session.project });
+      return new Map((agent?.roles ?? []).map((role) => [role.name, role.instructions.trim()]));
+    })().catch((error) => {
+      rolesNow = undefined;
+      throw error;
+    });
+    const rolesNotes = async () => {
+      const now = await readRoles();
+      if (now === undefined) {
+        rolesNow = undefined;
+        return [];
+      }
+      const source = launch;
+      launch = undefined;
+      const isLaunch = source === "startup";
+      const before = isLaunch ? Object.fromEntries(now) : source === "clear" || source === "compact" ? mod.state.session.launchedRoles : mod.state.session.roles;
+      if (isLaunch)
+        mod.state.session.launchedRoles = before;
+      mod.state.session.roles = Object.fromEntries(now);
+      if (before === null)
+        return [...now].map(([name, text]) => `You hold the role ${name}, and this is its text from now on:
+
+${text}`);
+      return [
+        ...[...now].flatMap(([name, text]) => before[name] === text ? [] : [`${name in before ? `Your role ${name} changed, and this is its text from now on:` : `You now hold the role ${name}:`}
+
+${text}`]),
+        ...Object.keys(before).filter((name) => !now.has(name)).map((name) => `You no longer hold the role ${name}.`)
+      ];
+    };
+    const keepRoles = async () => rolesNotes().catch((error) => (mod.log(`this session's roles are not told, because ${messageOf(error)}`), []));
     const rulesNote = async () => {
-      const notes = await keepRules();
+      const notes = [...await keepRules(), ...await keepRoles()];
       return notes.length === 0 ? undefined : { note: notes.join(`
 
 `) };
@@ -15835,7 +15884,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-I9xQ12/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-c1c0I2/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

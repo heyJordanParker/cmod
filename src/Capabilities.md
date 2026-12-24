@@ -9,5 +9,5 @@
 - A person can see a session as a map of its prompts, and jump to one.
 - A person can place each mod's widgets where they want them.
 - A person can reload a session after a plugin changed.
-- A person's running session can follow a rule that changed since it started.
+- A person's running session can follow a rule or a role that changed since it started.
 - A mod can reach every other session.

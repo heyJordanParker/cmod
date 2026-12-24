@@ -1,6 +1,6 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
-import { defineMod, device, fs, longestMs, messageOf, process, Prompt, provide, providers, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, defineMod, device, fs, longestMs, messageOf, process, Prompt, provide, providers, roles, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
 import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/held.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
@@ -24,14 +24,14 @@ import { sidebar, sidebarSession, type SidebarState } from './sidebar.js'
 
 export type CmodPluginState = {
   readonly global: { installedPlugins: readonly string[] | null; boundHotkeys: readonly string[] }
-  readonly session: { tip: string | null; rules: Readonly<Record<string, Readonly<Record<string, string>>>> | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session']
+  readonly session: { tip: string | null; rules: Readonly<Record<string, Readonly<Record<string, string>>>> | null; roles: Readonly<Record<string, string>> | null; launchedRoles: Readonly<Record<string, string>> | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session']
   readonly memory: SettingsState['memory'] & HistoryState['memory']
 }
 
 const cmodGlobal: CmodPluginState['global'] = { installedPlugins: null, boundHotkeys: [] }
 
 
-const cmodSession: CmodPluginState['session'] = { tip: null, rules: null, ...sidebarSession, ...settingsSession, ...historySession }
+const cmodSession: CmodPluginState['session'] = { tip: null, rules: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession }
 
 type InstalledCopy = { readonly version: string; readonly installPath: string; readonly projectPath?: string }
 
@@ -605,8 +605,10 @@ export const cmodPlugin = defineMod({
     let following = Promise.resolve()
     let synced: { readonly project: string; readonly watched: readonly string[]; readonly stamp: string } | undefined
     let fresh: 'startup' | 'clear' | 'compact' | undefined
+    let launch: string | undefined
     router.add('classic.SessionStart', (e, next) => {
       fresh = e.source === 'startup' || e.source === 'clear' || e.source === 'compact' ? e.source : undefined
+      launch = e.source
       return next(e)
     })
     const changedAt = async (paths: readonly string[]) => Promise.all(paths.map(async (path) => (await claude.fs.stat(path).catch(ifMissing(undefined)))?.mtimeMs ?? 0))
@@ -657,8 +659,44 @@ export const cmodPlugin = defineMod({
       await following
       return notes
     }
+    // The roles of this session's agent as they stand, read when the session starts and again after a role or an agent file changed.
+    let rolesNow: Promise<ReadonlyMap<string, string> | undefined> | undefined
+    roles.onChange(() => void (rolesNow = undefined))
+    const readRoles = () =>
+      (rolesNow ??= (async () => {
+        const session = (await claude.cmod
+          .call({ to: mod.name, method: conversationMethods.session, input: { session: await claude.session.id() } })
+          .catch((error: unknown) => (/^no session \S+ on any of your devices\.$/.test(messageOf(error)) ? null : Promise.reject(error)))) as SessionData | null
+        if (session === null) return undefined
+        const agent = session.agentType === undefined ? null : await agents.get(session.agentType, { path: session.project })
+        return new Map((agent?.roles ?? []).map((role) => [role.name, role.instructions.trim()]))
+      })().catch((error: unknown) => {
+        rolesNow = undefined
+        throw error
+      }))
+    // A new session holds the roles as they stand. A mod that loads in a running session hears a resume, so a resume compares with what the session kept. Claude Code sends its launch's text again after /clear and a compaction, and a session that kept nothing is told its roles whole.
+    // A session that cmod serve does not know yet holds nothing to compare, so the start waits for the first prompt that can read it. Its roles come from its agent's file as it stands, and never from the record, which keeps what the session was told.
+    const rolesNotes = async (): Promise<string[]> => {
+      const now = await readRoles()
+      if (now === undefined) {
+        rolesNow = undefined
+        return []
+      }
+      const source = launch
+      launch = undefined
+      const isLaunch = source === 'startup'
+      const before = isLaunch ? Object.fromEntries(now) : source === 'clear' || source === 'compact' ? mod.state.session.launchedRoles : mod.state.session.roles
+      if (isLaunch) mod.state.session.launchedRoles = before
+      mod.state.session.roles = Object.fromEntries(now)
+      if (before === null) return [...now].map(([name, text]) => `You hold the role ${name}, and this is its text from now on:\n\n${text}`)
+      return [
+        ...[...now].flatMap(([name, text]) => (before[name] === text ? [] : [`${name in before ? `Your role ${name} changed, and this is its text from now on:` : `You now hold the role ${name}:`}\n\n${text}`])),
+        ...Object.keys(before).filter((name) => !now.has(name)).map((name) => `You no longer hold the role ${name}.`),
+      ]
+    }
+    const keepRoles = async (): Promise<readonly string[]> => rolesNotes().catch((error: unknown) => (mod.log(`this session's roles are not told, because ${messageOf(error)}`), []))
     const rulesNote = async () => {
-      const notes = await keepRules()
+      const notes = [...(await keepRules()), ...(await keepRoles())]
       return notes.length === 0 ? undefined : { note: notes.join('\n\n') }
     }
     sessions.current.beforeSessionStart(async () => {
