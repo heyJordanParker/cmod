@@ -15,8 +15,9 @@ import type { BoardRepository } from './pictures.js'
 import { byOf, isActor, person, sessionOfActor } from './identity.js'
 import { createInbox, type Inbox, type Arrival } from './inbox.js'
 import { isModChannel, isThreadId, type Holder } from './ids.js'
+import { directoryOf, type Directory, type KnownAgent } from './directory.js'
 import { changesOf, labelsOf, type LabelChange } from './labels.js'
-import { isChannelEntry, hasReplied, rootOf, type BoardEntry, type Message, type ThreadEntry, type Log } from './record.js'
+import { isThreadEntry, hasReplied, rootOf, type BoardEntry, type Message, type Log } from './record.js'
 import { createChecks } from './blockers.js'
 import { createScheduler, runInShell, type Ran, type Scheduler, type Stored } from './schedules.js'
 import { createAliases } from './aliases.js'
@@ -39,6 +40,9 @@ export type BoardSessions = {
   readonly agentOf?: (session: string) => string
   readonly knownAgentOf?: (session: string) => string | undefined
   readonly handleOf?: (agent: string) => string | undefined
+  readonly agentsNewest?: () => readonly KnownAgent[]
+  readonly agentOfShort?: (short: string) => string | undefined
+  readonly isRunning?: (session: string) => boolean
   readonly agentRecords?: (sinceMs: number) => readonly (readonly [session: string, agent: string, atMs: number])[]
   readonly actingAs?: (session: string) => string
   readonly runs?: (session: string) => Promise<boolean>
@@ -86,16 +90,18 @@ const waitOf = (value: unknown) => (typeof value === 'number' && value > 0 ? Mat
 
 const authorFreshMs = 30_000
 
+const directoryFreshMs = 2000
+
 const queuedSeq = 'board-queued'
 
 const queueRetryMs = 1000
 
-const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number) => {
+const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null) => {
   const owner = userInfo().username
   const known = new Map<string, { readonly author: Author; readonly at: number }>()
   const author = (actor: string): Author => {
     const session = sessionOfActor(actor)
-    if (session === undefined) return { kind: 'person', handle: owner, name: owner, avatar: null }
+    if (session === undefined) return { kind: 'person', handle: owner, name: personName() ?? owner, avatar: null }
     const held = known.get(actor)
     if (held !== undefined && now() - held.at < authorFreshMs) return held.author
     const handle = handleOf?.(session) ?? session.slice(0, 8)
@@ -139,7 +145,7 @@ export async function readBoard(options: { readonly store: string; readonly devi
 
 export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
-  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now)
+  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName())
   const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session))
   const taken = new Map<string, readonly { readonly post: string; readonly text: string }[]>()
   const mentionedIn = (message: Message, known: readonly string[]) =>
@@ -189,9 +195,30 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const thread = threadOf(post)
     if (thread !== undefined) statuses.settle(thread)
   }
+  let held: { readonly directory: Directory; readonly at: number } | undefined
+  const directoryNow = (isFresh = false): Directory => {
+    if (!isFresh && held !== undefined && now() - held.at < directoryFreshMs) return held.directory
+    const directory = directoryOf({
+      agents: sessions.agentsNewest?.() ?? [],
+      nameOf: (agent) => authorOf(`person+${agent}`).name,
+      isRunning: (session) => sessions.isRunning?.(session) ?? false,
+      person: { name: authorOf(person).name, login: userInfo().username },
+    })
+    held = { directory, at: now() }
+    return directory
+  }
+  const resolved = (word: string): string | undefined => {
+    const key = word.toLowerCase()
+    if (/^[0-9a-f]{8}$/.test(key)) {
+      const agent = sessions.agentOfShort?.(key)
+      return agent === undefined ? undefined : `person+${agent}`
+    }
+    const target = directoryNow().names[key]
+    return target === undefined || target === person ? target : `person+${target}`
+  }
   const labelsSent = new Map<string, string | null>()
   const labelChanged = (change: LabelChange) => {
-    if (change.kind === 'channel' || change.kind === 'agent') {
+    if (change.kind === 'channel' || change.kind === 'agent' || change.kind === 'name') {
       const key = `${change.kind}:${change.id}`
       if (labelsSent.get(key) === change.label) return
       labelsSent.set(key, change.label)
@@ -204,12 +231,22 @@ export function openBoard(options: BoardOptions): ServedBoard {
     options.told?.(event)
     for (const change of changesOf(event)) labelChanged(change)
   }
+  let namesSent: Readonly<Record<string, string>> | undefined
+  const namesChanged = () => {
+    const current = directoryNow(true).names
+    const before = namesSent
+    namesSent = current
+    if (before === undefined) return
+    for (const key of new Set([...Object.keys(before), ...Object.keys(current)])) if (before[key] !== current[key]) labelChanged({ kind: 'name', id: key, label: current[key] ?? null })
+  }
   const titled = (session: string) => {
+    held = undefined
     for (const named of new Set([session, sessions.knownAgentOf?.(session)])) {
       if (named === undefined) continue
       authorOf.forget(`person+${named}`)
       labelChanged({ kind: 'agent', id: named, label: authorOf(`person+${named}`).name })
     }
+    namesChanged()
   }
   const queuedUpTo = () => Number(options.database.getLocal(queuedSeq) ?? 0)
   let queuing: Promise<unknown> = Promise.resolve()
@@ -217,7 +254,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const queueWakes = async (log: Log, entries: readonly BoardEntry[], arrivals: readonly Arrival[]) => {
     const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
-    const threads = entries.filter((entry): entry is ThreadEntry => !isChannelEntry(entry))
+    const threads = entries.filter(isThreadEntry)
     for (const wake of wakesOf(log, threads, arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [engine.deviceKey]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session), titleOf: engine.titleOf }))
       await sessions.wake({ ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }).catch((error: unknown) => {
         if (!(error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.refused))) throw error
@@ -255,11 +292,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
     if (isOwn) void queuePosts(() => (isBehind ? catchUp() : queueWakes(log, entries, arrivals)))
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
-      const message = isChannelEntry(entry) ? undefined : log.messages.get(entry.payload.id)
+      const message = isThreadEntry(entry) ? log.messages.get(entry.payload.id) : undefined
       told(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf, engine.titleOf), authorOf)))
     }
     for (const entry of entries) {
-      if (isChannelEntry(entry)) continue
+      if (!isThreadEntry(entry)) continue
       const root = rootOf(log, entry.payload.id)
       if (root !== undefined) statuses.settle(root.id)
     }
@@ -308,7 +345,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let hasScheduler = false
   const closing = new AbortController()
   const opened = (async () => {
-    engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(sessions.works === undefined ? {} : { works: sessions.works }) })
+    engine = createLocalBoard({ store, database: options.database, device: await options.device, now, after, authorOf, canon, resolve: resolved, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(sessions.works === undefined ? {} : { works: sessions.works }) })
     isEngineSet = true
     inbox = createInbox({ stream: engine.stream, store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), postKeys: engine.postKeys, authorOf, canon, report, changed: (reader, thread, change) => options.told?.(aliases.out({ cursor: cursorText({}), type: 'inbox.changed', createdAt: new Date(now()).toISOString(), payload: { thread, change, reader }, actor: boardActor })) })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: sessions.holds, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
@@ -394,6 +431,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
       return { ok: true }
     },
     channels: (as, query) => own.channels(as as string | null, query as Readonly<Record<string, unknown>>),
+    profile: async (as, change) => {
+      held = undefined
+      const answered = await engine.profile(as as string | null, change)
+      namesChanged()
+      return answered
+    },
     createChannel: (as, path, options) => engine.createChannel(as as string | null, path as string, options),
     renameChannel: (as, path, to) => engine.renameChannel(as as string | null, path as string, to as string),
     archiveChannel: (as, path) => engine.archiveChannel(as as string | null, path as string),
@@ -570,11 +613,13 @@ export function openBoard(options: BoardOptions): ServedBoard {
   }
 
   const labelsNow = async () => {
+    namesSent ??= directoryNow().names
     return labelsOf(
       engine.holders().flatMap((holder) => engine.logOf(holder) ?? []).map((log) => ({ log, authorOf })),
       (id) => aliases.out(id),
       (sessions.agentRecords?.(0) ?? []).map(([session, agent]) => [session, agent] as const),
       (await sessions.projects?.()) ?? [],
+      directoryNow(),
     )
   }
 
@@ -643,6 +688,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     threads: threadsMerged,
     typing: (as, thread) => onHolder(thread as string, 'typing', [as, thread]),
     channels: channelsMerged,
+    profile: (as, change) => channelChange('profile', as, [change]),
     createChannel: (as, path, options) => channelChange('createChannel', as, [path, options]),
     renameChannel: (as, path, to) => channelChange('renameChannel', as, [path, to]),
     archiveChannel: (as, path) => channelChange('archiveChannel', as, [path]),

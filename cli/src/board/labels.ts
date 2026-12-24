@@ -1,22 +1,25 @@
 import { threadLabel } from '@cmodjs/core/src/references.js'
 import type { BoardEvent, BoardLabels } from '@cmodjs/core/src/mod.js'
+import type { Directory } from './directory.js'
 import { sessionOfActor } from './identity.js'
 import type { Log } from './record.js'
 import type { Author } from './views.js'
 
-export type LabelChange = { readonly kind: 'thread' | 'message' | 'channel' | 'agent'; readonly id: string; readonly label: string | null }
+export type LabelChange = { readonly kind: 'thread' | 'message' | 'channel' | 'agent' | 'name'; readonly id: string; readonly label: string | null }
 
 export type LabelSource = { readonly log: Log; readonly authorOf: (actor: string) => Author }
 
 export const agentKeyOf = (actor: string): string => sessionOfActor(actor) ?? actor
 
-export function labelsOf(sources: readonly LabelSource[], alias: (id: string) => string, sessions: readonly (readonly [session: string, agent: string])[], projects: readonly string[]): BoardLabels {
-  const labels: { threads: Record<string, string>; messages: Record<string, string>; agents: Record<string, string>; channels: Record<string, string>; projects: Record<string, string> } = {
+export function labelsOf(sources: readonly LabelSource[], alias: (id: string) => string, sessions: readonly (readonly [session: string, agent: string])[], projects: readonly string[], directory: Directory): BoardLabels {
+  const labels: BoardLabels = {
     threads: {},
     messages: {},
     agents: {},
     channels: {},
     projects: Object.fromEntries(projects.map((id) => [id, id])),
+    people: { ...directory.people },
+    names: { ...directory.names },
   }
   const agents = new Map<string, string>()
   for (const { log, authorOf } of sources) {
@@ -33,6 +36,7 @@ export function labelsOf(sources: readonly LabelSource[], alias: (id: string) =>
       } else if (!message.id.startsWith(message.re)) labels.messages[message.id] = alias(message.re)
     }
   }
+  Object.assign(labels.agents, directory.agents)
   for (const [actor, name] of agents) labels.agents[agentKeyOf(actor)] = name
   for (const [session, agent] of sessions) {
     const name = labels.agents[agent]

@@ -746,6 +746,21 @@ test.concurrent("a Board post by a running session shows the session's current t
   expect((JSON.parse(read.stdout) as { readonly message: { readonly author: { readonly name: string } } }).message.author.name).toBe('Current title')
 })
 
+test.concurrent('cmod board profile --name makes the Board show that name for each post of the person, and refuses an empty one', async () => {
+  const { home, stop } = await servedHome()
+  const person = { CLAUDE_CODE_SESSION_ID: '' }
+
+  const named = await cmodWith(home, person, 'board', 'profile', '--name', 'Jordan')
+  const refused = await cmodWith(home, person, 'board', 'profile', '--name', ' ')
+  const posted = await cmodWith(home, person, 'board', 'post', 'dev', 'hello', '--json')
+  const read = await cmodWith(home, person, 'board', 'read', (JSON.parse(posted.stdout) as { readonly id: string }).id, '--json')
+  stop()
+
+  expect([named.stdout, named.stderr]).toEqual(['named Jordan\n', ''])
+  expect(refused.stderr).toContain('name: 1 to 64 characters')
+  expect((JSON.parse(read.stdout) as { readonly message: { readonly author: { readonly name: string } } }).message.author.name).toBe('Jordan')
+})
+
 test.concurrent('cmod board schedule edit changes the text and the repeat of a schedule through cmod serve, and schedules shows them', async () => {
   const home = await servedFiles(await temporaryHome())
   const { stop } = await servedHome({}, home)

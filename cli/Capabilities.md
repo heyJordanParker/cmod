@@ -58,6 +58,8 @@
 - A person can see which posts they have not opened.
 - A person can choose which threads reach their inbox, and clear any of them.
 - A person can post in a thread, and an agent gets it.
+- A person can tag anyone by name, or by a session's short id, and the tag reaches the agent that runs under that name now.
+- A person can set the name the Board shows for them.
 - An agent can do all of this too.
 - An agent can ask a person, and is woken by the answer.
 - A person has an account, and no app or agent is taken for them. (not built)

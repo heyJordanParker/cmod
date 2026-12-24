@@ -50,6 +50,9 @@ Channels:
   channels archive|unarchive <path> hide a channel from the list, keeping its threads, or list it again
   channels delete <path>            a posted channel's messages become tombstones, a saved view's threads stay where they are
 
+Profile:
+  profile --name <name>             the name every post of the person and every tag of them shows, on every device
+
 Tasks:
   tasks [<channel>]                 open tasks, oldest first [--state s] [--label k[=v|w]|!k|k!=v]... [--for <session|agent>: assigned to it or claimed by it] [--after <page>] [--limit n]
   tasks create <channel|id> [<text>] [--label k=v]... [--blocked-by <what>]... [--for <profile>] [--attach <path>]... [--claim [--lease 15m]]
@@ -109,6 +112,7 @@ it to the device it moves to.`
 
 const options = {
   json: { type: 'boolean', default: false },
+  name: { type: 'string' },
   label: { type: 'string', multiple: true },
   file: { type: 'string' },
   attach: { type: 'string', multiple: true },
@@ -568,6 +572,12 @@ export async function run(argv: string[]): Promise<number> {
       case 'schedules': {
         const listed = await board.schedules(as, { ...given, ...(first === undefined ? {} : { re: first }), ...(values.channel === undefined ? {} : { channel: values.channel }), ...(values.all ? { all: true } : {}) })
         out(listed, listed.map(scheduleText).join('\n') || (values.all ? 'no schedules' : 'no pending schedules'))
+        return 0
+      }
+      case 'profile': {
+        if (values.name === undefined) throw new Error('cmod board profile takes --name <name>.')
+        const named = await board.profile(as, { name: values.name })
+        out(named, `named ${named.name}`)
         return 0
       }
       case 'channels':

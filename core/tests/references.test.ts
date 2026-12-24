@@ -20,6 +20,16 @@ test('references finds an agent, a thread, a channel, and a project in one reply
   expect(found.map((each) => text.slice(each.start, each.end))).toEqual(['@[person+af4cf5be-c629-4eb3-87ce-995ba7497689]', '#6649fe37-6z7', '#channel:cmod/dev', '#project:jordan/cmod'])
 })
 
+test('references reads every reference written with @ as it reads the same one written with #, and leaves a name after @ alone', () => {
+  const kinds = (text: string) => references(text).map(({ kind, id }) => ({ kind, id }))
+  const hashed = '#th_wqt4qei6rmkf-gur #6649fe37-6z7 #channel:cmod/dev #project:jordan/cmod #time:2026-12-20T03:30Z'
+  const at = hashed.replaceAll('#', '@')
+
+  expect(kinds(at)).toEqual(kinds(hashed))
+  expect(kinds(at)).toHaveLength(5)
+  expect(kinds('@jarvis @bd90cb30 a@th_wqt4qei6rmkf @@th_wqt4qei6rmkf')).toEqual([])
+})
+
 test('references finds a tag of the person, and describe answers person where nothing names them', async () => {
   testMod(defineMod({ name: 'test-mod', setup: () => undefined }))
   const text = '@[person] Your question is in #6649fe37-6z7'
