@@ -65,6 +65,7 @@
 - An agent can read any artifact and each of its versions, from any of the person's computers.
 - An agent can see its page as a picture before it publishes it.
 - A person can find a post by a word of the artifact it places.
+- An app can read only the parts of a task or an Inbox item that it draws.
 - An agent can do all of this too.
 - An agent can ask a person, and is woken by the answer.
 - A person has an account, and no app or agent is taken for them. (not built)

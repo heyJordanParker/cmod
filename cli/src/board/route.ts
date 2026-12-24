@@ -22,7 +22,8 @@ import { createChecks } from './blockers.js'
 import { createScheduler, runInShell, type Ran, type Scheduler, type Stored } from './schedules.js'
 import { createAliases } from './aliases.js'
 import { canonicalActorOf } from './canon.js'
-import { boardActor, cursorText, eventView, isCursor, mentionsOf, messageView, parseCursor, refuse, type Author, type PlacedArtifact } from './views.js'
+import { boardActor, cursorText, eventView, isCursor, inboxFields, mentionsOf, messageView, parseCursor, pickerOf, refuse, taskFields, type Author, type PlacedArtifact } from './views.js'
+import { titleOf as wholeTitle } from '@cmodjs/core/src/references.js'
 import { createStatuses } from './status.js'
 import { waitingOf } from './waiting.js'
 import { wakesOf, type Wake } from './wake.js'
@@ -136,10 +137,15 @@ export async function readBoard(options: { readonly store: string; readonly devi
   return {
     thread: async (as, id, range) => reads.thread(as, id, range),
     threads: async (as, query) => reads.threads(as, query),
-    tasksList: async (as, query) => engine.tasksList(as, query),
+    tasksList: async (as, query) => {
+      const pick = pickerOf(query?.['fields'], taskFields)
+      const page = engine.tasksList(as, query)
+      return { ...page, tasks: pick(page.tasks) }
+    },
     inboxItems: async (as, query) => {
+      const pick = pickerOf(query?.['fields'], inboxFields)
       const page = await reads.inboxItems(as, query)
-      return { items: page.items, older: page.older, mentions: page['mentions'] ?? 0, unread: page['unread'] ?? 0, questions: page['questions'] ?? 0 }
+      return { items: pick(page.items), older: page.older, mentions: page['mentions'] ?? 0, unread: page['unread'] ?? 0, questions: page['questions'] ?? 0 }
     },
     schedules: async (as, query) => reads.schedules(as, query),
   }
@@ -602,20 +608,23 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const channelChange = (method: string, as: unknown, args: readonly unknown[]) => ownMethod(method)?.(as, ...args)
 
   const tasksMerged = async (as: unknown, query: unknown) => {
-    const given = (query ?? {}) as Readonly<Record<string, unknown>>
+    const { fields, ...given } = (query ?? {}) as Readonly<Record<string, unknown>>
+    const pick = pickerOf(fields, taskFields)
     const limit = typeof given['limit'] === 'number' ? given['limit'] : 50
     const isLatest = given['latest'] === true
-    const { pages, unreached } = await gathered<BoardTasks & { readonly active?: readonly number[] }>('tasksList', [as, query], () => local.tasksList(as, query), true)
+    const { pages, unreached } = await gathered<BoardTasks & { readonly active?: readonly number[] }>('tasksList', [as, given], () => local.tasksList(as, given), true)
     const rows = pages.flatMap((page) => page.tasks.map((task, index) => ({ task, id: task.id, at: Date.parse(task.createdAt), active: page.active?.[index] ?? Date.parse(task.createdAt) })))
     const ordered = isLatest ? rows.sort((left, right) => left.active - right.active).slice(-limit) : rows.sort(byPlace).slice(0, limit)
     const last = ordered.at(-1)
     const bound = typeof given['cursor'] === 'string' ? given['cursor'] : null
-    return withUnreached({ tasks: ordered.map((row) => row.task), cursor: last === undefined ? bound : placeOf(last.at, last.id) }, unreached)
+    const titled = ordered.map(({ task }) => ({ ...task, title: (task as { readonly title?: string }).title ?? wholeTitle(task.text) }))
+    return withUnreached({ tasks: pick(titled), cursor: last === undefined ? bound : placeOf(last.at, last.id) }, unreached)
   }
 
   const inboxPage = async (as: unknown, query: unknown) => {
+    const pick = pickerOf((query as Readonly<Record<string, unknown>> | undefined)?.['fields'], inboxFields)
     const page = await own.inboxItems(as as string | null, query as Readonly<Record<string, unknown>> | undefined)
-    return { items: page.items, older: page.older, mentions: page['mentions'] ?? 0, unread: page['unread'] ?? 0, questions: page['questions'] ?? 0 }
+    return { items: pick(page.items), older: page.older, mentions: page['mentions'] ?? 0, unread: page['unread'] ?? 0, questions: page['questions'] ?? 0 }
   }
 
   const pollMerged = async (as: unknown, query: unknown) => {
