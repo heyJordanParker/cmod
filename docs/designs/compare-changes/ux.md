@@ -13,11 +13,11 @@ Sees: that time marked on the line, and only its changes in the list, with "Show
 Goes to: stays
 
 ## Press a change (not built)
-Sees: its name, its age, and how many hours are compared on each side. Two sentences name the agent whose cost for each finished task rose most, what started those turns, how many of its moves before were as big, and how many agents do that by chance. Then the other changes of those hours, a finished task, each agent that ran the change with the largest rise first, how turns were split, and the files it changed. Each cost shows Before, After, and how many moves before were as big, or "Too few hours before it to compare".
+Sees: its name, its age, and how many hours are compared on each side. Two sentences name the agent whose cost for each finished task moved most, up or down, what started those turns, how many of its moves before were as big, and how many agents do that by chance. Then the other changes of those hours, a finished task, that agent with all its numbers, the other agents as a list with the largest move first, how turns were split, and the files it changed. Each cost shows Before, After, and how many moves before were as big, or "Too few hours before it to compare".
 Goes to: the change
 
-## Press "Show turns, tokens, and time" under an agent (not built)
-Sees: those numbers before and after, and its cost by what started its turns. The first agent has them open already.
+## Press an agent in "The other agents" (not built)
+Sees: its cost, turns, tokens, and the time the model worked, before and after, and its cost by what started its turns, under its row. A second press closes it.
 Goes to: stays
 
 ## Press a change no agent has finished a task with yet (not built)
