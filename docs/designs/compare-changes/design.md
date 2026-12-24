@@ -47,7 +47,7 @@ It is built on the telemetry cmod has.
 
 ## Problem
 
-Jordan wants to know what a change to our agents did, and nothing tells him. There are up to 74 a day. In the night to 12-22 one change took Jarvis and the project manager from $25 to $100 an hour for five and a half hours. An agent found it by chance, and read every turn to learn why.
+Jordan wants to know what a change to our agents did, and nothing tells him. There are up to 74 a day. In the night to 12-22 one change took Jarvis and the project manager from $25 to $100 an hour for five and a half hours. An agent found it by chance.
 
 ## Why
 
@@ -76,8 +76,8 @@ cmod records what each agent ran and what started its turns, for every computer 
 
 1. He opens Usage, then Changes. One line shows what all agents cost an hour, another what a finished task cost, with a mark for each change.
 2. The first line jumps at 01:00. He presses there, and gets the 4 changes of that hour.
-3. He opens the one on the inbox. Jarvis rose most: $2.51 to $5.98 for each finished task. $2.07 of it came from posts that don't tag it. None of Jarvis's 21 moves before was as big, and about one agent does that in any hours, so this is where to look.
-4. He has it fixed, and opens the fix. Jarvis fell to $2.47, which confirms it.
+3. He opens the one on the inbox. Jarvis rose most: $2.51 to $5.98 for each finished task. $2.07 of it came from posts that don't tag it. None of Jarvis's 21 moves before rose as much, so this is where to look.
+4. He has it fixed, and opens the fix. Jarvis fell from $5.96 to $2.47, and none of its 20 moves before fell as much, which confirms it.
 
 Datadog marks each deploy on a graph this way. [The page's `UX.md`](ux.md) holds every interaction.
 
@@ -108,8 +108,7 @@ flowchart TB
 
 - **Only agents that ran the change count,** from the turn that first ran it. A turn with no record counts by its time, and the answer says how many there are.
 - **It compares the 6 hours before a change with the 6 hours after,** and every number is for each task finished in them, so a busy day moves none.
-- **Each cost says how many of its own moves before were as big,** and the answer says how many agents reach 0 by chance. A 0 says where to look.
-- **What confirms it is to take the change back, or fix it, and compare again.**
+- **Each cost says how many of its own moves before rose as much, or fell as much when it fell,** and the answer says how many agents reach 0 by chance. A 0 says where to look, and taking the change back or fixing it confirms it.
 
 ### What is stored
 
@@ -126,11 +125,11 @@ A row is sent until the gateway confirms it, and its key lets it count only once
 
 ### Speed
 
-`sum` over 4 hours takes 14 s today, and `cmod serve` answers late meanwhile. Labelling moves to the index's worker, so `sum` and `compare` only read, in under 1 s.
+`sum` over 4 hours takes 14 s today, and `cmod serve` answers late meanwhile. Labelling moves to the index's worker, so both only read.
 
 ### Decision
 
-`0008-one-computer-holds-what-every-session-cost.md`: Every computer sends its model requests and loaded versions to one gateway, and single events stay where they were made. This replaces "each device answers for its own data" in the telemetry plan of 12-20. It rejects asking each computer at read time, which misses one that is off, and Loglane, whose license allows no business use.
+`0008-one-computer-holds-what-every-session-cost.md`: Every computer sends its model requests and loaded versions to one gateway, and single events stay where they were made. This replaces "each device answers for its own data" in the telemetry plan of 12-20. Asking each computer at read time misses one that is off, and Loglane's license allows no business use.
 
 ## The cmod program, `cli`
 
@@ -487,14 +486,14 @@ Red first, in `cli/tests/costs.test.ts`:
 - One agent's file changes while another agent finishes tasks: no number holds the other one.
 - A turn with no record splits by time.
 - Twice the work at the same cost for each task moves no number.
-- A rise larger than every step before says 0 as big, a smaller one counts them, and fewer than 10 steps give no count.
+- A rise larger than every rise before says 0, also when a fall was larger. A fall counts only the falls, and fewer than 10 steps give no count.
 - A post with a tag, one without, and a person are three starts.
 - 100 requests while the gateway is stopped are there once after it starts.
 
 ## Done when
 
-- `cmod telemetry compare e3af4b2` says $2.51 and $5.98 for Jarvis, with 0 of 21 moves as big, in under 1 s, and the same on the Mac Studio.
-- `cmod telemetry compare 3e2b4a6` shows Jarvis's cost falling back.
+- `cmod telemetry compare e3af4b2` says $2.51 and $5.98 for Jarvis, with 0 of 21 moves that rose as much, in under 1 s, and the same on the Mac Studio.
+- `cmod telemetry compare 3e2b4a6` says $5.96 and $2.47, with 0 of 20 that fell as much.
 - The same for `efbd3ae` and `65a8746`, two Skills changed within 20 minutes, leaves out the agents that used neither, and says that the history is too short to count.
 - On a Mac and a phone, the page opens the inbox change from its mark, with the command's numbers.
 - `cmod telemetry sum --by device` here holds the Mac Studio's sessions while it is off.
@@ -502,9 +501,6 @@ Red first, in `cli/tests/costs.test.ts`:
 
 ## Revisions
 
-- 7: 6 hours on each side. Jarvis refused 6 because the page could not show the hours of its pictures.
-- 6: numbers for each finished task, how often a cost moves as much by itself, and the page. He refused 5 for calling a busy day the effect of a change.
-- 5: only agents that ran the change count. He refused 4 for counting the others.
-- 4: what is usual.
-- 3: a finished task carries all the money.
-- 2: numbers for each finished task.
+- 9: a rise is counted against the rises before, and a fall against the falls. Jarvis refused 8 because a fix that worked read as an ordinary move.
+- 7: 6 hours on each side, so the page and the command compare the same hours.
+- 6: the page, and how often a cost moves as much by itself, because a busy day read as the effect of a change.
