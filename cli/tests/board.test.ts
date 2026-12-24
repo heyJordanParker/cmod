@@ -1542,6 +1542,23 @@ test("a person's name tags the person, and the tag draws the new name after a re
   expect((await board.labels(null)).names).toMatchObject({ jo: 'person', jarvis: second })
 })
 
+test('a post by name waits for the titles that are not loaded yet, and a short id in an older post draws as its agent while the stored text stays', async () => {
+  let loaded = false
+  let shortsKnown = false
+  const loading = { ...jarvises([worker]), titleOf: (id: string) => (loaded ? jarvises([]).titleOf(id) : undefined), loadTitles: async () => { await Promise.resolve(); loaded = true }, agentOfShort: (short: string) => (shortsKnown && worker.startsWith(short) ? agent : undefined) }
+  const { board } = await boardOn({ sessions: loading })
+
+  const byShort = await board.post(lead, 'dev', 'old @11111111 post')
+  const byName = await board.post(lead, 'dev', 'now @jarvis')
+  shortsKnown = true
+  const read = await board.thread(null, byShort.id)
+
+  expect(byName.text).toBe(`now @[person+${agent}]`)
+  expect(byShort.text).toBe('old @11111111 post')
+  expect(read.message.text).toBe('old @11111111 post')
+  expect(read.message['references']).toMatchObject([{ kind: 'agent', id: agent, start: 4, end: 13, label: 'Jarvis' }])
+})
+
 test('a label.changed event of kind name tells a client when a name starts to mean another agent, once for each name that moved', async () => {
   const titles: Record<string, string> = { [agent]: 'Jarvis', [second]: 'jarvis' }
   const told: BoardEvent[] = []

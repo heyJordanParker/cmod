@@ -412,17 +412,25 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const titleRead = new Set<string>()
   const titleAnswered = new Set<string>()
   const titleWanted = new Set<string>()
-  const readTitles = () => {
-    const wanted = [...titleWanted]
-    titleWanted.clear()
+  const readTitles = (wanted: readonly string[]): Promise<void> => {
     const answered = (session: string) => (titleRead.delete(session), titleAnswered.add(session))
-    void index
-      .titles(wanted)
+    return index
+      .titles([...wanted])
       .then((found) => {
         for (const row of found) if (row.title !== '') titles.set(row.id, row.title)
       })
       .catch(reportBoard)
       .finally(() => wanted.forEach(answered))
+  }
+  const readWanted = () => {
+    const wanted = [...titleWanted]
+    titleWanted.clear()
+    void readTitles(wanted)
+  }
+  const loadTitles = (agents: readonly string[]): Promise<void> => {
+    const unread = [...new Set(agents.map(instanceOf))].filter((session) => SessionId.is(session) && !titleAnswered.has(session) && !titleRead.has(session))
+    for (const session of unread) titleRead.add(session)
+    return unread.length === 0 ? Promise.resolve() : readTitles(unread)
   }
   const instanceOf = (given: string): string => {
     if (!agentIdPattern.test(given)) return given
@@ -434,7 +442,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     if (!SessionId.is(session)) return undefined
     if (!titleRead.has(session)) {
       titleRead.add(session)
-      if (titleWanted.size === 0) queueMicrotask(readTitles)
+      if (titleWanted.size === 0) queueMicrotask(readWanted)
       titleWanted.add(session)
     }
     if (!titleAnswered.has(session)) return undefined
@@ -465,6 +473,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       handleOf: (agent) => mail.computer.foundingSession(agent)?.slice(0, 8),
       agentRecords: (sinceMs) => mail.computer.agentRecordsSince(sinceMs),
       agentsNewest: () => mail.computer.agentsNewest(),
+      loadTitles,
       agentOfShort: (short) => mail.computer.agentOfShort(short),
       isRunning: (session) => runs(session),
       actingAs: (session) => (SessionId.is(session) ? routing.agentOf(session) : session),
