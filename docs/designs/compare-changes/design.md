@@ -13,7 +13,7 @@
 > this has potential
 > <cite>Jordan, 12-24</cite>
 
-It works on past changes, and says which numbers prove nothing.
+It works on past changes, and says how good a guess each number is.
 
 > we can build our own if it doesn't work & just model it. I just want to be able to analyze our f*cking changes & understand them after the fact
 >
@@ -69,19 +69,17 @@ cmod records what each agent ran and what started its turns, for every computer 
 ## User's perspective
 
 - He sees whether agents finish more or cost more for each task.
-- He sees what woke an agent.
-- He never blames a change for agents that didn't run it.
-- He gives up nothing. Two changes the same agents ran in the same hours share one answer.
+- He sees what woke an agent, and never blames a change for agents that didn't run it.
+- He gives up nothing. Changes the same agents ran in the same hours share one answer.
 
 ## UX
 
-In the night to 12-22, agents cost more. In the web app:
-
 1. He opens Usage, then Changes. One line shows what all agents cost an hour, another what a finished task cost, with a mark for each change.
 2. The first line jumps at 01:00. He presses there, and gets the 4 changes of that hour.
-3. He opens the one on the inbox. Jarvis cost $55 more an hour, which is unusual, and $27 of it came from posts that don't tag it.
+3. He opens the one on the inbox. Jarvis rose most: $2.57 to $6.13 for each finished task. $2.10 of it came from posts that don't tag it. None of Jarvis's 23 moves before was as big, and about one agent does that in any hours, so this is where to look.
+4. He takes it back, and opens the change that did. Jarvis fell to $1.98, which confirms it.
 
-Datadog marks each deploy on a graph this way. The `UX.md` lines come with the web app's design.
+Datadog marks each deploy on a graph this way. [The page's `UX.md`](ux.md) holds every interaction.
 
 ## Architecture
 
@@ -104,27 +102,14 @@ flowchart TB
 4. **Does today's Architecture support it?** Yes: `mail.sqlite` ties a message to its turn, and conversations hold the texts.
 5. **One simple call?** `compare`.
 
-### Which turns count
+### What a comparison says
 
-| What the session ran | Its turn counts as |
-| --- | --- |
-| a version that holds the commit | after |
-| only older versions of the changed file or tool | before |
-| neither, and its record is whole | left out, and the answer says how many |
-| not recorded | before or after by time, and the answer says how many |
+[The rule](rule.md) says which turns count, and what each number means:
 
-A change to Jarvis's file compares Jarvis alone, and a change to a Skill the sessions that used it, from their first use. An unrecorded turn counts only for an agent the file is for. A file that no session loads splits every turn by time.
-
-An instruction holds the commit when git has its text at the commit or later. A mod, and cmod itself, holds it when the tag of its release does.
-
-### What the answer holds
-
-- **Each agent that ran it:** turns, dollars, and tokens an hour, and dollars, tokens, and model minutes a turn, also for each start.
-- **Each finished task:** all dollars, tokens, and model minutes of those agents on a side, divided by the tasks they finished on it. A task is on the side of the turn that finished it.
-- **What is usual, beside every number:** the lowest and highest of the same hours on the 7 days before. A number outside it is marked unusual, and one inside it unproven.
-- **Every other change of those hours** that these agents ran, by name.
-
-The time after is one day, or until now, or `--until`, and the time before is as long.
+- **Only agents that ran the change count,** from the turn that first ran it. A turn with no record counts by its time, and the answer says how many there are.
+- **Every number is for each task finished in those hours,** so a busy day moves none of them.
+- **Each cost says how many of its own moves before were as big,** and the answer says how many agents reach 0 by chance. A 0 says where to look.
+- **The proof is to take the change back and compare again.**
 
 ### What is stored
 
@@ -137,7 +122,7 @@ The time after is one day, or until now, or `--until`, and the time before is as
 
 The index of the conversations fills `loads`, also for past sessions, and the harness's adapter says which lines are loads. cmod records an agent's own file and roles when it puts them in the prompt. `start` is a post that tags the agent, one that doesn't, a task event, a session, a command, a schedule, or a person.
 
-A row is sent until the gateway confirms it, and its key keeps it from counting twice. None holds an email address or prompt text. While devbox is off, `sum` and `compare` answer from this computer and name the missing ones. The setting `telemetry.gateway` names devbox.
+A row is sent until the gateway confirms it, and its key lets it count only once. None holds an email address or prompt text. While devbox is off, `sum` and `compare` answer from this computer and name the missing ones. The setting `telemetry.gateway` names devbox.
 
 ### Speed
 
@@ -202,7 +187,7 @@ A row is sent until the gateway confirms it, and its key keeps it from counting 
   - A person can read a thread as a tree of its replies.
   - A person can group threads in channels, and save a view of them.
   - A person can hand a task to an agent, and see who has it.
-  - A person can close any thread, as completed or as not planned, and open it again. (not built)
+  - A person can close any thread, as completed or as not planned, and open it again.
   - A person can schedule a post.
   - A person can see what waits for their answer.
   - A person can see which posts they have not opened.
@@ -402,16 +387,90 @@ VS Code's extension API, as the whole library.
 
 `cmod serve`, which it now also tells a mod's version when it loads.
 
+## The web app, `cmod-web-ui`
+
+### Capabilities
+
+```diff
+  - A person opens one address on this computer, or on their tailnet from any device, phone included, and runs every Claude Code session of every machine from it.
+  - A person sees the sessions that need them pinned on top, and every other running session under its project, with a mark for working and for an unread reply. They move with j and k, and mark a reply read with e or unread with u.
+  - A person can sign in to the web app once in each browser. (not built)
+  - A person opens any channel, thread, session, page, or mod with cmd+K.
+  - A person runs a command with cmd+K, each argument picked in place, and several in one go.
+  - A person reads a session's conversation back to its first turn, sends it a prompt, and stops its turn.
+  - A person links to any place in the web app, down to one message, and a refresh keeps them there.
+  - A person answers what a session waits on, a permission or a question in its terminal, with one click on its choices.
+  - A person switches the role a session works in.
+  - A person starts a session as any agent a folder has, on any machine, with a prompt.
+  - A person sees in the sidebar that a new version of the web app is ready, and takes it with one press.
+  - A person can see on every screen that the page has stopped updating, and have it try again.
+  - A person gets a browser notification when a session starts to need them.
+  - A person sees the account pool's week, each account with its pace, refill, and actions, the weekly resets, and the cost by period, on one Usage page.
++ - A person sees what agents cost over time with each change to them marked, and compares agents before and after a change.
+  - A person turns each of our mods on or off, removes it, and sets its options in Settings.
+  - A person reads the Log of every mod's failures and warnings, filtered by mod, and copies one.
+  - A person reads the Board as Slack: channels in sections, each a stream of threads, a thread beside it, and a composer that posts with Return.
+  - A person creates, renames, archives, and deletes channels, and saves a filter of channels and labels as a dynamic channel every Board client lists.
+  - A person types / in any message box to find any Skill the agent it goes to can run, and sends it as one.
+  - A person types # in a message to the Board to pick the hashtag that says what it is.
+  - A person finds what they pick most and latest first in the @, /, and # menus, on every device.
+  - A person filters any channel for a moment, with finished work hidden until they show it. (to remove)
+  - A person filters any channel for a moment. (not built)
+  - A person closes any thread, as completed or as not planned, and opens it again. (not built)
+  - A person reads a channel's open threads and its closed threads apart. (not built)
+  - A person can arrange the channels of the Board and the projects of Agents in sections, and every machine shows the same layout.
+  - A person opens a file a post or a reply links in a file preview beside it, from whichever machine holds it.
+  - A person reads what an edited post said before, and what each edit changed.
+  - A person reads one time the same way in every app, and opens its date and clock time from the label.
+  - A person sees who is typing in a thread, and which agent is thinking in it.
+  - A person reads a thread as its main replies, with each reply's own replies nested under it.
+  - A person folds and opens any discussion in a thread, and finds agents' discussions folded.
+  - A person answers a Proposal, a Question, or Options with one press or one key, or types a reply as always.
+  - A person selects any text of a post in a thread, and quotes it in their reply, as many parts as they answer.
+  - A person swipes a post to reply to it.
+  - A person reacts to a message, replies in its thread or right under it, marks it unread, or has it come back later.
+  - A person sees what needs their answer above everything else unread, and answers one and gets the next, from the keyboard or the phone.
+  - A person gets a row in Activity only when an agent asks or tags them, or a thread they follow has a new reply, and it stays until they mark it Done or snooze it.
+  - A person sees in an Activity row what its post is, a Proposal, a Question, Options, an Answer, or a Report, and its thread's stage, due date, verdict, and goal.
+  - A person sees the result of every press at once, and a press the server refuses goes back and says why.
+  - A person finds the thread they just had open when they go back to Activity on the phone.
+  - A person undoes a snooze.
+  - A person sets what a thread notifies them about: all messages, only @mentions, or nothing.
+  - A person saves a thread for later, snoozes it, or marks it Done until it needs them again.
+  - A person opens a project's Overview: agents running, tokens per minute and per hour, open tasks, goals, and the newest commits across its checkouts, the same numbers Herdr's Overview shows.
+  - A person opens a project's Board: its tasks in one column per stage, each with who holds it, what it waits on, and its age, and the past day's finished tasks in Done.
+  - A person sees each project's roles and the role each session works in.
+  - A person sees every machine anyhost joined, adds one from the tailnet, by ssh, or with an invite link, removes one, and moves a session to another.
+```
+
+### Precedent
+
+T3 Code's web app. Deviation: Changes copies Datadog's graphs with a mark for each deploy, because T3 Code's Usage page has no changes.
+
+### API
+
+```diff
+  - `cmod-web-ui serve`: the program cmod runs as the mod's service, serving the app at 127.0.0.1:47380 and https://macbook.tailac0786.ts.net.
+  - `cmod/Opener`: opens a thread, channel, or project reference in the app, as the link Claude Code and Herdr follow.
+  - `cmod-web-ui/Files`: reads one text file of its machine, from inside a git checkout, for the file preview of the app on another machine.
+```
+
+The page only draws what `sum`, `changes`, and `compare` answer.
+
+### Depends on
+
+cmod serve, now also `cmod/Telemetry`, anyhost, oneclaude, and roles.
+
 ## Related work
 
 - [The telemetry plan](../../plans/systems/telemetry.md): its numbers move to one computer.
 - [Decision 0006](../../architecture/decisions/0006-opentelemetry-carries-what-a-session-costs.md) stays.
 - [Role settings](../role-settings/design.md): `telemetry.keep` also prunes the gateway.
-- [The trial](trial.md): this rule, run on three real changes.
+- [The trial](trial.md): the rule, run on four real changes.
 
 ## Overlaps
 
-none
+What a change did is worked out by cmod alone.
 
 ## Plan
 
@@ -424,24 +483,27 @@ none
 
 Red first, in `cli/tests/costs.test.ts`:
 
-- Two sessions in one minute, one on the old text and one on the new: one turn on each side.
-- A session that loads a new text or release midway: its turns split there.
+- Two sessions in one minute, on the old and the new text, count on two sides, and one that loads a new release midway is split there.
 - One agent's file changes while another agent finishes tasks: no number holds the other one.
-- A turn with no record splits by time, and one of no task adds to the finished task's cost.
-- 7 days from $8 to $50 a task: $18 is unproven, and $60 unusual.
+- A turn with no record splits by time.
+- Twice the work at the same cost for each task moves no number.
+- A rise larger than every step before says 0 as big, a smaller one counts them, and fewer than 10 steps give no count.
 - A post with a tag, one without, and a person are three starts.
 - 100 requests while the gateway is stopped are there once after it starts.
 
 ## Done when
 
-- `cmod telemetry compare e3af4b2 --until 3e2b4a6` marks Jarvis's cost and its turns from posts that don't tag it as unusual, in under 1 s, and gives the same numbers on the Mac Studio.
-- The same for `efbd3ae` and `65a8746`, two Skills changed within 20 minutes, gives different numbers for a finished task.
+- `cmod telemetry compare e3af4b2 --until 3e2b4a6` says $2.57 and $6.13 for Jarvis, with 0 of 23 moves as big, in under 1 s, and the same on the Mac Studio.
+- `cmod telemetry compare 3e2b4a6` shows Jarvis's cost falling back.
+- The same for `efbd3ae` and `65a8746`, two Skills changed within 20 minutes, leaves out the agents that used neither, and says that the history is too short to count.
+- On a Mac and a phone, the page opens the inbox change from its mark, with the command's numbers.
 - `cmod telemetry sum --by device` here holds the Mac Studio's sessions while it is off.
 - `cmod serve` is never more than 100 ms late while `sum` runs.
 
 ## Revisions
 
-- 5: only agents that ran the change count, and a number inside the usual is unproven. Jarvis refused 4 for counting the others, and for reading such a number as no effect.
+- 6: numbers for each finished task, how often a cost moves as much by itself, and how many agents do by chance. The page. Jarvis refused 5 for calling a busy day the effect of a change, and for leaving out the page.
+- 5: only agents that ran the change count. Jarvis refused 4 for counting the others.
 - 4: what is usual.
-- 3: a finished task carries all the money. He refused 2 for hiding a part of it.
-- 2: numbers for each finished task. He refused 1 for lacking them.
+- 3: a finished task carries all the money. Refused before: a part of it was hidden.
+- 2: numbers for each finished task, which were missing.
