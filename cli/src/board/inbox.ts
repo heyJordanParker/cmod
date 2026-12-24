@@ -563,7 +563,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
     },
 
     async open(): Promise<void> {
-      if (stream.read('r/').length === 0) {
+      if (!stream.has('r/')) {
         for (const file of await listLineFiles(folder)) {
           const actor = file.slice(0, -'.jsonl'.length)
           if (!isActor(actor)) continue

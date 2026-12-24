@@ -121,7 +121,7 @@ type Board = {
   deleteChannel(as: string | null, path: string): Promise<{ ok: true }>
 }
 
-async function boardOn(options: { readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly compact?: () => void; readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
+async function boardOn(options: { readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly compact?: () => void; readonly watched?: (database: Database) => Database; readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
   const store = options.store ?? (await mkdtemp(join(tmpdir(), 'cmod-board-')))
   if (options.store === undefined) folders.push(store)
   const clock = options.clock ?? fakeClock()
@@ -131,7 +131,7 @@ async function boardOn(options: { readonly repository?: BoardRepository; readonl
   const database = opened.create({ name: boardDatabase, isReplicated: true })
   const served = openBoard({
     store,
-    database,
+    database: options.watched?.(database) ?? database,
     device: Promise.resolve(options.device ?? device),
     now: clock.now,
     after: clock.after,
@@ -581,6 +581,32 @@ test('the Board refuses a post that names a file it never stored, more than 10 f
   await expect(board.upload(worker, { data: Buffer.alloc(4 * 1024 * 1024 + 1).toString('base64'), name: 'big.bin' })).rejects.toThrow('a file is at most 4 MB')
   await expect(board.upload(worker, { data: 'aGk=', name: '.npmrc' })).rejects.toThrow("attachment names can't start with a dot")
   expect((await board.threads(null, { channel: 'dev' })).threads).toEqual([])
+})
+
+test('opening a Board reads its entries, read marks, and schedules once each in full, and wakes the reader of a post no wake reached before the restart', async () => {
+  const clock = fakeClock()
+  const first = await boardOn({ clock, sessions: { wake: async () => Promise.reject(new Error('down')) }, report: () => undefined })
+  const root = await first.board.post(null, 'dev', 'Deploy')
+  await first.board.schedule(null, { re: root.id }, { text: 'tick', every: '30m' })
+  const unqueued = await first.board.reply(null, root.id, `@[person+${worker}] one`)
+  const reads: string[] = []
+  const woken = Promise.withResolvers<Wake>()
+
+  await boardOn({
+    store: first.store,
+    clock,
+    sessions: { wake: async (wake) => woken.resolve(wake) },
+    watched: (database) => ({
+      ...database,
+      changes: (options = {}) => {
+        if (options.limit === undefined && !options.since) reads.push(options.prefix ?? '')
+        return database.changes(options)
+      },
+    }),
+  })
+
+  expect((await woken.promise).post).toBe(unqueued.id)
+  expect(reads.sort()).toEqual(['e/', 'r/', 's/'])
 })
 
 test('the Board keeps every thread across a restart of cmod serve', async () => {

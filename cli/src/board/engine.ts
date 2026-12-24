@@ -232,11 +232,13 @@ export function createLocalBoard(options: BoardOptions) {
   }
 
   const refold = () => {
-    const log = emptyLog(options.canon)
+    const canon = options.canon
+    const known = new Map<string, string>()
+    const log = emptyLog(canon === undefined ? undefined : (actor) => known.get(actor) ?? (known.set(actor, canon(actor)).get(actor) as string))
     const all = stream.read<BoardEntry>('e/')
     for (const { sequence, entry } of all) foldEntry(log, { ...entry, seq: sequence })
     notePosts(all)
-    place.log = log
+    place.log = canon === undefined ? log : { ...log, canon }
     lastKey = all.at(-1)?.id ?? ''
     stream.observe([lastKey])
   }
@@ -716,7 +718,7 @@ export function createLocalBoard(options: BoardOptions) {
     startPictures: () => pictures.start(),
 
     async open(): Promise<void> {
-      if (stream.read('e/').length === 0) await importFiles()
+      if (!stream.has('e/')) await importFiles()
       refold()
       for (const message of place.log.messages.values()) if (message.task?.state === 'claimed' && message.task.claim !== null) expireAt(place, message.id, message.task.epoch, message.task.claim.until, leaseDefault * 1000)
     },

@@ -11,6 +11,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- The Board answers sooner after an update, and a new session no longer reads every saved conversation again, because `cmod serve` keeps the index.
 - Lists, posts, and keys answer sooner while agents work. `cmod serve` no longer reads every message a session ever got at each start and end of its turns.
 
 ## [34.1.0] - 2026-12-24
