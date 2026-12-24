@@ -7,7 +7,7 @@ import { leadingJson, messageOf, parsedJson } from '../utils/text.js'
 
 export type Sent = { readonly sentAt?: string; readonly type?: string }
 
-type Held = Sent & { readonly text: string; readonly after?: string; readonly pid?: number }
+type Held = Sent & { readonly text: string; readonly after?: string; readonly pid?: number; readonly isNoted?: true }
 
 type Kept = { readonly held: Readonly<Record<string, Held>>; readonly taken: readonly number[] }
 
@@ -202,6 +202,9 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
     isSeen: (mail: number) => taken.has(mail) || seen.has(mail),
     mark,
     written,
+    note(text: string): void {
+      for (const [mail, held] of waiting) if (held.text === text) waiting.set(mail, { ...held, isNoted: true })
+    },
     async appended(row: Row): Promise<void> {
       const ids = [...waiting, ...expected].filter(([mail, held]) => holds(row, mail, held)).map(([mail]) => mail)
       for (const id of ids) seen.add(id)
@@ -234,7 +237,7 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
       const open = [...waiting, ...expected]
       if (open.length === 0) return
       const read = await readRows(open.map(([, held]) => held))
-      const shown = open.filter(([mail, held]) => isIn(read, mail, held)).map(([mail]) => mail)
+      const shown = open.filter(([mail, held]) => held.isNoted === true || isIn(read, mail, held)).map(([mail]) => mail)
       if (shown.length > 0) await mark(shown)
     },
     async answer(mails: readonly (Sent & { readonly id: number; readonly text: string; readonly isStarting?: true })[]): Promise<Readonly<Record<number, HeldAnswer>>> {

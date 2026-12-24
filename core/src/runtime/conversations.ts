@@ -291,6 +291,7 @@ export function serveConversations({
     if (line !== undefined) {
       const appended = await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
       if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the message: ${appended.deny}`)
+      mail.note(text)
       void take(rowOfAppend({ uuid: appended.uuid, door: 'note', origin: { kind: 'plugin', name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ''), undefined).catch((error: unknown) => report('append', 'Missed a message', error))
     }
     const entered = await claude.prompt.submit({ text: line ?? text, ...(as === Person ? { asUser: true } : {}) })

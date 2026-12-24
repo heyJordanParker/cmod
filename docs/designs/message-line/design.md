@@ -88,7 +88,8 @@ restarts from, so it is the one record of what entered. A row that is only in me
 - **The row's kind decides, before its text.** Only `user`, `hook_additional_context`, and `queued_command` rows are searched for a message
   that a turn answers. Over the last 6 MB of 40 real conversations, this found the line in 215 `user` rows and the tag in 39 more, the tag in
   all 183 `hook_additional_context` rows, and nothing in 364 `plugin_note` rows, 129 `user` rows of tool results, and 113 answers.
-- **Other rows with the id do not count:** the note beside a line, because no turn has run for it, and a tool's result or an answer that quotes it.
+- **A note beside a line counts once a model answers with it in the conversation,** also while the line still waits in Claude Code's prompt queue.
+  Until then no turn has run for it. A tool's result or an answer that quotes the id never counts.
   A session killed between the note and the line gets the message again, so its conversation can hold the note twice, with one turn.
 
 ## Verification

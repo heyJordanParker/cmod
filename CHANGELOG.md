@@ -8,6 +8,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `sessions.current.isVisible` says whether a person can see the session, and `sessions.current.onVisibleChange(listener)` hears each change. It stays true while a person reads and touches nothing, where `isActive` turns false after 30 seconds, so a mod can keep a page moving for as long as it is on the screen.
 
+### Fixed
+
+- Messages that reach a resting session at once are all marked as read by the first turn that answers them. Before, only the one that started the turn was, and the others and every later post of their threads waited until that turn ended.
+
 ## [34.4.0] - 2026-12-24
 
 ### Added
