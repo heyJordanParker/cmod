@@ -482,8 +482,11 @@ test('cmod check on a machine without Claude Code writes the cmod dependency, fa
   await mkdir(join(home, 'only-git'))
   await symlink(Bun.which('git') as string, join(home, 'only-git/git'))
 
+  const startedAt = performance.now()
   const result = await cmodOnPath(home, join(home, 'only-git'), 'check', root)
 
+  // With no adapter installed, no wait can bring one, so the check names the missing harness at once.
+  expect(performance.now() - startedAt).toBeLessThan(10_000)
   expect(result.stdout).toContain('Pinning the cmod plugin…\n✔ Wrote the cmod dependency ">=4.3.3"')
   expect(result.stdout).toContain('Building and validating the release…\n✘ Building and validating the release could not run\n    fix: No harness is set up here. Install its cmod adapter with the harness\'s own plugin command.\n')
   expect(result.stdout).toContain('Checking the plugin name…\n')

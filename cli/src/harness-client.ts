@@ -2,6 +2,7 @@ import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import type { Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isAdapterInstalled } from './adapters.js'
 import { ifMissing } from './files.js'
 import { cmodArgv } from './process.js'
 import { reachServe, waitForServe, withScript } from './script.js'
@@ -16,13 +17,12 @@ const serveRestarts = 3
 const serveEndMs = 8000
 
 // A command that finds no cmod serve starts one that outlives it, as docker starts dockerd, and returns once serve listens.
-async function startedServe(name: string): Promise<boolean> {
-  if ((await waitForServe(100, () => undefined, 0)) === undefined) return false
+async function startedServe(name: string): Promise<void> {
+  if ((await waitForServe(100, () => undefined, 0)) === undefined) return
   // cmod serve ends when the process that started it ends, so a shell that waits on it starts it, and the command may end.
   Bun.spawn(['/bin/sh', '-c', '"$@" & wait', 'cmod', ...cmodArgv(), 'serve'], { env: process.env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true }).unref()
   await waitForServe(100, () => undefined, serveStartMs)
   await reachServe(name)
-  return true
 }
 
 // A command asks cmod serve, which holds each adapter, as docker asks dockerd and dockerd asks its runtime. With
@@ -40,7 +40,7 @@ export async function withHarness<Answer>(name: string, use: (harness: HarnessCl
 }
 
 async function askedOnce<Answer>(name: string, use: (harness: HarnessClient) => Promise<Answer>, harness: string | undefined): Promise<Answer> {
-  const isStarted = await startedServe(name)
+  await startedServe(name)
   const until = performance.now() + adapterStartMs
   return withScript(name, process.cwd(), async (script) => {
     for (;;) {
@@ -48,7 +48,8 @@ async function askedOnce<Answer>(name: string, use: (harness: HarnessClient) => 
       const named = await Promise.all(adapters.map(async (adapter) => ({ adapter, harness: (await adapter.capabilities()).harness })))
       const found = harness === undefined ? named[0] : named.find((each) => each.harness === harness)
       if (found !== undefined) return use(found.adapter)
-      if (!isStarted || performance.now() >= until) {
+      // An adapter installed here is still starting, and waiting brings it. With none installed, no wait does.
+      if (!isAdapterInstalled() || performance.now() >= until) {
         if (named.length === 0) throw new NoHarness(`No harness is set up here. Install its cmod adapter with the harness's own plugin command.`)
         throw new Error(`No adapter on this computer runs the harness ${harness}. It runs ${named.map((each) => each.harness).join(', ')}.`)
       }

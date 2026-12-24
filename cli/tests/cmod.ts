@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { existsSync, writeFileSync } from 'node:fs'
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { readSteps, scriptsSha256, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
@@ -130,9 +130,30 @@ async function removeTemporary(folder: string): Promise<void> {
 
 export const claudeCodeProgram = `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dir, 'claude-code', 'main.ts')}" "$@"\n`
 
+// A cmod command that found no serve started one, which outlives the command and the test run that started it. A run that is
+// killed never reaches deleteTemporaryHomes, so a watcher outside the run ends each serve that holds a lock in a home of the run, and
+// every process that names one, as the fake service manager does for its programs.
+const endsHomesOfDeadRun = `cat > /dev/null
+while read -r home; do
+  for holder in "$home"/.local/share/cmod/serve.lock/*; do kill -9 "$(basename "$holder")" 2>/dev/null; done
+  ps -axo pid=,command= | grep -F "$home" | grep -v grep | while read -r pid rest; do kill -9 "$pid" 2>/dev/null; done
+done < "$1"
+rm -f "$1"`
+const homesOfRun = join(temporaryRoot, `cmod-run-${process.pid}.homes`)
+let isWatching = false
+
+function watchRun(): void {
+  if (isWatching) return
+  isWatching = true
+  // The watcher reads its standard input, which only this run holds open, so the end of the run ends its read at once.
+  Bun.spawn(['/bin/sh', '-c', endsHomesOfDeadRun, 'sh', homesOfRun], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore', detached: true }).unref()
+}
+
 export async function temporaryHome(): Promise<string> {
+  watchRun()
   const home = await mkdtemp(join(temporaryRoot, 'cmod-test-'))
   homes.push(home)
+  await appendFile(homesOfRun, `${home}\n`)
   await writeFile(join(home, 'test-run'), String(process.pid))
   await mkdir(join(home, 'tmp'))
   await writeFiles(home, Object.fromEntries(Object.entries({ ...fakePrograms, 'cmod-claude-code': claudeCodeProgram }).map(([name, text]) => [`bin/${name}`, text])))
