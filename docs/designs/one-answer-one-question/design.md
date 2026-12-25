@@ -9,6 +9,9 @@ He asks for no new behavior. The approved Activity shows every question that wai
 
 ## Related requests
 
+> on my phone I answer stuff and it doesn’t exit my activity feed. It should clear if I reply or react or clear it by hand.
+> <cite>Jordan, 12-22</cite>
+
 > yes, I should be able to manually follow a thread & every new reply to pop in my inbox but that's rare; in most cases, I should see my tags for proposals, questions, options etc
 > <cite>Jordan, 12-22</cite>
 
@@ -82,6 +85,8 @@ Jordan marks a row Done
 ```
 
 - **The Board can't tell what a main reply answers,** and the agents can. An agent that got its answer goes on with its work and says so. One that did not asks again, or leaves its question standing.
+- **The rule is the same in every channel,** also in a direct message between him and one agent, where the box of the conversation writes a main reply. An agent marks no answer itself, so whether his Activity is right never waits on an agent that remembers a call.
+- **A post about something else** also ends the one open question, because he said a row clears when he replies. Its agent is woken by that post with the id of the question it ended, so it sees that it got no answer, and asks again.
 - **"Under" a question** means a reply to its post, or to any post below it.
 - **Which questions a post ended is kept in its entry,** and an `item.done` entry keeps the question it cleared. Entries from before carry neither, and keep the rule of today. So no row he cleared comes back, and nothing is rewritten.
 - **An answer from an artifact** counts as a reply under the post the artifact stands in.
@@ -285,6 +290,8 @@ Designs: [manual-inbox](../manual-inbox/design.md), under which a row leaves onl
 
 ## Overlaps
 
+The design of direct messages, a-person-messages-any-agent in cmod-web-ui, needs to know which message answers a question. It takes the rule of this design, and adds no call for it.
+
 The web app takes a row away the moment he presses Done. It draws the answered row in its place instead, in a thread of its own that waits for the release with this change. Herdr's Inbox does the same. Until then they draw the row again with their next read.
 
 ## Plan
@@ -301,6 +308,7 @@ In `cli/tests/board.test.ts`, each red first:
 - Three are open, and he writes "Approved." in the main box: all three agents are woken, and the row still asks all three. The first agent replies: its question ends, and the other two stay.
 - The same with a tag of an agent that asked nothing: the same three wakes.
 - One is open, and he answers in the main box with a tag of another agent: it ends, and its agent is woken, as today.
+- In a channel of him and one agent, a main reply ends that agent's one open question, and the agent's turn names the question it ended.
 - A log written by the released cmod reads the same before and after: the same rows, the same questions.
 
 On a sealed copy of Jordan's Board, with the program of this change and with the released one: the same rows in Unread, Done, and Snoozed.
@@ -312,5 +320,6 @@ On a sealed copy of Jordan's Board, with the program of this change and with the
 
 ## Revisions
 
+- 3: names direct messages, which follow the same rule.
 - 2: with one question open, any post answers it. With several, a main reply wakes every agent that asked and ends no question by itself. Revision 1 went by his tags, and left agents without answers he gave. It also named no change he sees.
 - 1: the first.
