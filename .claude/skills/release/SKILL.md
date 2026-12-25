@@ -52,7 +52,7 @@ Example: `- mod.history is gone. Read sessions.current.messages() instead.` unde
 Run the /repack-core end gate and commit with /commit. Then try the new program against the last release, and `git push origin release-<version>` once it passes.
 
 ### Run the trial before the push
-`bun run --cwd cli build`, then `bun .claude/skills/release/trial.ts cli/dist/cmod-darwin-arm64 <last>`. It runs both programs on a sealed copy of this Mac's mail and Board, and fails when an answer fails, or takes over 1 s and more than twice the last release's time.
+`bun run --cwd cli build`, then `bun .claude/skills/release/trial.ts cli/dist/cmod-darwin-arm64 <last>`. It runs both programs on a sealed copy of this Mac's mail and Board, and fails when an answer fails, a list of every session takes over 5 s, or a Board read over 1 s, also when the last release was as slow. The start fails at over twice the last release's time.
 
 ### Name the undo in the release thread
 `cmod install cmod@<last>` holds a computer on the last release until `cmod update cmod`. It goes back to 34.2.0 at the earliest.
@@ -66,6 +66,9 @@ In the background, run `gh run watch <run id> --exit-status; cmod board reply <t
 
 ### Prove the release reached people
 `gh release view v<version> --repo heyJordanParker/cmod` shows the changelog section. `git ls-remote origin refs/tags/cmod--v<version>` prints the same commit as `git ls-remote origin refs/heads/release`. `npm view @cmodjs/core@<version> version` and `npm view @cmodjs/cli@<version> version` print the version. The release lists `cmod-<version>.zip`, `SHA256SUMS`, and a `cmod-<os>-<arch>` build for `darwin-arm64`, `linux-arm64`, and `linux-x64`.
+
+### Time the list on this Mac after the update
+The trial's home runs no Claude Code adapter, so only the real server shows what waits for it. `time cmod sessions list --every-project --json | wc -c`, three times in a row once `cmod update cmod` is done, answers within 5 s each. A slower one goes into the release thread as a failure, and the thread that promised the speed opens again.
 
 ## 6. Bring the version to `main`
 
