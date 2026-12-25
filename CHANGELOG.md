@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - A search of sessions for a common word now answers in under a second, where it took 14 s. For a word that 5,000 or more messages hold, you get the newest matches, what a person or an agent said before what a tool was given. A rarer word is ranked as before.
+- A reopened conversation keeps the first prompt you sent. Before, it disappeared once the mods had loaded, when your prompts were sent by a script or a program.
 - An empty unread inbox now names each thread of yours that waits at triage, under `nothing reached you`. Before, a thread you filed for yourself gave you no inbox item, and was easy to miss.
 - Board posts keep reaching your other computers after a slow or dropped connection. Before, a computer that answered more than 2.5 s late was left out until cmod or anyhost restarted, and nothing said so.
 - A tag or a message now wakes an agent whose session ended on another of your computers. Before, it reached nobody. A computer that is off gets nothing, and holds back no later message.

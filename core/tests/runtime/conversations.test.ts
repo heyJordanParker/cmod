@@ -4807,3 +4807,63 @@ test('a poll that fails makes the session connect to cmod serve again', async ()
 
   expect(connects).toBe(2)
 })
+
+const reopened = async (stored: 'first context' | 'second context' | 'unread') => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.process.spawn = () => printed('[]')
+  fake.fakes.session.messages = async () => [{ role: 'user', text: 'The first message.', toolUses: [] }]
+  fake.fakes.http.fetch = fakeServe(() => ({
+    read: async (_session, part) => {
+      if (part !== 'state') return []
+      if (stored === 'unread') throw new Error('unreadable')
+      return { ...emptyConversation(SessionId.parse('mine')), context: stored === 'first context' ? 1 : 2 }
+    },
+  }), { device: async () => testDevice }).fetch
+  serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  const isDrawn = async () => {
+    let drawn = false
+    await router.dispatch('ui.render', { surface: 'terminal', component: 'UserMessage', requestId: 'r1', props: { text: 'The first message.', origin: { kind: 'unclassified' }, isExpanded: false } } as never, async () => {
+      drawn = true
+      return {} as never
+    })
+    return drawn
+  }
+  const enter = async () => {
+    await router.dispatch('classic.SessionStart', { session_id: 'mine', source: 'resume' } as never, async () => ({}))
+    await fake.settle()
+  }
+  const redraws = () => fake.calls.filter(({ call }) => call === 'ui.invalidate').length
+  return { isDrawn, enter, redraws }
+}
+
+test('a reopened conversation that was never compacted draws its first prompt', async () => {
+  const { isDrawn, enter } = await reopened('first context')
+  await enter()
+
+  expect(await isDrawn()).toBe(true)
+})
+
+test("a reopened conversation that was compacted keeps a mod's summary hidden", async () => {
+  const { isDrawn, enter } = await reopened('second context')
+  await enter()
+
+  expect(await isDrawn()).toBe(false)
+})
+
+test('a reopened conversation whose context cannot be read draws its first prompt', async () => {
+  const { isDrawn, enter } = await reopened('unread')
+  await enter()
+
+  expect(await isDrawn()).toBe(true)
+})
+
+test('a summary drawn before the reopened session was read is drawn again, and hidden', async () => {
+  const { isDrawn, enter, redraws } = await reopened('second context')
+  const before = await isDrawn()
+  const drawnBefore = redraws()
+  await enter()
+
+  expect([before, redraws() > drawnBefore, await isDrawn()]).toEqual([true, true, false])
+})
