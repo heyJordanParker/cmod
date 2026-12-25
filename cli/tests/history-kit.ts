@@ -152,13 +152,14 @@ const asynchronous = (source: Source): AsyncSource => ({
 })
 
 export async function inHome<Result>(home: string, run: () => Promise<Result> | Result): Promise<Result> {
-  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  const before = { home: process.env['HOME'], data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['HOME'] = home
   process.env['XDG_DATA_HOME'] = join(home, '.local/share')
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
   try {
     return await run()
   } finally {
-    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+    for (const [name, value] of [['HOME', before.home], ['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
     }
