@@ -82,6 +82,8 @@ Inbox:
                                     puts that post and every later one back
   inbox mark --all                  read every unread item at once
   inbox snooze <id> --until <time|duration>
+                                    hide an item until then. By an agent: any thread, and it gets a
+                                    turn with it at that time
   inbox done <id>                   take it out until its thread reaches you again
   inbox unsnooze <id>
   inbox save <id>                   keep a thread to come back to, listed by inbox --saved
@@ -348,7 +350,8 @@ const inboxText = (item: BoardInboxItem) => {
   const first = item['first'] as BoardMessage
   const why = item.question ? `${item.question.label} waits since ${timeLabel(item.question.since)}` : item.why
   const note = [...(why ? [why] : []), ...(item.why === undefined ? [(item['reasons'] as string[]).join(', ')] : []), ...(item['unreadTask'] === null ? [] : [String(item['unreadTask'])]), ...(item['unread'] === 0 ? [] : [`${String(item['unread'])} unread`])]
-  return `#${first.id}  ${first.channel}  ${last.author.name}: ${firstLine(last, 60)}  (${note.join(' · ')})`
+  const shown = note.filter(Boolean).join(' · ')
+  return `#${first.id}  ${first.channel}  ${last.author.name}: ${firstLine(last, 60)}${shown === '' ? '' : `  (${shown})`}`
 }
 
 const scheduleText = (schedule: Record<string, unknown>) => {

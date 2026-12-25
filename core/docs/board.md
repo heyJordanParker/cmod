@@ -168,6 +168,8 @@ A person's inbox holds what waits on them, as Linear's does: an item only when a
 
 When a snooze ends, `cmod serve` tells every `board.onEvent` listener and Client an `item.woke` event at the snooze's time, with no read: `{ type: 'item.woke', payload: { thread, reader } }`, where `reader` is the actor id of the inbox, such as `person+<session id>`. Its `cursor` is empty, because no thread's log holds it. A snooze cleared or moved first tells nothing at its old time.
 
+An agent can snooze any thread, also one with no item in its inbox, which then gets one, read, with no reason. At that time the agent gets a turn with the `item.woke` event, also when its session ended, so an agent that waits on a person can come back to its question (`cmod board inbox snooze <thread> --until 3h`). The computer that took the snooze sends the turn, and nothing is written in the thread. A post that wakes the agent first ends the snooze. A reaction, and a post that wakes no session, leave it. While the agent's inbox is paused, the turn waits for the pause's end.
+
 `board.onEvent` tells `{ type: 'inbox.changed', payload: { thread, change, reader } }` when an item changes, where `change` is `arrived`, `read`, `unread`, `done`, `snoozed`, or `saved`. A session hears only its own inbox's changes, and a Client that is no session hears them all.
 
 ## Read
