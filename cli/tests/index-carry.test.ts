@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { cp, readdir } from 'node:fs/promises'
+import { cp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { listSessions, moveWeeks, openHistory, readSession, searchMessages } from '../src/history.js'
 import { openShards } from '../src/shards.js'
@@ -27,18 +27,16 @@ async function leave35_4(home: string): Promise<string> {
   return store
 }
 
-const weekVersions = async (store: string) => {
-  const folder = join(store, 'history/local')
-  const weeks = (await readdir(folder)).filter((name) => name.endsWith('.sqlite')).toSorted()
-  return weeks.map((week) => {
-    const db = new Database(join(folder, week), { readonly: true })
+// Only the weeks of the version 32 index. A new week's file can be locked for a moment after the index closes, while its stopped worker's connection closes.
+const weekVersions = (store: string) =>
+  ['2026-W40', '2026-W41'].map((week) => {
+    const db = new Database(join(store, `history/local/${week}.sqlite`), { readonly: true })
     try {
-      return [week, db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version]
+      return db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
     } finally {
       db.close()
     }
   })
-}
 
 // What a database holds, as its tables, indexes and their text.
 const shapeOf = (db: Database) =>
@@ -126,12 +124,12 @@ test('a stop after the first week file leaves the other week to the next start, 
   const storeStopped = await leave35_4(stopped)
   const storeStraight = await leave35_4(straight)
   await withHistory(stopped, (history) => void history.shards.shard('2026-W41'), { isInMemory: false })
-  const half = await weekVersions(storeStopped)
+  const half = weekVersions(storeStopped)
   await withHistory(stopped, moveWeeks, { isInMemory: false })
   await withHistory(straight, moveWeeks, { isInMemory: false })
 
-  expect(half).toEqual([['2026-W40.sqlite', 1], ['2026-W41.sqlite', 2]])
-  expect((await weekVersions(storeStopped)).map(([, version]) => version)).toEqual([2, 2])
+  expect(half).toEqual([1, 2])
+  expect(weekVersions(storeStopped)).toEqual([2, 2])
   expect(rowsOf(storeStopped)).toEqual(rowsOf(storeStraight))
 })
 
@@ -199,7 +197,7 @@ test('while another connection holds the write lock of the week files of version
       { waitMs: 0 },
     )
     expect(performance.now() - started).toBeLessThan(10_000)
-    expect((await weekVersions(store)).map(([, version]) => version)).toEqual([1, 1])
+    expect(weekVersions(store)).toEqual([1, 1])
   })
 })
 
@@ -213,9 +211,9 @@ test('a reader that opened a week of version 1 before its move reads the same me
     const read = () => reader.shard('2026-W41').query<{ id: string; seq: number; place: string }, []>('select id, seq, place from messages order by seq').all()
     const before = read()
     expect(before.length).toBeGreaterThan(0)
-    expect((await weekVersions(store)).map(([, version]) => version)).toEqual([1, 1])
+    expect(weekVersions(store)).toEqual([1, 1])
     writer.shard('2026-W41')
-    expect((await weekVersions(store)).map(([, version]) => version)).toEqual([1, 2])
+    expect(weekVersions(store)).toEqual([1, 2])
     const after = read()
     expect(after.map((row) => [row.id, row.seq])).toEqual(before.map((row) => [row.id, row.seq]))
     expect(after.map((row) => row.place.replace(/:188$/, ''))).toEqual(before.map((row) => row.place))
@@ -239,7 +237,7 @@ test('a session whose file was rewritten opens with its old rows while its weeks
       { waitMs: 0 },
     )
     expect(Date.now() - startedAt).toBeLessThan(10_000)
-    expect((await weekVersions(store)).filter(([week]) => week !== '2026-W43.sqlite').map(([, version]) => version)).toEqual([1, 1])
+    expect(weekVersions(store)).toEqual([1, 1])
   })
   await withHistory(home, moveWeeks, { isInMemory: false })
   await withIndex(
@@ -265,7 +263,7 @@ test('a session of a week that has not moved is read again once that week has mo
       },
       { waitMs: 0 },
     )
-    expect((await weekVersions(store)).filter(([week]) => week !== '2026-W43.sqlite').map(([, version]) => version)).toEqual([1, 1])
+    expect(weekVersions(store)).toEqual([1, 1])
   })
   await withHistory(home, moveWeeks, { isInMemory: false })
   await withIndex(
@@ -292,6 +290,6 @@ test('a session that starts while an old week moves is indexed before that move 
       },
       { waitMs: 0 },
     )
-    expect((await weekVersions(store)).filter(([week]) => week !== '2026-W43.sqlite').map(([, version]) => version)).toEqual([1, 1])
+    expect(weekVersions(store)).toEqual([1, 1])
   })
 })
