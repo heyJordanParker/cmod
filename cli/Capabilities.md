@@ -31,9 +31,9 @@
 - A person can start a session from another one's conversation.
 - A person can have every agent of a session run on the profile that session runs on.
 - A person can set once, in a role, what every agent with that role does.
-- A person can give an agent several roles, and it gets what each of them sets. (not built)
-- A person can change in an agent's own file what its roles set. (not built)
-- A person can see which value in a role or an agent file has the wrong type. (not built)
+- A person can give an agent several roles, and it gets what each of them sets.
+- A person can change in an agent's own file what its roles set.
+- A person can see which value in a role or an agent file has the wrong type.
 - A person can see which roles and agents a session in a folder runs with.
 - A person can send a session a message.
 - A person can send a message that enters its session once, also when the session restarts, crashes, or ends. (not built)

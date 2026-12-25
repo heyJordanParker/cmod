@@ -4,7 +4,7 @@ import { dirname, join, resolve as resolvePath } from 'node:path'
 import { AgentFile, AgentFolder, type AgentDefinition, type AgentRecord } from '@cmodjs/core/src/agent.js'
 import type { SessionId } from '@cmodjs/core/src/ids.js'
 import { keptAs, registeredOn } from '@cmodjs/core/src/runtime/serve-agents.js'
-import { cmodPluginName, readSteps, recordsFolder, storeFolder } from '@cmodjs/core/src/records.js'
+import { cmodPluginName, readSteps, recordsFolder, storeFolder, type AgentSettingsDeclared } from '@cmodjs/core/src/records.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { LaunchIntent } from '@cmodjs/core/src/session/session.js'
 import { agentsFilesOf, catalogOf, instructionsOf, permissionsOfRoles, resolve, type Catalog, type CatalogFile, type DeclaredSettings, type Registered } from '@cmodjs/core/src/runtime/agents.js'
@@ -74,9 +74,9 @@ export function projectRootOf(folder: string): string {
   }
 }
 
-const declaredIn = new Map<string, { readonly signature: string; readonly keys: readonly string[] }>()
+const declaredIn = new Map<string, { readonly signature: string; readonly settings: AgentSettingsDeclared }>()
 
-const ownSettings: DeclaredSettings = { mod: cmodPluginName, keys: Object.keys(ownManifest.agentSettings) }
+const ownSettings: DeclaredSettings = { mod: cmodPluginName, settings: ownManifest.agentSettings as AgentSettingsDeclared }
 
 function declaredSettings(): DeclaredSettings[] {
   const store = storeFolder(process.env)
@@ -91,9 +91,9 @@ function declaredSettings(): DeclaredSettings[] {
       if (stat === undefined) return []
       const signature = `${stat.mtimeMs}:${stat.size}`
       const cached = declaredIn.get(path)
-      const keys = cached?.signature === signature ? cached.keys : Object.keys(readSteps(JSON.parse(readFileSync(path, 'utf8')))?.agentSettings ?? {})
-      declaredIn.set(path, { signature, keys })
-      return keys.length === 0 ? [] : [{ mod, keys }]
+      const settings = cached?.signature === signature ? cached.settings : (readSteps(JSON.parse(readFileSync(path, 'utf8')))?.agentSettings ?? {})
+      declaredIn.set(path, { signature, settings })
+      return Object.keys(settings).length === 0 ? [] : [{ mod, settings }]
     })
   return [ownSettings, ...installed]
 }
@@ -168,7 +168,7 @@ export function agentCatalogs({ registered, definedFor }: { readonly registered:
       const catalog = catalogFor(intent.cwd, intent.profile)
       if (intent.profile !== undefined && defined === undefined) refuseLacked(intent.profile, intent.cwd, intent.agentType, catalog)
       const resolved = resolve(catalog, intent.agentType, defined)
-      const agent = defined ?? resolved.agent
+      const { agent } = resolved
       const instructions = instructionsOf(resolved.roles, agent === null ? '' : instructionsText(agent))
       const permissions = permissionsOfRoles(resolved.roles)
       return {

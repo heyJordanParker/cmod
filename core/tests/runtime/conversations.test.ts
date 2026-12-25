@@ -3934,7 +3934,7 @@ test("a session's told metadata carries the agent cmod serve holds for it, so a 
 })
 
 test("a session's told metadata carries the roles and settings cmod serve resolved for it, so every mod's sessions.current reads them", async () => {
-  const engineer = { name: 'engineer', description: 'Writes code', color: 'green', instructions: 'You write code.', permissions: { deny: [], ask: [] }, settings: {} }
+  const engineer = { name: 'engineer', description: 'Writes code', color: 'green', instructions: 'You write code.', permissions: { deny: [], ask: [] }, model: null, effort: null, tools: null, settings: {} }
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})

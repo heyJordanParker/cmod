@@ -114,6 +114,21 @@ test("a session's spans older than the telemetry keep of its roles are deleted a
   expect([byRole.spans.length, byOtherRole.spans.length]).toEqual([1, 0])
 })
 
+test("a session whose roles keep its telemetry for different times keeps it for the longest of them", async () => {
+  const port = freePort()
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', (home) => ({
+    '.agents/roles/default.md': '---\ndescription: Every session\ntelemetry: { keep: [5d, 1d] }\n---\n',
+    [`.claude/projects/${join(home, 'work').replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'u1', sessionId: 'worker', timestamp: '2026-12-20T10:00:00.000Z', cwd: join(home, 'work'), message: { role: 'user', content: 'Go' } })}\n`,
+  }), { CMOD_TELEMETRY_PORT: port })
+  await writeFiles(mac.home, { 'work/.keep': '' })
+  await cmodWith(mac.home, {}, 'sessions', 'index')
+  const ago = (days: number) => new Date(Date.now() - days * 24 * 60 * 60_000).toISOString()
+
+  await exported(port, '/v1/traces', traces('worker', [{ id: 'week', name: 'claude_code.interaction', start: ago(7), end: ago(7) }, { id: 'days', name: 'claude_code.tool', start: ago(3), end: ago(3) }]))
+
+  expect((await queried(mac.home)).spans.map(({ name }) => name)).toEqual(['claude_code.tool'])
+})
+
 test("a session's commit and its amend are recorded beside the repository's own hook, and a commit in a temporary folder is not", async () => {
   const port = freePort()
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', () => ({}), { CMOD_TELEMETRY_PORT: port })
