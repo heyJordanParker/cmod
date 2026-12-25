@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { ModRow } from '@cmodjs/core/src/plugins.js'
 import { ifMissing } from '../src/files.js'
 import { capture } from '../src/process.js'
-import { cmod, deleteTemporaryHomes, procStartOf, recordedRunning, serveChanges, servedAdapter, spawningTestLimitMs, startCmod, temporaryHome, writeFiles, writeLinked } from './cmod.js'
+import { cmod, deleteTemporaryHomes, procStartOf, recordedRunning, serveChanges, servedAdapter, servedChanges, spawningTestLimitMs, startCmod, temporaryHome, writeFiles, writeLinked } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -46,11 +46,19 @@ case "$*" in
 esac
 `
 
-async function listed(home: string): Promise<ModRow> {
+const claudeHoldingCmod = `#!/bin/sh
+case "$*" in
+  "plugin list --json") printf '[{"id":"cmod@cmod","version":"1.0.0","scope":"user","enabled":true,"installPath":"%s"}]' "$HOME/cmod-plugin" ;;
+  "plugin marketplace list --json") echo '[]' ;;
+  *) exit 1 ;;
+esac
+`
+
+async function listed(home: string, mod = 'demo@'): Promise<ModRow> {
   const { stdout, stderr, exitCode } = await cmod(home, 'list', '--json')
   if (exitCode !== 0) throw new Error(stderr)
-  const row = (JSON.parse(stdout) as ModRow[]).find((each) => each.name.startsWith('demo@'))
-  if (row === undefined) throw new Error(`cmod list has no demo in ${stdout}`)
+  const row = (JSON.parse(stdout) as ModRow[]).find((each) => each.name.startsWith(mod))
+  if (row === undefined) throw new Error(`cmod list has no ${mod} in ${stdout}`)
   return row
 }
 
@@ -149,4 +157,43 @@ test('a script reads whether each mod is on, linked, or removed, its hotkeys and
 
   expect(await row('gone')).toBeUndefined()
   expect(await row(id)).toMatchObject({ buildError: null, needsCmod: null })
+})
+
+test('the list of mods shows the address of a web app while it runs, and none once it stops', async () => {
+  const { home } = await linkedHome()
+  await writeFiles(home, { 'bin/web-server': '#!/bin/sh\necho "127.0.0.1:$CMOD_PORT"\nwhile :; do sleep 0.1; done\n' })
+  expect((await listed(home)).webApps).toEqual([])
+  const changed = await serveChanges(home).listen('cmod/Mods')
+
+  const holder = startCmod(home, 'program', 'demo', '--web-app', '--port', '8444', '--no-wait', '--', 'web-server')
+  await changed()
+
+  expect((await listed(home)).webApps).toEqual([{ program: 'web-server', url: 'https://computer.example.ts.net:8444/', reason: null }])
+  holder.child.kill()
+  await holder.done
+  expect((await listed(home)).webApps).toEqual([{ program: 'web-server', url: null, reason: null }])
+})
+
+test('the list of mods shows where cmod serve put its API on your tailnet, and that it took it off', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/claude': claudeHoldingCmod, 'cmod-plugin/.claude-plugin/plugin.json': JSON.stringify({ name: 'cmod', version: '1.0.0' }) })
+  const serve = await servedChanges(home)
+  await sessionIn(home)
+  const webApps = async () => (await listed(home, 'cmod@')).webApps
+  expect(await webApps()).toEqual([])
+  const turnApi = async (servesApi: boolean, done: string) => {
+    await writeFiles(home, { '.local/share/cmod/preferences.json': JSON.stringify({ servesApi }) })
+    await serve.tell('cmod/Store', 'changed', ['preferences'])
+    await serve.serving.waitForOutput(done)
+  }
+
+  await turnApi(true, 'serves its API to your tailnet at')
+
+  expect(await webApps()).toEqual([{ program: 'api', url: 'https://computer.example.ts.net:8443/', reason: null }])
+
+  await turnApi(false, 'took its API off your tailnet')
+
+  expect(await webApps()).toEqual([{ program: 'api', url: null, reason: null }])
+  serve.serving.child.kill('SIGTERM')
+  await serve.serving.done
 })

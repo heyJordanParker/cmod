@@ -281,6 +281,7 @@ export async function serve(): Promise<number> {
         api = await serveOnTailnet(await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })), 'cmod', apiProgram, `127.0.0.1:${new URL(apps.url).port}`, apiTailnetPort)
         served.isApiOn = true
         await writeApps()
+        await sessions.modsChanged()
         if (api !== undefined) process.stderr.write(`cmod serve: serves its API to your tailnet at ${api}\n`)
       }
       if (!isApiWanted && served.isApiOn) {
@@ -288,6 +289,7 @@ export async function serve(): Promise<number> {
         api = undefined
         await stopServing('cmod', apiProgram)
         await writeApps()
+        await sessions.modsChanged()
         process.stderr.write('cmod serve: took its API off your tailnet, because it is off in Settings\n')
       }
     }).catch((error: unknown) => report('kept its API as it was', error)))
