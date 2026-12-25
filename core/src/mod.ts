@@ -422,6 +422,8 @@ export type Imports = {
     isLoaded(name: string): Promise<boolean>
     list(options?: { folder?: string }): Promise<readonly ModRow[]>
     onChange(listener: () => unknown): Subscription
+    pendingSteps(name: string): Promise<readonly string[]>
+    finishSteps(name: string): Promise<{ view: string } | null>
   }
   readonly telemetry: {
     query(filter: TelemetryFilter, options?: { on?: 'every' }): Promise<TelemetryPage>
@@ -681,6 +683,8 @@ export const mods: Imports['mods'] = {
   isLoaded: (name) => bound().mods.isLoaded(name),
   list: (options) => bound().mods.list(options),
   onChange: (listener) => bound().mods.onChange(listener),
+  pendingSteps: (name) => bound().mods.pendingSteps(name),
+  finishSteps: (name) => bound().mods.finishSteps(name),
 }
 
 export const provide: Imports['provide'] = (name, methods) => bound().provide(name, methods)

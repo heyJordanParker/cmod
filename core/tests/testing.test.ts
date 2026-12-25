@@ -212,6 +212,26 @@ test("mods.isLoaded answers true for a mod the test fakes and false for any othe
   expect(await withProvider.api['outline']?.()).toEqual(['greet'])
 })
 
+test('mods.pendingSteps and mods.finishSteps ask cmod about another mod, and a mod the test fakes nothing for has no open step', async () => {
+  const asking = defineMod({ name: 'consumer', setup: () => ({ steps: async () => [await mods.pendingSteps('provider'), await mods.finishSteps('provider')] }) })
+  const unfaked = testMod(asking)
+  const faked = testMod(asking)
+  const asked: unknown[] = []
+  const answer = faked.fakes.cmod.call
+  faked.fakes.cmod.call = async (call) => {
+    if (call.to !== 'cmod' || !['cmod:modPendingSteps', 'cmod:modFinishSteps'].includes(call.method)) return answer?.(call)
+    asked.push(call)
+    return call.method === 'cmod:modPendingSteps' ? ['Sign in'] : { view: 'cmod:install' }
+  }
+
+  expect(await unfaked.api['steps']?.()).toEqual([[], null])
+  expect(await faked.api['steps']?.()).toEqual([['Sign in'], { view: 'cmod:install' }])
+  expect(asked).toEqual([
+    { to: 'cmod', method: 'cmod:modPendingSteps', input: { name: 'provider' } },
+    { to: 'cmod', method: 'cmod:modFinishSteps', input: { name: 'provider' } },
+  ])
+})
+
 test('mods.list reads every mod for the folder of its session, and mods.onChange hears one change', async () => {
   const asked: unknown[] = []
   const heard: (readonly string[])[] = []

@@ -474,6 +474,15 @@ cmod hotkeys reset <mod | plugin-root> <hotkey>
 
 `set` binds one hotkey of a mod to a new combo in Claude Code's `keybindings.json`, such as `cmod hotkeys set my-mod toggle ctrl+shift+n`, and removes the combo it had. It binds a hotkey without a default combo the same way. A plugin root holds a `/`, such as `./my-mod`, so a mod Claude Code loads with `--plugin-dir`, which has no install record, binds its hotkeys too. A combo in Settings, under the mod, Hotkeys, runs it, and so does the cmod plugin for its own two hotkeys at its first start, with its own plugin folder. It refuses a combo that is not one, and a combo the person already bound to something else, with `<combo> already runs something else in ~/.claude/keybindings.json. Pick another combo.` The mod's next update keeps the combo ([mod.md](mod.md#hotkeys)). A cmod plugin before 8.0.0 runs `cmod hotkey` with the same arguments, which still works.
 
+### cmod preferences
+
+```text
+cmod preferences [--json]
+cmod preferences set <name> <true|false>
+```
+
+The list prints each thing cmod itself does for all your mods on a line: its name, `on` or `off`, and its title. `--json` prints each as `{ name, title, value }`. `set` turns one on or off, such as `cmod preferences set servesTailnet false`, which takes every web app off your tailnet. It writes `preferences.json` in the cmod store, and every session and `cmod serve` read it again, as Settings does when you press one there.
+
 ### cmod secrets
 
 ```text

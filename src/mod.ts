@@ -1,13 +1,14 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { agents, defineMod, device, fs, longestMs, messageOf, mods, process, Prompt, provide, providers, roles, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
-import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
+import { buildFailuresPath, cmodPluginName, finishStepsMethod, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pendingStepsMethod, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/held.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
-import { isNotInstalled, isStillInstalling, isUnanswered, loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
+import { isNotInstalled, isStillInstalling, isUnanswered, loadedMethod, modFinishStepsMethod, modPendingStepsMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
+import { installView } from '../node_modules/@cmodjs/core/runtime/installer.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import type { Parts } from '../node_modules/@cmodjs/core/runtime/parts.js'
-import { partMethods, type PartList } from '../node_modules/@cmodjs/core/runtime/ui.js'
+import { partMethods, type PartList, type PartsUpdate } from '../node_modules/@cmodjs/core/runtime/ui.js'
 import { MissingMachineId } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { deviceNote } from '../node_modules/@cmodjs/core/session/context/turn/device.js'
 import { startedMetadata, type SessionData } from '../node_modules/@cmodjs/core/session/conversation.js'
@@ -18,7 +19,7 @@ import { formatExit } from '../node_modules/@cmodjs/core/utils/text.js'
 import { sessionFiles } from '../node_modules/@cmodjs/core/runtime/session-files.js'
 import { sessionKeyOf } from '../node_modules/@cmodjs/core/runtime/state.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
-import { configRootOf, failureLog, readJson, refreshPreferences, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
+import { configRootOf, failureLog, readJson, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
 import { history, historyMemory, historySession, type HistoryState } from './history.js'
 import { sidebar, sidebarSession, type SidebarState } from './sidebar.js'
 
@@ -57,6 +58,11 @@ const unloaded = new Set<string>()
 let toldParts: Pick<Parts, 'declared'> | undefined
 
 let loading: Promise<unknown> = Promise.resolve()
+
+function namedIn({ name }: { readonly name?: unknown }, method: string): string {
+  if (typeof name !== 'string') throw new Error(`${method} takes the name of a mod, as { name: 'my-mod' }.`)
+  return name
+}
 
 export const isLoaded = async (name: string): Promise<boolean> => {
   await loading
@@ -567,7 +573,7 @@ export const cmodPlugin = defineMod({
       }
       if (isAll || part === 'pluginsOff') followPluginsOff()
       if (isAll || part === 'buildFailures') void followBuildFailures()
-      const reads = [isAll || part === 'widgets' ? widgets.reload() : undefined, isAll || part === 'plugins' || part === 'links' ? checkChanges() : undefined, isAll || part === 'preferences' ? refreshPreferences(mod) : undefined, isAll || part === 'preferences' ? shown.refreshSettings() : undefined]
+      const reads = [isAll || part === 'widgets' ? widgets.reload() : undefined, isAll || part === 'plugins' || part === 'links' ? checkChanges() : undefined, isAll || part === 'preferences' ? shown.refreshSettings() : undefined]
       void Promise.all(reads).catch((error: unknown) => report({ id: 'store', message: 'Could not read the cmod store again', error }))
     })
     settings.onChange({ source: 'user' }, () => checkChanges())
@@ -755,9 +761,27 @@ export const cmodPlugin = defineMod({
         if (failure.isCritical) settled(failure.mod)
         return logFailure(failure)
       },
+      async [modPendingStepsMethod](input: { readonly name?: unknown }) {
+        const name = namedIn(input, modPendingStepsMethod)
+        if (name === mod.name) return []
+        return claude.cmod.call({ to: name, method: pendingStepsMethod, input: null }).then(
+          (titles) => (Array.isArray(titles) ? titles : []),
+          (error: unknown) => {
+            if (isStillInstalling(name, error) || isNotInstalled(name, error)) return []
+            throw error
+          },
+        )
+      },
+      async [modFinishStepsMethod](input: { readonly name?: unknown }) {
+        const name = namedIn(input, modFinishStepsMethod)
+        if (name === mod.name) return null
+        const opened = await claude.cmod.call({ to: name, method: finishStepsMethod, input: null })
+        if (!isObject(opened)) return null
+        parts?.update(name, opened)
+        return (opened as PartsUpdate).requests?.some((request) => 'open' in request && request.open === installView) ? { view: installView } : null
+      },
       async [loadedMethod](input: { readonly name?: unknown }) {
-        const { name } = input
-        if (typeof name !== 'string') throw new Error(`${loadedMethod} takes the name of a mod, as { name: 'my-mod' }.`)
+        const name = namedIn(input, loadedMethod)
         if (await isLoaded(name)) return true
         return claude.cmod.call({ to: name, method: partMethods.list, input: null }).then(
           (listing) => (parts?.update(name, { parts: listing as PartList }), true),

@@ -7,6 +7,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Added
 
 - `mods.list` and `mods.onChange` read every mod and plugin on the computer and hear when one changes. `cmod list --json` prints the same rows, which now say whether each mod is on, linked, or removed, its hotkeys and web apps, and why it does not build, waits for `cmod update cmod`, or did not uninstall.
+- `cmod preferences` lists what cmod itself does for all your mods, and `cmod preferences set` turns one on or off.
+- `mods.pendingSteps` and `mods.finishSteps` read a running mod's open setup steps and open the first of them.
 
 ### Fixed
 

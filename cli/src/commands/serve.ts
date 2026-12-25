@@ -15,7 +15,7 @@ import { openIndex } from '../history.js'
 import { cmodArgv, whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, readHere, serveApps, serveSessions } from '../serve.js'
 import { rewriteServices } from '../service.js'
-import { replacingCmod, markStoreChanged, readSecret, storeSecret, takeLock } from '../store.js'
+import { replacingCmod, readSecret, savePreferences, storeSecret, takeLock } from '../store.js'
 import { readTailnet, serveOnTailnet, stopServing } from '../tailnet.js'
 
 const apiProgram = 'api'
@@ -109,12 +109,8 @@ export async function run(argv: string[]): Promise<number> {
 async function profileServe(argv: readonly string[]): Promise<number> {
   const minutes = Number(argv[0])
   if (argv.length !== 1 || !Number.isFinite(minutes) || minutes <= 0) throw new Error(`cmod serve profile takes the minutes to profile for, such as 10, not ${argv.join(' ')}.`)
-  const path = preferencesPath(storeFolder(process.env))
-  const saved = await readJson(path)
-  parsePreferences(saved, path)
   const until = new Date(Date.now() + minutes * 60_000).toISOString()
-  await writeAtomically(path, `${JSON.stringify({ ...(isObject(saved) ? saved : {}), profileServeUntil: until }, null, 2)}\n`)
-  await markStoreChanged('preferences')
+  await savePreferences({ profileServeUntil: until })
   process.stdout.write(`cmod serve profiles until ${until} and writes profiles/serve-<start>.txt in the cmod store.\n`)
   return 0
 }
