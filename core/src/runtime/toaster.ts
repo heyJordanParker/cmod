@@ -143,13 +143,14 @@ export function createToaster(claude: ModSession, name: string, version: () => s
   const dismiss = (id?: ToastId) => {
     if (id === undefined) sent.clear()
     else sent.delete(String(id))
+    const shownBefore = entries.size
     for (const entry of entries.values()) {
       if (id !== undefined && entry.id !== id && !entry.merged.has(String(id))) continue
       for (const merged of entry.merged.keys()) sent.delete(merged)
       disarm(entry)
       entries.delete(entry.id)
     }
-    changed()
+    if (entries.size < shownBefore) changed()
   }
 
   const put = (type: ToastType, message: string, options: ToastOptions, actions: readonly Action[], hides?: string): ToastId => {

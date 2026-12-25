@@ -207,9 +207,13 @@ export function serveWidgets({
     redraw()
   }
 
+  const placeChanged = () => {
+    if (JSON.stringify(withNewWidgets(stored)) !== JSON.stringify(layout)) place()
+  }
+
   const reload = async () => {
     stored = await read()
-    if (JSON.stringify(withNewWidgets(stored)) !== JSON.stringify(layout)) place()
+    placeChanged()
   }
 
   saving = (async () => {
@@ -217,7 +221,7 @@ export function serveWidgets({
       report('widgets:layout', 'Could not read the widget layout', error)
       return stored
     })
-    place()
+    placeChanged()
   })().catch((error: unknown) => report('widgets:layout', 'Could not list the widgets of the mods', error))
 
   const widgetOf = (key: string) => placed().find((widget) => widget.key === key)

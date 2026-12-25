@@ -1359,6 +1359,18 @@ test("a computer view of a program shows as a Sidebar tab under This computer, d
   expect(pressed).toEqual([[7, 'terminal']])
 })
 
+test('a session on a computer with no computer views starts with one redraw fewer than one with a view', async () => {
+  const redrawsAtStart = async (providers: NonNullable<Parameters<typeof testMod>[1]>['providers']) => {
+    const tested = testMod(cmodPlugin, { state: bound, ...(providers === undefined ? {} : { providers }) })
+    await tested.start()
+    await tested.settle()
+    return tested.calls.filter((call) => call.call === 'ui.invalidate').length
+  }
+  const views = [{ name: 'cmod/ComputerViews' as const, mod: 'proofviews', program: 'views', methods: { views: () => [{ mod: 'proofviews', id: 'counter', title: 'Counter' }], draw: () => null, press: () => undefined } }]
+
+  expect(await redrawsAtStart(views)).toBe((await redrawsAtStart(undefined)) + 1)
+})
+
 test('a Sidebar with no computer views shows no tab for one', async () => {
   const tested = testMod(cmodPlugin, { state: bound, files: { '/test/plugins/cmod/package.json': JSON.stringify({ cmod: { hotkeys: cmodPlugin.hotkeys } }) } })
 

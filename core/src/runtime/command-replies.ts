@@ -7,7 +7,7 @@ import type { ModSession } from '../harness.js'
 import type { Router } from './router.js'
 import { sessionFiles } from './session-files.js'
 import type { StyledAt } from '../ui/styles.js'
-import { styledAt } from './ui.js'
+import { styledAt, type UiArea } from './ui.js'
 
 export type CommandReplies = { answered(text: string, element: JSX.Element | undefined): Promise<void> }
 
@@ -22,7 +22,7 @@ function repliesIn(row: string): string[] {
   return row.split(': ').map((_part, index, parts) => parts.slice(index).join(': '))
 }
 
-export function serveCommandReplies({ claude, router, name, data, command, registered, isImmediate, toast, markdownIn, keepReplies }: { readonly claude: ModSession; readonly router: Router; readonly name: string; readonly data: string; readonly command: string; readonly registered: () => string | undefined; readonly isImmediate: boolean; readonly toast: Toast; readonly markdownIn: (table: ElementTable, at: StyledAt) => ((props: MarkdownProps) => RenderElement) | undefined; readonly keepReplies: (held: (text: string) => Promise<unknown>) => void }): CommandReplies {
+export function serveCommandReplies({ claude, router, name, data, command, registered, isImmediate, toast, markdownIn, keepReplies }: { readonly claude: ModSession; readonly router: Router; readonly name: string; readonly data: string; readonly command: string; readonly registered: () => string | undefined; readonly isImmediate: boolean; readonly toast: Toast; readonly markdownIn: (table: ElementTable, at: StyledAt) => ((props: MarkdownProps) => RenderElement) | undefined; readonly keepReplies: UiArea<object>['keepReplies'] }): CommandReplies {
   const held = new Map<string, unknown>()
   const toastId = `command:${command}`
   let isTurnRunning = false
@@ -45,7 +45,7 @@ export function serveCommandReplies({ claude, router, name, data, command, regis
     }
     return undefined
   }
-  keepReplies(kept)
+  keepReplies(kept, async () => isObject(await values.get(await claude.session.id(), 'commandReplies')))
   router.add('classic.UserPromptSubmit', async (e, next) => {
     isTurnRunning = true
     return next(e)

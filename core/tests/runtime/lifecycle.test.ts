@@ -16,10 +16,11 @@ import type { RoutedEvent } from '../../src/runtime/hooks.js'
 import { engineOf } from '../../src/runtime/engine.js'
 import { createLifecycle, readPlugin, type Lifecycle, type Plugin } from '../../src/runtime/lifecycle.js'
 import { permissionRoutes } from '../../src/runtime/permission-check.js'
-import { installFix, oldestCmodVersion, readSteps, scriptsSha256, secretFix } from '../../src/records.js'
+import { installFix, oldestCmodVersion, readSteps, scriptsSha256, secretFix, sessionStatePath } from '../../src/records.js'
 import { runCmod } from '../../src/runtime/programs.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { createToaster } from '../../src/runtime/toaster.js'
+import { Heading } from '../../src/ui/markdown.js'
 import type { ShownToast } from '../../src/testing.js'
 import { calledAnswer, fakeClaude } from '../../src/claude-code/testing/fake-claude.js'
 import { elements, findElement, rowsOf, textOf } from '../../src/claude-code/testing/fake-elements.js'
@@ -511,6 +512,36 @@ function askingForToken() {
   const lifecycle = createLifecycle(defineMod({ name: 'other', options: { githubToken: option.secret({ title: 'GitHub token', description: 'Reads your CI runs' }) }, setup() {} }))
   return { fake, lifecycle, start: () => void lifecycle.start(fake.claude, given({ ...pending, name: 'other', isInstalled: true })) }
 }
+
+async function redrawsOfStart(setup: (mod: Mod<object>) => void, files: Readonly<Record<string, string>> = {}) {
+  const fake = fakeClaude({ name: 'demo', root })
+  Object.assign(fake.fakes.fs, fakeFiles(files))
+  fake.store.set('cmod:announced', { version: '0.2.0' })
+  const lifecycle = createLifecycle(defineMod({ name: 'demo', setup }))
+  await lifecycle.start(fake.claude, given({ ...pending, isInstalled: true }))
+  await fake.settle()
+  expect(lifecycle.phase).toBe('active')
+  return fake.calls.filter(({ call }) => call === 'ui.invalidate').length
+}
+
+test('a mod that draws nothing in the conversation starts without a redraw, so a resumed history is not drawn again for it', async () => {
+  expect(await redrawsOfStart(() => undefined)).toBe(0)
+})
+
+test('a mod that styles the conversation redraws it once when it starts', async () => {
+  expect(await redrawsOfStart((mod) => void mod.styles.add({ kind: Heading, render: (_mod, { text }) => Text({ bold: true, children: text }) }))).toBe(1)
+})
+
+const withCommand = (mod: Mod<object>) => void mod.use(slashCommand({ name: 'greet', description: 'Says hello', reply: () => 'hello' }))
+
+test('a mod with a command starts without a redraw in a session that keeps no drawn reply of it', async () => {
+  expect(await redrawsOfStart(withCommand)).toBe(0)
+})
+
+test('a mod with a command redraws the conversation once when it starts in a session that keeps a drawn reply of it', async () => {
+  const kept = { [sessionStatePath(`${pending.store}/data/demo`, 'test-session')]: JSON.stringify({ values: { commandReplies: { reply: { type: 'Text', children: ['hello'] } } } }) }
+  expect(await redrawsOfStart(withCommand, kept)).toBe(1)
+})
 
 test('while the installer waits for the answer, its toast stays still, so no redraw takes a press away', async () => {
   const { fake, lifecycle, start } = askingForToken()
