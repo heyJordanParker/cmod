@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { serveSocketPath, storeFolder } from '../../../core/src/records.js'
@@ -12,11 +12,13 @@ if (next === undefined || last === undefined) throw new Error('Usage: bun .claud
 const root = mkdtempSync('/tmp/cmod-trial-')
 const answerLimitMs = 30_000
 const startLimitMs = 120_000
+const copyLimitMs = 600_000
 
-async function run(argv: readonly string[], options: { env?: Record<string, string>; cwd?: string } = {}): Promise<string> {
-  const child = Bun.spawn([...argv], { ...options, stdout: 'pipe', stderr: 'pipe', timeout: answerLimitMs })
+async function run(argv: readonly string[], options: { env?: Record<string, string>; cwd?: string; limitMs?: number } = {}): Promise<string> {
+  const { limitMs = answerLimitMs, ...rest } = options
+  const child = Bun.spawn([...argv], { ...rest, stdout: 'pipe', stderr: 'pipe', timeout: limitMs })
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
-  if (code !== 0) throw new Error(stderr.trim().split('\n').at(-1) || `no answer in ${answerLimitMs / 1000} s`)
+  if (code !== 0) throw new Error(stderr.trim().split('\n').at(-1) || `${argv[0]} did not end in ${limitMs / 1000} s`)
   return stdout
 }
 
@@ -31,21 +33,33 @@ async function programOf(given: string): Promise<string> {
   return path
 }
 
-async function sealedHome(name: string): Promise<{ home: string; busiest: string }> {
+const databases = ['mail', 'cmod', 'history']
+
+// One copy for every run. A live database starts its backup again at each write of another program, so it can take minutes on a busy Mac.
+async function copyDatabases(): Promise<string> {
+  const copy = join(root, 'copy')
+  mkdirSync(copy)
+  for (const database of databases) {
+    const from = join(storeFolder(process.env), `${database}.sqlite`)
+    if (existsSync(from)) await run(['sqlite3', '-readonly', from, `.backup '${join(copy, `${database}.sqlite`)}'`], { limitMs: copyLimitMs })
+  }
+  return copy
+}
+
+async function sealedHome(name: string, copy: string): Promise<{ home: string; busiest: string }> {
   const home = join(root, name)
   const store = storeFolder({ HOME: home })
-  const own = storeFolder(process.env)
   for (const folder of [store, join(home, 'bin'), join(home, 'tmp'), join(home, '.claude')]) mkdirSync(folder, { recursive: true })
-  for (const database of ['mail', 'cmod', 'history']) {
-    const from = join(own, `${database}.sqlite`)
-    if (existsSync(from)) await run(['sqlite3', '-readonly', from, `.backup '${join(store, `${database}.sqlite`)}'`])
+  for (const database of databases) {
+    const from = join(copy, `${database}.sqlite`)
+    if (existsSync(from)) copyFileSync(from, join(store, `${database}.sqlite`), constants.COPYFILE_FICLONE)
   }
   const mail = new Database(join(store, 'mail.sqlite'))
   mail.run("update sessions set endedAt = coalesce(endedAt, at), endReason = coalesce(endReason, 'end'), taskPausedWith = null, taskStatus = case when taskStatus is null then null else 'stopped' end")
   mail.run("update queue set state = 'withdrawn', failure = 'trial' where state in ('queued', 'held')")
   const busiest = mail.query<{ session: string }, []>('select session from queue group by session order by count(*) desc limit 1').get()?.session
   mail.close()
-  if (busiest === undefined) throw new Error(`${own} holds no message, so there is no busiest agent to try.`)
+  if (busiest === undefined) throw new Error(`${storeFolder(process.env)} holds no message, so there is no busiest agent to try.`)
   for (const program of ['claude', 'hc', 'herdr', 'launchctl', 'systemctl', 'tailscale', 'ssh', 'shell']) {
     writeFileSync(join(home, 'bin', program), `#!/bin/sh\necho "${program} $*" >> '${join(home, 'started')}'\nexit 1\n`, { mode: 0o755 })
   }
@@ -63,9 +77,8 @@ async function timed(name: string, work: () => Promise<unknown>): Promise<Measur
   return { name, ms: Math.round(performance.now() - from), ...(error === undefined ? {} : { error }) }
 }
 
-async function measure(given: string, label: string): Promise<Measure[]> {
-  const program = await programOf(given)
-  const { home, busiest } = await sealedHome(label)
+async function measure(program: string, label: string, copy: string): Promise<Measure[]> {
+  const { home, busiest } = await sealedHome(label, copy)
   const env = { HOME: home, TMPDIR: join(home, 'tmp'), PATH: `${join(home, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin`, CMOD_TELEMETRY_PORT: '0', SHELL: join(home, 'bin', 'shell') }
   const serve = Bun.spawn([program, 'serve'], { env, cwd: home, stdout: 'pipe', stderr: Bun.file(join(home, 'serve.log')) })
   try {
@@ -114,8 +127,15 @@ async function measure(given: string, label: string): Promise<Measure[]> {
 }
 
 try {
-  const before = await measure(last, 'last')
-  const after = await measure(next, 'new')
+  // The Mac's load changes from minute to minute, so each version runs twice, in turn, and its faster run counts. Work a version adds is in both of its runs.
+  const copy = await copyDatabases()
+  const programs = { last: await programOf(last), new: await programOf(next) }
+  const runs = { last: [] as Measure[][], new: [] as Measure[][] }
+  for (const [turn, version] of (['last', 'new', 'new', 'last'] as const).entries()) runs[version].push(await measure(programs[version], `${version}-${turn}`, copy))
+  const faster = (one: Measure, other: Measure) => (one.error !== undefined || (other.error === undefined && one.ms <= other.ms) ? one : other)
+  const best = (measured: Measure[][]) => (measured[0] ?? []).map(({ name }) => measured.flat().filter((each) => each.name === name).reduce(faster))
+  const before = best(runs.last)
+  const after = best(runs.new)
   const failed = after.filter(({ name, ms, error }) => error !== undefined || (ms > 1_000 && ms > 2 * (before.find((each) => each.name === name)?.ms ?? 0)))
   const shown = ({ ms, error }: Measure) => (error === undefined ? `${ms} ms` : `failed after ${ms} ms: ${error}`)
   for (const each of after) {
