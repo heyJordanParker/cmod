@@ -145,6 +145,52 @@ describe('wrappers', () => {
   })
 })
 
+describe('folders from variables', () => {
+  const folderOf = (line: string, program: string) => parseShell(line).commands.find(({ argv }) => argv[0] === program)?.folder
+
+  test.each([
+    'T=/tmp/x; cd $T/scratch; bin/kamal deploy',
+    'T=/tmp/x && cd "${T}/scratch" && bin/kamal deploy',
+    'export T=/tmp/x; cd $T/scratch; bin/kamal deploy',
+  ])('%s runs bin/kamal in /tmp/x/scratch', (line) => {
+    expect(folderOf(line, 'bin/kamal')).toBe('/tmp/x/scratch')
+  })
+
+  test('git -C and env -C take the folder from a variable the line set', () => {
+    expect(folderOf('T=/tmp/x; git -C $T/app push', 'git')).toBe('/tmp/x/app')
+    expect(folderOf('T=/tmp/x; env -C $T/app rm a', 'rm')).toBe('/tmp/x/app')
+  })
+
+  test('a value may use a variable the line set before it, and a substitution starts with the variables around it', () => {
+    expect(folderOf('A=/tmp; B=$A/x; cd $B; ls', 'ls')).toBe('/tmp/x')
+    expect(folderOf('A=/tmp; echo $(cd $A/y; ls)', 'ls')).toBe('/tmp/y')
+  })
+
+  test('a closed subshell sets nothing after it', () => {
+    expect(folderOf('T=/a; (T=/b); cd $T; ls', 'ls')).toBe('/a')
+  })
+
+  test.each([
+    ['cd $U/a; ls', '$U/a'],
+    ['T=$(mktemp -d); cd $T; ls', '$T'],
+    ['T=/a make; cd $T; ls', '$T'],
+    ['T=/a; T=$(pwd); cd $T; ls', '$T'],
+    ['T=/a; unset T; cd $T; ls', '$T'],
+    ['T=/a; read T; cd $T; ls', '$T'],
+    ['T=/a; for T in b c; do cd $T; done; ls', '$T'],
+    ['T=/a | cat; cd $T; ls', '$T'],
+    ['T=/a & cd $T; ls', '$T'],
+  ])('%s keeps the name of a variable it cannot know', (line, folder) => {
+    expect(folderOf(line, 'ls')).toBe(folder)
+  })
+
+  test('argv, reads, and writes keep the words as written', () => {
+    const parsed = parseShell('T=/tmp/x; cd $T/scratch; rm $T/file')
+    expect(parsed.commands.find(({ argv }) => argv[0] === 'rm')?.argv).toEqual(['rm', '$T/file'])
+    expect(parsed.writes).toEqual(['/tmp/x/scratch/$T/file'])
+  })
+})
+
 describe('runners', () => {
   test.each([
     ['find build -exec rm {} \\;', 0],
