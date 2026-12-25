@@ -549,6 +549,54 @@ test('a list of the running sessions names only them, and shows no last turn whe
   expect(listed.map(({ id, lastTurn }) => [id, lastTurn?.at])).toEqual([['a', undefined], ['b', '2026-12-23T07:00:02.000Z']])
 })
 
+test('a list, one session, and the names answer within 1.5 s while the adapter answers no message, and the next list holds the late reply and asks nothing again', async () => {
+  const home = await temporaryHome()
+  const folder = join(home, 'work/app')
+  const reply = { type: 'assistant', uuid: 'a1', timestamp: at(1), cwd: folder, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Deployed to production.\nDetails follow.' }] } }
+  const prompt = { type: 'user', uuid: 'u1', timestamp: at(0), cwd: folder, origin: { kind: 'human' }, message: { role: 'user', content: 'Deploy it' } }
+  const ended = { type: 'system', subtype: 'turn_duration', uuid: 'd1', timestamp: at(2), cwd: folder, durationMs: 2000 }
+  await writeFiles(home, { [`${projectFolder(folder)}/s1.jsonl`]: lines([prompt, reply, ended]) })
+  const files = adapterSource(home)
+  const late = Promise.withResolvers<void>()
+  const asked: string[] = []
+  let isSilent = false
+  const source = {
+    sessions: async () => files.sessions(),
+    holds: async (native: string) => files.sessions().some((each) => each.native === native),
+    changes: async (native: string, after: string | null) => files.changes(native, after),
+    messages: async (native: string, places: readonly string[]) => {
+      if (isSilent) {
+        asked.push(native)
+        await late.promise
+      }
+      return files.messages(native, places)
+    },
+  }
+  const scope = { project: '', everyProject: true, since: undefined, held: [], harnessRunning: ['s1'] }
+
+  await inHome(home, async () => {
+    const index = openIndex({ source })
+    try {
+      await index.indexSessions()
+      isSilent = true
+      const startedAt = performance.now()
+      const listed = await index.listSessions(scope)
+      const one = await index.getSession({ session: s1, held: [], harnessRunning: ['s1'], by: 'test' })
+      const named = await index.titles(['s1'])
+      const tookMs = performance.now() - startedAt
+      late.resolve()
+      const next = await index.listSessions(scope)
+
+      const answered = { reason: 'answered' as const, at: at(2) }
+      expect([listed.map(({ lastTurn }) => lastTurn), one?.lastTurn, named.map(({ id }) => id), tookMs < 1500]).toEqual([[answered], answered, ['s1'], true])
+      expect([next.map(({ lastTurn }) => lastTurn), asked]).toEqual([[{ ...answered, reply: 'Deployed to production.' }], ['s1']])
+      expect(listed.map((session) => Object.keys(session).includes('replyAt'))).toEqual([false])
+    } finally {
+      await index.close()
+    }
+  })
+})
+
 test("a session that a branch copied never lists the branch as its own parent, even when the branch's first row is older", async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)

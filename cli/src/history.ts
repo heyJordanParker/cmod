@@ -35,6 +35,10 @@ export type Scope = { readonly parented?: readonly string[]; readonly project: s
 
 export type IndexedSession = SessionData & { readonly settings?: Metadata }
 
+type ListedSession = IndexedSession & { readonly replyAt?: Place }
+
+type Answered = { readonly lastTurn: NonNullable<SessionData['lastTurn']>; readonly replyAt?: Place }
+
 const repliesTable = `
 create table replies (session text not null, id text not null, task text not null, device text, at text not null, model text not null, input integer not null, output integer not null, cacheRead integer not null, cacheCreation integer not null, cacheCreationHour integer not null, isFast integer not null, primary key (session, id)) without rowid;
 create index replies_by_at on replies (at);
@@ -230,6 +234,10 @@ const sweepStepMs = 200
 
 const refreshWaitMs = 2000
 
+const replyWaitMs = 1000
+
+const keptRepliesMax = 1000
+
 const movesStartMs = 10_000
 
 export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?: HeldSource; readonly waitMs?: number } = {}): HistoryIndex {
@@ -366,8 +374,45 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
       return answering
     }
   }
+  const replies = new Map<string, { text?: string; waited: Promise<unknown> }>()
+  const readReply = async (key: string, place: Place): Promise<string | undefined> => {
+    const [found] = await (source as HeldSource).messages(place.session, [place.place])
+    const message = readOrKept(found, place)
+    if (message?.id === place.id) return message.type === Reply ? firstLine(message.text) : undefined
+    replies.delete(key)
+    await written('forgetStale')({ [place.session]: [place.task] })
+    return undefined
+  }
+  const replyOf = (place: Place) => {
+    const key = `${place.session}\n${place.place}`
+    const held = replies.get(key)
+    if (held !== undefined) return held
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, replyWaitMs)))
+    const asked: { text?: string; waited: Promise<unknown> } = { waited: late }
+    replies.set(key, asked)
+    if (replies.size > keptRepliesMax) replies.delete(replies.keys().next().value as string)
+    const answered = readReply(key, place)
+      .then((text) => void (text === undefined ? undefined : (asked.text = text)))
+      .catch((error: unknown) => {
+        replies.delete(key)
+        if (!isClosed && !(error instanceof NotConnected)) console.error(`cmod shows no last reply of session ${place.session}, because ${messageOf(error)}`)
+      })
+      .finally(() => clearTimeout(timer))
+    asked.waited = Promise.race([answered, late])
+    return asked
+  }
+  const withReplies = async (sessions: readonly ListedSession[]): Promise<IndexedSession[]> => {
+    const asked = sessions.map(({ replyAt }) => (replyAt === undefined || source === undefined ? undefined : replyOf(replyAt)))
+    await Promise.all(asked.map((each) => each?.waited))
+    return sessions.map(({ replyAt: _, ...session }, index) => {
+      const reply = asked[index]?.text
+      return reply === undefined ? session : { ...session, lastTurn: { ...(session.lastTurn as Answered['lastTurn']), reply } }
+    })
+  }
+  const withReply = async (found: ListedSession | undefined): Promise<IndexedSession | undefined> => (found === undefined ? undefined : (await withReplies([found]))[0])
   const readListSessions = sharing(readList)
-  const listSessions: Asked<IndexReads>['listSessions'] = (given) => readListSessions(scoped(given))
+  const listSessions: Asked<IndexReads>['listSessions'] = (given) => readListSessions(scoped(given)).then(withReplies)
   const readTitles = read('titlesOf', reads)
   const readIndexedOpenings = read('readOpenings', scans, fresh)
   const readGetSession = sharing(read('getSession', reads))
@@ -396,11 +441,11 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
     listSessions,
     findSession({ by, ...request }) {
       noting('getSession', by)
-      return readGetSession(request)
+      return readGetSession(request).then(withReply)
     },
     getSession({ by, ...request }) {
       noting('getSession', by)
-      return readIndexedSession(request)
+      return readIndexedSession(request).then(withReply)
     },
     async titles(sessions) {
       const found = await readTitles(sessions)
@@ -900,12 +945,12 @@ function sessionsHolding(db: Database, wanted: Metadata): string[] {
     .map((row) => row.id)
 }
 
-function sessionDataOf(row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): IndexedSession {
+function sessionDataOf(row: SessionRow, running: ReadonlySet<string>, answered: Answered | undefined): ListedSession {
   const { harness, forkedFrom, isHeadless, metadata, settings } = metadataOfRow(row.metadata)
-  return { id: SessionId.parse(row.id), title: row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, model: row.model, harness, isHeadless, metadata, ...(settings === undefined ? {} : { settings }), ...(row.effort !== null ? { effort: row.effort } : typeof settings?.['effort'] === 'string' ? { effort: settings['effort'] } : {}), startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from !== null ? { forkedFrom: SessionId.parse(row.forked_from) } : forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(row.repository === null ? {} : { repository: row.repository }), ...(row.repository_url === null ? {} : { repositoryUrl: row.repository_url }), ...(row.repository_root === null ? {} : { root: row.repository_root }), ...(lastTurn === undefined ? {} : { lastTurn }) }
+  return { id: SessionId.parse(row.id), title: row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, model: row.model, harness, isHeadless, metadata, ...(settings === undefined ? {} : { settings }), ...(row.effort !== null ? { effort: row.effort } : typeof settings?.['effort'] === 'string' ? { effort: settings['effort'] } : {}), startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from !== null ? { forkedFrom: SessionId.parse(row.forked_from) } : forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(row.repository === null ? {} : { repository: row.repository }), ...(row.repository_url === null ? {} : { repositoryUrl: row.repository_url }), ...(row.repository_root === null ? {} : { root: row.repository_root }), ...answered }
 }
 
-export function listSessions(history: History, scope: Scope): IndexedSession[] {
+export function listSessions(history: History, scope: Scope): ListedSession[] {
   const { catalog } = history
   const folders = scope.everyProject ? [] : [scope.project, scopeRepository(history, scope)]
   const held = scope.held ?? []
@@ -923,14 +968,14 @@ export function listSessions(history: History, scope: Scope): IndexedSession[] {
   return rows.map((row) => sessionDataOf(row, running, lastTurns.get(SessionId.parse(row.id))))
 }
 
-export function getSession(history: History, request: { readonly session: SessionId; readonly held: readonly string[]; readonly harnessRunning?: readonly string[] }): IndexedSession | undefined {
+export function getSession(history: History, request: { readonly session: SessionId; readonly held: readonly string[]; readonly harnessRunning?: readonly string[] }): ListedSession | undefined {
   const unheld = new Set((request.harnessRunning ?? []).filter((session) => !request.held.includes(session)))
   const running = new Set([...unheld, ...request.held])
   const row = history.catalog.query<SessionRow, [string]>(`select ${sessionColumns} from sessions where id = ?`).get(request.session)
   return row === null ? undefined : sessionDataOf(row, running, answeredTurnsOf(history, unheld.has(row.id) ? [row.id] : []).get(SessionId.parse(row.id)))
 }
 
-function answeredTurnsOf(history: History, sessions: readonly string[]): ReadonlyMap<SessionId, NonNullable<SessionData['lastTurn']>> {
+function answeredTurnsOf(history: History, sessions: readonly string[]): ReadonlyMap<SessionId, Answered> {
   if (sessions.length === 0) return new Map()
   const newest = history.catalog.query<{ prompt: string; closed_at: string | null }, [string]>("select prompt, closed_at from turns where session = ? and task = '' order by opened_at desc, rowid desc limit 1")
   const turns = sessions.flatMap((session) => {
@@ -938,13 +983,11 @@ function answeredTurnsOf(history: History, sessions: readonly string[]): Readonl
     return turn === null || turn.closed_at === null ? [] : [{ session, prompt: turn.prompt, closed_at: turn.closed_at }]
   })
   const places = turns.flatMap((turn) => placesOf(history, SessionId.parse(turn.session), '', `and ${named('turn', '$turn')} and ${named('type', '$type')}`, { $turn: turn.prompt, $type: Reply }, { last: 1, isKeyed: true }))
-  const replies = messagesAt(history, places)
-  const replyOf = new Map(replies.flatMap((message) => (message.type === Reply ? [[message.session, firstLine(message.text)] as const] : [])))
+  const placeOfReply = new Map(places.map((place) => [place.session, place]))
   return new Map(
     turns.map((turn) => {
-      const session = SessionId.parse(turn.session)
-      const reply = replyOf.get(session)
-      return [session, { reason: 'answered', at: turn.closed_at, ...(reply === undefined ? {} : { reply }) }]
+      const replyAt = placeOfReply.get(turn.session)
+      return [SessionId.parse(turn.session), { lastTurn: { reason: 'answered', at: turn.closed_at }, ...(replyAt === undefined ? {} : { replyAt }) }]
     }),
   )
 }
