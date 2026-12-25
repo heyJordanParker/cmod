@@ -14,6 +14,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Changed
 
 - A session's `lastAt` is the time of the last thing said or done in it, where the index took the time of any row of its file. A session whose file gained only an attachment row no longer moves up `cmod sessions list`.
+- `cmod update cmod` also updates the mod that connects cmod to your harness, such as cmod-claude-code.
 
 ### Fixed
 

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
+import { adapterMods } from '../adapters.js'
 import { installedFrom, withHarness, type InstalledPlugin } from '../harness-client.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { version as ownVersion } from '../../package.json'
@@ -22,8 +23,9 @@ export const help = `Usage: cmod update [name]
 
 ${summary}
 
-cmod update cmod also ends the hold cmod install cmod@<version> put on the cmod
-program, so the newest version on this computer runs again.
+cmod update cmod also updates the mod that connects cmod to your harness, and
+ends the hold cmod install cmod@<version> put on the cmod program, so the newest
+version on this computer runs again.
 
 Updates the named plugin, or every plugin Claude Code has installed, through
 Claude Code, then runs the install step of each mod whose version or scripts
@@ -38,7 +40,9 @@ export async function run(argv: string[]): Promise<number> {
   const { positionals } = parseArgs({ args: argv, allowPositionals: true, options: {} })
   if (positionals.length > 1) throw new Error(`cmod update takes at most one name.\n\n${help}`)
   const name = positionals[0]
-  if (name === cmodPluginName || name === `${cmodPluginName}@cmod`) await releaseHeldCmod()
+  const isCmod = name === cmodPluginName || name === `${cmodPluginName}@cmod`
+  if (isCmod) await releaseHeldCmod()
+  const connecting = isCmod ? adapterMods() : []
   const progress = startProgress()
   const harnessed = await withHarness('cmod update', async (harness) => {
     const held = async () => (await harness.plugins()).filter((plugin) => plugin.origin !== 'builtIn')
@@ -50,7 +54,7 @@ export async function run(argv: string[]): Promise<number> {
       progress.succeed(`Removed the pinned ${pinned.name} ${pinned.version}`)
       current = await held()
     }
-    const plugins = current.filter((plugin) => name === undefined || plugin.name === name || plugin.id === name)
+    const plugins = current.filter((plugin) => name === undefined || plugin.name === name || plugin.id === name || connecting.includes(plugin.name))
     if (plugins.length === 0) throw new Error(name === undefined ? 'Claude Code has no plugins installed.' : `No installed plugin is named ${name}. cmod list shows the installed plugins.`)
 
     let failed = 0
