@@ -44,7 +44,7 @@ export function wakesOf(log: Log, written: readonly BoardEntry[], arrivals: read
   for (const entry of written) {
     if (entry.type !== 'artifact.answered') continue
     const root = 'session' in entry.payload ? undefined : rootOf(log, entry.payload.id)
-    const askers = 'session' in entry.payload ? [entry.payload.session] : [sessionOfActor(log.messages.get(entry.payload.id)?.by.actor ?? ''), root !== undefined && !isClosed(root) ? root.labels['wake'] : undefined]
+    const askers = 'session' in entry.payload ? [entry.payload.session] : [sessionOfActor(log.messages.get(entry.payload.id)?.by.actor ?? ''), root !== undefined && !isClosed(root) ? root.labels['wake'] : undefined, ...(log.answers.get(entry.payload.answer.id)?.answered ?? []).map(sessionOfActor)]
     const answerer = entry.payload.by.profile
     for (const session of askers) if (session !== undefined && (answerer === null || telling.agentOf(answerer) !== telling.agentOf(session))) wake(entry, session)
   }

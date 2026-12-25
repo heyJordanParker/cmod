@@ -14,7 +14,7 @@ import { references } from '@cmodjs/core/src/references.js'
 import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newArtifactId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
 import { emptyLog, foldEntry, isThreadEntry, rootOf, textOfEntry, textsIn, textsOf, threadOf, threadOfEntry, type TextOf, type ArtifactState, type Answered, type AnsweredOn, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
-import { hashtagChanges } from './asks.js'
+import { answeringOf, hashtagChanges, isSettled, postsIn, questionsOf } from './asks.js'
 import { causesOf, isAnswer, isClosed, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
 import { actorIdOf as namedActor, byOf, namedAccountOf, person } from './identity.js'
 import { answerView, cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, wordsOf, refuse, type Author, type Cursor, type Filters } from './views.js'
@@ -187,7 +187,13 @@ const notHeld = (id: string): never => {
   throw new RpcError(rpcCodes.notHeld, `this cmod serve holds no thread ${id}.`)
 }
 
-export type PostInput = { readonly text: string; readonly labels: Labels; readonly noSync: boolean; readonly key: string | null; readonly attachments: readonly BoardAttachment[]; readonly after?: string }
+export type PostInput = { readonly text: string; readonly labels: Labels; readonly noSync: boolean; readonly key: string | null; readonly attachments: readonly BoardAttachment[]; readonly after?: string; readonly answers?: readonly string[] }
+
+function answersOf(given: unknown): readonly string[] | undefined {
+  if (given === undefined) return undefined
+  if (!Array.isArray(given) || !given.every((id) => typeof id === 'string')) return refuse('invalid_request', 400, 'answers: the ids of the questions this message answers, as a list')
+  return [...new Set(given)]
+}
 
 function idempotencyKeyOf(id: unknown): string | undefined {
   if (id !== undefined && (typeof id !== 'string' || id.length === 0 || id.length > 200)) return refuse('invalid_request', 400, 'id: an id is 1 to 200 characters')
@@ -198,7 +204,8 @@ function postInputOf(input: unknown, isReply: boolean): PostInput {
   const given = typeof input === 'string' ? { text: input } : typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : refuse('invalid_request', 400, 'a post is its text, or { text, labels?, noSync?, id? }')
   if (!isReply && given['after'] !== undefined) return refuse('invalid_request', 400, 'after: `after` is for replies: a new thread has nothing before it')
   const key = idempotencyKeyOf(given['id'])
-  return { text: textOf(given['text']), labels: labelsOf(given['labels']), noSync: given['noSync'] === true, key: key ?? null, attachments: attachmentsOf(given['attachments']), ...(typeof given['after'] === 'string' ? { after: given['after'] } : {}) }
+  const answers = answersOf(given['answers'])
+  return { text: textOf(given['text']), labels: labelsOf(given['labels']), noSync: given['noSync'] === true, key: key ?? null, attachments: attachmentsOf(given['attachments']), ...(typeof given['after'] === 'string' ? { after: given['after'] } : {}), ...(answers === undefined ? {} : { answers }) }
 }
 
 export type LocalBoard = ReturnType<typeof createLocalBoard>
@@ -412,8 +419,13 @@ export function createLocalBoard(options: BoardOptions) {
       ...(payload.input.attachments.length === 0 ? {} : { attachments: payload.input.attachments }),
       by: acting.by,
       ...(payload.schedule === undefined ? {} : { schedule: payload.schedule }),
+      ...(acting.by.actor === person ? answeringOf(place.log, payload.re === null ? undefined : place.log.messages.get(payload.re), payload.replyTo, payload.input.answers) : {}),
     },
   })
+
+  const refuseAnswersElsewhere = (log: Log, answers: readonly string[] = [], isThere: (asked: Message) => boolean, where: string): void => {
+    for (const id of answers) if (!isThere(messageIn(log, id))) refuse('invalid_request', 400, `answers: #${id} is in another ${where}`)
+  }
 
   const send = async (acting: Acting, target: { readonly channel: string } | { readonly re: string }, input: PostInput, schedule?: { readonly id: string; readonly n: number }): Promise<Message> => {
     await options.ready?.(input.text)
@@ -422,7 +434,11 @@ export function createLocalBoard(options: BoardOptions) {
       const place = heldOf(device)
       const again = replayed(place.log, input, { channel: target.channel, re: null, replyTo: null }, acting.by)
       if (again !== undefined) return again
-      const [entry] = await write(place, [posted(place, acting, { channel: target.channel, re: null, replyTo: null, input, ...(schedule === undefined ? {} : { schedule }) })])
+      refuseAnswersElsewhere(place.log, input.answers, (asked) => asked.channel === target.channel, 'channel')
+      const post = posted(place, acting, { channel: target.channel, re: null, replyTo: null, input, ...(schedule === undefined ? {} : { schedule }) })
+      const { id, answers } = post.payload
+      const [entry] = await write(place, [post, ...(schedule === undefined && answers !== undefined ? answeredBlockers(acting, { id, root: id, actor: acting.by.actor, replyTo: null }, new Set(answers)) : [])])
+      for (const answered of answers ?? []) await unblockedByAnswer(answered, acting)
       return messageIn(place.log, (entry as PostedEntry).payload.id)
     }
     const place = heldFor(target.re)
@@ -437,8 +453,10 @@ export function createLocalBoard(options: BoardOptions) {
       const newer = ids.slice(ids.indexOf(input.after) + 1)[0]
       if (newer !== undefined) return refuse('newer_message', 409, `#${newer} came after #${input.after}`)
     }
+    refuseAnswersElsewhere(place.log, input.answers, (asked) => (asked.re ?? asked.id) === root.id, 'thread')
     const reply = posted(place, acting, { ...where, input, ...(schedule === undefined ? {} : { schedule }) })
-    const [entry] = await write(place, [reply, ...(schedule === undefined ? answeredBlockers(acting, { id: reply.payload.id, root: root.id, actor: acting.by.actor, replyTo: where.replyTo }) : [])])
+    const ended = acting.by.actor === person ? new Set(reply.payload.answers) : pendingOf(acting, root)
+    const [entry] = await write(place, [reply, ...(schedule === undefined ? answeredBlockers(acting, { id: reply.payload.id, root: root.id, actor: acting.by.actor, replyTo: where.replyTo }, ended) : [])])
     return messageIn(place.log, (entry as PostedEntry).payload.id)
   }
 
@@ -501,7 +519,7 @@ export function createLocalBoard(options: BoardOptions) {
     return root.task.state === 'completed' ? 'is completed' : `${root.task.state === 'failed' ? 'failed' : 'was canceled'}${root.task.reason === null ? '' : `: ${root.task.reason}`}`
   }
 
-  const unblockedBy = (acting: Acting, ends: (blocker: Blocker, task: Message & { task: Task }) => boolean, because?: string): Written[] =>
+  const unblockedBy = (acting: Acting, ends: (blocker: Blocker, task: Message & { task: Task }) => boolean, because?: string, isFree: (task: Message) => boolean = () => true): Written[] =>
     [...place.log.messages.values()].flatMap((message): Written[] => {
       if (message.task === undefined || message.deleted || finished(message.task.state)) return []
       const task = message as Message & { task: Task }
@@ -509,20 +527,31 @@ export function createLocalBoard(options: BoardOptions) {
       if (removed.length === 0) return []
       const named = { id: task.id, thread: task.id }
       const why = because === undefined ? {} : { because }
-      const isReady = task.task.state === 'waiting' && removed.length === task.task.blockedBy.length
+      const isReady = task.task.state === 'waiting' && removed.length === task.task.blockedBy.length && isFree(task)
       return [{ type: 'task.blockedByRemoved', payload: { ...named, removed, by: acting.by, ...why } }, ...(isReady ? [{ type: 'task.ready', payload: { ...named, for: task.task.for, ...why } } as Written] : [])]
     })
 
   const endedBlockers = (acting: Acting, thread: string, because?: string): Written[] =>
     unblockedBy(acting, (blocker) => (blocker.kind === 'thread' && blocker.thread === thread) || (blocker.kind === 'reply' && rootOf(place.log, blocker.reply)?.id === thread), because)
 
-  const answeredBlockers = (acting: Acting, post: Post): Written[] =>
-    unblockedBy(acting, (blocker, task) => {
-      if (blocker.kind === 'person') return task.id === post.root && post.actor === person
-      if (blocker.kind === 'agent') return task.id === post.root && canonOf(post.actor) === canonOf(blocker.agent)
-      const asked = blocker.kind === 'reply' ? place.log.messages.get(blocker.reply) : undefined
-      return asked !== undefined && isAnswer(place.log, asked, post, canonOf)
-    })
+  const pendingOf = (acting: Acting, root: Message): ReadonlySet<string> =>
+    new Set(questionsOf(place.log, root).filter((each) => canonOf(each.by) === canonOf(acting.by.actor) && place.log.settled.get(each.post)?.some(({ at, isPending }) => isPending === true && at >= each.since) === true).map((each) => each.post))
+
+  const answeredBlockers = (acting: Acting, post: Post, ended: ReadonlySet<string>): Written[] =>
+    unblockedBy(
+      acting,
+      (blocker, task) => {
+        if (blocker.kind === 'person') {
+          const waited = questionsOf(place.log, task).filter((each) => blocker.isAsked === true || each.isBlock === true)
+          return waited.length > 0 && waited.every((each) => ended.has(each.post))
+        }
+        if (blocker.kind === 'agent') return task.id === post.root && canonOf(post.actor) === canonOf(blocker.agent)
+        const asked = blocker.kind === 'reply' ? place.log.messages.get(blocker.reply) : undefined
+        return asked !== undefined && isAnswer(place.log, asked, post, canonOf)
+      },
+      undefined,
+      (task) => questionsOf(place.log, task).every((each) => ended.has(each.post)),
+    )
 
   const claimEntries = (task: Message & { task: Task }, acting: Acting, lease: number, token: string): { readonly entries: Written[]; readonly until: string; readonly epoch: number } => {
     const until = new Date(now() + Math.min(lease, leaseRange[1]) * 1000).toISOString()
@@ -635,7 +664,8 @@ export function createLocalBoard(options: BoardOptions) {
     const place = heldFor(id)
     const root = rootOf(place.log, id) as Message
     const kind = root.task?.state === 'blocked' ? root.task.blocked?.kind : undefined
-    if (root.task !== undefined && kind !== undefined && kind !== null && kind !== 'edited' && (kind === 'jordan' ? acting.by.profile === null : acting.by.profile === kind)) await unblocked(place, root as Message & { task: Task }, acting)
+    const held = questionsOf(place.log, root).find((each) => each.isBlock === true)
+    if (root.task !== undefined && kind !== undefined && kind !== null && kind !== 'edited' && (kind === 'jordan' ? held !== undefined && isSettled(place.log, postsIn(place.log, root), held) : acting.by.profile === kind)) await unblocked(place, root as Message & { task: Task }, acting)
   }
 
   const channelStates = () => heldOf(device).log.channels
@@ -882,7 +912,8 @@ export function createLocalBoard(options: BoardOptions) {
       if ('session' in on) await write(place, [{ type: 'artifact.answered', payload: { session: on.session, answer, by: acting.by } }])
       else {
         const root = rootOf(place.log, on.post) as Message
-        await write(place, [{ type: 'artifact.answered', payload: { id: on.post, thread: root.id, answer, by: acting.by } }, ...answeredBlockers(acting, { id: key, root: root.id, actor: acting.by.actor, replyTo: on.post })])
+        const answering = acting.by.actor === person ? answeringOf(place.log, root, on.post, undefined) : {}
+        await write(place, [{ type: 'artifact.answered', payload: { id: on.post, thread: root.id, answer, by: acting.by, ...answering } }, ...answeredBlockers(acting, { id: key, root: root.id, actor: acting.by.actor, replyTo: on.post }, new Set(answering.answers))])
         await unblockedByAnswer(on.post, acting)
       }
       return answersWith([place.log.answers.get(key)!])[0]!

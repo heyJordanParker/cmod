@@ -14,6 +14,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A person who answers one of several questions in a thread still sees the others in their inbox. A reply under a question ends that one, `board.reply` and `board.post` take `answers`, the questions a message answers, and with one question open any post ends it, as before. A message that says neither wakes every agent that asked, and each question ends once its agent posts again.
 - A list of sessions comes within a second while the Claude Code adapter starts or is busy. Before, cmod asked the adapter for the last reply of each session with no cmod plugin and did nothing else until it answered, up to 30 seconds, so every name and session waited behind it. A reply that comes late shows in the next list.
 - A page of a long conversation no longer holds a list back while the adapter reads it. cmod reads messages apart from sessions and names, and asks for a session once for each change of it, where it asked each time it checked whether to release or restart it.
 

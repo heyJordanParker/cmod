@@ -1,4 +1,4 @@
-import { asks, isTag, isToAgent, linksIn, questionsOf, taggedQuestionsOf, type Question } from './asks.js'
+import { asks, isTag, isToAgent, linksIn, questionAt, questionsOf, taggedQuestionsOf, type Answering, type Question } from './asks.js'
 import { isFinished, keyOf } from './blockers.js'
 import { person } from './identity.js'
 import { mappedActors } from './canon.js'
@@ -73,6 +73,7 @@ export type Message = {
   reacts?: { by: string; at: string; emoji: string }[]
   asks?: Ask[]
   answered?: readonly string[]
+  saysAnswers?: true
   answers?: Answered[]
 }
 
@@ -80,7 +81,7 @@ type AnswerData = { readonly id: string; readonly artifact: string; readonly ver
 
 export type AnsweredOn = { readonly post: string } | { readonly session: string }
 
-export type Answered = Omit<AnswerData, 'items'> & { readonly on: AnsweredOn; readonly by: By; readonly createdAt: string; readonly seq: number }
+export type Answered = Omit<AnswerData, 'items'> & { readonly on: AnsweredOn; readonly by: By; readonly createdAt: string; readonly seq: number; readonly answered?: readonly string[]; readonly saysAnswers?: true }
 
 export type Ask = Question & { endedAt?: string }
 
@@ -91,12 +92,12 @@ type OnTask = OnMessage
 type ByWhom = { readonly by: By }
 
 export type ThreadEntry =
-  | Of<'message.posted', { readonly id: string; readonly key: string | null; readonly channel: string; readonly text: string; readonly re: string | null; readonly replyTo: string | null; readonly labels: Labels; readonly noSync: boolean; readonly attachments?: readonly Attachment[]; readonly by: By; readonly schedule?: { readonly id: string; readonly n: number } }>
+  | Of<'message.posted', { readonly id: string; readonly key: string | null; readonly channel: string; readonly text: string; readonly re: string | null; readonly replyTo: string | null; readonly labels: Labels; readonly noSync: boolean; readonly attachments?: readonly Attachment[]; readonly by: By; readonly schedule?: { readonly id: string; readonly n: number } } & Answering>
   | Of<'message.edited', OnMessage & ByWhom & { readonly text: string }>
   | Of<'message.deleted', OnMessage & ByWhom>
   | Of<'thread.moved', OnMessage & ByWhom & { readonly from: string; readonly to: string }>
   | Of<'reaction.added' | 'reaction.removed', OnMessage & ByWhom & { readonly emoji: string }>
-  | Of<'artifact.answered', OnMessage & ByWhom & { readonly answer: AnswerData }>
+  | Of<'artifact.answered', OnMessage & ByWhom & { readonly answer: AnswerData } & Answering>
   | Of<'labels.changed', OnMessage & ByWhom & { readonly set: Labels; readonly unset: readonly string[] }>
   | Of<'task.created', OnTask & ByWhom & { readonly needs: readonly string[]; readonly for: string | null; readonly key?: string }>
   | Of<'task.assigned', OnTask & ByWhom & { readonly for: string | null }>
@@ -162,12 +163,13 @@ export type Log = {
   readonly aliases: Map<string, string>
   readonly touched: Map<string, number>
   readonly claimed: Set<string>
+  readonly settled: Map<string, readonly { readonly at: string; readonly isPending?: true }[]>
   person: string | null
   readonly canon?: (actor: string) => string
   seq: number
 }
 
-export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts: new Map(), answers: new Map(), channels: new Map(), messages: new Map(), threads: new Map(), threadSequences: new Map(), edits: new Map(), adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), person: null, ...(canon === undefined ? {} : { canon }), seq: 0 })
+export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts: new Map(), answers: new Map(), channels: new Map(), messages: new Map(), threads: new Map(), threadSequences: new Map(), edits: new Map(), adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), settled: new Map(), person: null, ...(canon === undefined ? {} : { canon }), seq: 0 })
 
 // threadOfEntry is the thread an entry belongs to. An entry of a channel belongs to no thread, and changes the posts of every thread in it.
 export const threadOfEntry = (entry: BoardEntry): string | undefined => (!isThreadEntry(entry) ? undefined : entry.type === 'message.posted' ? (entry.payload.re ?? entry.payload.id) : entry.payload.thread)
@@ -227,7 +229,8 @@ export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
     const { answer, by } = entry.payload
     if (log.answers.has(answer.id)) return undefined
     const on = 'session' in entry.payload ? { session: entry.payload.session } : { post: entry.payload.id }
-    log.answers.set(answer.id, copied({ id: answer.id, artifact: answer.artifact, version: answer.version, text: answer.text, on, by, createdAt: entry.at, seq: entry.seq }))
+    const said = 'session' in entry.payload || entry.payload.answers === undefined ? {} : { saysAnswers: true as const, answered: askersOf(log, entry.payload) }
+    log.answers.set(answer.id, copied({ id: answer.id, artifact: answer.artifact, version: answer.version, text: answer.text, on, by, createdAt: entry.at, seq: entry.seq, ...said }))
     if (!isThreadEntry(entry)) return undefined
   }
   if (entry.type === 'thread.adopted') {
@@ -271,8 +274,26 @@ function noteActs(log: Log, changed: Message, entry: Exclude<ThreadEntry, { read
   }
   if ((entry.type === 'message.posted' || entry.type === 'reaction.added' || entry.type === 'artifact.answered') && entry.payload.by.actor === person) (root.acted ??= []).push(entry.at)
   if (entry.type === 'reaction.added' && entry.payload.by.actor !== person) (root.reacts ??= []).push({ by: entry.payload.by.actor, at: entry.at, emoji: entry.payload.emoji })
+  if ((entry.type === 'message.posted' || entry.type === 'artifact.answered') && entry.payload.by.actor === person) settle(log, root, entry)
   noteAsks(log, root, entry.at)
   if (holdAsked(log, root)) root.version = entry.seq
+}
+
+function askersOf(log: Log, { answers = [], mayAnswer = [] }: Answering): string[] {
+  return [...new Set([...answers, ...mayAnswer].flatMap((id) => questionAt(log, id)?.by ?? []))]
+}
+
+function settle(log: Log, own: Message, { at, seq, payload: { answers = [], mayAnswer = [] } }: { readonly at: string; readonly seq: number; readonly payload: Answering }): void {
+  for (const id of answers) log.settled.set(id, [...(log.settled.get(id) ?? []), { at }])
+  for (const id of mayAnswer) log.settled.set(id, [...(log.settled.get(id) ?? []), { at, isPending: true }])
+  for (const id of answers) {
+    const root = rootOf(log, id)
+    if (root === undefined || root === own) continue
+    noteAsks(log, root, at)
+    holdAsked(log, root)
+    root.version = seq
+    log.touched.set(root.id, seq)
+  }
 }
 
 // An ask reaches a person at its post, also once it is over, so the log keeps each one and when it ended.
@@ -307,7 +328,8 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
     const { payload } = entry
     if (log.messages.has(payload.id)) return undefined
     const root = payload.re === null ? undefined : log.messages.get(payload.re)
-    const answered = root === undefined || payload.by.actor !== person ? [] : [...new Set(questionsOf(log, root).map((question) => question.by))]
+    const saysAnswers = payload.answers !== undefined
+    const answered = payload.by.actor !== person ? [] : saysAnswers ? askersOf(log, payload) : root === undefined ? [] : [...new Set(questionsOf(log, root).map((question) => question.by))]
     const message: Message = {
       id: payload.id,
       key: payload.key,
@@ -328,6 +350,7 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
       revision: entry.seq,
       deleted: false,
       ...(answered.length === 0 ? {} : { answered }),
+      ...(saysAnswers ? { saysAnswers } : {}),
     }
     log.messages.set(message.id, message)
     if (payload.re === null) log.threads.set(message.id, [])

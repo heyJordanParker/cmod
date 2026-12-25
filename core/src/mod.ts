@@ -203,9 +203,9 @@ export type BoardMessage = {
 
 export type BoardReference = FoundReference & { label: string }
 
-export type BoardPost = string | { text: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[] }
+export type BoardPost = string | { text: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[]; answers?: string[] }
 
-export type BoardReply = string | { text: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[]; after?: string }
+export type BoardReply = string | { text: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[]; answers?: string[]; after?: string }
 
 export type BoardFilters = { channel?: string; label?: Record<string, string> | string[]; [filter: string]: JsonValue | undefined }
 
