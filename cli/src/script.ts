@@ -125,7 +125,14 @@ export async function withScript<Value>(name: string, project: string, run: (scr
 function scriptClaude(name: string, call: (input: { readonly to: string; readonly method: string; readonly input?: unknown }) => Promise<unknown>): ModSession {
   const claude = {
     plugin: { name, root: process.cwd() },
-    http: { fetch: acceptedFetch },
+    http: {
+      fetch: acceptedFetch,
+      async *stream(url: string, init: Parameters<typeof acceptedFetch>[1], options?: { readonly signal?: AbortSignal }) {
+        const answer = await acceptedFetch(url, { ...init, ...options })
+        yield { text: answer.text }
+        return answer
+      },
+    },
     clock: {
       now: async () => Date.now(),
       after: (ms: number, fire: () => void) => {

@@ -14,7 +14,7 @@ function fakeSession(): HarnessSession {
     plugin: { name: 'demo', root: '/test/plugins/demo' },
     process: { run: unfaked('process.run'), spawn: unfaked('process.spawn'), hookEnv: async () => ({}) },
     fs: { read: unfaked('fs.read'), write: unfaked('fs.write'), list: async () => [], exists: async () => false, stat: unfaked('fs.stat') },
-    http: { fetch: unfaked('http.fetch') },
+    http: { fetch: unfaked('http.fetch'), stream: unfaked('http.stream') },
     settings: { read: async () => ({}) },
     config: { list: async () => [] },
     store: { get: async () => undefined, set: async () => {}, delete: async () => {}, keys: async () => [] },

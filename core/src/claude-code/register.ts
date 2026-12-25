@@ -52,7 +52,7 @@ function claudeCodeOf($: EngineInterface, isInteractive: boolean | undefined): C
       exists: (path) => $.fs.exists(path),
       stat: (path, options) => $.fs.stat(path, options),
     },
-    http: { fetch: (url, init) => $.http.fetch(url, init as never) },
+    http: { fetch: (url, init) => $.http.fetch(url, init as never), stream: (url, init, options) => $.http.stream(url, init as never, options) as never },
     settings: { read: (args) => $.settings.read(args) },
     config: { list: () => $.config.list() },
     store: {
