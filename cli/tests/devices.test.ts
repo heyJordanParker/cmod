@@ -6,7 +6,7 @@ import { SessionId } from '@cmodjs/core/src/ids.js'
 import type { Document, RevisionsMissing } from '@cmodjs/core/src/store.js'
 import { claudeCodeOf } from '@cmodjs/core/src/testing/claude-code.js'
 import { cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startCmodWith, serveChanges, until } from './cmod.js'
-import { connect, type Echo, servedHome, sessionOn, deviceHome, startProgram, listsDevices, elsewhereProgram, endedOn, ownerProgram, starterProgram, sessionsProvidersOn, stopAll } from './interfaces-kit.js'
+import { coreSource, connect, type Echo, servedHome, sessionOn, deviceHome, startProgram, listsDevices, elsewhereProgram, endedOn, ownerProgram, starterProgram, sessionsProvidersOn, stopAll } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterEach(stopAll)
@@ -278,4 +278,36 @@ test("a replicator that copies the board database through each cmod serve's cmod
 
   expect(read.message.text).toBe('Checkout times out\nit takes 40 s')
   expect(read.replies.map((reply) => [reply.text, reply.references.map((each) => [each.id, each.label])])).toEqual([[`see @${here.id}`, [[here.id, 'Login loops']]]])
+})
+
+const adapterProgram = (home: string) => `import { existsSync } from 'node:fs'
+import { connect } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+provide('cmod/Harness', {
+  capabilities: async () => {
+    if (!existsSync('${home}/harness-answers')) await new Promise(() => undefined)
+    return { harness: 'slow' }
+  },
+} as never)
+`
+
+async function hotkeysBesideAnotherDevicesAdapter(macAdapters: string, files: Readonly<Record<string, string>> = {}) {
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', (home) => ({ 'slow.ts': adapterProgram(home), 'bin/slow-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/slow.ts"\n`, ...files }), { CMOD_TEST_ADAPTERS: '' })
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', () => ({ 'demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0' }) }), { CMOD_TEST_ADAPTERS: macAdapters })
+  await startProgram(devbox.home, 'slow-provider')
+  await listsDevices(mac, devbox)
+  return cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'hotkeys', 'list', './demo')
+}
+
+test('a command ends while the adapter of another device does not answer', async () => {
+  const ran = await hotkeysBesideAnotherDevicesAdapter('claude-code')
+
+  expect([ran.exitCode, ran.stderr]).toEqual([0, ''])
+})
+
+test('a command on a computer with no adapter says no harness is set up there, though another device has one', async () => {
+  const ran = await hotkeysBesideAnotherDevicesAdapter('', { 'harness-answers': '' })
+
+  expect(ran.stderr).toBe("cmod hotkeys: No harness is set up here. Install its cmod adapter with the harness's own plugin command.\n")
 })
