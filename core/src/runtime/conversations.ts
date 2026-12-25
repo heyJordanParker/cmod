@@ -156,6 +156,7 @@ const noneKept: Kept = { subscribed: {}, watched: {}, provided: [] }
 type Registered = { remove(): void }
 
 type OtherProvider = { readonly identity: ProviderIdentity; readonly peer: Pick<RpcClient, 'request'> }
+type SessionsProvider = { readonly identity?: ProviderIdentity; readonly peer: Pick<RpcClient, 'request'> }
 
 export function serveConversations({
   claude,
@@ -736,30 +737,34 @@ export function serveConversations({
 
   const otherProviders = async (): Promise<OtherProvider[]> => (await local.client.request<ProviderIdentity[]>(providerActs.providers, { interface: sessionsInterface })).map((identity) => ({ identity, peer: providerPeer(local.client, identity) }))
 
-  async function* serveFirst(): AsyncGenerator<Pick<RpcClient, 'request'>> {
-    yield local.client
-    for (const other of await otherProviders()) yield other.peer
+  async function* serveFirst(): AsyncGenerator<SessionsProvider> {
+    yield { peer: local.client }
+    yield* await otherProviders()
   }
 
   const isNotHeld = (error: unknown): error is RpcError => error instanceof RpcError && error.code === rpcCodes.notHeld
+  const isUnknownMethod = (error: unknown): error is RpcError => error instanceof RpcError && error.code === rpcCodes.methodNotFound
+  const isCmodServe = ({ identity }: SessionsProvider) => identity === undefined || identity.mod === cmodPluginName
 
   const sessionsAsk = (client: Pick<RpcClient, 'request'>) => (method: string, args: readonly unknown[]) => client.request(`${sessionsInterface}.${method}`, args)
 
-  const firstHolding = async <Item, Value>(items: Iterable<Item> | AsyncIterable<Item>, ask: (item: Item) => Promise<Value>): Promise<Value> => {
+  const firstHolding = async <Item extends SessionsProvider, Value>(items: Iterable<Item> | AsyncIterable<Item>, ask: (item: Item) => Promise<Value>): Promise<Value> => {
     let last = new RpcError(rpcCodes.notHeld, 'No sessions provider answers.')
+    let lacked: RpcError | undefined
     for await (const item of items) {
       try {
         return await ask(item)
       } catch (error) {
-        if (!isNotHeld(error)) throw error
-        last = error
+        if (isNotHeld(error)) last = error
+        else if (!isUnknownMethod(error)) throw error
+        else if (isCmodServe(item)) lacked ??= error
       }
     }
-    throw last
+    throw lacked ?? last
   }
 
   const read = async <Value>(id: string, part: string, options: Request = {}): Promise<Value> =>
-    firstHolding(serveFirst(), (client) => client.request<Value>(`${sessionsInterface}.read`, [id, part, { project: project(), ...options }])).catch((error: unknown) => {
+    firstHolding(serveFirst(), ({ peer }) => peer.request<Value>(`${sessionsInterface}.read`, [id, part, { project: project(), ...options }])).catch((error: unknown) => {
       throw isNotHeld(error) ? new Error(`no session ${id} on any of your devices.`) : error
     })
 
@@ -827,7 +832,7 @@ export function serveConversations({
     return { sessions: [here, ...there.items].flat().filter((each) => !seen.has(each.id) && Boolean(seen.add(each.id))), skipped: there.skipped }
   }
 
-  const actOn = async (target: string, action: Act, input: unknown, context: Request) => firstHolding(serveFirst(), (client) => client.request(`${sessionsInterface}.${action}`, [target, input, { project: project(), ...context }]))
+  const actOn = async (target: string, action: Act, input: unknown, context: Request) => firstHolding(serveFirst(), ({ peer }) => peer.request(`${sessionsInterface}.${action}`, [target, input, { project: project(), ...context }]))
 
   let color: SessionColor = { session: noSession }
   let onColor: (told: SessionColor) => void = () => undefined
@@ -1616,8 +1621,8 @@ export function serveConversations({
   }
 
   const sessionNamed = async (id: string, asking?: string): Promise<SessionData> => {
-    for await (const client of serveFirst()) {
-      const ask = sessionsAsk(client)
+    for await (const { peer } of serveFirst()) {
+      const ask = sessionsAsk(peer)
       const found = await findSession((method, args) => ask(method, asking === undefined ? args : [...args, { asking }]), id)
       if (found !== undefined) return asHeld(found)
     }
@@ -1638,8 +1643,7 @@ export function serveConversations({
     [conversationMethods.session]: (request, caller) => sessionNamed(String(request['session']), caller),
     async [conversationMethods.subscribeSession](request) {
       const id = String(request['session'])
-      const holders: readonly { readonly peer: Pick<RpcClient, 'request'>; readonly identity?: ProviderIdentity }[] = [{ peer: local.client }, ...(await otherProviders()).filter(({ identity }) => identity.mod === cmodPluginName)]
-      const subscribed = await firstHolding(holders, async ({ peer, identity }) => ({
+      const subscribed = await firstHolding(serveFirst(), async ({ peer, identity }) => ({
         ...(await peer.request<SessionSubscribed>(`${sessionsInterface}.subscribe`, [id, ...(request['after'] === undefined ? [] : [request['after']])])),
         ...(identity === undefined ? {} : { provider: identity }),
       })).catch((error: unknown) => {

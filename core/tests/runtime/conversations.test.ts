@@ -3286,6 +3286,72 @@ test("a wait on another device's session passes over a mod's sessions provider, 
   expect(answer).toEqual({ value: { sequence: 'devbox01:4', changes: [], provider: devbox } })
 })
 
+const sessionsOfAnyhost = { mod: 'anyhost', program: 'anyhost' }
+const cmodServeOn = (name: string) => ({ mod: 'cmod', program: 'cmod', device: { id: `${name}-id`, name } })
+
+const remoteAsk = (method: string, answeredBy: Readonly<Record<string, () => unknown>>) =>
+  heldByStub({
+    [`${sessionsInterface}.${method}`]: () => {
+      throw new RpcError(rpcCodes.notHeld, 'No session remote on this computer.')
+    },
+    [providerActs.providers]: () => [sessionsOfAnyhost, ...Object.keys(answeredBy).map(cmodServeOn)],
+    [providerActs.call]: (params) => {
+      const { mod, device } = params as ProvidedCall
+      if (mod === 'anyhost') throw new RpcError(rpcCodes.methodNotFound, `This program answers no cmod/Sessions.${method}.`)
+      return answeredBy[device?.name ?? '']?.()
+    },
+  })
+
+test.each([
+  ['commands', conversationMethods.act, { session: 'remote', action: 'commands', input: null }],
+  ['compact', conversationMethods.act, { session: 'remote', action: 'compact', input: null }],
+  ['reload', conversationMethods.act, { session: 'remote', action: 'reload', input: null }],
+  ['restart', conversationMethods.act, { session: 'remote', action: 'restart', input: null }],
+  ['draft', conversationMethods.act, { session: 'remote', action: 'draft', input: null }],
+  ['hooks', conversationMethods.act, { session: 'remote', action: 'hooks', input: null }],
+  ['move', conversationMethods.act, { session: 'remote', action: 'move', input: { device: 'devbox' } }],
+  ['fork', conversationMethods.act, { session: 'remote', action: 'fork', input: { prompt: 'Try it' } }],
+  ['forkSession', conversationMethods.act, { session: 'remote', action: 'forkSession', input: { prompt: 'Try it', source: 'remote' } }],
+  ['startBackgroundTask', conversationMethods.act, { session: 'remote', action: 'startBackgroundTask', input: { prompt: 'Try it' } }],
+  ['read', conversationMethods.goal, { session: 'remote' }],
+])("%s on another device's session passes over a mod's sessions provider that has no such method", async (method, asked, input) => {
+  const plugin = await remoteAsk(method, { devbox: () => ['answered by devbox'] })
+
+  const answer = await plugin.served.answer({ to: 'cmod', method: asked, input, caller: 'demo' })
+  plugin.close()
+
+  expect(answer).toEqual({ value: ['answered by devbox'] })
+})
+
+test("a session no device holds is named as missing, past a mod's sessions provider that has no such method", async () => {
+  const plugin = await remoteAsk('read', {
+    devbox: () => {
+      throw new RpcError(rpcCodes.notHeld, 'No session remote on this computer.')
+    },
+  })
+
+  const answer = await plugin.served.answer({ to: 'cmod', method: conversationMethods.goal, input: { session: 'remote' }, caller: 'demo' })
+  plugin.close()
+
+  expect(answer).toEqual({ deny: 'no session remote on any of your devices.' })
+})
+
+test("a session whose own cmod plugin has no such method answers with that, also when another device says after it that it holds none", async () => {
+  const plugin = await remoteAsk('commands', {
+    devbox: () => {
+      throw new RpcError(rpcCodes.methodNotFound, 'The cmod plugin of session remote answers no cmod/Sessions.commands.')
+    },
+    boxy: () => {
+      throw new RpcError(rpcCodes.notHeld, 'No session remote on this computer.')
+    },
+  })
+
+  const answer = await plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'remote', action: 'commands', input: null }, caller: 'demo' })
+  plugin.close()
+
+  expect(answer).toEqual({ deny: 'The cmod plugin of session remote answers no cmod/Sessions.commands.' })
+})
+
 test("a mod's subscribe to a session on another device names that device's cmod serve, so its changes are heard there", async () => {
   const devbox = { mod: 'cmod', program: 'cmod', device: { id: '9c41d07e2b5a4f86a3e1c8d2f07b6e95', name: 'devbox' } }
   const plugin = await heldByStub({
