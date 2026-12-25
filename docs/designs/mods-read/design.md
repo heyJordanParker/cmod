@@ -46,7 +46,7 @@ The cmod plugin draws Settings in each session, and reads cmod's files in the st
 
 ## Solution
 
-- `cmod serve` keeps one list of the mods, and answers it to every mod and to `cmod list`. Each row gains its hotkeys, its web apps, and what went wrong with it.
+- `cmod serve` keeps one list of the mods, and answers it to every mod and to `cmod list`. Each row gains whether the mod is on, linked, or removed, its hotkeys, its web apps, and what went wrong with it.
 - `cmod preferences` reads and sets the four preferences.
 - `mods.pendingSteps` and `mods.finishSteps` ask a running mod about its setup.
 
@@ -204,6 +204,9 @@ Every command stays. These change:
 ```diff
   cmod list [--json]        answers from cmod serve
     each row
++     isEnabled       whether the harness loads it
++     isLinked        whether it runs from a checkout
++     isRemoved       whether the harness removed it and its uninstall step is still to run
 +     hotkeys         { name, title, combo, default }[]
 +     webApps         { program, url, reason }[]
 +     changedAt       when a linked checkout last changed, or null
@@ -275,7 +278,7 @@ Every other call stays.
 +   Change
 ```
 
-`finishSteps` answers the view of that mod that asks its next step, for the screen to open. It answers null when no step is left. `ModRow` is the row of `cmod list --json`.
+`finishSteps` answers the view of that mod that asks its next step, for the screen to open. It answers null when no step is left. `ModRow` is the row of `cmod list --json`. Its `state` stays a sentence for a person, and no caller reads a fact out of it.
 
 ### Depends on
 
@@ -339,7 +342,7 @@ VS Code's workbench, until its screens go.
 
 Each red first:
 
-- A script outside the cmod plugin reads each new field of a test mod: a hotkey bound to another combo, a web app with an address and one with a reason, a checkout that changed, one that does not build, and an uninstall step that failed.
+- A script outside the cmod plugin reads each new field of a test mod: on, off, linked, and removed, a hotkey bound to another combo, a web app with an address and one with a reason, a checkout that changed, one that does not build, and an uninstall step that failed.
 - 40 readers ask at once after a change: the fake harness hears `plugins` once.
 - `cmod preferences set servesTailnet false`: the holder takes its web app off the tailnet, as from Settings today, and an unknown key in the file stays.
 - A mod with two open steps: `pendingSteps` names both, and `finishSteps` opens the first.
@@ -358,4 +361,5 @@ On an installed cmod, in a test session:
 
 ## Revisions
 
+- 2: a row says by itself whether the mod is on, linked, or removed, which cmod-claude-code read out of a sentence.
 - 1: the first.
