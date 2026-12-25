@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ifMissing } from '../src/files.js'
 import { fakeOnly, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
-import { closeClients } from './serving.js'
+import { closeClients, connected } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 
@@ -79,6 +79,38 @@ test.concurrent('answer in words declines the question, and the session gets the
 
   expect(keys).toEqual([['t9', ['esc']]])
   expect(mail).toEqual(['Not from that folder.'])
+})
+
+test.concurrent('end stops a session at a question at once, and a message another session handed on to it goes back to that session', async () => {
+  const { home, cwd, pid, request, listen, stop } = await served()
+  const plugin = async (session: string, settings: object, act: (action: string, input: unknown) => unknown) => {
+    const client = connected(home, async (method, params) => (method === '$/act' ? act((params as { readonly action: string }).action, (params as { readonly input: unknown }).input) : null))
+    await client.request('$/registerSession', { session, project: home, cwd, acceptsMail: true, ...settings })
+    return client
+  }
+  const stillHeld = (input: unknown) => Object.fromEntries((input as { readonly mails: readonly { readonly id: number }[] }).mails.map(({ id }) => [id, 'held']))
+  await fakeSession(home, 'worker', { status: 'waiting', waitingFor: 'permission prompt', pid, cwd })
+  const worker = await plugin('worker', { tellsTook: true, tellsHeld: true }, (action, input) => (action === 'end' ? { ends: 'afterTurn' } : action === 'askHeld' ? stillHeld(input) : null))
+  await worker.request('$/status', { session: 'worker', status: 'waiting' })
+  await plugin('lead', { asksMail: true }, (action) => (action === 'askMail' ? { session: 'worker' } : null))
+  const handed = await listen('cmod/Sessions', { session: 'worker', part: 'mail' })
+  await request('cmod/Sessions.send', ['lead', { type: 'prompt', text: 'Check the logs' }])
+  while (!((await request('cmod/Sessions.read', ['worker', 'mail'])) as readonly { readonly state: string }[]).some(({ state }) => state === 'held')) await handed()
+  const taken = await listen('cmod/Sessions', { session: 'lead', part: 'mail' })
+
+  const askedAt = Date.now()
+  const ended = await request('cmod/Sessions.end', ['worker', null])
+  const tookMs = Date.now() - askedAt
+  let leads = (await request('cmod/Sessions.read', ['lead', 'mail'])) as readonly { readonly state: string }[]
+  while (leads[0]?.state !== 'taken') {
+    await taken()
+    leads = (await request('cmod/Sessions.read', ['lead', 'mail'])) as readonly { readonly state: string }[]
+  }
+  stop()
+
+  expect(ended).toMatchObject({ ends: 'now', isRunning: false })
+  expect(tookMs).toBeLessThan(5000)
+  expect(leads).toEqual([expect.objectContaining({ session: 'lead', via: ['lead', 'worker'], text: 'Check the logs' })])
 })
 
 test.concurrent('a session that asks before its first turn waits at its question, and the session that started it hears it once', async () => {

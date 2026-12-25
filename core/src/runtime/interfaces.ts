@@ -1355,12 +1355,14 @@ export function routeSessions({
     }
     const askedAt = now()
     const pausedWith = action === 'end' && isObject(input) && SessionId.is(input['pausedWith']) ? SessionId.parse(input['pausedWith']) : undefined
-    if (action === 'end') {
-      await computer.endSession(session, endOf('end', callerOf(context), endMessageOf(input)))
+    const end = action === 'end' ? endOf('end', callerOf(context), endMessageOf(input)) : undefined
+    const isAtQuestion = end !== undefined && (await standsAtQuestion(session))
+    if (end !== undefined) {
+      await computer.endSession(session, end)
       if (pausedWith === undefined) await stopTaskOf(session)
       await computer.moveSession(session, { pausedWith: pausedWith ?? null })
     }
-    const answer = await acted(session, action, pausedWith === undefined ? input : null, context)
+    const answer = end !== undefined && isAtQuestion ? await endAtQuestion(session, end, context) : await acted(session, action, pausedWith === undefined ? input : null, context)
     if (action !== 'end') return answer
     if (registrationOf(session) === undefined) settleMail(session)
     const unreached = await pauseTasks(await unstoppedTasksOf(session), session)
@@ -1472,6 +1474,18 @@ export function routeSessions({
     if (runner !== undefined) throw await refusedOn(session, action, runner, context, `so this computer takes no ${action} for it`)
     const answer = await computer.unheld(session, action, input, context, registeredSession)
     return action === 'startTask' ? keptStart(session, answer) : answer
+  }
+
+  const standsAtQuestion = async (session: SessionId) => (withStatus({ id: session, ...(await computer.status(session, toldAt())) }, registrationOf(session)).process?.status ?? registrationOf(session)?.told.status) === 'waiting'
+
+  const endAtQuestion = async (session: SessionId, end: SessionEnd, context: SessionContext) => {
+    note(`end of session ${session}, which stands at a question, asked by ${await askedBy(context)}`)
+    await askHeld(session)
+    await inOrder(session, async () => {
+      for (const mail of await computer.queued(session)) if (mail.via.length > 0) await notStarted({ ...mail, tries: Math.max(mail.tries ?? 0, 1) }, 'ended at a question')
+    })
+    if (await computer.stop(session, end)) forgetAll(session)
+    return { ends: 'now' }
   }
 
   const keptStart = async (parent: SessionId, started: unknown): Promise<unknown> => {
@@ -2315,7 +2329,7 @@ export function routeSessions({
     changed({ session, part: 'mail' })
   }
 
-  const notStarted = async (mail: Mail) => {
+  const notStarted = async (mail: Mail, why = 'did not start') => {
     handedOver(mail.id)
     const tries = (mail.tries ?? 0) + 1
     await stated(mail, 'queued', { tries, nextAt: new Date(now() + retryMs[Math.min(tries, retryMs.length) - 1]!).toISOString() })
@@ -2323,7 +2337,7 @@ export function routeSessions({
     if (back === undefined || tries < 2) return
     const returned: Mail = { ...mail, session: back, via: [...mail.via, mail.session] }
     await computer.amend(mail.id, { session: back, via: returned.via })
-    report(new Error(`Mail ${mail.id} went back to session ${back}, which had handed it to session ${mail.session}, which did not start.`))
+    report(new Error(`Mail ${mail.id} went back to session ${back}, which had handed it to session ${mail.session}, which ${why}.`))
     changed({ session: mail.session, part: 'mail' })
     changed({ session: back, part: 'mail' })
     heardMail(returned, [mail.session])

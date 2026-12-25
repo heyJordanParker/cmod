@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod sessions end` ends a session that waits at a question at once, instead of waiting for a turn that never ends, and a message another session handed on to it goes back to that session.
 - Stopping `cmod serve` while it still starts stops the programs it had started, instead of leaving them behind.
 - On Linux, a program ends with the process that started it also when `systemd --user` adopts it.
 - On Linux, `cmod serve` keeps starting its adapters after an update replaces its program file, so `cmod sessions list` answers.
