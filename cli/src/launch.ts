@@ -17,7 +17,7 @@ import { timedStep } from './worklog.js'
 import { hasHerdrCore, runInTerminal, terminalOfPid } from './herdr.js'
 import { readPlugin } from './plugin.js'
 import { findCheckout } from './repository.js'
-import { installDevelopmentProgram } from './program.js'
+import { developmentFolder, installDevelopmentProgram } from './program.js'
 import { commitHooks } from './commits.js'
 import { capture, inLoginShell, sessionEnvironment } from './process.js'
 import { attachOldPane } from './old-panes.js'
@@ -94,9 +94,21 @@ export type SessionStart = {
 
 export async function prepareDevelopment(session: SessionId, pluginDirs: readonly string[]): Promise<void> {
   const real = await Promise.all(pluginDirs.map((folder) => realpath(folder)))
-  await writeAtomically(developmentPath(storeFolder(process.env), session), `${JSON.stringify({ pluginDirs: real })}\n`)
-  for (const folder of real) await installDevelopmentProgram(await readPlugin(folder), session)
+  await writeDevelopment(session, real)
+  for (const folder of real) await buildDevelopment(session, folder)
 }
+
+async function reopenDevelopment(session: SessionId, failed: (doing: string, error: unknown) => void): Promise<readonly string[] | undefined> {
+  const developed = (await readJson(developmentPath(storeFolder(process.env), session))) as { readonly pluginDirs?: readonly string[] } | undefined
+  if (developed?.pluginDirs === undefined) return undefined
+  await writeDevelopment(session, developed.pluginDirs)
+  if (!existsSync(developmentFolder(session))) for (const folder of developed.pluginDirs) await buildDevelopment(session, folder).catch((error: unknown) => failed(`could not build the program of ${folder}`, error))
+  return developed.pluginDirs
+}
+
+const writeDevelopment = (session: SessionId, pluginDirs: readonly string[]) => writeAtomically(developmentPath(storeFolder(process.env), session), `${JSON.stringify({ pluginDirs })}\n`)
+
+const buildDevelopment = async (session: SessionId, folder: string) => installDevelopmentProgram(await readPlugin(folder), session)
 
 const intentFields = ['model', 'effort', 'agentType'] as const
 
@@ -157,7 +169,7 @@ export async function startSession(harnesses: (name: string) => Promise<readonly
   return { started: { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }, ...(ran.terminal === undefined ? {} : { terminal: ran.terminal }) }
 }
 
-export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly profile?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[]; readonly checkouts?: readonly string[]; readonly isBranch?: boolean; readonly unwritten?: StartedAs }, pidOf: PidOf, withAgent: WithAgent): Promise<string | undefined> {
+export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly profile?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[]; readonly checkouts?: readonly string[]; readonly isBranch?: boolean; readonly unwritten?: StartedAs }, pidOf: PidOf, withAgent: WithAgent, failed: (doing: string, error: unknown) => void): Promise<string | undefined> {
   const harness = await harnessNamed(harnesses, resumed.harness)
   const { session, prompt, model, agentType, effort, options, owner } = resumed
   const checkout = existsSync(resumed.cwd) ? undefined : await findCheckout(resumed.checkouts ?? [])
@@ -165,8 +177,7 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   if (checkout === undefined && !existsSync(resumed.cwd)) throw new RpcError(rpcCodes.notHeld, `Session ${session} ran in ${resumed.cwd}, which is gone, and this computer holds no checkout of its repository, so it cannot resume.`)
   const cwd = checkout ?? resumed.cwd
   if (resumed.pluginDirs !== undefined) await prepareDevelopment(session, resumed.pluginDirs)
-  const developed = (await readJson(developmentPath(storeFolder(process.env), session))) as { readonly pluginDirs?: readonly string[] } | undefined
-  const pluginDirs = resumed.pluginDirs ?? developed?.pluginDirs
+  const pluginDirs = resumed.pluginDirs ?? (await reopenDevelopment(session, failed))
   const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(resumed.profile === undefined ? {} : { profile: resumed.profile }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }), ...resumed.unwritten }
   const ran = await run(resumed.harness, await timedStep('launch spec', async () => harness.launch({ ...(await withAgent(intent, session)), telemetry: { endpoint: telemetryEndpoint() } })), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)))
   return ran.terminal
