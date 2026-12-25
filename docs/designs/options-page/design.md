@@ -4,7 +4,7 @@
 
 > we need a standartized way for agents to be able to show an options artifact - with progressive disclosure, individual comments, and so on.
 
-An agent writes its options in one file, and cmod makes the page. An option opens for its details and holds a comment.
+An agent writes its options in one file, and each app draws it the same way. An option opens for its details and holds a comment.
 
 > Also we need a better integration between artifacts & our board agents.
 
@@ -12,7 +12,7 @@ A button in any artifact answers the agent that placed it.
 
 > I should be able to pick something in an artifact & for that thing's to be backed up in my browser (so it's safe)
 
-The page stores each pick and letter in its `localStorage`, which the app keeps.
+The app keeps each pick and letter as a draft, as it keeps a reply he is writing.
 
 > → and then when I submit it to reach the agent without going through my inbox first.
 
@@ -21,35 +21,17 @@ Submit sends at once. Nothing enters the message box or his sidebar inbox, and t
 > Also submitted stuff should be serialized in the board properly so I can revisit my past answers visuallly in the future (& not copies of them in my own messages)
 > <cite>Jordan, 12-25</cite>
 
-The Board keeps an answer as a record and no message. The app draws it as its page, with his picks.
+The Board keeps an answer as a record and no message. The app draws the options again with his picks.
 
 ## Related requests
 
-> DO add a note for me to write comments on various options, so you can more easily get nuanced feedback outside of option X is the best.
-> <cite>Jordan, 12-24</cite>
-
-He also combines parts of options, so a comment on an option he did not pick is sent too.
-
-> I don't have visibility of what I did, how much is left, and I can miss shit
-> <cite>Jordan, 12-25</cite>
-
-A mark shows each answered question, and a last page lists what is left.
-
-> I DON'T WANT YOU TO REFUSE F*CKING GOOD ARTIFACTS BECAUSE OF FIXABLE FCUKING PROBLEMS.
-> <cite>Jordan, 12-25</cite>
-
-An agent can still build its own page.
-
-> I had a message pre refresh that persisted despine me sending it
-> <cite>Jordan, 12-25</cite>
-
-No answer enters the message box, so none comes back there.
+[His earlier words](related-requests.md) ask for a comment on each option, a view of what is left, both the web app and Claude Code, an artifact inside another, and no refusal of a good page. This design keeps to each.
 
 ## Problem
 
 Jordan answers agents on pages that each agent builds by hand. 21 of the 27 artifacts published since 12-23 have a button that answers, and 1 of those keeps what he entered. On 12-25 he lost his votes on 74 answers.
 
-The button writes into his message box, and he sends the words himself. So his answer is a copy in his own message, once the same five lines five times over, and the page shows none of it afterwards.
+The button writes into his message box, and he sends the words himself. So his answer is a copy in his own message, and the page shows none of it afterwards.
 
 ## Why
 
@@ -65,7 +47,7 @@ The agent writes a page for each choice, and the person's picks are text in a me
 
 ## Solution
 
-cmod makes the page from an agent's file of options. A button that answers sends at once, and the Board keeps the answer with what the page held.
+Options are a third type of artifact, beside a page and a Markdown document. The agent writes the questions, each app draws them with the parts it already has, and the Board keeps the answer.
 
 ## User's perspective
 
@@ -73,60 +55,69 @@ They pick, comment, and submit in one place, and no longer send a message for it
 
 ## UX
 
-1. An agent asks which state chart to draw. In its post stands the page, with the tabs State chart, Source, Parts, and Submit.
-2. Jordan presses "The flow". It opens in place, with the chart itself in it.
-3. He writes "Its overview, zoomed out" in "Comment on this option" and closes it. A comment mark stays on its line.
+**In the web app,** as the [prototype](prototype/page.ts) shows:
+
+1. An agent asks which state chart to draw. Its post holds the options, with the tabs State chart, Source, Parts, and Submit.
+2. Jordan presses "The flow". It opens in place, with the chart in it, drawn as in a post.
+3. He comments "Its overview, zoomed out" and closes it. A comment mark stays on its line.
 4. He picks "The machine". The box of State chart fills, and the foot reads "1 of 3 answered".
 5. On Submit he sees each question with his pick and comments, and "No answer yet" in red where one is missing. A press on one goes back to it.
-6. He presses Submit. The page stays as he sent it, with "Sent 14:20" and "Answer again" beside its title. His message box is as before, and the question leaves his sidebar inbox.
-7. A week later the page still shows what he picked.
+6. He presses Submit. The options stay as he sent them, with "Sent 14:20" and "Answer again". His message box is as before, and the question leaves his sidebar inbox.
 
-He asked for all of it but one: today's buttons send too.
+**In Claude Code,** in the reply or post that places them:
 
-The page is Claude Code's question tool, with its tabs, boxes, "Something else", and "Review your answers". One question has no tabs. The tool previews the option under the cursor, and here a press opens it.
+```text
+ ☒ State chart   ☐ Source   ☐ Parts   ✔ Submit
+ Which state chart should agents draw?
+   1. The flow        ✎ Its overview, zoomed out
+ ❯ 2. The machine ✔   every state, and what moves it
+      ┌ the chart, as a reply draws it ┐
+   3. Something else
+ 1 of 3 answered · ←→ question · ↑↓ option · space opens · c comments · enter picks · esc leaves
+```
 
-Each app draws the title line of an answered artifact:
+A press on the options gives them the keys, and Escape gives them back to the prompt, which stays as it was. "Sent 14:20" and "Answer again" stand on the title line.
 
-- **"Sent 14:20"** lists the answers by time when there are several, and shows the one pressed, on the version it was given on. A shown answer sends nothing.
-- **"Answer again"** starts from what was sent. The first answer stays.
-- **A newer version** stands there unanswered, with "Sent 14:20" for the one before.
-- **"Not sent"** with Retry, when a send fails. The picks stay.
+**A week later** both show what he picked, on the version he answered. A newer version stands there unanswered, with "Sent 14:20" for the one before.
+
+He asked for all of it but one: a button on an agent's own page sends too, and no longer fills his message box. The rest looks as Claude Code's question tool does, and one question has no tabs.
 
 `UX.md`: none
 
 ## Architecture
 
 ```text
-options.json -- cmod artifacts publish --> + optionsPage makes one HTML page, an artifact as any
-an app draws it: artifactPage(html, theme, stored)
-  |- a pick, a letter: artifact.stored     the app keeps the draft
-  '- Submit: artifact.reply(text)
-       '- + board.artifactAnswer           the app sends it, then ends the draft
-            |- the Board's log             + the entry artifact.answered
-            |- the inbox                   + a reply to that post
-            '- the wake                    + the words, to the agent that placed the page
-+ board.artifactAnswers --> the app draws one: artifactPage(its version, theme, its items)
+options.json -- cmod artifacts publish --> an artifact of the type options, checked and kept as it is
++ each app draws it with its own question part, and each preview as a post's Markdown
+  a pick, a comment --> the app's draft
+  Submit, or artifact.reply(text) of an agent's own page
+    '- + board.artifactAnswer
+         |- the Board's log   + the entry artifact.answered
+         |- the inbox         + counts as his reply to that post
+         '- the wake          + the words, to the agent that placed it
 ```
 
-**The fault:** nothing links an answer to its page.
+**The fault:** nothing links an answer to its question.
 
-**An answer is kept as a reaction is**, as an entry of the log. It names the artifact, its version, the post or the session it was given on, the words, and the items the page stored. The page writes the words, because only it knows what its items mean.
+**Why no page of cmod's own:** a page in a frame can't draw what a post draws, and an agent's copy of that code broke diagrams and pictures on 12-25. Each app already draws a Markdown artifact itself. So a diagram, a picture, or an artifact in an option shows as in a post.
 
-**A send happens once.** A second call with the answer's `id` answers as the first, as `board.post` does.
+**An answer is kept as a reaction is**, as an entry of the log, with the artifact, its version, the post or session it was given on, and the picks and comments.
 
-**The writer of the post hears it.** In a conversation that is its session. It gets a `<board-event>` with the words and no items, on the way a reply takes, so it enters the session once.
+**An answer has one owner at a time.** The app's draft holds it, then the device's list of sent messages, and the Board's log once it is taken. [states.md](states.md) lists each state.
 
-**It counts as the person's reply** to that post in the inbox, in a block on the person, and in a block on the post.
+The web app's `drafts.ts` and `send.ts` are the first two already. **An agent's own page** keeps its draft after a send, as the web app's accepted design says, because the app can't know that such a page is finished.
 
-**Load.** `cmod serve` holds the words, and reads the items from the log when an app draws them.
+**A send happens once.** A second call with the same `id` answers as the first, as `board.post` does.
 
-**An options file holds what Claude Code's question tool takes**: `questions`, each with a `question`, a `header`, `multiSelect`, and `options` of a `label`, a `description`, and a `preview` in Markdown, as [this one](prototype/options.json).
+**The agent that placed them hears it** as a `<board-event>` with the words, on the way a reply takes.
 
-- `publish` makes the page once, with `Bun.markdown.html`, and copies in each artifact a preview places. An old answer keeps its page.
-- A page inside it runs in a frame of its own and loads when its option opens. A pick never loads it again, and its own answer button sends nothing.
-- `publish` refuses a file with a missing field, and names it.
+**An options file holds what Claude Code's question tool takes**: `questions`, each with a `question`, a `header`, `multiSelect`, and `options` of a `label`, a `description`, and a `preview` in Markdown, as [this one](prototype/options.json). `publish` refuses a file with a missing field, and names it.
 
-The [prototype](prototype/page.ts) ran in the web app's own frame and policy, at 700 and 390 pixels, with its inner charts, a diff, and Submit.
+**A session's own question holds the same data,** so each app draws both with one part, and its answer goes to the session as today. The web app's quick answers stay for a post whose choices are one line each, where a press is a reply.
+
+**In one app.** The Board module takes the type, the answers, their event, and decision 0015. Its client folder draws the options, `screens` reads a preview's Markdown into parts, and each plugin paints them. `cmod artifacts publish` moves with the Board.
+
+**Load.** `cmod serve` reads the picks from the log only when an app draws them.
 
 1. **One Precedent?** One for each system: the question tool, and the Board's own reaction.
 2. **Do the Precedents hold?** Yes.
@@ -134,13 +125,11 @@ The [prototype](prototype/page.ts) ran in the web app's own frame and policy, at
 4. **Does today's Architecture support it?** All but the message box, which goes.
 5. **One call for each action?** Yes.
 
-The web app and the Claude Code mod each design their part from an ask of this work. The web app's design of its drafts comes first.
-
 ### Decision
 
 A new one, 0015, "An answer in an artifact is no message":
 
-> A person picks and comments on a page, and wants to see that page again with their picks. The Board keeps the answer beside the post, with the version and what the page held. It rejects posting the answer as the person's message, because their messages would fill with copies of the page.
+> A person picks and comments on a page, and wants to see it again with their picks. The Board keeps the answer beside the post, with its version, picks, and comments. It rejects posting the answer as the person's message, because their messages would fill with copies of the page.
 
 ## The mod library, `core`
 
@@ -197,6 +186,9 @@ Every other export stays. `board` has every call of `cmod/Board` below under its
   artifacts.onPublish(listener)
 + artifacts.onAnswer(listener)
   artifactPage(html, theme, stored?)
++ type OptionsFile = { questions: { question, header, multiSelect?, options: { label, description?, preview? }[] }[] }
++ optionsOf(source): OptionsFile                   what an app draws, checked
++ wordsOf(options, picks)                          an answer in words, one way for every app
 ~ artifact.reply(text)                             a page answers with it, and the app sends it
   artifactColors, artifactsIn
 + type ArtifactAnswer = { id, artifact, version, text, items, on: { post } | { session }, by, createdAt }
@@ -323,12 +315,12 @@ none
 
 ### Precedent
 
-VS Code for the program, Vercel Board for the Board, and Claude's artifacts, unchanged. The options page copies Claude Code's question tool. Two deviations: an option opens on a press, and it holds a comment, as Jordan asked.
+VS Code for the program, Vercel Board for the Board, and Claude's artifacts, unchanged. The options copy Claude Code's question tool. Two deviations: an option opens on a press, and it holds a comment, as Jordan asked.
 
 ### API
 
 ```diff
-  cmod artifacts preview <file>                    also of an options file
+~ cmod artifacts preview <file>                    checks an options file, which each app draws, as with Markdown
 ~ cmod artifacts publish <file>                    an .html, .md, or .json file of options
 ~ cmod artifacts read <id> [--version <n>]         also prints each answer in words, with its time
   cmod artifacts list
@@ -361,31 +353,31 @@ VS Code for the program, Vercel Board for the Board, and Claude's artifacts, unc
 ## Related work
 
 Decisions:
-- [0012](../../architecture/decisions/0012-cmod-posts-nothing-on-the-board-by-itself.md): cmod posts nothing by itself, and an answer is a person's press.
-- [0002](../../architecture/decisions/0002-cmod-holds-no-workflow.md): cmod holds no workflow, so no rule says when to use the page.
+- [0012](../../architecture/decisions/0012-cmod-posts-nothing-on-the-board-by-itself.md): an answer is a person's press.
 
 Designs:
 - [artifact-storage](../artifact-storage/design.md) gives a page the `localStorage` that holds the draft.
-- [an-artifact-keeps-what-you-typed](https://github.com/heyJordanParker/cmod-web-ui/blob/43f5e32/docs/designs/an-artifact-keeps-what-you-typed/design.md) keeps it on each device. A sent answer now ends that draft too.
+- [an-artifact-keeps-what-you-typed](https://github.com/heyJordanParker/cmod-web-ui/blob/43f5e32/docs/designs/an-artifact-keeps-what-you-typed/design.md) keeps it on each device, and stays as it is.
+- [each-fact-has-one-owner](https://github.com/heyJordanParker/cmod-web-ui/blob/7d1e602/docs/designs/each-fact-has-one-owner/design.md) owns a draft and a message on its way.
 
 ## Overlaps
 
-A draft is the app's, and a sent answer the Board's. The options page is cmod's, because every app draws it.
+Each app's part for a session's question also draws the options.
 
 ## Plan
 
-1. The answer on the Board: the entry, the calls, the wake, and the inbox.
-2. The options page in `publish` and `preview`, and the help.
-3. The web app and the Claude Code mod on that release. A press on Submit sends.
+1. The type, its check, and the answer on the Board, with the wake, the inbox, and the help.
+2. The web app and the Claude Code mod draw the options and send, on that release.
 
 ## Verification
 
-- `bun test` in `cli`: an answer sent twice with one `id` wakes the writer once, ends the question in the inbox, and is no message of the thread. An options file without a `label` is refused with that field.
-- The page in the web app, in headless agent-browser, through each step of UX at 700 and 390 pixels, and in a Claude Code session, with a screenshot of each.
+- `bun test` in `cli`: an answer sent twice with one `id` wakes the writer once, ends the question in the inbox, and is no message of the thread.
+- The web app in headless agent-browser, at 700 and 390 pixels, and a Claude Code session each go through every step of UX. One option holds a diagram, one a picture, and one an artifact.
+- Each row of states.md, in the tests of the app that owns it.
 
 ## Done when
 
-- `cmod artifacts publish options.json` gives the page, with no page code of the agent's.
+- `cmod artifacts publish options.json` places the options in a post, with no page code of the agent's.
 - A press on Submit leaves the message box as it was, and `cmod board read <thread>` shows the answer under the post.
 - The agent's session gets one `artifact.answered` with the picks and comments in words.
 - After version 2, "Sent" shows version 1 with the picks in it.
@@ -393,3 +385,4 @@ A draft is the app's, and a sent answer the Board's. The options page is cmod's,
 ## Revisions
 
 1. The first design. An answer is no reply of the person, as the shape had it.
+2. Each app draws the options itself, so an option holds what a post holds. Adds Claude Code's screen, the states of an answer, its place in one app, and a session's question.
