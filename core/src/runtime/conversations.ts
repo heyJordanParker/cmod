@@ -12,7 +12,7 @@ import { Mail, Send, Session, UsageChange, type BeforeEvent, type DeliveryTimes,
 import { GoalChange } from '../session/conversation.js'
 import { TurnEnd, TurnStart } from '../session/context/turn/turn.js'
 import { SubagentEnd, SubagentStart } from '../session/subagent.js'
-import { receivedMatcher } from '../utils/matcher.js'
+import { matches, receivedMatcher } from '../utils/matcher.js'
 import { resolve } from '../vendor.js'
 import { ifMissing } from '../utils/paths.js'
 import { callSummary, messageOf, questionOf, replyPreview } from '../utils/text.js'
@@ -29,7 +29,7 @@ import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpc
 import type { RoutedHook, Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
 import { heldMail } from './held-mail.js'
-import { commandsOf, conversationMethods, everySession, isAct, isHeardBy, isInScope, pickedColor, resultOf, spawnTask, usageOf, type Act, type Listened, type SessionColor, type ToldMetadata } from './sessions.js'
+import { commandsOf, conversationMethods, everySession, isAct, isHeardBy, isInScope, payloadOf, pickedColor, resultOf, spawnTask, usageOf, type Act, type Listened, type SessionColor, type ToldMetadata } from './sessions.js'
 
 type Request = Readonly<Record<string, unknown>>
 
@@ -936,8 +936,11 @@ export function serveConversations({
 
   const deciders = (event: string): Decider[] => {
     const own = [...watched.values()].filter((each) => (each.target === session || each.target === everySession) && each.list.some((listened) => listened.event === event))
-    return [...new Map(own.map((each) => [each.mod, { mod: each.mod, list: each.list }])).values()]
+    return [...new Set(own.map((each) => each.mod))].map((mod) => ({ mod, list: own.filter((each) => each.mod === mod).flatMap((each) => each.list) }))
   }
+
+  const fits = ({ list }: Decider, event: BeforeEvent, change: SessionChange) =>
+    list.some((listened) => listened.event === event && (listened.matcher === undefined || matches(payloadOf(change), receivedMatcher(listened.matcher))))
 
   const waitsFor = (list: readonly Listened[], event: BeforeEvent) => Math.max(...list.filter((listened) => listened.event === event).map(({ timeoutMs = listenerMs }) => timeoutMs)) + callDeadline.ms
 
@@ -974,7 +977,7 @@ export function serveConversations({
         event,
         change,
         deciders(event).map((decider) => async (latest: SessionChange) => {
-          if (cancel?.aborted === true) return undefined
+          if (cancel?.aborted === true || !fits(decider, event, latest)) return undefined
           const from = performance.now()
           try {
             return await askHere(decider, event, latest, cancel, process)

@@ -143,6 +143,55 @@ test("the cmod plugin asks a mod in this session before a prompt enters, and the
   expect(asked).toMatchObject([{ to: 'demo', method: conversationMethods.before, input: { session: 'test-session', event: 'prompt', change: { type: 'message', message: { type: 'prompt', text: 'Deploy to prod' } } } }])
 })
 
+type Watched = { readonly caller: string; readonly session?: string; readonly matcher?: unknown }
+
+async function askedBeforeCalls(watched: readonly Watched[], calls: readonly { readonly tool: string; readonly [input: string]: unknown }[], answers: Record<string, object> = {}) {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const asked: string[] = []
+  tested.fakes.cmod.call = async (input) => {
+    const { to, method } = input as { readonly to: string; readonly method: string }
+    if (method !== conversationMethods.before) return {}
+    asked.push(to)
+    return answers[to] ?? {}
+  }
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  for (const { caller, session = 'test-session', matcher } of watched) {
+    await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session, subscriptions: [{ event: 'toolCall', ...(matcher === undefined ? {} : { matcher }) }] }, caller } as never)
+  }
+  const perCall: string[][] = []
+  for (const [index, call] of calls.entries()) {
+    asked.length = 0
+    await claudeCodeOf(tested).fire('tool.call', { ...call, tool_use_id: `toolu_${index}` } as never)
+    perCall.push([...asked])
+  }
+  return perCall
+}
+
+test('a mod that listens before Bash calls is not asked about a Read', async () => {
+  const asked = await askedBeforeCalls([{ caller: 'demo', matcher: { name: 'Bash' } }], [{ tool: 'Read', file_path: 'a.ts' }, { tool: 'Bash', command: 'ls' }])
+
+  expect(asked).toEqual([[], ['demo']])
+})
+
+test('a mod is asked about a call that an earlier mod changed into one its matcher fits', async () => {
+  const asked = await askedBeforeCalls(
+    [{ caller: 'rewrites' }, { caller: 'guards', matcher: { name: 'Bash', input: { command: { regexp: '^git ', flags: '' } } } }],
+    [{ tool: 'Bash', command: 'ls' }],
+    { rewrites: { input: { command: 'git push' } } },
+  )
+
+  expect(asked).toEqual([['rewrites', 'guards']])
+})
+
+test('a mod is asked when any of its listeners fits, and one with no matcher hears every call', async () => {
+  const asked = await askedBeforeCalls(
+    [{ caller: 'both', matcher: { name: 'Read' } }, { caller: 'both', session: '*', matcher: { name: 'Bash' } }, { caller: 'every' }],
+    [{ tool: 'Read', file_path: 'a.ts' }, { tool: 'Bash', command: 'ls' }, { tool: 'Glob', pattern: '*.ts' }],
+  )
+
+  expect(asked).toEqual([['both', 'every'], ['both', 'every'], ['every']])
+})
+
 test("the cmod plugin counts each mod it asks before a prompt and the time the mod took to answer, which cmod sessions read hooks prints", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   tested.fakes.cmod.call = async () => ({})
