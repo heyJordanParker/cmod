@@ -23,6 +23,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A version pinned with `cmod install <mod>@<version>` stays pinned, where `cmod serve` removed the pin as soon as it was set.
 - A session whose cmod plugin stopped takes its waiting messages after its next tool call, instead of only once its turn ends.
 - A mod's method that returns a `mod.state` value answers the mod that called it, where the call failed with `did not answer in time`. A mod has to be built again on this release to get it.
+- A command that changes what cmod holds, such as removing cmod's own service, no longer waits 30 s, or fails, when no `cmod serve` runs.
 
 ## [35.3.1] - 2026-12-25
 
