@@ -1,7 +1,7 @@
 import type { SessionId } from '@cmodjs/core/src/ids.js'
 import type { ChosenSettings, JsonValue } from '@cmodjs/core/src/records.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
-import type { SessionEnd } from '@cmodjs/core/src/session/session.js'
+import type { SessionEnd, SessionStartWire } from '@cmodjs/core/src/session/session.js'
 import type { SessionDevice } from '@cmodjs/core/src/runtime/interfaces.js'
 import { created, next, type RecordEvent, type RecordProcess, type RecordState, type RecordStop } from '@cmodjs/core/src/session/record.js'
 import { ConflictError } from '@cmodjs/core/src/store.js'
@@ -25,6 +25,7 @@ export type SessionRecord = {
   readonly restartOwedAt?: string
   readonly releaseOnceIdle?: SessionEnd
   readonly data?: SessionData
+  readonly start?: SessionStartWire
   readonly chosen?: ChosenSettings
   readonly started?: SessionStarted
   readonly boardListeners?: readonly BoardListener[]
@@ -47,6 +48,8 @@ const launchOfRecord = (session: SessionId, { openedAt, harness, cwd, state, lis
 }
 
 const hasNothingToEnd = (record: SessionRecord) => record.openedAt === undefined && record.state?.process === undefined
+
+const awaitsRestart = (record: SessionRecord) => record.restartOwedAt !== undefined && record.openedAt === undefined && record.state?.stop === undefined
 
 export function sessionRecords(database: Database, here: SessionDevice | undefined) {
   const records = new Map<SessionId, SessionRecord>(database.all().map(({ id, body }) => [id as SessionId, body as SessionRecord]))
@@ -127,7 +130,7 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
       for (const [session, record] of records) if (isHome(record) && record.restartOwedAt === undefined && unowed(record) !== record) change(session, unowed)
     },
     launches: (): readonly Launch[] => [...records.keys()].flatMap((session) => launchOf(session) ?? []),
-    claimLaunch(session: SessionId, { harness, cwd }: { readonly harness: string; readonly cwd: string }, isLive: (found: Launch) => boolean, data?: SessionData): boolean {
+    claimLaunch(session: SessionId, { harness, cwd }: { readonly harness: string; readonly cwd: string }, isLive: (found: Launch) => boolean, data?: SessionData, start?: SessionStartWire): boolean {
       let isClaimed = false
       change(session, (record) => {
         const found = isHome(record) ? launchOfRecord(session, record) : undefined
@@ -135,7 +138,7 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
         if (!isClaimed) return record
         const at = Date.now()
         const settled = hasNothingToEnd(record) ? record : { ...record, state: stateAfter(record, { type: 'exit', at }) }
-        return { ...without(settled, 'listedAt', 'restartOwedAt', 'data'), ...deviceHere, harness, cwd, openedAt: new Date(at).toISOString(), state: stateAfter(settled, { type: 'start', at }), ...(data === undefined ? {} : { data }) }
+        return { ...without(settled, 'listedAt', 'restartOwedAt', 'data', 'start'), ...deviceHere, harness, cwd, openedAt: new Date(at).toISOString(), state: stateAfter(settled, { type: 'start', at }), ...(data === undefined ? {} : { data }), ...(start === undefined ? {} : { start }) }
       })
       return isClaimed
     },
@@ -159,7 +162,8 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
       })
       return state
     },
-    restartsOwed: (): readonly SessionId[] => [...records].flatMap(([session, record]) => (isHome(record) && record.restartOwedAt !== undefined && record.openedAt === undefined && record.state?.stop === undefined ? [session] : [])),
+    restartsOwed: (): readonly SessionId[] => [...records].flatMap(([session, record]) => (isHome(record) && awaitsRestart(record) ? [session] : [])),
+    owesRestart: (session: SessionId): boolean => isHome(recordOf(session)) && awaitsRestart(recordOf(session)),
     dropRestart: (session: SessionId): void => void change(session, (record) => (record.restartOwedAt === undefined ? record : unowed(without(record, 'restartOwedAt')))),
     releaseOf: (session: SessionId): SessionEnd | undefined => recordOf(session).releaseOnceIdle,
     releasesOwed: (): readonly (readonly [SessionId, SessionEnd])[] => [...records].flatMap(([session, record]) => (isHome(record) && record.releaseOnceIdle !== undefined ? [[session, record.releaseOnceIdle] as const] : [])),
@@ -173,6 +177,7 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
     boardListenersOf: (session: SessionId): readonly BoardListener[] => recordOf(session).boardListeners ?? [],
     keepBoardListeners: (session: SessionId, boardListeners: readonly BoardListener[]): void => void change(session, (record) => ({ ...record, boardListeners })),
     startedOf: (session: SessionId): SessionData | undefined => recordOf(session).data,
+    askedStartOf: (session: SessionId): SessionStartWire | undefined => recordOf(session).start,
     chosenOf: (session: SessionId): ChosenSettings | undefined => recordOf(session).chosen,
     chosen: (): readonly (readonly [SessionId, ChosenSettings])[] => [...records].flatMap(([session, { chosen }]) => (chosen === undefined ? [] : [[session, chosen] as const])),
     choose: (session: SessionId, settings: ChosenSettings): void => void change(session, (record) => ({ ...record, chosen: { ...record.chosen, ...defined(settings) } })),

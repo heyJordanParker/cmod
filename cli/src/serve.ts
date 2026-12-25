@@ -255,9 +255,9 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const launchOf = (entry: Running) => launches.find((each) => each.pid === entry.pid)
   const ownedBy = (entry: Running | undefined): boolean => entry !== undefined && launchOf(entry) !== undefined
 
-  const launch = async (session: SessionId, place: { readonly harness: string; readonly cwd: string }, start: () => Promise<string | undefined>, started?: SessionData): Promise<boolean> => {
+  const launch = async (session: SessionId, place: { readonly harness: string; readonly cwd: string }, start: () => Promise<string | undefined>, started?: SessionData, asked?: SessionStartWire): Promise<boolean> => {
     const held = records.processOf(session)?.pid
-    if ((held !== undefined && lives(session, held, running)) || !records.claimLaunch(session, place, (found) => isLive(found, running), started)) return false
+    if ((held !== undefined && lives(session, held, running)) || !records.claimLaunch(session, place, (found) => isLive(found, running), started, asked)) return false
     try {
       const terminal = await start()
       const pid = terminal === undefined ? undefined : await pidOfTerminal(terminal).catch((error: unknown) => (report('launched a session but read no process of its herdr-core terminal, so it waits for Claude Code to record one', error, 'warning'), undefined))
@@ -323,7 +323,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       const ran = await startSession(localHarnesses, { harness, ...(task.profile === undefined ? {} : { profile: task.profile }), ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, id: session, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.asAgent === true ? { isBranch: true } : {}), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled, withAgent)
       started = ran.started
       return ran.terminal
-    }, data)
+    }, data, task)
     if (started.id !== session) {
       records.moveLaunch(session, SessionId.parse(started.id))
       if (task.definition !== undefined) mail.defineAgent(SessionId.parse(started.id), task.definition)
@@ -707,9 +707,13 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       () => timedStep('open', () => openSteps(session, context, registeredSession, prompt)),
     )
 
-  const startAgain = async (session: SessionId, cwd: string | undefined, title: string | undefined, kept: Partial<Pick<SessionData, 'metadata' | 'harness'>> = {}) => {
+  const askedBefore = (session: SessionId): SessionStartWire => {
+    const data = records.startedOf(session)
+    return records.askedStartOf(session) ?? (data === undefined ? {} : { metadata: data.metadata, harness: data.harness, ...(data.model === '' ? {} : { model: data.model }) })
+  }
+  const startAgain = async (session: SessionId, cwd: string | undefined, title: string | undefined) => {
     const labels = carriedLabels.get(session)
-    await startOn(device.device ?? { name: 'this computer' }, { ...chosenFor(session), ...(title === undefined || title === '' ? {} : { title }), ...kept }, cwd, mail.parentOf(session), session)
+    await startOn(device.device ?? { name: 'this computer' }, { ...askedBefore(session), ...chosenFor(session), ...(title === undefined || title === '' ? {} : { title }) }, cwd, mail.parentOf(session), session)
     await timedStep('process wait', () => recorded(session))
     const terminal = await terminalOfPid(newestRunning(session)?.pid)
     if (terminal !== undefined && labels !== undefined) await labelTerminal(terminal, labels)
@@ -907,15 +911,18 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         await refreshForRead()
         const [visits] = await Promise.all([readVisits(), readOwners()])
         const held = registeredSession(session)
-        const records = new Map(running.map((each) => [each.session, each]))
-        const record = records.get(session)
+        const isRestarting = reopening.has(session) || records.owesRestart(session)
+        const restarted = isRestarting ? records.startedOf(session) : undefined
+        const listed = new Map(running.map((each) => [each.session, each]))
+        const record = listed.get(session)
         const request = { session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: runningSessions(), by }
         const launch = record === undefined ? liveLaunch(session) : undefined
         const indexed = await (record === undefined ? index.getSession(request) : index.findSession(request))
-        const base = launch?.started ?? indexed
-        const found = launch === undefined || base === undefined ? (indexed ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })) : { ...base, ...indexed, id: session, isRunning: true, metadata: { ...indexed?.metadata, ...launch.started?.metadata }, ...(launch.started?.forkedFrom === undefined ? {} : { forkedFrom: launch.started.forkedFrom }) }
+        const starting = record === undefined ? (launch?.started ?? restarted) : undefined
+        const base = starting ?? indexed
+        const found = (launch === undefined && starting === undefined) || base === undefined ? (indexed ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })) : { ...base, ...indexed, id: session, isRunning: true, metadata: { ...indexed?.metadata, ...starting?.metadata }, ...(starting?.forkedFrom === undefined ? {} : { forkedFrom: starting.forkedFrom }) }
         if (found === undefined) return undefined
-        return sessionsData([withChoice({ ...(held?.agentType === undefined ? {} : { agentType: held.agentType }), ...found })], device, visits, records, told)[0]
+        return sessionsData([withChoice({ ...(held?.agentType === undefined ? {} : { agentType: held.agentType }), ...found })], device, visits, listed, told)[0]
       },
       launchedAt: (session) => {
         const launch = liveLaunch(session)
@@ -1358,7 +1365,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       if (runningOfSession(session).some((each) => isAlive(each.pid))) records.dropRestart(session)
       else {
         const started = (await holdsConversation(session)) ? undefined : records.startedOf(session)
-        await (started === undefined ? routing.restoreSession(session) : startAgain(session, started.cwd, started.title, { metadata: started.metadata, harness: started.harness })).catch((error: unknown) => {
+        await (started === undefined ? routing.restoreSession(session) : startAgain(session, started.cwd, records.chosenOf(session)?.title ?? started.title)).catch((error: unknown) => {
           records.dropRestart(session)
           report(`did not start session ${session} again after its program ended`, error)
         })
