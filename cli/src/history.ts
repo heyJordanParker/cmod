@@ -1352,36 +1352,36 @@ export function searchMessages(history: History, text: string, scope: SearchScop
   })
   const { any } = query
   const newestShards = shards.toReversed()
-  const counted = (match: string, most: number) => {
+  const counted = (match: string, most: number, from: string) => {
     let found = 0
     for (const { shard } of newestShards) {
       if (found >= most) break
-      found += matching<{ found: number }>(shard, `select count(*) as found from (select 1 ${matches} ${filters} limit $most)`, match, { $most: most - found })[0]?.found ?? 0
+      found += matching<{ found: number }>(shard, `select count(*) as found from (select 1 ${from} limit $most)`, match, { $most: most - found })[0]?.found ?? 0
     }
     return found
   }
-  const match = any !== undefined && counted(query.all, fallbackHits) < fallbackHits ? any : query.all
+  const match = any !== undefined && counted(query.all, fallbackHits, `${matches} ${filters}`) < fallbackHits ? any : query.all
   const before = scope.before
   const cursor = before === undefined ? undefined : shards.flatMap(({ week, shard }) => matching<Ranked & { readonly type: string }>(shard, `select f.rank as score, m.at, m.row, (select name from names where id = m.type) as type from messages m cross join message_text f on f.rowid = m.row where message_text match $match and f.rank match '${textRank}' and ${named('session', '$cursorSession')} and m.id = $cursorId limit 1`, match, { $cursorSession: before.session, $cursorId: before.id }).map((found) => ({ ...found, week })))[0]
   if (before !== undefined && cursor === undefined) throw new Error(`No message ${before.id} of session ${before.session} matches ${JSON.stringify(text)}.`)
   const limit = scope.limit ?? searchLimit
   const newest = () => {
-    const found: Ranked[] = []
+    const found: Place[] = []
     const cursorColumn = cursor === undefined ? 0 : textColumns.indexOf(textColumnOf(cursor.type as SessionMessage['type']))
     for (const [index, column] of textColumns.entries()) {
       if (index < cursorColumn) continue
       for (const { week, shard } of newestShards) {
-        const at = cursor !== undefined && index === cursorColumn ? cursor : undefined
-        if (found.length === limit || (at !== undefined && week > at.week)) continue
-        const after = at !== undefined && week === at.week ? 'and (m.at, m.row) < ($at, $row)' : ''
-        const latest = `select m.row ${matches} ${filters} ${after} order by m.at desc, m.row desc limit $limit`
-        const places = matching<Omit<Ranked, 'week' | 'score'>>(shard, `select ${placeColumns}, m.at from (${latest}) f join messages m on m.row = f.row ${placeNames} order by m.at desc, m.row desc`, `{${column}} : (${match})`, { $limit: limit - found.length, ...(after === '' ? {} : { $at: at!.at, $row: at!.row }) })
-        found.push(...places.map((place) => ({ ...place, week, score: 0 })))
+        const last = index === cursorColumn ? cursor : undefined
+        if (found.length === limit || (last !== undefined && week > last.week)) continue
+        const after = week === last?.week ? 'and f.rowid < $row' : ''
+        const latest = `select m.row ${matches} ${filters} ${after} order by f.rowid desc limit $limit`
+        const places = matching<Omit<Place, 'week'>>(shard, `select ${placeColumns} from (${latest}) f join messages m on m.row = f.row ${placeNames} order by m.row desc`, `{${column}} : (${match})`, { $limit: limit - found.length, ...(last === undefined ? {} : { $row: last.row }) })
+        found.push(...places.map((place) => ({ ...place, week })))
       }
     }
     return found
   }
-  if (counted(match, newestFrom) >= newestFrom) return messagesAt(history, newest())
+  if (counted(match, newestFrom, 'from message_text where message_text match $match') >= newestFrom) return messagesAt(history, newest())
   const found = shards.flatMap(({ week, shard }) => {
     const tie = cursor === undefined ? '' : week < cursor.week ? '1' : week > cursor.week ? '0' : 'm.row < $row'
     const after = cursor === undefined ? '' : `and (f.rank > $score or (f.rank = $score and (m.at < $at or (m.at = $at and ${tie}))))`
