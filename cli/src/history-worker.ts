@@ -1,12 +1,12 @@
 import { SQLiteError } from 'bun:sqlite'
 import { workerData } from 'node:worker_threads'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { checkoutsOf, moveWeeks, repositories, forgetStale, getSession, indexSessions, isIndexed, listSessions, openHistory, readContexts, readGoal, readMessages, readOpenings, readReplies, readTasks, readUsage, readTurns, refreshSession, removeSession, titlesOf, repositoryAt, forgetRepository, placeOf, unrootedSessions, searchMessages, seedRepositories, setRepository, StaleIndex, sweepSessions, type History, type IndexAnswer, type IndexCall } from './history.js'
+import { checkoutsOf, moveWeeks, repositories, forgetStale, getSession, indexSessions, isIndexed, isMoving, listSessions, openHistory, readContexts, readGoal, readMessages, readOpenings, readReplies, readTasks, readUsage, readTurns, refreshSession, removeSession, titlesOf, repositoryAt, forgetRepository, placeOf, unrootedSessions, searchMessages, seedRepositories, setRepository, StaleIndex, sweepSessions, type History, type IndexAnswer, type IndexCall } from './history.js'
 import { bridgedSource, type Bridge } from './source.js'
 
 declare const self: Worker
 
-const reads = { listSessions, getSession, titlesOf, isIndexed, searchMessages, readMessages, readTurns, readOpenings, readReplies, readContexts, readTasks, readGoal, readUsage, repositoryAt, placeOf, unrootedSessions, checkoutsOf, repositories }
+const reads = { listSessions, getSession, titlesOf, isIndexed, isMoving, searchMessages, readMessages, readTurns, readOpenings, readReplies, readContexts, readTasks, readGoal, readUsage, repositoryAt, placeOf, unrootedSessions, checkoutsOf, repositories }
 
 const writes = { moveWeeks, indexSessions, sweepSessions, refreshSession, forgetStale, removeSession, setRepository, forgetRepository, seedRepositories }
 

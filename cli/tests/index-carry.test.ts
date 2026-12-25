@@ -225,6 +225,33 @@ test('a reader that opened a week of version 1 before its move reads the same me
   }
 })
 
+test('a session whose file was rewritten opens with its old rows while its weeks have not moved, and with the new ones after', async () => {
+  const home = await temporaryHome()
+  await holdingWeeks(home, async (store) => {
+    const file = join(home, '.claude/projects/-tmp-index-32-home-work-app/s1.jsonl')
+    await Bun.write(file, lines([{ type: 'user', uuid: 'z1', timestamp: at(0, 40), cwd: join(home, 'work/app'), origin: { kind: 'human' }, message: { role: 'user', content: 'Rewritten' } }]))
+    const startedAt = Date.now()
+    await withIndex(
+      home,
+      async (index) => {
+        expect(ids(await index.readMessages({ session: SessionId.parse('s1') }))).toEqual(['u1', 'a1:0', 'a1:1', 'r1', 'p1'])
+      },
+      { waitMs: 0 },
+    )
+    expect(Date.now() - startedAt).toBeLessThan(10_000)
+    expect((await weekVersions(store)).filter(([week]) => week !== '2026-W43.sqlite').map(([, version]) => version)).toEqual([1, 1])
+  })
+  await withHistory(home, moveWeeks, { isInMemory: false })
+  await withIndex(
+    home,
+    async (index) => {
+      await index.indexSessions(undefined)
+      expect(ids(await index.readMessages({ session: SessionId.parse('s1') }))).toEqual(['z1'])
+    },
+    { waitMs: 0 },
+  )
+})
+
 test('a session of a week that has not moved is read again once that week has moved, and no sweep waits for it', async () => {
   const home = await temporaryHome()
   await holdingWeeks(home, async (store) => {

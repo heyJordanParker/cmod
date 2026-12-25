@@ -43,7 +43,7 @@ export type Shards = {
 }
 
 // A week file of version 1 read as version 2 is: seq and place come from the line's offset, as moveShard gives them, and a tool result's place has no call offset until its week has moved.
-const unmovedView = `create temp view messages as select row, id, session, task, type, context, turn, agent_type, at, offset, part, offset * 1024 + part as seq, (select name from names where id = m.task) || ':' || m.offset || ':' || m.length || ':' || m.part as place, built from main.messages m`
+const unmovedView = `create temp view messages as select row, id, session, task, type, context, turn, agent_type, at, offset, part, offset * 1024 + part as seq, (select name from names where id = m.task) || ':' || m.offset || ':' || m.length || ':' || m.part as place, built, source from main.messages m`
 
 const unmoved = new WeakSet<Database>()
 
