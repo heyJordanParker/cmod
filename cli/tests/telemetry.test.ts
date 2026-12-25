@@ -12,12 +12,8 @@ setDefaultTimeout(spawningTestLimitMs)
 afterEach(stopAll)
 afterAll(deleteTemporaryHomes)
 
-const freePort = () => {
-  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() })
-  const { port } = server
-  void server.stop(true)
-  return String(port)
-}
+let lastPort = 20_000 + (process.pid % 10_000)
+const freePort = () => String(++lastPort)
 
 const nanos = (at: string) => String(BigInt(Date.parse(at)) * 1_000_000n)
 
@@ -85,12 +81,15 @@ test('cmod telemetry query --every-device answers the spans of each device cmod 
   const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', () => ({}), { CMOD_TELEMETRY_PORT: devboxPort })
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', () => ({}), { CMOD_TELEMETRY_PORT: macPort })
   await listsDevices(mac, devbox)
-  await exported(macPort, '/v1/traces', traces('here', [{ id: 'a', name: 'claude_code.interaction', start: '2026-12-20T10:00:00Z', end: '2026-12-20T10:00:01Z' }]))
-  await exported(devboxPort, '/v1/traces', traces('there', [{ id: 'b', name: 'claude_code.interaction', start: '2026-12-20T09:00:00Z', end: '2026-12-20T09:00:01Z' }]))
+  const statuses = [
+    await exported(macPort, '/v1/traces', traces('here', [{ id: 'a', name: 'claude_code.interaction', start: '2026-12-20T10:00:00Z', end: '2026-12-20T10:00:01Z' }])),
+    await exported(devboxPort, '/v1/traces', traces('there', [{ id: 'b', name: 'claude_code.interaction', start: '2026-12-20T09:00:00Z', end: '2026-12-20T09:00:01Z' }])),
+  ]
 
   const own = await queried(mac.home)
   const every = await queried(mac.home, '--every-device')
 
+  expect(statuses).toEqual([200, 200])
   expect(own.spans.map(({ session, device }) => [session, device.name])).toEqual([['here', 'mac']])
   expect([every.spans.map(({ session, device }) => [session, device.name]), every.unreached]).toEqual([[['there', 'devbox'], ['here', 'mac']], []])
 })
