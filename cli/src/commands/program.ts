@@ -303,7 +303,9 @@ async function hold(mod: string, file: string, log: string, executable: string, 
   await trimLog(log)
   const taken = ports === undefined ? undefined : await holderOf(ports.target)
   if (ports !== undefined && taken !== undefined) {
-    await writeProgramLog(mod, basename(executable), { mod, id: `program:${basename(executable)}:port`, level: 'error', message: `${mod}'s ${basename(executable)} needs 127.0.0.1:${ports.target}, which ${taken} holds. Free it and cmod starts ${basename(executable)} again.`, details: `lsof -nP -iTCP:${ports.target} -sTCP:LISTEN shows it.`, at: new Date().toISOString() })
+    const message = `${mod}'s ${basename(executable)} needs 127.0.0.1:${ports.target}, which ${taken} holds. Free it and cmod starts ${basename(executable)} again.`
+    process.stderr.write(`cmod program: ${message}\n`)
+    await writeProgramLog(mod, basename(executable), { mod, id: `program:${basename(executable)}:port`, level: 'error', message, details: `lsof -nP -iTCP:${ports.target} -sTCP:LISTEN shows it.`, at: new Date().toISOString() })
     return 1
   }
   const inherited = socket === undefined ? [] : await heldSockets(mod, basename(executable), socket)

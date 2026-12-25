@@ -15,15 +15,8 @@ while :; do sleep 0.1; done
 
 async function webHome(files: Record<string, string> = {}): Promise<string> {
   const home = await temporaryHome()
-  await writeFiles(home, { 'bin/web-server': webServer, ...files })
+  await writeFiles(home, { 'bin/web-server': webServer, 'bin/lsof': '#!/bin/sh\n', ...files })
   return home
-}
-
-const freePort = () => {
-  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() })
-  const { port } = server
-  void server.stop(true)
-  return String(port)
 }
 
 const store = (home: string) => join(home, '.local/share/cmod')
@@ -37,7 +30,7 @@ const tailnetRecord = (home: string) => JSON.parse(readFileSync(join(store(home)
 const instance = (home: string) => JSON.parse(readFileSync(join(store(home), 'instances/demo/web-server.json'), 'utf8')) as unknown
 
 test.concurrent('a web app listens on its target port, is on your tailnet at its declared port before its address is written, and comes off it when it stops', async () => {
-  const port = freePort()
+  const port = '8080'
   const home = await webHome()
   const holder = startCmod(home, 'program', 'demo', '--web-app', '--port', '443', '--target-port', port, '--no-wait', '--', 'web-server')
 
@@ -67,7 +60,7 @@ test.concurrent('a web app with no target port listens on its declared port, and
 })
 
 test.concurrent('a web app keeps its tailnet address through a restart, a removed record, and a first start on a clean folder', async () => {
-  const port = freePort()
+  const port = '8080'
   const home = await webHome()
   const start = async () => {
     const holder = startCmod(home, 'program', 'demo', '--web-app', '--port', '443', '--target-port', port, '--no-wait', '--', 'web-server')
@@ -87,7 +80,7 @@ test.concurrent('a web app keeps its tailnet address through a restart, a remove
 })
 
 test.concurrent('a web app whose program prints another port than its target port is stopped and never put on your tailnet', async () => {
-  const port = freePort()
+  const port = '8080'
   const home = await webHome()
   const holder = startCmodWith(home, { PRINTED_PORT: '1' }, 'program', 'demo', '--web-app', '--port', '443', '--target-port', port, '--no-wait', '--', 'web-server')
 
@@ -179,15 +172,17 @@ test.concurrent("cmod serve answers an agent's JSON-RPC on your tailnet with the
   await again.serving.done
 })
 
-test.concurrent('a web app whose target port another process holds starts no copy, names the holder in the Log, and stays for the next start', async () => {
+test.concurrent('a web app whose target port another process holds starts no copy, names the holder on standard error and in the Log, and stays for the next start', async () => {
   const held = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
-  const home = await webHome()
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/web-server': webServer })
   const holder = startCmod(home, 'program', 'demo', '--web-app', '--port', '443', '--target-port', String(held.port), '--no-wait', '--', 'web-server')
 
-  const { exitCode } = await holder.done
+  const { exitCode, stderr } = await holder.done
   held.stop(true)
 
   expect(exitCode).toBe(1)
+  expect(stderr).toContain(`cmod program: demo's web-server needs 127.0.0.1:${held.port}, which`)
   expect(lines(home, 'server-log')).toEqual([])
   expect(serveCalls(home)).toEqual([])
   expect((await cmod(home, 'log')).stdout).toContain(`demo's web-server needs 127.0.0.1:${held.port}, which`)
