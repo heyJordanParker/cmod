@@ -12,7 +12,7 @@ import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { version } from '../package.json'
 import { cmodBinary } from './cmod-binary.js'
-import { cmod, cmodExecutable, cmodWith, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, runningIn, temporaryHome, until, writeFiles } from './cmod.js'
 import { clients, closeClients, programPids, programServedHome, olderRecord, project, projectFolder, servedFiles, servedHome, transcript, backgroundClaude, woken, withoutExitLine } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -341,6 +341,7 @@ test.concurrent('cmod serve tears down a mod that only a --plugin-dir session se
   const { stop } = await servedHome({}, home)
 
   for (let waited = 0; existsSync(join(store, 'records/tried.json')) && waited < 5000; waited += 50) await Bun.sleep(50)
+  while ((await runningIn([home])).some((line) => line.endsWith(' teardown tried'))) await Bun.sleep(50)
   stop()
 
   expect([existsSync(join(store, 'records/tried.json')), existsSync(join(store, 'records/listed.json')), existsSync(join(store, 'records/running.json')), existsSync(join(store, 'records/plain.json'))]).toEqual([false, true, true, true])
