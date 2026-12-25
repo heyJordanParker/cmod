@@ -13,6 +13,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session you end stays ended. A message another session sent before the end no longer starts it again, and its sender is told.
 - Opening a session whose conversation is gone from the computer it last ran on says so, where the error named that computer as if the session ran there.
 - `cmod sessions release` answers at once and releases each session on its own, so an idle session no longer waits behind a busy one that owes its release, and neither does a move to a new model.
 - A version pinned with `cmod install <mod>@<version>` stays pinned, where `cmod serve` removed the pin as soon as it was set.

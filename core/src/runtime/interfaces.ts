@@ -735,6 +735,8 @@ const isRefused = (error: unknown): error is RpcError => error instanceof RpcErr
 
 export const acceptMs = callDeadline.ms
 
+const serveCaller = 'cmod serve'
+
 export const drainGraceMs = 30_000
 
 export const registerWithinMs = 20_000
@@ -1490,9 +1492,6 @@ export function routeSessions({
   const endAtQuestion = async (session: SessionId, end: SessionEnd, context: SessionContext) => {
     note(`end of session ${session}, which stands at a question, asked by ${await askedBy(context)}`)
     await askHeld(session)
-    await inOrder(session, async () => {
-      for (const mail of await computer.queued(session)) if (mail.via.length > 0) await notStarted({ ...mail, tries: Math.max(mail.tries ?? 0, 1) }, 'ended at a question')
-    })
     if (await computer.stop(session, end)) forgetAll(session)
     return { ends: 'now' }
   }
@@ -1786,12 +1785,16 @@ export function routeSessions({
     }
   }
 
-  const refuseMail = async (mail: Mail, failure: string) => {
+  const failMail = async (mail: Mail, failure: string) => {
     handedOver(mail.id)
     await computer.failed(mail.id, failure)
     heardMail({ ...mail, failure })
     report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
     changed({ session: mail.session, part: 'mail' })
+  }
+
+  const refuseMail = async (mail: Mail, failure: string) => {
+    await failMail(mail, failure)
     const returnPath = mail.sender ?? mail.from
     if (returnPath === undefined) return
     await computer.queue({ session: returnPath, type: Note, text: `Mail ${mail.id} to session ${mail.to} was refused: ${failure}`, asUser: false, sentAt: new Date(now()).toISOString() })
@@ -2498,6 +2501,20 @@ export function routeSessions({
     taker?.(texts.join('\n'))
   }
 
+  const leftAtEnd = async (session: SessionId, mail: Mail): Promise<boolean> => {
+    const end = (await computer.keptSessions(session))[0]?.end
+    if (end?.reason !== 'end' || Date.parse(mail.sentAt) >= Date.parse(end.at)) return false
+    if (mail.via.length > 0 && !mail.via.includes(session)) {
+      await notStarted({ ...mail, tries: Math.max(mail.tries ?? 0, 1) }, 'was ended')
+      return true
+    }
+    if (end.by === undefined || mail.post !== undefined || isPersons(mail)) return false
+    const why = 'the session was ended before it took this message'
+    if (mail.task === undefined && mail.caller !== serveCaller) await refuseMail(mail, why)
+    else await failMail(mail, why)
+    return true
+  }
+
   const deliver = (session: SessionId) =>
     inOrder(session, async () => {
       const done: MailId[] = []
@@ -2531,6 +2548,7 @@ export function routeSessions({
         const registration = registrationOf(session)
         if (isDraining(registration)) break
         const route: Unheld | { readonly to: 'registration'; readonly registration: Registration } = registration === undefined ? (unheld ??= await unheldRoute(session)) : { to: 'registration', registration }
+        if ((route.to === 'wake' || route.to === 'nowhere') && (await leftAtEnd(session, mail))) continue
         if (route.to === 'nowhere') {
           if (mail.via.length === 0 || now() - Date.parse(mail.sentAt) <= longestMs) break
           await notStarted({ ...mail, tries: 1 })
@@ -2744,7 +2762,7 @@ export function routeSessions({
     changed({ session, part: 'running' })
     await didNotStart(session)
     if (startedBy === undefined) report(new Error(text))
-    else await send(startedBy, { type: Note, text, from: { session, title: '' } }, {})
+    else await send(startedBy, { type: Note, text, from: { session, title: '' } }, { caller: serveCaller })
   }
 
   const send = async (session: SessionId, input: unknown, context: SessionContext): Promise<SendReceipt & { readonly isHeld: boolean }> => {
@@ -2777,7 +2795,7 @@ export function routeSessions({
       const data = await viewOf(listed)
       const reached: WaitCondition = data.isRunning ? (data.process?.status ?? 'starting') : 'ended'
       if (!each.condition.includes(reached) || !notifying.delete(each)) continue
-      await send(each.caller, { type: Note, text: `Session ${session} reached ${reached}.`, from: { session, title: data.title } }, {})
+      await send(each.caller, { type: Note, text: `Session ${session} reached ${reached}.`, from: { session, title: data.title } }, { caller: serveCaller })
     }
   }
 
