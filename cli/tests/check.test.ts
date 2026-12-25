@@ -30,16 +30,17 @@ test('cmod check ends each writing step before any reading step starts, starts t
 test("cmod check passes a validator that answers after Claude Code's limit stops it once, and fails one that never answers as not finished, never as a refusal", async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')
-  const unfinished = (tries: number) => `#!/bin/sh\ncase "$*" in\n  "plugin validate "*)\n    n=$(cat "$HOME/validates" 2>/dev/null || echo 0); echo $((n+1)) > "$HOME/validates"\n    if [ "$n" -lt ${tries} ]; then echo "file: Not validated: couldn't finish within the time or memory limit"; exit 1; fi ;;\nesac\nexec "$HOME/bin/claude-real" "$@"\n`
+  const unfinished = `echo "file: Not validated: couldn't finish within the time or memory limit"; exit 1`
+  const validator = (answer: string) => `#!/bin/sh\ncase "$*" in\n  "plugin validate "*)\n    ${answer} ;;\nesac\nexec "$HOME/bin/claude-real" "$@"\n`
+  const answersAfter = (tries: number) => validator(`count="$HOME/validates-$(printf %s "$3" | cksum | cut -d ' ' -f 1)"\n    n=$(cat "$count" 2>/dev/null || echo 0); echo $((n+1)) > "$count"\n    if [ "$n" -lt ${tries} ]; then ${unfinished}; fi`)
   await writeFiles(home, { 'bin/claude-real': claudeAnswering(cmodPluginListed), '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })
   await writeFiles(root, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }), 'package.json': JSON.stringify({ name: 'demo', files: ['src'] }), 'src/count.ts': 'export const count = 1\n' })
 
-  await writeFiles(home, { 'bin/claude': unfinished(3) })
+  await writeFiles(home, { 'bin/claude': answersAfter(3) })
   const slow = await cmod(home, 'check', root)
-  await writeFiles(home, { 'bin/claude': unfinished(1000), validates: '0\n' })
+  await writeFiles(home, { 'bin/claude': validator(unfinished) })
   const never = await cmod(home, 'check', root)
 
-  if (!never.stdout.includes('✘ claude plugin validate did not finish in 10 tries')) process.stderr.write(`validates holds ${await Bun.file(join(home, 'validates')).text()}and bin/claude starts ${(await Bun.file(join(home, 'bin/claude')).text()).slice(0, 400)}\n`)
   expect(slow.stdout).toContain('✔ Built the release as cmod publish builds it, and claude plugin validate --strict passed on it\n')
   expect(slow.stdout).toContain('✔ Claude Code loads the checkout as cmod link and claude --plugin-dir load it\n')
   expect(slow.exitCode).toBe(0)
