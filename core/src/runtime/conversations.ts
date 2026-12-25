@@ -1036,7 +1036,8 @@ export function serveConversations({
 
   const listenToServe = () => {
     serveChanges?.remove()
-    serveChanges = listened.listen(local.client, listeningOf(sessionsInterface, 'on', 'Change', [session], { part: ['tasks', 'goal'] }), (change: SessionsChange) => {
+    serveChanges = listened.listen(local.client, listeningOf(sessionsInterface, 'on', 'Change', [session], { part: ['tasks', 'goal', 'metadata'] }), (change: SessionsChange) => {
+      if (change.part === 'metadata') void retell(session).catch((error: unknown) => report('metadata', `Could not read the parent of session ${session}`, error))
       if (change.part === 'tasks') void readEndedTasks()
       if (change.part === 'goal') void rereadGoal()
     })
@@ -1104,13 +1105,13 @@ export function serveConversations({
 
   const heldMetadata = async (): Promise<SessionMetadata> => conversation.state.metadata ?? { harness: claudeCodeHarness, isHeadless: !(await claude.session.isInteractive()), metadata: {} }
 
-  const records = new Map<SessionId, Promise<Pick<ToldMetadata, 'agent' | 'roles' | 'roleSettings'>>>()
+  const records = new Map<SessionId, Promise<Pick<ToldMetadata, 'agent' | 'parent' | 'roles' | 'roleSettings'>>>()
 
   const recordOfSession = (id: SessionId) => {
     const known = records.get(id)
     if (known !== undefined) return known
     const asked = findSession(sessionsAsk(local.client), id).then(
-      (found) => ({ ...(found?.agent === undefined ? {} : { agent: found.agent }), ...(found?.roles === undefined ? {} : { roles: found.roles }), ...(found?.roleSettings === undefined ? {} : { roleSettings: found.roleSettings }) }),
+      (found) => ({ ...(found?.parent === undefined ? {} : { parent: found.parent }), ...(found?.agent === undefined ? {} : { agent: found.agent }), ...(found?.roles === undefined ? {} : { roles: found.roles }), ...(found?.roleSettings === undefined ? {} : { roleSettings: found.roleSettings }) }),
       (error: unknown) => (report('agent', `Could not read the agent of session ${id} from cmod serve`, error), {}),
     )
     records.set(id, asked)
@@ -1125,6 +1126,12 @@ export function serveConversations({
     describedWaiters.clear()
     onMetadata(described)
     return described
+  }
+
+  const retell = async (id: SessionId) => {
+    records.delete(id)
+    await describedAtStart
+    await tellMetadata(id)
   }
 
   let describing: Promise<unknown> = Promise.resolve()
@@ -1152,22 +1159,19 @@ export function serveConversations({
   const describeStart = async (id: SessionId, isNew: boolean) => {
     const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()])
     const started = startedMetadata(env, !isInteractive)
-    const isUnwritten = !isStateUnread && conversation.state.metadata === undefined && (started.parent !== undefined || Object.keys(started.metadata).length > 0)
+    const isUnwritten = !isStateUnread && conversation.state.metadata === undefined && Object.keys(started.metadata).length > 0
     if (isNew || isUnwritten || (started.forkedFrom !== undefined && (await heldMetadata()).forkedFrom !== started.forkedFrom)) {
-      const parent = started.parent ?? (await starter(await processId()).catch((error: unknown) => (report('metadata', `Could not find which session started session ${id}`, error), undefined)))
-      if (session === id) await describe(() => ({ ...started, ...(parent === undefined ? {} : { parent }) }))
+      if (session === id) await describe(() => started)
       const color = startedColor(env)
       if (session === id && color !== undefined) await claude.command.run({ command: settingCommands.color, args: color })
-    } else await recordLineage(id).catch((error: unknown) => report('lineage', `Could not read the parent of session ${id} from cmod serve`, error))
+    } else await recordFork(id).catch((error: unknown) => report('lineage', `Could not read which session ${id} was forked from`, error))
     await tellMetadata(id)
   }
 
-  const recordLineage = async (id: SessionId) => {
-    const held = await heldMetadata()
-    if (held.forkedFrom !== undefined && held.parent !== undefined) return
-    const found = await findSession(sessionsAsk(local.client), id)
-    const lineage = { ...(held.forkedFrom === undefined && found?.forkedFrom !== undefined ? { forkedFrom: found.forkedFrom } : {}), ...(held.parent === undefined && found?.parent !== undefined ? { parent: found.parent } : {}) }
-    if (session === id && Object.keys(lineage).length > 0) await describe((metadata) => ({ ...metadata, ...lineage }))
+  const recordFork = async (id: SessionId) => {
+    if ((await heldMetadata()).forkedFrom !== undefined) return
+    const forkedFrom = (await findSession(sessionsAsk(local.client), id))?.forkedFrom
+    if (session === id && forkedFrom !== undefined) await describe((metadata) => ({ ...metadata, forkedFrom }))
   }
 
   const update = async (caller: string, input: unknown) => {
@@ -1182,7 +1186,7 @@ export function serveConversations({
       if (engineTurns.has('')) settingsAfterTurn.set(command, value)
       else await claude.command.run({ command, args: value })
     }
-    if (changes.parent === null) await describe(({ parent: _parent, ...held }) => held)
+    if (changes.parent === null) await retell(session)
     if (metadata === undefined) return null
     return describe((held) => ({ ...held, metadata: withMetadataEntry(held.metadata, caller, metadata) }))
   }
@@ -1509,7 +1513,7 @@ export function serveConversations({
     const folder = typeof settings['cwd'] === 'string' ? settings['cwd'] : undefined
     const here = await claude.session.cwd()
     const fork = forkedFrom === undefined ? undefined : { source: forkedFrom, ...(at === undefined ? {} : { at }) }
-    const opened = (await sessionsAsk(local.client)('start', [{ as: sessionAccount(session), ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...(task.device === undefined ? { cwd: folder === undefined ? here : resolve(here, folder) } : folder === undefined ? {} : { cwd: folder }), parent: session, ...(fork === undefined ? {} : { fork }) }])) as SessionData
+    const opened = (await sessionsAsk(local.client)('start', [{ as: sessionAccount(session), ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...(task.device === undefined ? { cwd: folder === undefined ? here : resolve(here, folder) } : folder === undefined ? {} : { cwd: folder }), parent: session, startedBy: session, ...(fork === undefined ? {} : { fork }) }])) as SessionData
     return startedSubagent(asked, opened)
   }
 

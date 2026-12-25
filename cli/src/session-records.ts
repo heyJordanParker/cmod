@@ -1,4 +1,4 @@
-import type { SessionId } from '@cmodjs/core/src/ids.js'
+import { agentIdPattern, type SessionId } from '@cmodjs/core/src/ids.js'
 import type { ChosenSettings, JsonValue } from '@cmodjs/core/src/records.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { SessionEnd, SessionStartWire } from '@cmodjs/core/src/session/session.js'
@@ -10,7 +10,10 @@ import type { Database } from './database.js'
 
 export const sessionsDatabase = 'sessions'
 
-export type SessionStarted = { readonly by?: SessionId; readonly task?: string; readonly openedBy?: string }
+export type SessionStarted = { readonly by?: SessionId; readonly parent?: SessionId; readonly task?: string; readonly openedBy?: string }
+
+const parentsRecorded = 'parents-recorded'
+const recordedAtOnce = 200
 
 export type SessionRecord = {
   readonly device?: SessionDevice
@@ -130,7 +133,7 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
       for (const [session, record] of records) if (isHome(record) && record.restartOwedAt === undefined && unowed(record) !== record) change(session, unowed)
     },
     launches: (): readonly Launch[] => [...records.keys()].flatMap((session) => launchOf(session) ?? []),
-    claimLaunch(session: SessionId, { harness, cwd }: { readonly harness: string; readonly cwd: string }, isLive: (found: Launch) => boolean, data?: SessionData, start?: SessionStartWire): boolean {
+    claimLaunch(session: SessionId, { harness, cwd }: { readonly harness: string; readonly cwd: string }, isLive: (found: Launch) => boolean, data?: SessionData, start?: SessionStartWire, started?: SessionStarted): boolean {
       let isClaimed = false
       change(session, (record) => {
         const found = isHome(record) ? launchOfRecord(session, record) : undefined
@@ -138,7 +141,7 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
         if (!isClaimed) return record
         const at = Date.now()
         const settled = hasNothingToEnd(record) ? record : { ...record, state: stateAfter(record, { type: 'exit', at }) }
-        return { ...without(settled, 'listedAt', 'restartOwedAt', 'data', 'start'), ...deviceHere, harness, cwd, openedAt: new Date(at).toISOString(), state: stateAfter(settled, { type: 'start', at }), ...(data === undefined ? {} : { data }), ...(start === undefined ? {} : { start }) }
+        return { ...without(settled, 'listedAt', 'restartOwedAt', 'data', 'start'), ...deviceHere, harness, cwd, openedAt: new Date(at).toISOString(), state: stateAfter(settled, { type: 'start', at }), ...(data === undefined ? {} : { data }), ...(start === undefined ? {} : { start }), ...(started === undefined ? {} : { started: { ...defined(started), ...record.started } }) }
       })
       return isClaimed
     },
@@ -184,6 +187,38 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
     forgetChosen: (session: SessionId): void => void change(session, (record) => (record.chosen === undefined ? record : without(record, 'chosen'))),
     startOf: (session: SessionId): SessionStarted => recordOf(session).started ?? {},
     keepStart: (session: SessionId, started: SessionStarted): void => void change(session, (record) => ({ ...record, started: { ...record.started, ...defined(started) } })),
+    dropParent: (session: SessionId): void =>
+      void change(session, (record) => {
+        if (record.started?.parent === undefined) return record
+        const { parent: _cleared, ...started } = record.started
+        return { ...record, started }
+      }),
+    parented: (): readonly SessionId[] => [...records].flatMap(([session, record]) => (record.started?.parent === undefined ? [] : [session])),
+    async recordParents(found: () => Promise<ReadonlyMap<SessionId, SessionId>>): Promise<void> {
+      if (database.getLocal(parentsRecorded) === true) return
+      const inStarter = [...records].flatMap(([session, record]) => {
+        const by = record.started?.by
+        return by !== undefined && (records.has(by) || agentIdPattern.test(by)) ? [[session, by] as const] : []
+      })
+      const inData = [...records].flatMap(([session, record]) => {
+        const { parent } = (record.data ?? {}) as { readonly parent?: SessionId }
+        return parent === undefined ? [] : [[session, parent] as const]
+      })
+      const unrecorded = [...new Map([...inStarter, ...inData, ...(await found())])].filter(([session]) => isHome(recordOf(session)) && recordOf(session).started?.parent === undefined)
+      for (let at = 0; at < unrecorded.length; at += recordedAtOnce) {
+        database.putAll(
+          unrecorded.slice(at, at + recordedAtOnce).map(([session, parent]) => {
+            const kept = database.get(session)
+            const { data, ...record } = (kept?.body ?? {}) as SessionRecord
+            const { parent: _moved, ...unnamed } = (data ?? {}) as SessionData
+            const body = { ...record, ...(data === undefined ? {} : { data: unnamed }), started: { parent, ...record.started } }
+            return { id: session, body: body as unknown as JsonValue, base: kept?.revision ?? null }
+          }),
+        )
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      database.putLocal(parentsRecorded, true)
+    },
     merge: (session: SessionId, kept: SessionRecord): void => void change(session, (record) => ({ ...(here === undefined || kept.openedAt === undefined ? {} : { device: { id: here.id, name: here.name } }), ...kept, ...record })),
     forget(session: SessionId): void {
       const found = database.get(session)

@@ -762,7 +762,6 @@ export type Metadata = Readonly<Record<string, JsonValue>>
 
 export type SessionMetadata = {
   readonly harness: HarnessId
-  readonly parent?: SessionId
   readonly forkedFrom?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Metadata
@@ -859,7 +858,7 @@ export function sessionMetadataOf(text: string): SessionMetadata | undefined {
 export function sessionMetadataFrom(value: unknown): SessionMetadata | undefined {
   if (!isObject(value) || !HarnessId.is(value['harness']) || typeof value['isHeadless'] !== 'boolean') return undefined
   const metadata = isObject(value['metadata']) ? (value['metadata'] as Metadata) : {}
-  return { harness: value['harness'], ...(SessionId.is(value['parent']) ? { parent: value['parent'] } : {}), ...(SessionId.is(value['forkedFrom']) ? { forkedFrom: value['forkedFrom'] } : {}), isHeadless: value['isHeadless'], metadata, ...(isObject(value['settings']) ? { settings: value['settings'] as Metadata } : {}) }
+  return { harness: value['harness'], ...(SessionId.is(value['forkedFrom']) ? { forkedFrom: value['forkedFrom'] } : {}), isHeadless: value['isHeadless'], metadata, ...(isObject(value['settings']) ? { settings: value['settings'] as Metadata } : {}) }
 }
 
 function isTextList(value: unknown): value is string[] {

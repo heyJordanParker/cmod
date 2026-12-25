@@ -278,7 +278,7 @@ test.concurrent("a task's owner gets no ended notice while a message wakes the t
   expect(owners.filter((each) => each.text.includes('[ended]'))).toEqual([])
 })
 
-test('a session whose first process ended before it wrote down its parent and metadata keeps both when a message wakes it', async () => {
+test('a session whose first process ended before it wrote down its metadata starts with it again when a message wakes it, and its record keeps its parent', async () => {
   const home = await servedFiles(await temporaryHome())
   const store = openStore(join(home, '.local/share/cmod/cmod.sqlite'))
   sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined).merge(SessionId.parse('ended'), { data: { id: 'ended', parent: 'owner', forkedFrom: 'owner', metadata: { recall: { history: 'owner' } } } as unknown as SessionData })
@@ -293,7 +293,10 @@ test('a session whose first process ended before it wrote down its parent and me
 
   const settings = readFileSync(join(home, 'hc-args'), 'utf8').split('\n').find((line) => line.includes('CMOD_TASK')) ?? ''
   const asked = JSON.parse(settings.slice(settings.indexOf('{'), settings.lastIndexOf('}') + 1)) as { readonly env: { readonly CMOD_TASK: string } }
-  expect(JSON.parse(asked.env.CMOD_TASK)).toMatchObject({ session: 'owner', forkedFrom: 'owner', metadata: { recall: { history: 'owner' } } })
+  expect(JSON.parse(asked.env.CMOD_TASK)).toMatchObject({ forkedFrom: 'owner', metadata: { recall: { history: 'owner' } } })
+  const after = openStore(join(home, '.local/share/cmod/cmod.sqlite'))
+  expect(after.create({ name: sessionsDatabase, isReplicated: true }).get<{ readonly started: { readonly parent: string } }>('ended')?.body.started).toMatchObject({ parent: 'owner' })
+  after.close()
 })
 
 test('a message wakes a session while another program reads the mail database', async () => {

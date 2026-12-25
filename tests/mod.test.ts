@@ -3506,7 +3506,7 @@ test('the Dashboard is a view other apps list only while a running widget is on 
   expect(await views()).toEqual(['history', 'settings'])
 })
 
-test("a session another session started records who started it and its metadata in one metadata row at its first start, and never again", async () => {
+test("a session another session started records its metadata alone in one metadata row at its first start, and never again", async () => {
   const tested = testMod(cmodPlugin, { state: bound })
   tested.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: 'parent-session', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-11-28T10:00:00.000Z', isBackground: true, metadata: { anyhost: { effort: 'high' } } }) } })
   const metadataRows = () => tested.calls.filter(({ call }) => call === 'session.append').map(({ args }) => sessionMetadataOf((args[0] as { readonly message: { readonly content: readonly { readonly text: string }[] } }).message.content[0]?.text ?? '')).filter((metadata) => metadata !== undefined)
@@ -3517,7 +3517,7 @@ test("a session another session started records who started it and its metadata 
   await tested.startSession({ source: 'resume' })
   await tested.settle()
 
-  expect(first).toEqual([{ harness: claudeCodeHarness, parent: SessionId.parse('parent-session'), isHeadless: false, metadata: { anyhost: { effort: 'high' } } }])
+  expect(first).toEqual([{ harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'high' } } }])
   expect(metadataRows()).toEqual(first)
 })
 
