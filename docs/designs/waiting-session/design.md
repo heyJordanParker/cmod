@@ -10,29 +10,25 @@ The question about imports, the one of them that still comes, is answered before
 
 > Two, those need to be on the board.
 
-A question that still stops a session is posted on the Board, and his reply there answers it.
+Any other question is posted there, and his reply answers it.
 
 ## Related requests
 
 On 24 December, when he was asked about the question on Jarvis's screens:
 
-> Answers WHAT? what's on fucking screen? I haven't seen those fucking sessions you fucking idiot. You're not giving me context for one of hte fucking options.
+> You're not giving me context for one of hte fucking options.
 
 So the post holds the question whole, every choice, and the work that stands still.
-
-On 20 December:
-
-> why are you and all your agents idle??
 
 On 22 December, about the copies one agent runs as:
 
 > needs to ENCAPSULATE those copies so Jarvis remains ONE agent for the entire system.
 
-So the post is written by the agent, and names no session of it.
+So the post names the agent whose work stands still, and no session of it.
 
 ## Problem
 
-Claude Code stops a session at a question on a screen nobody looks at. The work stands still, and Jordan never sees the question. Each kind that stopped an agent's work from 18 to 24 December, tests left out:
+Claude Code stops a session at a question on a screen nobody looks at. Jordan never sees it. Each kind that stopped an agent's work from 18 to 24 December, tests left out:
 
 | Question | What it stopped | Did it need Jordan? |
 | --- | --- | --- |
@@ -40,14 +36,12 @@ Claude Code stops a session at a question on a screen nobody looks at. The work 
 | Allow external CLAUDE.md file imports? | Dent's production check, over 20 minutes | no, the files were his own |
 | May I run `rm -r $(cat <file>)`? | cmod's builder 2, 6 minutes | no, rulebook refuses that command, and the agent writes the path out |
 
-The list holds what cmod recorded for sessions with a parent, and what agents reported for the rest.
-
 ### Cause
 
 1. **Claude Code asks about imports once for each repository, and nobody has answered.** The adapter's `trustFolder` records the answer to the question before it, whether the folder is trusted, at each start. It leaves this one out.
    - With the answer recorded: a session in a subfolder whose repository imports a shared file started, and read the file.
    - Without it: the same start stood at the question.
-2. **A question exists only on the screen.** `waitingFor` holds the word `dialog` and no text of it, and before the first turn cmod does not even know that the session waits. The first test under Verification shows it.
+2. **A question exists only on the screen.** `waitingFor` holds the word `dialog` and no text of it, and before the first turn cmod does not even know that the session waits.
 
 ## Why
 
@@ -64,72 +58,74 @@ A person finds the question by opening that session's terminal, or that session 
 ## Solution
 
 - The adapter records the answer about imports beside the one about trust, before each start.
-- A question that stands for a minute is posted on the Board as a question to the person, in the thread the session works on. A reply that names a choice answers it.
+- cmod posts a question that stands for a minute on the Board. The Board and the browser app answer it with one call.
 
 ## User's perspective
 
-Jordan gets no question about imports any more, and a real question reaches him in Activity with its choices. He no longer looks for a stopped session.
+Jordan gets no question about imports any more, and a real question reaches him in Activity with its choices.
 
-He gives up the warning about imports in a third party's repository, which could read a file from outside itself into the conversation. cmod already records trust for the same folders.
+He gives up the warning about imports in a third party's repository, which could read a file from outside itself into the conversation.
 
 ## UX
 
-1. A session of Dent's stops at a question. A minute later its thread has a reply by Dent, which stands in Jordan's Activity as a Question:
+1. A session of Dent's stops at a question. A minute later Jordan's Activity shows a Question by cmod, a thread in the new channel `questions`:
 
 ```text
-@Jordan #question This thread's work stands still until you answer Claude Code.
+Claude Code asks before Dent can go on  #question @Jordan
 
-<the dialog's whole text, as the terminal shows it, in a code block>
+Dent's work on #<its thread> stands still until you answer.
+
+<the question's whole text, in a code block>
 
 **Replies**
 1. **"<the first choice>"**
 2. **"<the second choice>"**
 ```
 
-2. Jordan presses a choice, as on any question. The session goes on within seconds.
+2. Jordan presses a choice, as on any question. The session goes on within seconds, and the thread closes.
 3. A reply in his own words declines the question, and the agent gets his words as a message.
-4. When the question ends another way, such as in the terminal, the post says `Answered in the terminal.` and leaves Activity.
+4. When it is answered in the terminal or in the browser app's conversation, the thread closes with `Answered in the session.` and leaves Activity.
 
-A session that holds no thread, and was given none by a waiting post, gets a new thread in the channel of its project. The post is the Board's own Question, so no control is new. Jordan asked for each part. No UX.md changes.
+The post is the Board's own Question, and the browser app keeps its card. Jordan asked for each part but the channel. No UX.md changes.
 
 ## Architecture
 
 ```text
 adapter (cmod-claude-code)
-├── launch → trustFolder
-│     + records the answer about imports, at the repository's root
-└── + question(screen) → the dialog's text, and the keys of each choice
+├── launch → trustFolder + the answer about imports
+└── + question(screen) → its text, and the keys of each choice
 
 cmod serve
-├── readRunning, a session it launched that the adapter has not listed
-│     + its terminal has shown a question for 10 s → waiting
-├── the minute sweep, expireQueued
-│     + waiting for 60 s, no post yet → question(screen) → a reply by its agent
-│     + the question is gone → edits that post
-└── Board, a person's reply to that post
-      + names a choice  → the same question still on the screen → its keys
-      + other words     → the keys that decline, then the reply as a message
+├── not yet listed, a question in its terminal for 10 s → + waiting
+├── waiting → + question(screen) → waitingFor.question, .choices
+├── + answer(session, answer) → same question on the screen → its keys
+└── the minute sweep + waiting for 60 s → fileTask → askedPost
+                     + the question is gone → closes that thread
+
+Board        a person's reply in that thread → + answer
+browser app  - waiting.ts, its card → + waitingFor.choices, answer
 ```
 
-**The fault today:** the adapter knows the dialog and cmod does not, so the browser app parses the screen in `waiting.ts`. The rule: the adapter alone knows what Claude Code draws, `cmod serve` alone decides when to ask, and the Board alone holds the question and its answer.
+**The fault today:** the adapter knows the dialog and cmod does not, so the browser app parses the screen itself. The adapter alone will know what Claude Code draws, and `cmod serve` alone will hold the open question and press its keys.
 
-- **Which thread:** the one the session has claimed, else the thread of the post it holds, else a new one.
-- **One answer:** only the person's reply presses a key. cmod reads the screen again before it presses, and presses nothing when another question stands there. The reply is taken from the agent's mail, so no turn starts on "Yes".
-- **Recorded answers get lost.** In one of my three starts it was gone from `.claude.json`, which every session writes. So `trustFolder` writes under Claude Code's own lock of the file, and reads it back.
+**Who gets the answer.** cmod asks, through the `fileTask` it already uses when a message reaches no session. The Board hands a person's reply to whoever wrote the thread when nobody else gets it, `wakesOf` in `cli/src/board/wake.ts`. No agent writes, holds, or follows this thread, so only cmod gets the reply, and mail needs no rule. In a project's channel its orchestrator would get Jordan's "2", because it follows that channel.
 
-**What it costs.** One read of a terminal every 10 s, only for a session not yet listed, and one more when a question is posted or answered.
+- **A choice** is a reply that is one of the choices, by its words or its number. Any other reply declines the question, and the session gets it as the person's message.
+- **One answer.** `answer` reads the screen again, and refuses when another question stands there. cmod then says so in its thread.
+- **One wait.** `cmod serve` reads the question before it tells the change to `waiting`, so the agent that gave the work hears of one wait.
+- **Recorded answers get lost.** In one of my three starts the answer about imports was gone from `.claude.json`, which every session writes. So `trustFolder` writes under Claude Code's own lock of the file, and reads it back.
 
-**What is stored:** `askedPost` in the `sessions` table of `mail.sqlite`, the post of the open question, added in place. A restart of `cmod serve` asks nobody twice.
+It costs one read of a terminal every 10 s for a session not yet listed, and one for each step of a question. `askedPost` is a new column of the `sessions` table in `mail.sqlite`, so a restart of `cmod serve` asks nobody twice.
 
-1. **One Precedent?** Yes, systemd's password agents. A service registers its question in `/run/systemd/ask-password`, any agent shows it, and the answer goes back to the service. The Board is that agent.
-2. **Do the Modules' Precedents still hold?** Yes. Sessions follow systemd, and the adapter stays Docker's `runc`.
-3. **First principles:** three facts are needed: the question, from the screen, which post asks it, stored once, and the answer, from the Board.
-4. **Does today's code support it?** Yes. The Board has questions, and `fileTask` posts from `cmod serve`.
-5. **One call for each action?** Yes. `question` reads, `press` answers.
+1. **One Precedent?** Yes, systemd's password agents. A service registers its question, and any agent shows it and hands back the answer, as the Board and the browser app will.
+2. **Do the Modules' Precedents still hold?** Yes. Sessions follow systemd, and the adapter Docker's `runc`.
+3. **First principles:** the open question, in the session's record, and the thread that asks it, each stored once.
+4. **Does today's code support it?** Yes. cmod already files threads, and the Board has questions.
+5. **One call for each action?** Yes, `answer`.
 
 ### Decision
 
-none. Decision 0002 holds, because the post sets no label or stage of ours.
+none. Decision 0002 holds, because the thread gets no label or stage of ours.
 
 ## The cmod program, `cli`
 
@@ -235,6 +231,8 @@ No command is added. The whole of `cmod sessions` and `cmod board` stays, with t
 - cmod-claude-code, for `question` and for the answer about imports at each `launch`. Its orchestrator designs and builds both, from this design.
 - herdr-core, `hc read`, as today for `cmod terminal screen`.
 
+cmod-web-ui, the browser app, will use `waitingFor.choices` and `answer`, and no longer read a terminal.
+
 ## The mod library, `core`
 
 ### Capabilities
@@ -280,7 +278,11 @@ VS Code's extension API, unchanged.
 +   question(screen: string): { text: string; choices: { label: string; keys: string }[]; decline: string } | null
   SessionData
 +   process.status   'waiting' also before the first turn
-    waitingFor       { dialog, tool?, input?, question? }, as today
+-   waitingFor       { dialog, tool?, input?, question? }
++   waitingFor       { dialog, tool?, input?, question?, choices?: string[] }
++                    question and choices for every question on the screen
+  cmod/Sessions
++   answer(session: string, answer: { question: string } & ({ choice: number } | { text: string })): void
 ```
 
 Every other call of the library stays. `core/docs/session.md` says both.
@@ -291,33 +293,33 @@ none
 
 ## Related work
 
-- Decisions: [systemd for sessions and messages](/Users/jordan/Developer/cmod/docs/architecture/decisions/0001-systemd-is-the-precedent-for-sessions-and-messages.md), which this follows, and [cmod holds no workflow](/Users/jordan/Developer/cmod/docs/architecture/decisions/0002-cmod-holds-no-workflow.md).
-- Designs: [persons-alerts](/Users/jordan/Developer/cmod/docs/designs/persons-alerts/design.md): `cmod serve` files its alert through the same `fileTask`.
+- Decisions: [systemd for sessions and messages](../../architecture/decisions/0001-systemd-is-the-precedent-for-sessions-and-messages.md), which this follows, and [cmod holds no workflow](../../architecture/decisions/0002-cmod-holds-no-workflow.md).
+- Designs: [persons-alerts](../persons-alerts/design.md): `cmod serve` files its alert through the same `fileTask`.
 
 ## Overlaps
 
-- Reading a dialog off the screen: the adapter, in place of the browser app's `waiting.ts`.
-- Which copy of an agent holds a thread: totalrecall's, from `process.status`.
+- Reading a question off the screen: the adapter. The browser app's `waiting.ts` is deleted.
+- Answering one: `answer`. `cmod terminal press` stays, for any screen.
 
 ## Plan
 
 1. The answer about imports, in the adapter. Dent's case never stops again.
 2. `question`, in the adapter.
-3. The status at the start.
-4. The post, and the answer from the Board, last.
+3. The status at the start, `waitingFor.choices`, and `answer`, in cmod.
+4. The browser app draws its card from them and deletes `waiting.ts`, built by its orchestrator.
+5. The thread, and the answer from the Board. It ships only once step 4 has.
 
 ## Verification
 
-Each red first, with the fake Harness, which can hold a session at a question. The adapter's own suite checks that both answers are recorded and that `question` reads each dialog:
+Each red first, with the fake Harness, which can hold a session at a question:
 
 - A launched session shows a question and is never listed: after 10 s it is `waiting`.
-- A session waits for 60 s with a claimed thread: one question stands there, by its agent, with each choice. After a restart of `cmod serve`, still one.
-- The person replies with the second choice: its keys reach the terminal once, and no message reaches the agent.
+- A session with a claimed thread waits for 60 s: one thread in `questions` names it and lists each choice. `cmod serve` restarts, and the person replies with the second choice: its keys reach the terminal once, no agent gets a message, and the one thread is closed.
 - The person replies in other words: the question is declined, and the agent gets the words once.
-- Another question stands on the screen by then: no key is pressed.
+- Another question stands there by then: no key is pressed.
 - A question that goes away after 30 s posts nothing.
 
-`cmod check` and both suites pass, and take no longer than before.
+The adapter's suite checks both recorded answers and `question`, and the browser app's suite its card and its press. `cmod check` and both suites of cmod pass, in no more time than before.
 
 ## Done when
 
@@ -325,9 +327,11 @@ On an installed cmod and adapter:
 
 - a session started in a subfolder of a new repository, whose CLAUDE.md imports a file of its root, takes its first turn with no question
 - a session at a permission question has it on the Board within two and a half minutes, and a reply with a choice there runs the call
+- the same question shows its choices in the browser app's conversation, and a press there answers it and closes the thread
 
 ## Revisions
 
-- 3: the imports question is answered before the start, and every other question is asked and answered on the Board. The question in the thread replaces the message to the agent that gave the work. `end` at a question is a bug of its own.
-- 2: nothing names an agent's copies any more. Revision 1 was refused because its list showed them.
+- 4: cmod asks the question itself, and the browser app's own reader goes. Revision 3 was refused because the post stood in the agent's name and two readers of one screen stayed.
+- 3: the imports question is answered before the start, and others are asked on the Board.
+- 2: nothing names an agent's copies. Revision 1 was refused because its list showed them.
 - 1: the first.
