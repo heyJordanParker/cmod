@@ -34,13 +34,14 @@ A Board post and a start with an `id` can be sent again. A message can't, and a 
 
 ## Solution
 
-A message takes an id from its sender, as a Board post does. A first prompt is stored as the session's first message. A session that did not start stays readable, and the same id starts it again.
+A message takes an id from its sender, as a Board post does. A first prompt is stored as the session's first message. A session that did not start stays readable, and the same id starts it again, with the words, the agent, and the model that this second start names.
 
 ## User's perspective
 
 - A message sent again after a lost answer reaches the session once.
 - A session that fails to start shows why, with the first words still there.
-- Starting it again starts one session, with those words.
+- Starting it again starts one session, with the words that are in the box then. A changed text, agent, or model is the one that runs.
+- Changed words never vanish: when the first start went through after all, the second one is refused and the app still has them.
 
 ## UX
 
@@ -58,13 +59,18 @@ start with id and prompt
   the program starts with it, as today
 ~ the session's first turn opens         -> the message is taken
 ~ the start fails                        -> the message is failed, with the reason
-~ a start with the same id, after that   -> one new start, and the same message is given again
-  a start with the same id, while it runs or starts -> that session, as today
+~ a start with the same id, after that   -> one new start, with what this start names, and
+                                            the first message now holds this start's prompt
+  a start with the same id, while it runs or starts
+    with the same prompt, or none        -> that session, as today
+~   with another prompt                  -> refused, and nothing changes
 
 session(id) of one that did not start
 ~ its title, folder, and its end with the reason, from its record
 ```
 
+- **A failed start leaves nothing to keep but its words.** The second start is a whole start of its own: its prompt, agent, model, and folder replace the first ones in the record. The first message is one row, so it holds what the session was given.
+- **A second start with other words is refused while the first one runs,** as Stripe refuses a key that comes back with other parameters. The refusal names the session and says that its first message is another one, so the app can send the new words as a message. Another agent or model is no refusal: the answer names what the session runs with, as today.
 - **The key is the session's own.** Two senders that pick the same id for two sessions send two messages.
 - **The queue never delivers the first message,** because the program already has it. A restart of `cmod serve` between the two leaves it as given, and the record of the start says how it ended.
 - **A session with no cmod plugin** opens its first turn too, and the index hears of it.
@@ -128,7 +134,10 @@ As today.
 ~   a session that did not start answers, with its end { reason: 'lost' } and why
 + session.send({ type, text, id })     the same id again answers the first message
   sessions.start({ id, prompt })
-~   a session that did not start starts again, and one that runs or starts is answered as today
+~   a session that did not start starts again, with this call's prompt, agent, model, and folder
+    one that runs or starts, with the same prompt or none, is answered as today
++   one that runs or starts, with another prompt, rejects: session <id> started with another
++   first message, so this one was not sent. session.send sends it.
 ~ session.mail()                       holds the first prompt too, as its first message
 ```
 
@@ -282,6 +291,8 @@ In `core/tests/runtime/interfaces.test.ts` and `cli/tests/serve-sessions.test.ts
 - The same id to two sessions: two messages.
 - A start with an id and a prompt whose program exits at once: `get` answers the session with its end and the reason, and its first message is failed and holds the prompt.
 - The same start again: one session, which gets the prompt once.
+- The same id again after the failure, with another prompt and another model: the program gets the new prompt and the new model, and the first message reads the new prompt.
+- The same id again while the session runs, with another prompt: it rejects, no second program starts, and the first message is unchanged. With the same prompt it answers the session.
 - A start that works: its first message is taken once its first turn opens, and the prompt is in the conversation once.
 
 ## Done when
@@ -293,3 +304,4 @@ In `core/tests/runtime/interfaces.test.ts` and `cli/tests/serve-sessions.test.ts
 ## Revisions
 
 - 1: the first.
+- 2: a second start says what runs. Revision 1 gave the session its old words, and lost the ones a person had changed.
