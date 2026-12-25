@@ -443,6 +443,7 @@ test('cmod task start --clone --from forks another session into a task of the se
 test('cmod task start --clone --from takes the start of the source session\'s id, as cmod sessions does', async () => {
   const source = '5c0ffee0-0000-4000-8000-000000000002'
   const home = await backgroundHome((at) => ({ ...starterFiles(at), [`${workProject(at)}/${source}.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"${source}","cwd":${JSON.stringify(join(at, 'work'))}`) }))
+  expect((await cmodWith(home, withoutHerdrCore(home), 'sessions', 'index')).exitCode).toBe(0)
   const started = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: 'starter' }, 'task', 'start', '--title', 'Try SQL', '--clone', '--from', source.slice(0, 8), '--json', 'Rebuild this on SQL.')
 
   expect([started.stderr, (JSON.parse(started.stdout) as { readonly forkedFrom: string }).forkedFrom]).toEqual(['', source])
@@ -843,8 +844,9 @@ test('cmod task stop takes the start of a session id, as cmod sessions does, and
   const home = await backgroundHome()
   await writeFiles(home, {
     '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId, cwd: home, procStart: await procStartOf(process.pid), kind: 'bg', jobId: '1a2b3c4d' }),
-    [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${sessionId}.jsonl`]: '',
+    [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${sessionId}.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'u1', timestamp: '2026-12-09T10:00:00.000Z', cwd: home, origin: { kind: 'human' }, message: { role: 'user', content: 'Stop this' } })}\n`,
   })
+  expect((await cmodWith(home, withoutHerdrCore(home), 'sessions', 'index')).exitCode).toBe(0)
 
   const stopped = await cmodWith(home, withoutHerdrCore(home), 'task', 'stop', sessionId.slice(0, 8), '--json')
 
