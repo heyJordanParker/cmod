@@ -7,7 +7,7 @@ import type { Options, OptionValues } from './options.js'
 import { hotkeyCommand, isObject, readSteps, type Steps } from './records.js'
 import type { ModSession } from './harness.js'
 import { heldInput } from './runtime/held.js'
-import { answerCall, cmodPluginName, didNotAnswer, loadedMethod, modFinishStepsMethod, modPendingStepsMethod, noMethod, notInstalled } from './runtime/dependencies.js'
+import { answerCall, cmodPluginName, didNotAnswer, loadedMethod, closeStepMethod, drawStepMethod, modFinishStepsMethod, modPendingStepsMethod, noMethod, notInstalled, openStepsMethod, pressStepMethod } from './runtime/dependencies.js'
 import { closingContext, foldBefore, installBefore, withAnswer, type Answers, type Decide } from './runtime/before.js'
 import { permissionRoutes } from './runtime/permission-check.js'
 import type { RoutedEvent } from './runtime/hooks.js'
@@ -38,7 +38,7 @@ import { fakeSessions, type FakeSession, type FakeSessions, type MessageDraft, t
 import { listed, messageOf } from './utils/text.js'
 import { componentOf, type KindProps, type Row, type StyledAt } from './ui/styles.js'
 import { AbovePrompt, areas, BelowPrompt, Dashboard, TurnEnd as TurnEndArea, Working, type Area } from './ui/areas.js'
-import { appPlaceholder, drawWith, elementOf, forClaudeCode } from './ui/elements.js'
+import { appPlaceholder, drawWith, elementData, elementOf, forClaudeCode, Text } from './ui/elements.js'
 import { drawnParts, pagesOf, providedBy, serveParts, viewsOf } from './runtime/parts.js'
 import { serveWidgets, type Widgets } from './runtime/widgets.js'
 import { engineOf } from './runtime/engine.js'
@@ -1071,7 +1071,11 @@ function fakeDependencies(caller: string, dependencies: NonNullable<TestOptions<
     forkParent: () => null,
     updateSettings: () => null,
     [modPendingStepsMethod]: () => [],
-    [modFinishStepsMethod]: () => null,
+    [modFinishStepsMethod]: () => [],
+    [openStepsMethod]: () => [],
+    [drawStepMethod]: ({ name }: { readonly name: string }) => ({ draw: 0, tree: elementData(Text({ dimColor: true, children: `${name} needs nothing from you now.` }), () => 0) }),
+    [pressStepMethod]: () => [],
+    [closeStepMethod]: () => [],
     [loadedMethod]: ({ name }: { readonly name: string }) => name === caller || name === cmodPluginName || Object.hasOwn(dependencies, name) || sessionMods.has(name),
   }
   const apis = { [cmodPluginName]: cmod, ...dependencies } as Readonly<Record<string, Parameters<typeof answerCall>[1] | undefined>>

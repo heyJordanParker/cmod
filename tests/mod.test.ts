@@ -1764,13 +1764,13 @@ test("cmod names another mod's open setup steps to the mod that asks, and opens 
   const ask = (method: string, name: string) => tested.fire('cmod.call', { to: 'cmod', method, input: { name }, caller: 'drawer' })
 
   expect(await ask('cmod:modPendingSteps', 'demo')).toEqual({ value: ['Sign in to GitHub', 'Pick a folder'] })
-  expect(await ask('cmod:modFinishSteps', 'demo')).toEqual({ value: { view: 'cmod:install' } })
+  expect(await ask('cmod:modFinishSteps', 'demo')).toEqual({ value: [{ mod: 'demo', asks: 'step', is: 'opened' }] })
   await tested.settle()
   await shown()
   expect(tested.state.session.shown).toBe('demo/cmod:install')
   left = []
-  expect(await ask('cmod:modFinishSteps', 'demo')).toEqual({ value: null })
-  expect([await ask('cmod:modPendingSteps', 'cmod'), await ask('cmod:modFinishSteps', 'cmod')]).toEqual([{ value: [] }, { value: null }])
+  expect(await ask('cmod:modFinishSteps', 'demo')).toEqual({ value: [] })
+  expect([await ask('cmod:modPendingSteps', 'cmod'), await ask('cmod:modFinishSteps', 'cmod')]).toEqual([{ value: [] }, { value: [] }])
 })
 
 test('Settings lists the mods, marking only one that needs the person, and a press opens that mod as its own page, which All mods leaves', async () => {

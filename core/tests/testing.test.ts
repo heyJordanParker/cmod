@@ -4,7 +4,7 @@ import type { Fakes, TestCall } from '@cmodjs/core/testing.js'
 import { permissions } from '../src/jobs/permissions.js'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
-import { artifacts, BelowPrompt, board, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type ModRow, type PaneInit } from '../src/mod.js'
+import { artifacts, BelowPrompt, board, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type ModAsk, type ModRow, type PaneInit } from '../src/mod.js'
 import type { ModSession } from '../src/harness.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type TestOptions } from '../src/testing.js'
@@ -223,15 +223,64 @@ test('mods.pendingSteps and mods.finishSteps ask cmod about another mod, and a m
   faked.fakes.cmod.call = async (call) => {
     if (call.to !== 'cmod' || !['cmod:modPendingSteps', 'cmod:modFinishSteps'].includes(call.method)) return answer?.(call)
     asked.push(call)
-    return call.method === 'cmod:modPendingSteps' ? ['Sign in'] : { view: 'cmod:install' }
+    return call.method === 'cmod:modPendingSteps' ? ['Sign in'] : []
   }
 
-  expect(await unfaked.api['steps']?.()).toEqual([[], null])
-  expect(await faked.api['steps']?.()).toEqual([['Sign in'], { view: 'cmod:install' }])
+  expect(await unfaked.api['steps']?.()).toEqual([[], undefined])
+  expect(await faked.api['steps']?.()).toEqual([['Sign in'], undefined])
   expect(asked).toEqual([
     { to: 'cmod', method: 'cmod:modPendingSteps', input: { name: 'provider' } },
     { to: 'cmod', method: 'cmod:modFinishSteps', input: { name: 'provider' } },
   ])
+})
+
+test('a mod that draws the screens hears what cmod tells and what its own press raised, and places the step of another mod', async () => {
+  const heard: ModAsk[] = []
+  let step: JSX.Element | undefined
+  const screen = defineMod({
+    name: 'screen',
+    state: { memory: { drawn: 0 } },
+    setup(mod) {
+      const pane = mod.panes.add({ id: 'setup', title: 'Setup', render: (own) => (own.state.memory.drawn > 0 && step !== undefined ? step : Text({ children: 'no step' })) })
+      mods.onAsk((asked) => {
+        heard.push(asked)
+      })
+      return {
+        show: () => pane.open(),
+        open: () => mods.openSteps(),
+        draw: async () => {
+          step = await mods.drawStep('demo', { columns: 80, isFocused: true, surface: 'terminal', params: undefined })
+          mod.state.memory.drawn += 1
+        },
+      }
+    },
+  })
+  const tested = testMod(screen)
+  const settings: ModAsk = { mod: 'demo', asks: 'settings' }
+  const changed: ModAsk = { mod: 'demo', asks: 'step', is: 'changed' }
+  const asked: unknown[] = []
+  const answer = tested.fakes.cmod.call
+  tested.fakes.cmod.call = async (call) => {
+    if (call.method === 'cmod:openSteps') return (asked.push(call.input), ['demo'])
+    if (call.method === 'cmod:drawStep') return { draw: 3, tree: { $cmodElement: 'Button', props: { key: 'sign', label: 'Sign in', onPress: { $cmodHandler: 0 } } } }
+    if (call.method === 'cmod:pressStep') return (asked.push(call.input), [changed])
+    return answer?.(call)
+  }
+  await tested.start()
+  await tested.api['show']?.()
+
+  expect(await tested.api['open']?.()).toEqual(['demo'])
+  await tested.fire('cmod.call', { to: 'screen', method: 'cmod:asked', input: settings, caller: 'cmod' })
+  expect(heard).toEqual([settings])
+
+  await tested.api['draw']?.()
+  await tested.shown.pane.press('demo/cmod:install:sign')
+  await tested.settle()
+
+  expect(asked).toEqual([{ hearsAsks: true }, { name: 'demo', press: { draw: 3, handler: 0, args: [expect.objectContaining({ element: 'demo/cmod:install:sign' })] } }])
+  expect(heard).toEqual([settings, changed])
+  const told = tested.calls.flatMap((call) => (call.call === 'cmod.call' ? [call.args[0] as { method: string; input: { parts?: { hearsAsks?: true } } }] : [])).filter((call) => call.method === 'cmod:partsChanged')
+  expect(told.at(-1)?.input.parts?.hearsAsks).toBe(true)
 })
 
 test('mods.list reads every mod for the folder of its session, and mods.onChange hears one change', async () => {

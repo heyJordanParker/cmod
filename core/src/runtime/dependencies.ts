@@ -10,6 +10,10 @@ export { cmodPluginName } from '../records.js'
 export const loadedMethod = 'cmod:isLoaded'
 export const modPendingStepsMethod = 'cmod:modPendingSteps'
 export const modFinishStepsMethod = 'cmod:modFinishSteps'
+export const openStepsMethod = 'cmod:openSteps'
+export const drawStepMethod = 'cmod:drawStep'
+export const pressStepMethod = 'cmod:pressStep'
+export const closeStepMethod = 'cmod:closeStep'
 
 export async function answerCall(name: string, api: { readonly [method: string]: (input: never) => unknown }, e: EventInput<'cmod.call'>): Promise<EventAnswer<'cmod.call'>> {
   const method = Object.hasOwn(api, e.method) ? api[e.method] : undefined

@@ -1,6 +1,6 @@
 import type { RenderComponent, RenderElement } from '../ui/types.js'
-import type { Surface } from '../mod.js'
-import { isObject } from '../records.js'
+import type { ModAsk, Surface } from '../mod.js'
+import { finishStepsMethod, isObject } from '../records.js'
 import type { TurnData } from '../session/conversation.js'
 import { Dashboard, TurnEnd, type Area } from '../ui/areas.js'
 import { appPlaceholder, Box, elementData, elementOf, Markdown, markdownText, Text, withMarkdownDrawn, type Handler, type MarkdownProps } from '../ui/elements.js'
@@ -8,7 +8,8 @@ import { resourceHost, type AppRef } from '../ui/resources.js'
 import type { StyledAt } from '../ui/styles.js'
 import { listed, messageOf } from '../utils/text.js'
 import type { ModSession, Timer } from '../harness.js'
-import { cmodPluginName, isNotInstalled, isStillInstalling, isUnanswered } from './dependencies.js'
+import { closeStepMethod, cmodPluginName, drawStepMethod, isNotInstalled, isStillInstalling, isUnanswered, modFinishStepsMethod, openStepsMethod, pressStepMethod } from './dependencies.js'
+import { installView } from './installer.js'
 import { insideData, refusal } from './drawing-rules.js'
 import { styleInterface, uiParts, type Implementation } from './interfaces.js'
 import type { Router } from './router.js'
@@ -212,6 +213,7 @@ export type Parts = {
   touch(): void
   revealed(mod: string, id: string): boolean
   tell(mod: string, shown: ShownParts): void
+  steps(method: string, input: unknown, caller: string): Promise<unknown> | undefined
   apply(listener: PartApply): void
   browse(listener: (mod: string, id: string) => string | undefined): void
   onStart(listener: (mod: string) => void): void
@@ -290,9 +292,10 @@ export function serveParts({
   let isTouched = true
   let isActive = true
   let resting: Timer | undefined
+  const nothingShown: ShownParts = { open: [], shown: null, isFocused: false }
+  const shownTo = (mod: string, shown: ShownParts): ShownParts => ({ ...shown, inApps: inApps.get(mod) ?? [], isActive, isVisible: canSee })
   const tellShown = (mod: string) => {
-    const shown: ShownParts = { ...(shownBy.get(mod) ?? { open: [], shown: null, isFocused: false }), inApps: inApps.get(mod) ?? [], isActive, isVisible: canSee }
-    void claude.cmod.call({ to: mod, method: partMethods.shown, input: plain(shown) }).catch((error: unknown) => claude.ui.warn(`pages:shown:${mod}`, `cmod: ${mod} did not hear which of its views and pages show: ${messageOf(error)}`))
+    void claude.cmod.call({ to: mod, method: partMethods.shown, input: plain(shownTo(mod, shownBy.get(mod) ?? nothingShown)) }).catch((error: unknown) => claude.ui.warn(`pages:shown:${mod}`, `cmod: ${mod} did not hear which of its views and pages show: ${messageOf(error)}`))
   }
   let wasTold = { isActive: true, isVisible: true }
   const settleActive = () => {
@@ -352,6 +355,8 @@ export function serveParts({
   router.add('ui.press', (e, next) => wrapped(() => next(e)))
 
   const declare = (mod: string, listing: unknown) => {
+    if (isObject(listing) && listing['hearsAsks'] === true) askListeners.add(mod)
+    else askListeners.delete(mod)
     const before = declared.get(mod)
     const after = partsOf(mod, listing)
     declared.set(mod, after)
@@ -427,8 +432,79 @@ export function serveParts({
     return true
   }
 
-  const update = (mod: string, { parts: listing, redraw, changed, isPaced, resources, requests, isAsked, isStart }: PartsUpdate) => {
+  const openSteps = new Set<string>()
+  const askListeners = new Set<string>()
+  const heldAsks = new Map<string, ModAsk[]>()
+  const stepAsk = (mod: string, is: 'opened' | 'changed' | 'closed'): ModAsk => ({ mod, asks: 'step', is })
+  const showsStep = (shown: ShownParts) => shown.open.some((each) => each.id === installView)
+
+  const asksOf = (mod: string, { requests = [], changed }: PartsUpdate): readonly ModAsk[] => {
+    const asks = requests.flatMap((request): ModAsk[] => {
+      if ('settings' in request) return [{ mod, asks: 'settings' }]
+      if ('open' in request && request.open === installView) {
+        openSteps.add(mod)
+        return [stepAsk(mod, 'opened')]
+      }
+      return 'close' in request && request.close === installView && openSteps.delete(mod) ? [stepAsk(mod, 'closed')] : []
+    })
+    const isRedrawn = changed?.includes(installView) === true && openSteps.has(mod) && !asks.some((each) => each.asks === 'step')
+    return isRedrawn ? [...asks, stepAsk(mod, 'changed')] : asks
+  }
+
+  const tellAsk = (listener: string, asked: ModAsk) =>
+    claude.cmod.call({ to: listener, method: partMethods.asked, input: asked }).catch((error: unknown) => {
+      if (isNotInstalled(listener, error)) askListeners.delete(listener)
+      else if (!isStillInstalling(listener, error)) claude.ui.warn(`asks:${listener}`, `cmod: ${listener} did not hear what ${asked.mod} asked: ${messageOf(error)}`)
+    })
+
+  const tellAsks = (asks: readonly ModAsk[]) => {
+    if (asks.length === 0) return
+    for (const held of heldAsks.values()) held.push(...asks)
+    for (const listener of askListeners) if (!heldAsks.has(listener)) claude.clock.after(0, () => asks.forEach((asked) => void tellAsk(listener, asked)))
+  }
+
+  const answeringAsks = async (caller: string, run: () => Promise<unknown>) => {
+    const asks: ModAsk[] = []
+    heldAsks.set(caller, asks)
+    try {
+      await run()
+    } finally {
+      heldAsks.delete(caller)
+    }
+    return asks
+  }
+
+  const closeStep = async (mod: string) => {
+    if (!openSteps.has(mod)) return
+    const shown = shownBy.get(mod) ?? nothingShown
+    const others = shown.open.filter((each) => each.id !== installView)
+    for (const open of [[...others, { id: installView, params: undefined }], others]) await claude.cmod.call({ to: mod, method: partMethods.shown, input: plain(shownTo(mod, { ...shown, open })) })
+    update(mod, { requests: [{ close: installView }] })
+  }
+
+  const finishSteps = async (mod: string) => {
+    if (mod === cmodPluginName) return
+    const opened = await claude.cmod.call({ to: mod, method: finishStepsMethod, input: null })
+    if (isObject(opened)) update(mod, opened)
+  }
+
+  const steps: Parts['steps'] = (method, input, caller) => {
+    const { name, props, press: pressed, hearsAsks } = (isObject(input) ? input : {}) as { readonly name: string; readonly props?: Readonly<Record<string, unknown>>; readonly press: PartPress; readonly hearsAsks?: boolean }
+    if (method === openStepsMethod) {
+      if (hearsAsks === true) askListeners.add(caller)
+      return Promise.resolve([...openSteps])
+    }
+    if (method === drawStepMethod) return claude.cmod.call({ to: name, method: partMethods.draw, input: { ...props, page: installView } })
+    if (method === pressStepMethod) return answeringAsks(caller, () => press(name, pressed))
+    if (method === modFinishStepsMethod) return answeringAsks(caller, () => finishSteps(name))
+    if (method === closeStepMethod) return answeringAsks(caller, () => closeStep(name))
+    return undefined
+  }
+
+  const update = (mod: string, listed: PartsUpdate): boolean => {
+    const { parts: listing, redraw, changed, isPaced, resources, requests, isAsked, isStart } = listed
     if (isStart === true) started(mod)
+    tellAsks(asksOf(mod, listed))
     if (requests !== undefined && requests.length > 0) touch()
     for (const uri of resources ?? []) tellUi('Change', { part: 'resources', uri })
     if (listing !== undefined) declare(mod, listing)
@@ -655,9 +731,12 @@ export function serveParts({
     touch,
     revealed,
     tell(mod, shown) {
+      const wasShowingStep = showsStep(shownBy.get(mod) ?? nothingShown)
       shownBy.set(mod, shown)
       tellShown(mod)
+      if (wasShowingStep && !showsStep(shown) && openSteps.delete(mod)) tellAsks([stepAsk(mod, 'closed')])
     },
+    steps,
     apply(listener) {
       applyTo = listener
     },

@@ -1,14 +1,13 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { agents, defineMod, device, fs, longestMs, messageOf, mods, process, Prompt, provide, providers, roles, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
-import { buildFailuresPath, cmodPluginName, finishStepsMethod, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pendingStepsMethod, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
+import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pendingStepsMethod, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/held.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
-import { isNotInstalled, isStillInstalling, isUnanswered, loadedMethod, modFinishStepsMethod, modPendingStepsMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
-import { installView } from '../node_modules/@cmodjs/core/runtime/installer.js'
+import { isNotInstalled, isStillInstalling, isUnanswered, loadedMethod, modPendingStepsMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import type { Parts } from '../node_modules/@cmodjs/core/runtime/parts.js'
-import { partMethods, type PartList, type PartsUpdate } from '../node_modules/@cmodjs/core/runtime/ui.js'
+import { partMethods, type PartList } from '../node_modules/@cmodjs/core/runtime/ui.js'
 import { MissingMachineId } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { deviceNote } from '../node_modules/@cmodjs/core/session/context/turn/device.js'
 import { startedMetadata, type SessionData } from '../node_modules/@cmodjs/core/session/conversation.js'
@@ -775,14 +774,6 @@ export const cmodPlugin = defineMod({
             throw error
           },
         )
-      },
-      async [modFinishStepsMethod](input: { readonly name?: unknown }) {
-        const name = namedIn(input, modFinishStepsMethod)
-        if (name === mod.name) return null
-        const opened = await claude.cmod.call({ to: name, method: finishStepsMethod, input: null })
-        if (!isObject(opened)) return null
-        parts?.update(name, opened)
-        return (opened as PartsUpdate).requests?.some((request) => 'open' in request && request.open === installView) ? { view: installView } : null
       },
       async [loadedMethod](input: { readonly name?: unknown }) {
         const name = namedIn(input, loadedMethod)
