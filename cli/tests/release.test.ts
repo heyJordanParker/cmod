@@ -285,8 +285,9 @@ test.concurrent('a session started by one that ends works on through its turn an
 
   await end('planner')
   const inTurn = [existsSync(ownedFile(home)), [...asked]]
-  await fakeSession(home, 'owned', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
+  // Told before the program records itself idle, so no pass reads it idle with no background work.
   await owned.request('$/status', { session: 'owned', status: 'idle', hasBackgroundWork: true })
+  await fakeSession(home, 'owned', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
   await cmod(home, 'sessions', 'list', '--running', '--json')
   const inBackground = existsSync(ownedFile(home))
   // Its command finishing starts a turn of its own, which is no message to it.
@@ -907,3 +908,28 @@ test.concurrent('cmod sessions take ends with 0 and prints nothing with no cmod 
   for (const each of [...takes, serving]) each.child.kill()
   await Promise.all(takes.map((each) => each.done))
 }, spawningTestLimitMs)
+
+test.concurrent('a session started by one that ends stays open once a person prompts it, and one nobody prompted still ends', async () => {
+  const { home, pluginOf, starts, stopped, end, close } = await startedSessions()
+  await fakeSession(home, 'other', { status: 'running', startedAt: new Date(Date.now() - 5_000).toISOString() })
+  await pluginOf('planner')
+  await pluginOf('lead')
+  const owned = await pluginOf('owned')
+  const other = await pluginOf('other')
+  await owned.request('$/status', { session: 'owned', status: 'busy' })
+  await other.request('$/status', { session: 'other', status: 'busy' })
+  await starts('planner', 'owned')
+  await starts('lead', 'other')
+  await end('planner')
+  await end('lead')
+
+  await owned.request('$/status', { session: 'owned', status: 'busy', askedTimes: 1 })
+  await owned.request('$/status', { session: 'owned', status: 'idle', askedTimes: 1 })
+  await fakeSession(home, 'owned', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
+  await other.request('$/status', { session: 'other', status: 'idle' })
+  await fakeSession(home, 'other', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
+  await stopped('other')
+  await close()
+
+  expect({ owned: existsSync(ownedFile(home)), end: endOf(home, 'owned') }).toEqual({ owned: true, end: { endReason: null, endedBy: null, exitCode: null, exitSignal: null } })
+})

@@ -1003,8 +1003,8 @@ export function routeSessions({
   readonly onStuck?: (mail: Mail) => Promise<void>
   readonly onTurn?: (session: SessionId, change: 'ended' | 'status', isTurnOpen?: boolean) => void
   readonly onAnswering?: (session: SessionId, unsent: readonly string[]) => void
-  /** Says a turn of the session starts, and whether a message sent to it starts that turn. */
-  readonly onPrompt?: (session: SessionId, isSent: boolean) => void
+  /** Says a turn of the session starts, and whether a message, a person, or another session asks for it. */
+  readonly onPrompt?: (session: SessionId, isAsked: boolean) => void
   readonly onFilesWatched?: () => void | Promise<void>
   readonly onHandedToHook?: (session: SessionId) => void
   readonly cursors?: CursorStore
@@ -3304,6 +3304,7 @@ export function routeSessions({
         registrations.set(connection, { ...registration, told, toldAt: isMoved ? now() : registration.toldAt })
         if (told.status !== undefined && told.status !== 'ready' && registration.told.status !== told.status && (registration.told.status === undefined || registration.told.status === 'ready')) prompted.delete(registration.session)
         if (registration.told.status === 'ready' && told.status !== undefined && told.status !== 'ready') onPrompt(registration.session, false)
+        if (told.askedTimes !== undefined && told.askedTimes !== registration.told.askedTimes) onPrompt(registration.session, true)
         statusHeardAt.set(registration.session, heardAt)
         if (told.status !== undefined && told.status !== registration.told.status) await computer.moveSession(registration.session, { isTurnOpen: told.status !== 'ready' })
         if (isMoved && told.status === 'waiting') await computer.readQuestion(registration.session)

@@ -383,6 +383,24 @@ test('messages that waited for a restart asked for during a turn enter neither b
   expect(plugin.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
 })
 
+test('a session tells cmod serve each time a person or another session prompts it, and not when its own command ends, so a session that waits to rest stays open for a person', async () => {
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  const told: (number | undefined)[] = []
+  const spy: FakeServe['fetch'] = (url, init) => {
+    const sent = init?.body === undefined ? [] : ([JSON.parse(String(init.body))] as unknown[]).flat() as { readonly method?: string; readonly params?: { readonly askedTimes?: number } }[]
+    for (const { method, params } of sent) if (method === '$/status') told.push(params?.askedTimes)
+    return serve.fetch(url, init)
+  }
+  const plugin = await connected({ ...serve, fetch: spy }, 'test-session')
+  const prompt = async (kind: string) => {
+    await plugin.router.dispatch('prompt.submit', { text: 'Go on', origin: { kind }, wait: false } as never, async () => ({ text: 'Go on' }))
+    await settled(plugin)
+    return told.at(-1)
+  }
+
+  expect([await prompt('composer'), await prompt('task-notification'), await prompt('peer-send-message')]).toEqual([1, 1, 2])
+})
+
 test("a compaction a mod's beforeContextEnd refused sends no prompt that the conversation was compacted, and reports the refusal to the Log", async () => {
   const plugin = await connected(fakeServe(() => ({}), { device: async () => testDevice }), 'test-session')
   plugin.fake.fakes.harness.compact = async () => plugin.router.dispatch('session.compact', { trigger: 'manual', messages: [] } as never, async () => ({ skip: 'totalrecall: its program is unreachable' }))
