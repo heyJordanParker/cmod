@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
-import { open, rm } from 'node:fs/promises'
+import { mkdir, open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cmod, cmodWith, deleteTemporaryHomes, killProgramsIn, runningIn, temporaryHome } from './cmod.js'
+import { capture } from '../src/process.js'
+import { cmod, cmodWith, deleteTemporaryHomes, killProgramsIn, runningIn, startCmod, temporaryHome } from './cmod.js'
 
 afterAll(deleteTemporaryHomes)
 
@@ -49,6 +50,23 @@ test('a cmod serve that has not taken its lock yet ends with its killed test run
     await cleanedUp()
 
     expect(performance.now() - killedAt).toBeLessThan(5000)
+    expect(await leftOf(home)).toEqual({ processes: [], hasHome: false })
+  } finally {
+    await removeRun(home)
+    await pipe.close()
+  }
+}, 40_000)
+
+test('the end of a test file ends a cmod serve that has not taken its lock yet', async () => {
+  const home = await temporaryHome()
+  const lock = join(home, '.local/share/cmod/serve.lock')
+  await mkdir(lock, { recursive: true })
+  await capture(['mkfifo', join(lock, '999999999')])
+  startCmod(home, 'list', '--json')
+  const pipe = await open(join(lock, '999999999'), 'w')
+  try {
+    await deleteTemporaryHomes()
+
     expect(await leftOf(home)).toEqual({ processes: [], hasHome: false })
   } finally {
     await removeRun(home)

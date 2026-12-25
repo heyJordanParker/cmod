@@ -29,9 +29,10 @@ export const cmodOfStep = 'cmod=$PPID; [ "$(ps -o comm= -p $cmod)" = sh ] && cmo
 export async function deleteTemporaryHomes(): Promise<void> {
   const made = homes.splice(0)
   await Promise.all(started.splice(0).map((stop) => stop()))
-  await endServesIn(made)
+  const ended = new Set<string>()
+  if (made.length > 0) endCmodRuns(await runningIn(made), ended)
   await Promise.all(made.map(stopFakeService))
-  const left = await stopLeftIn(made)
+  const left = await stopLeftIn(made, ended)
   for (const home of made) await removeTemporary(home)
   if (left.length > 0) throw new Error(`These processes still ran in a test home after their tests ended, so cmod's tests killed them:\n${left.join('\n')}`)
 }
@@ -48,44 +49,38 @@ export async function runningIn(made: readonly string[]): Promise<string[]> {
   return (await processLines('-ax')).filter((line) => ofHomes.has(pidOf(line)))
 }
 
-// A cmod command that found no serve started one, which outlives it, so the test ends it before the programs it started.
-async function endServesIn(made: readonly string[]): Promise<void> {
-  for (const home of made) {
-    for (const holder of await readdir(join(storeFolder({ HOME: home }), 'serve.lock')).catch(ifMissing([]))) {
-      try {
-        process.kill(Number(holder), 'SIGTERM')
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
-      }
-    }
-  }
-}
-
-function killLines(lines: readonly string[]): void {
+function signalLines(lines: readonly string[], signal: NodeJS.Signals): void {
   for (const line of lines) {
     try {
-      process.kill(Number(line.split(' ')[0]), 'SIGKILL')
+      process.kill(Number(pidOf(line)), signal)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
     }
   }
 }
 
-// A cmod serve that was killed leaves the programs it started to end themselves, which takes about 3 s, so a test that kills one ends them itself.
-export async function killProgramsIn(home: string): Promise<void> {
-  killLines(await runningIn([home]))
+function endCmodRuns(lines: readonly string[], ended: Set<string>): void {
+  const found = lines.filter((line) => / (serve|update \S+)$/.test(line) && !ended.has(pidOf(line)))
+  for (const line of found) ended.add(pidOf(line))
+  signalLines(found, 'SIGTERM')
 }
 
-async function stopLeftIn(made: readonly string[]): Promise<string[]> {
+// A cmod serve that was killed leaves the programs it started to end themselves, which takes about 3 s, so a test that kills one ends them itself.
+export async function killProgramsIn(home: string): Promise<void> {
+  signalLines(await runningIn([home]), 'SIGKILL')
+}
+
+async function stopLeftIn(made: readonly string[], ended: Set<string>): Promise<string[]> {
   if (made.length === 0) return []
   const until = Date.now() + exitGraceMs
   let left = await runningIn(made)
   while (left.length > 0 && Date.now() < until) {
+    endCmodRuns(left, ended)
     await Bun.sleep(100)
     left = await runningIn(made)
   }
   const named = await Promise.all(left.map(async (line) => `${line}\n  its parent: ${(await capture(['/bin/sh', '-c', `ps -o pid=,command= -p $(ps -o ppid= -p ${line.split(' ')[0]})`])).stdout.trim()}`))
-  killLines(left)
+  signalLines(left, 'SIGKILL')
   return named
 }
 
