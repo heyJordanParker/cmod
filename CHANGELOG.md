@@ -27,6 +27,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- On a new computer, sessions no longer wait 30 s before their answer and then reach no other session. cmod's service now takes the place of a `cmod serve` a command started.
 - `claude -p` no longer stays open after its answer while cmod waits on its server or lists its Log. A session reads the Log only once Settings show it.
 - A read for the messages after one no longer brings back earlier ones, so History shows each command of a running turn once.
 - A session on another device can be compacted, restarted, forked, and moved, and its commands read, on a computer where another mod provides sessions, such as anyhost. Each failed with `This program answers no cmod/Sessions.<name>`.

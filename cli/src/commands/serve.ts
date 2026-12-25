@@ -9,6 +9,7 @@ import { longestPollMs, rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { listenersSocket, otlpSocket, passConnections, socketsPassedTo } from '../activation.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
+import { endServe } from '../harness-client.js'
 import { labelRunners, removeHerdrMod } from '../herdr.js'
 import { openIndex } from '../history.js'
 import { lateSource } from '../source.js'
@@ -182,7 +183,7 @@ export async function serve(): Promise<number> {
   const listeners = passedSockets.find(({ name }) => name === listenersSocket)?.fd
   const isInherited = listeners !== undefined
   const lock = join(store, 'serve.lock')
-  await using held = await takeLock(lock, AbortSignal.abort())
+  await using held = (await takeLock(lock, AbortSignal.abort())) ?? (isInherited ? await endServe(store).then(() => takeLock(lock, AbortSignal.abort())) : undefined)
   if (held === undefined) {
     process.stderr.write(`cmod serve: process ${(await readdir(lock).catch(ifMissing([]))).join(', ')} already serves ${store}, and one cmod serve serves every session of this computer.\n`)
     return 1
