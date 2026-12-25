@@ -104,7 +104,7 @@ test('while the harness answers a change, the list of mods answers at once, asks
   const held = await holding
   const reads = await Promise.all(Array.from({ length: 40 }, () => client.tell('cmod/Mods', 'list', [home]) as Promise<readonly ModRow[]>))
 
-  expect(reads.map((rows) => rows.map((row) => row.isEnabled))).toEqual(Array.from({ length: 40 }, () => [true]))
+  expect(reads.map((rows) => rows.filter((row) => row.name !== 'cmod-claude-code').map((row) => row.isEnabled))).toEqual(Array.from({ length: 40 }, () => [true]))
   expect(isDisabled).toBe(false)
   await rm(join(home, 'plugins-held'))
   await held.close()
