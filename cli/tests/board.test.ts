@@ -1325,18 +1325,20 @@ test('a Board kept in files by an older cmod is read into its database once, wit
   expect(await repliesOf(again.board, root.id)).toEqual(['on it'])
 })
 
-test('cmod board takes the start of a session id in a wake label, as cmod sessions does, and labels the thread with the whole id', async () => {
+test('cmod board takes the start of a session id in a wake label, also of a session cmod serve has not read yet, as cmod sessions does, and labels the thread with the whole id', async () => {
   const home = await temporaryHome()
   const id = '7e57ab1e-0000-4000-8000-000000000003'
-  await writeFiles(home, { [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${id}.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'u1', timestamp: '2026-12-09T10:00:00.000Z', cwd: home, origin: { kind: 'human' }, message: { role: 'user', content: 'Review the fix' } })}\n` })
   const serving = startCmodWith(home, { PATH: `${join(home, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin` }, 'serve')
   await serving.firstLine()
+  await cmod(home, 'sessions', 'list', '--every-project')
+  await writeFiles(home, { [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${id}.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'u1', timestamp: '2026-12-09T10:00:00.000Z', cwd: home, origin: { kind: 'human' }, message: { role: 'user', content: 'Review the fix' } })}\n` })
 
   const posted = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: lead }, 'board', 'post', 'work', 'review the fix', '--label', `wake=${id.slice(0, 8)}`, '--json')
   serving.child.kill()
   await serving.child.exited
 
-  expect([posted.stderr, (JSON.parse(posted.stdout) as BoardMessage).labels]).toEqual(['', { wake: id }])
+  expect([posted.stderr, posted.exitCode]).toEqual(['', 0])
+  expect((JSON.parse(posted.stdout) as BoardMessage).labels).toEqual({ wake: id })
 })
 
 test("a claim another session of the same agent made is released, completed, and blocked from any session, since the Board records the claim for the agent and not for a session", async () => {
