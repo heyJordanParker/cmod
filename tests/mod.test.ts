@@ -1576,8 +1576,7 @@ test('History reads only the messages after the last one it holds when the conve
   const last = indexedConversation.messages['main']?.at(-1) as { readonly id: string }
   const main = asked.filter((options) => options['task'] === undefined)
   expect(main.slice(0, 1).map((options) => options['after'])).toEqual([undefined])
-  expect(main.slice(1).map((options) => options['after'])).toEqual(main.slice(1).map(() => last.id))
-  expect(main.length).toBeGreaterThan(1)
+  expect(new Set(main.slice(1).map((options) => options['after']))).toEqual(new Set([last.id, 'prompt-add-a-regression-test']))
   expect(after).toContain('add a regression test')
   expect(before.split('Read src/auth.ts').length).toBe(2)
   expect(after.split('Read src/auth.ts').length).toBe(2)
@@ -2114,7 +2113,7 @@ test("a read of this session's newest messages and turns answers from memory, an
 test('the cmod plugin keeps only the newest 200 messages of its session in memory, and reads older ones from cmod serve', async () => {
   const { tested } = cmodAnswering({})
   const asked: string[] = []
-  tested.fakes.serve.read = (_id, part) => (part === 'state' ? null : (asked.push(part), []))
+  tested.fakes.serve.read = (_id, part, options) => (part === 'state' ? null : (asked.push(part), options['after'] === 'prompt-prompt-0' ? [{ id: 'prompt-prompt-1' }] : []))
   await tested.start()
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
   for (let index = 0; index < 201; index += 1) await prompt(tested, `prompt ${index}`)
@@ -2124,7 +2123,7 @@ test('the cmod plugin keeps only the newest 200 messages of its session in memor
   expect((await read({ last: 200 })).map((message) => message.text)).toEqual(Array.from({ length: 200 }, (_, index) => `prompt ${index + 1}`))
   expect(asked).toEqual([])
 
-  await read({ after: 'prompt-prompt 0' })
+  await read({ after: 'prompt-prompt-0' })
 
   expect(asked).toEqual(['messages'])
 }, 30_000)

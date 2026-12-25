@@ -3254,7 +3254,7 @@ async function heldByStub(answers: Readonly<Record<string, (params: unknown) => 
   const client = createSessionsClient({ name: 'demo', claude: demo.claude, report: () => {} })
   client.follow({ id: SessionId.parse('test-session'), title: '', project: '/work/app', cwd: '/work/app', model: 'test-model', startedAt: '', harness: claudeCodeHarness, isHeadless: false, metadata: {} })
   const rows = () => fake.calls.filter((call) => call.call === 'session.append').map((call) => sessionMetadataOf((call.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text ?? ''))
-  return { fake, served, sessions: client.sessions, asked, rows, holder: () => holder, close: () => routes.close() }
+  return { fake, router, served, sessions: client.sessions, asked, rows, holder: () => holder, close: () => routes.close() }
 }
 
 async function modsOfOneSession(source: 'startup' | 'resume', configure: (cmod: FakeClaude) => void = () => undefined, names: readonly string[] = ['first', 'second']) {
@@ -4386,4 +4386,77 @@ test('a refused compaction moves no context', async () => {
 
   expect((await sessions.current.context()).number).toBe(1)
   expect(ended).toEqual([])
+})
+
+type ReadHistory = (savedAfter: unknown, append: (...ids: string[]) => Promise<void>) => Promise<readonly string[]>
+
+async function historyOf(saved: ReadHistory) {
+  let append: (...ids: string[]) => Promise<void> = async () => undefined
+  const plugin = await heldByStub({
+    [`${sessionsInterface}.read`]: async (params) => {
+      const [, , options] = params as [string, string, { readonly after?: string }]
+      return (await saved(options.after, append)).map((id) => ({ id }))
+    },
+  })
+  append = async (...ids) => {
+    for (const id of ids) {
+      const row = { uuid: id, door: 'response', origin: { kind: 'composer' }, message: { type: 'assistant', content: [{ type: 'text', text: id }] } }
+      await plugin.router.dispatch('session.append', row as never, async () => row as never)
+    }
+    await settled({ fake: plugin.fake })
+  }
+  const after = async (id?: string) => {
+    const answer = await plugin.served.answer({ to: 'cmod', method: conversationMethods.messages, input: { session: 'test-session', ...(id === undefined ? {} : { after: id }) }, caller: 'demo' })
+    return (answer as { readonly value: readonly { readonly id: string }[] }).value.map((message) => message.id)
+  }
+  return { append, after, close: plugin.close }
+}
+
+test('a read after a message the session does not hold live gets only the messages after it', async () => {
+  const history = await historyOf(async (savedAfter) => (savedAfter === 'named' ? ['later'] : []))
+  await history.append('prompt', 'reply', 'later')
+
+  expect(await history.after('named')).toEqual(['later'])
+  history.close()
+})
+
+test('a message saved while the first read waits stays in its place, and the next read does not give it again', async () => {
+  let isFirst = true
+  const history = await historyOf(async (_savedAfter, append) => {
+    if (!isFirst) return []
+    isFirst = false
+    await append('first-command', 'second-command')
+    return ['prompt', 'first-command', 'second-command']
+  })
+  await history.append('prompt')
+
+  const first = await history.after()
+  const next = await history.after(first.at(-1))
+
+  expect({ first, next }).toEqual({ first: ['prompt', 'first-command', 'second-command'], next: [] })
+  history.close()
+})
+
+test('a read after the newest saved message, which is not live, gets only the live messages after it', async () => {
+  const history = await historyOf(async (savedAfter) => (savedAfter === 'prompt' ? ['reply', 'named'] : []))
+  await history.append('prompt', 'reply', 'fresh')
+
+  expect(await history.after('named')).toEqual(['fresh'])
+  history.close()
+})
+
+test('a read after a message older than every live one gets the saved ones after it and every live one, in order', async () => {
+  const history = await historyOf(async (savedAfter) => (savedAfter === 'old' ? ['older'] : savedAfter === 'prompt' ? ['reply'] : []))
+  await history.append('prompt', 'reply')
+
+  expect(await history.after('old')).toEqual(['older', 'prompt', 'reply'])
+  history.close()
+})
+
+test('a live message that is never saved keeps its place between the two around it', async () => {
+  const history = await historyOf(async () => ['earlier', 'prompt', 'reply'])
+  await history.append('prompt', 'unsaved', 'reply')
+
+  expect(await history.after()).toEqual(['earlier', 'prompt', 'unsaved', 'reply'])
+  history.close()
 })

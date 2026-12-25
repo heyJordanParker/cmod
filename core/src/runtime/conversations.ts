@@ -1546,8 +1546,28 @@ export function serveConversations({
   }
 
   const merged = <Item>(saved: readonly Item[], kept: readonly Item[], key: (item: Item) => string): Item[] => {
-    const keptKeys = new Set(kept.map(key))
-    return [...saved.filter((item) => !keptKeys.has(key(item))), ...kept]
+    const live = new Map(kept.map((item) => [key(item), item]))
+    const savedKeys = new Set(saved.map(key))
+    const leading: Item[] = []
+    const following = new Map<string, Item[]>()
+    let group = leading
+    let firstShared: string | undefined
+    for (const item of kept) {
+      const id = key(item)
+      if (!savedKeys.has(id)) {
+        group.push(item)
+        continue
+      }
+      firstShared ??= id
+      group = []
+      following.set(id, group)
+    }
+    const ordered = saved.flatMap((item) => {
+      const id = key(item)
+      const held = live.get(id)
+      return held === undefined ? [item] : [...(id === firstShared ? leading : []), held, ...(following.get(id) ?? [])]
+    })
+    return firstShared === undefined ? [...ordered, ...leading] : ordered
   }
 
   const liveTurns = (task: unknown): TurnData[] => {
@@ -1638,19 +1658,35 @@ export function serveConversations({
     async [conversationMethods.messages](request) {
       const id = String(request['session'])
       const options = fields(request, ['turn', 'task', 'after', 'limit', 'last', 'around', 'surrounding', 'reader'])
-      const saved = async () => {
-        if (['limit', 'last', 'around'].some((key) => options[key] !== undefined)) return read<Message[]>(id, 'messages', options)
+      const saved = async (asked: Request) => {
+        if (['limit', 'last', 'around'].some((key) => asked[key] !== undefined)) return read<Message[]>(id, 'messages', asked)
         const messages: Message[] = []
-        for await (const page of messagePages((asked) => read<Message[]>(id, 'messages', asked), options)) messages.push(...page)
+        for await (const page of messagePages((paged) => read<Message[]>(id, 'messages', paged), asked)) messages.push(...page)
         return messages
       }
-      if (id !== session || request['around'] !== undefined || request['limit'] !== undefined) return saved()
+      if (id !== session || request['around'] !== undefined || request['limit'] !== undefined) return saved(options)
       await starting
       const fits = (message: Message) => (request['turn'] === undefined || message.turn === request['turn']) && message.task === request['task']
-      const after = typeof request['after'] === 'string' ? live.findIndex((message) => message.id === request['after']) : -1
-      const kept = live.slice(after + 1).filter(fits)
-      if (after >= 0 || isHeld(kept, request['last'])) return lastOf(kept, request['last'])
-      return lastOf(merged(await saved(), kept, (message) => message.id), request['last'])
+      const named = typeof request['after'] === 'string' ? request['after'] : undefined
+      const at = named === undefined ? -1 : live.findIndex((message) => message.id === named)
+      const sinceNamed = live.slice(at + 1).filter(fits)
+      if (at >= 0 || (named === undefined && isHeld(sinceNamed, request['last']))) return lastOf(sinceNamed, request['last'])
+      const older = await saved(options)
+      const kept = live.filter(fits)
+      const key = (message: Message) => message.id
+      const oldest = kept[0]
+      if (named === undefined || oldest === undefined) return lastOf(merged(older, kept, key), request['last'])
+      const liveAfterNamed = async () => {
+        const olderKeys = new Set(older.map(key))
+        const shared = kept.findIndex((message) => olderKeys.has(message.id))
+        if (shared >= 0) return kept.slice(shared)
+        const sinceOldest = await saved({ ...fields(request, ['turn', 'task', 'reader']), after: oldest.id })
+        const found = sinceOldest.findIndex((message) => message.id === named)
+        if (found < 0) return kept
+        const before = new Set([oldest, ...sinceOldest.slice(0, found)].map(key))
+        return kept.slice(kept.findLastIndex((message) => before.has(message.id)) + 1)
+      }
+      return lastOf(merged(older, await liveAfterNamed(), key), request['last'])
     },
     async [conversationMethods.turns](request) {
       const id = String(request['session'])
