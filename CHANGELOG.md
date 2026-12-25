@@ -11,6 +11,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `mods.pendingSteps` and `mods.finishSteps` read a running mod's open setup steps and open the first of them.
 - A mod in a session calls `cmod:screens` to read that cmod draws its screens, where you put each widget, and the tabs that session's Sidebar has open.
 
+### Changed
+
+- A session's `lastAt` is the time of the last thing said or done in it, where the index took the time of any row of its file. A session whose file gained only an attachment row no longer moves up `cmod sessions list`.
+
 ### Fixed
 
 - Opening a session whose conversation is gone from the computer it last ran on says so, where the error named that computer as if the session ran there.
