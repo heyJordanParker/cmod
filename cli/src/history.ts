@@ -498,9 +498,10 @@ export function readSession(history: History, session: SessionId, deadline = Num
   const { catalog } = history
   let isChanged = false
   for (;;) {
-    const before = catalog.query<{ cursor: string | null }, [string]>('select cursor from sessions where id = ?').get(session)
+    const before = catalog.query<{ cursor: string | null; is_rebuilding: number }, [string]>('select cursor, is_rebuilding from sessions where id = ?').get(session)
     const page = history.source.changes(session, before?.cursor ?? null)
-    if (before === null || page.cursor !== before.cursor) {
+    // The last page of a read can hold nothing new and keep its cursor, and it still ends the read.
+    if (before === null || page.cursor !== before.cursor || (page.isLast && before.is_rebuilding === 1)) {
       isChanged = applyPage(history, session, page, revision, before?.cursor ?? null) || isChanged
     } else if (revision !== undefined) catalog.query('update sessions set revision = ? where id = ?').run(revision, session)
     if (page.isLast) return { isChanged, isDone: true }
@@ -604,29 +605,37 @@ function applyPage(history: History, session: SessionId, page: ChangePage, revis
       const task = request.task ?? ''
       keepReply.run(session, request.id, task, deviceAt.get(session, task, request.at)?.device ?? null, request.at, request.model, request.input, request.output, request.cacheRead, request.cacheCreation, request.cacheCreationHour ?? 0, request.isFast === true ? 1 : 0)
     }
-    const facts = page.session
     catalog
       .query(
         `update sessions set
            started_at = case when ?1 = '' then started_at when started_at = '' or started_at > ?1 then ?1 else started_at end,
            last_at = case when ?2 > last_at then ?2 else last_at end,
-           project = case when project = '' then ?3 else project end,
-           cwd = case when ?3 = '' then cwd else ?3 end,
-           model = coalesce(nullif(?4, ''), model),
-           title = coalesce(nullif(?5, ''), title),
-           color = ?6,
-           agent_type = coalesce(?7, agent_type),
-           effort = coalesce(?8, effort),
-           forked_from = coalesce(?9, forked_from),
-           is_prompted = max(is_prompted, ?10),
-           metadata = ?11,
-           goal = ?12,
-           cursor = ?13,
-           seq = ?14,
-           revision = coalesce(?15, revision)
-         where id = ?16`,
+           cursor = ?3,
+           seq = ?4
+         where id = ?5`,
       )
-      .run(startedAt, lastAt, facts.cwd ?? '', facts.model, facts.title, facts.color, facts.agentType, facts.effort, facts.forkedFrom, isPrompted, JSON.stringify(facts.metadata), facts.goal, page.cursor, seq, revision ?? null, session)
+      .run(startedAt, lastAt, page.cursor, seq, session)
+    // A page of a second read holds the facts of its own point in the conversation, so the row keeps the newest ones until the last page.
+    const facts = page.session
+    if (!isReplacing || page.isLast)
+      catalog
+        .query(
+          `update sessions set
+             project = case when project = '' then ?1 else project end,
+             cwd = case when ?1 = '' then cwd else ?1 end,
+             model = coalesce(nullif(?2, ''), model),
+             title = coalesce(nullif(?3, ''), title),
+             color = ?4,
+             agent_type = coalesce(?5, agent_type),
+             effort = coalesce(?6, effort),
+             forked_from = coalesce(?7, forked_from),
+             is_prompted = max(is_prompted, ?8),
+             metadata = ?9,
+             goal = ?10,
+             revision = coalesce(?11, revision)
+           where id = ?12`,
+        )
+        .run(facts.cwd ?? '', facts.model, facts.title, facts.color, facts.agentType, facts.effort, facts.forkedFrom, isPrompted, JSON.stringify(facts.metadata), facts.goal, revision ?? null, session)
     const kept = keptRepositories.get(session)
     if (kept !== undefined) catalog.query('update sessions set repository = ?1, repository_url = ?2, repository_root = ?3 where id = ?4 and (repository is not ?1 or repository_url is not ?2 or repository_root is not ?3)').run(kept.repository, kept.repositoryUrl, kept.root ?? null, session)
     if (page.isLast && isRebuilding) {

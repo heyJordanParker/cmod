@@ -395,6 +395,54 @@ async function writeLongHistory(home: string): Promise<string> {
   return project
 }
 
+test('a session read again shows the name, color, agent, and metadata it had until its last page', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const file = `${projectFolder(project)}/s1.jsonl`
+  const told = (second: number, title: string, color: string, agent: string, parent: string | undefined) => [
+    { type: 'custom-title', sessionId: 's1', customTitle: title },
+    { type: 'agent-color', sessionId: 's1', agentColor: color },
+    { type: 'agent-setting', sessionId: 's1', agentSetting: agent },
+    metadataRow(`m${second}`, second, project, { harness: claudeCodeHarness, isHeadless: false, metadata: parent === undefined ? {} : { anyhost: { parent } } }),
+  ]
+  const asked = (index: number) => ({ type: 'user', uuid: `u${index}`, timestamp: at(index + 2), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: `ask ${index}` } })
+  await writeFiles(home, { [file]: lines([...told(1, 'first', 'red', 'planner', 's9'), ...[0, 1, 2, 3].map(asked), ...told(20, 'newest', 'blue', 'builder', undefined)]) })
+  const paged = { ...adapterSource(home), changes: (native: string, after: string | null) => changes(native, { after }, join(home, 'reads'), 400) }
+
+  await inHome(home, async () => {
+    const history = openHistory({ isInMemory: true, source: paged })
+    const facts = () => history.catalog.query<{ title: string; color: string; agent_type: string; metadata: string }, []>("select title, color, agent_type, metadata from sessions where id = 's1'").get()
+    const readAll = () => {
+      const after: ReturnType<typeof facts>[] = []
+      do after.push(facts())
+      while (!readSession(history, s1, Date.now()).isDone)
+      return [...after.slice(1), facts()]
+    }
+    try {
+      readSession(history, s1, Date.now())
+      expect(facts()?.title).toBe('first')
+      while (!readSession(history, s1, Date.now()).isDone) continue
+      const before = facts()
+      history.catalog.query("update sessions set cursor = null where id = 's1'").run()
+      const again = readAll()
+
+      expect([before?.title, before?.color, before?.agent_type]).toEqual(['newest', 'blue', 'builder'])
+      expect(again.length).toBeGreaterThan(2)
+      expect(again).toEqual(again.map(() => before))
+
+      await appendFile(join(home, file), lines([{ type: 'custom-title', sessionId: 's1', customTitle: 'renamed' }]))
+      history.catalog.query("update sessions set cursor = null where id = 's1'").run()
+      readSession(history, s1, Date.now())
+      const midway = facts()?.title
+      readSession(history, s1)
+
+      expect([midway, facts()?.title]).toEqual(['newest', 'renamed'])
+    } finally {
+      history.close()
+    }
+  })
+})
+
 test('a rewritten transcript is read again beside the rows it had, so a read between its steps returns every task the session had', async () => {
   const home = await temporaryHome()
   const project = await writeLongHistory(home)
