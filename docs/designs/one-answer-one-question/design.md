@@ -278,7 +278,7 @@ Designs: [manual-inbox](../manual-inbox/design.md), under which a row leaves onl
 
 The design of direct messages, a-person-messages-any-agent in cmod-web-ui, needs to know which message answers a question. It takes the rule of this design, and adds no call for it.
 
-The web app sends `answers` from the box that shows a question, in a thread of its own that waits for the release with this change. Herdr's Inbox does the same. Until then their messages go by their place.
+The web app sends `answers` from the box that shows a question, in a thread of its own that waits for the release with this change. Until then its messages go by their place. Herdr's Inbox changes nothing: its box names no question, so its messages keep going by their place.
 
 ## Plan
 
