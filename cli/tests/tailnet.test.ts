@@ -211,3 +211,17 @@ test.concurrent('cmod teardown takes every web app of the mod off your tailnet a
   expect(serveCalls(home)).toEqual(['tailscale serve --https=62021 off'])
   expect(existsSync(join(store(home), 'tailnet/demo'))).toBe(false)
 })
+
+test.concurrent('cmod preferences set servesTailnet false takes a running web app off your tailnet', async () => {
+  const home = await webHome()
+  const serve = await servedChanges(home)
+  const holder = startCmod(home, 'program', 'demo', '--web-app', '--port', '8444', '--no-wait', '--', 'web-server')
+  await holder.waitForOutput('127.0.0.1:8444')
+
+  expect((await cmod(home, 'preferences', 'set', 'servesTailnet', 'false')).exitCode).toBe(0)
+  expect((await holder.done).exitCode).toBe(0)
+
+  expect(serveCalls(home)).toEqual(['tailscale serve --bg --https=8444 http://127.0.0.1:8444', 'tailscale serve --https=8444 off'])
+  serve.serving.child.kill('SIGTERM')
+  await serve.serving.done
+})

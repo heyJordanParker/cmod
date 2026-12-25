@@ -2,7 +2,7 @@ import { createDecipheriv } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { consentPath, isAtLeast, isObject, linksPath, parseConsent, parseLinks, parsePluginsChanged, pluginsChangedPath, pluginsChangedText, readCmodVersion, readHeldCmodVersion, recordPath, storeChangedPath, storeFolder, type Links } from '@cmodjs/core/src/records.js'
+import { consentPath, isAtLeast, isObject, linksPath, parseConsent, parseLinks, parsePluginsChanged, parsePreferences, pluginsChangedPath, pluginsChangedText, preferencesPath, readCmodVersion, readHeldCmodVersion, recordPath, storeChangedPath, storeFolder, type Links, type Preferences } from '@cmodjs/core/src/records.js'
 import type { StorePart } from '@cmodjs/core/src/runtime/interfaces.js'
 import { version } from '../package.json'
 import { home, ifMissing, readJson, readText, tilde, writeAtomically } from './files.js'
@@ -19,6 +19,14 @@ let ownStartTime: Promise<string> | undefined
 
 export function storePath(...parts: string[]): string {
   return join(storeFolder(process.env), ...parts)
+}
+
+export async function savePreferences(changed: Partial<Preferences>): Promise<void> {
+  const path = preferencesPath(storeFolder(process.env))
+  const saved = await readJson(path)
+  parsePreferences(saved, path)
+  await writeAtomically(path, `${JSON.stringify({ ...(isObject(saved) ? saved : {}), ...changed }, null, 2)}\n`)
+  await markStoreChanged('preferences')
 }
 
 export async function markPluginsChanged(linked?: { readonly mod: string; readonly at: number }): Promise<void> {

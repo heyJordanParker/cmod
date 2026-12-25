@@ -10,7 +10,7 @@ import { partMethods } from '../node_modules/@cmodjs/core/runtime/ui.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { memoryMail } from '../node_modules/@cmodjs/core/testing/fake-serve.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
-import { claudeCodeHarness, sessionMetadataOf } from '../node_modules/@cmodjs/core/records.js'
+import { claudeCodeHarness, parsePreferences, sessionMetadataOf } from '../node_modules/@cmodjs/core/records.js'
 import { register } from '../hooks/register.js'
 import { cmodPlugin } from '../src/mod.js'
 import type { Cmod } from '../types/index.js'
@@ -643,9 +643,16 @@ function testSettings(files: Readonly<Record<string, string>> = {}, projectRoot?
     },
   })
   const ran: string[] = []
+  const preferencesFile = `${store}/preferences.json`
+  const preferences = async () => parsePreferences(JSON.parse((await tested.fakes.fs.read?.(preferencesFile).catch(ifMissing('{}'))) ?? '{}'), preferencesFile)
   tested.fakes.process.run = async (argv) => {
-    ran.push(argv.join(' '))
-    return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+    const command = argv.join(' ')
+    const [, noun, verb, name = '', value] = argv
+    const isRead = noun === 'preferences' && verb === '--json'
+    if (!isRead) ran.push(command)
+    if (noun === 'preferences' && verb === 'set') await tested.fakes.fs.write?.(preferencesFile, JSON.stringify({ ...(await preferences()), [name]: value === 'true' }))
+    const stdout = isRead ? JSON.stringify([{ name: 'showsInstalledModErrors', title: 'Show errors from installed mods', value: (await preferences()).showsInstalledModErrors }]) : ''
+    return { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
   }
   tested.fakes.config.list = async () => [{ key: 'demo.branch', label: 'Branch', kind: 'text', value: 'main', provider: { plugin: 'demo', tier: 'user' }, isLocked: false } as never]
   const called: string[] = []
@@ -1743,6 +1750,29 @@ test('Finish setup in Settings opens the install view the mod answers with', asy
   expect(await shown()).toContain('1: Install demo')
 })
 
+test("cmod names another mod's open setup steps to the mod that asks, and opens its installer only while a step is left", async () => {
+  const { tested, shown } = testSettings()
+  const answer = tested.fakes.cmod.call
+  let left = ['Sign in to GitHub', 'Pick a folder']
+  tested.fakes.cmod.call = async (input) => {
+    if (input.to !== 'demo') return answer?.(input)
+    if (input.method === 'cmod:pendingSteps') return left
+    if (input.method === 'cmod:finishSteps') return left.length === 0 ? {} : { requests: [{ open: 'cmod:install', focus: true }] }
+    return answer?.(input)
+  }
+  await tested.start()
+  const ask = (method: string, name: string) => tested.fire('cmod.call', { to: 'cmod', method, input: { name }, caller: 'drawer' })
+
+  expect(await ask('cmod:modPendingSteps', 'demo')).toEqual({ value: ['Sign in to GitHub', 'Pick a folder'] })
+  expect(await ask('cmod:modFinishSteps', 'demo')).toEqual({ value: { view: 'cmod:install' } })
+  await tested.settle()
+  await shown()
+  expect(tested.state.session.shown).toBe('demo/cmod:install')
+  left = []
+  expect(await ask('cmod:modFinishSteps', 'demo')).toEqual({ value: null })
+  expect([await ask('cmod:modPendingSteps', 'cmod'), await ask('cmod:modFinishSteps', 'cmod')]).toEqual([{ value: [] }, { value: null }])
+})
+
 test('Settings lists the mods, marking only one that needs the person, and a press opens that mod as its own page, which All mods leaves', async () => {
   const { tested, shown } = testSettings()
   await tested.type('/mods')
@@ -2373,24 +2403,19 @@ test("another session's preference write reaches this session's Settings when cm
   expect(await shown()).toContain('[x] Show errors from installed mods')
 })
 
-test('pressing Show errors from installed mods writes preferences.json, then store-changed, and tells cmod/Store that the preferences changed', async () => {
-  const { tested, shown } = testSettings()
+test('pressing Show errors from installed mods runs cmod preferences set, and its row shows the new value', async () => {
+  const { tested, ran, shown } = testSettings()
   await tested.start()
   await tested.type('/mods cmod')
   await tested.settle()
   const before = await shown()
-  const told: unknown[] = []
-  const [heard] = await providers('cmod/Store')
-  heard?.onChange((change) => void told.push(change))
-  await tested.settle()
+
   await tested.shown.pane.press('toggle:Show errors from installed mods')
   await tested.settle()
 
   expect(before).not.toContain('permission')
   expect(before).toContain('[ ] Show errors from installed mods')
-  expect(JSON.parse((await tested.fakes.fs.read?.(`${store}/preferences.json`)) ?? '')).toEqual({ showsInstalledModErrors: true })
-  expect(await tested.fakes.fs.exists?.(`${store}/store-changed`)).toBe(true)
-  expect(told).toContainEqual({ part: 'preferences' })
+  expect(ran).toEqual([`${cmodProgram} preferences set showsInstalledModErrors true`])
   expect(await shown()).toContain('[x] Show errors from installed mods')
 })
 

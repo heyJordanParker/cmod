@@ -766,6 +766,8 @@ A commit costs every turn on its task since that session's commit before it. Com
 mods.isLoaded(name: string): Promise<boolean>
 mods.list(options?: { folder?: string }): Promise<readonly ModRow[]>
 mods.onChange(listener: () => unknown): Subscription
+mods.pendingSteps(name: string): Promise<readonly string[]>
+mods.finishSteps(name: string): Promise<{ view: string } | null>
 ```
 
 `isLoaded` answers whether a mod runs in this Claude Code process, so a mod calls another mod it does not list only when the person has it ([dependencies.md](dependencies.md#call-a-mod-only-when-it-runs-mods-isloaded)).
@@ -784,6 +786,8 @@ for (const row of await mods.list()) if (row.buildError !== null) mod.toast.erro
 - `changedAt`: when a linked checkout last changed, or null.
 - `buildError`, `needsCmod`, `uninstallError`: why a linked mod does not build, why it is off until `cmod update cmod` runs, and why its uninstall step failed, each null when nothing went wrong.
 - `folder`, `dataFolder`, `projectPath`, `services`, `stopped`, `unsatisfied`: as `cmod list --help` says.
+
+`pendingSteps` answers the titles of a running mod's setup steps that are not done, and `finishSteps` opens the first of them, answering the view of that mod that asks it, or null when no step is left. Each takes the mod's name, as `isLoaded` does. In a test, a mod has no open step unless the test fakes the call to cmod.
 
 ## provide and providers: the mods that answer an interface
 

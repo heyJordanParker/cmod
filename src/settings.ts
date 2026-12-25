@@ -1,7 +1,6 @@
 import { AbovePrompt, BelowPrompt, clipboard, Dashboard, fs, longestMs, messageOf, mods, process, SessionId, TurnEnd, Working, type Area, type ConfigRow, type Mod, type ModRow, type Pane, type Surface } from '../node_modules/@cmodjs/core/mod.js'
-import { countedLog, finishStepsMethod, isLogEntry, isLogMidWrite, isObject, logEntriesOf, logFolder, loggedFailures, logReport, marketplaceOf, newestLog, parseLog, parsePreferences, pendingStepsMethod, preferencesPath, readRecord, storeChangedPath, versionsLine, type LogEntry, type LogLevel, type LogVersions, type Preferences } from '../node_modules/@cmodjs/core/records.js'
+import { countedLog, isLogEntry, isLogMidWrite, isObject, logEntriesOf, logFolder, loggedFailures, logReport, marketplaceOf, newestLog, parseLog, parsePreferences, preferencesPath, readRecord, versionsLine, type LogEntry, type LogLevel, type LogVersions, type Preferences } from '../node_modules/@cmodjs/core/records.js'
 import { filledButton } from '../node_modules/@cmodjs/core/runtime/buttons.js'
-import { isNotInstalled, isStillInstalling } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import { cmodError, cmodStore, newestCmodVersion } from '../node_modules/@cmodjs/core/runtime/programs.js'
 import { failedMethod, reportLink, reportPrompt, type LoggedFailure } from '../node_modules/@cmodjs/core/runtime/toaster.js'
@@ -14,12 +13,14 @@ import { ifMissing, relativePath } from '../node_modules/@cmodjs/core/utils/path
 import { formatExit } from '../node_modules/@cmodjs/core/utils/text.js'
 import type { SettingsView } from './sidebar.js'
 
+type Preference = { readonly name: string; readonly title: string; readonly value: boolean }
+
 export type SettingsState = {
-  readonly memory: { removing: string | null; views: readonly ModView[]; log: readonly LogEntry[]; reporting: string | null; preferences: Preferences }
+  readonly memory: { removing: string | null; views: readonly ModView[]; log: readonly LogEntry[]; reporting: string | null; preferences: readonly Preference[] }
   readonly session: { selected: string | null; viewParams: unknown; notice: string | null; widget: string | null; logPage: number }
 }
 
-export const settingsMemory: SettingsState['memory'] = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, 'preferences.json') }
+export const settingsMemory: SettingsState['memory'] = { removing: null, views: [], log: [], reporting: null, preferences: [] }
 
 export const settingsSession: SettingsState['session'] = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 }
 
@@ -52,13 +53,6 @@ export type ModView = {
 }
 
 const logPageSize = 10
-
-const preferenceTitles = {
-  showsInstalledModErrors: 'Show errors from installed mods',
-  servesTailnet: 'Open web apps from your other devices, through Tailscale',
-  servesApi: 'Let agents on your tailnet reach your sessions, with the token cmod serve status prints',
-  roundsBarEnds: 'Round the ends of bars in every terminal, for a font with Nerd Font symbols.',
-} satisfies Partial<Record<keyof Preferences, string>>
 
 const viewSection = 'view:'
 
@@ -119,10 +113,6 @@ export async function readPreferences(mod: Mod<object>): Promise<Preferences> {
   return parsePreferences(await readJson(path), path)
 }
 
-export async function refreshPreferences<State extends SettingsState>(mod: Mod<State>): Promise<void> {
-  mod.state.memory.preferences = await readPreferences(mod)
-}
-
 export function failureLog<State extends SettingsState>(mod: Mod<State>): (failure: LoggedFailure) => Promise<{ readonly showsToast: boolean }> {
   const { claude } = engineOf(mod)
   let writing: Promise<unknown> = Promise.resolve()
@@ -162,16 +152,6 @@ export async function isInside(mod: object, folder: string): Promise<boolean> {
   const { claude } = engineOf(mod)
   const real = async (path: string) => (await claude.fs.stat(path, { resolve: true }).catch(ifMissing(undefined)))?.realPath ?? path
   return relativePath(await real(folder), await real(await claude.session.root())) !== undefined
-}
-
-export async function writePreference(mod: Mod<object>, key: keyof Preferences, isOn: boolean): Promise<void> {
-  const store = await storeOf(mod)
-  const path = preferencesPath(store)
-  const saved = await readJson(path)
-  parsePreferences(saved, path)
-  await fs.write(path, `${JSON.stringify({ ...(isObject(saved) ? saved : {}), [key]: isOn }, null, 2)}\n`)
-  await fs.write(storeChangedPath(store), '')
-  engineOf(mod).storeChanged('preferences')
 }
 
 function timeOf(at: string): string {
@@ -241,12 +221,11 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
     }
 
     const pendingStepsOf = async ({ name, isOn }: ModView): Promise<readonly string[]> => {
-      if (name === mod.name || !isOn) return []
-      const answer = await claude.cmod.call({ to: name, method: pendingStepsMethod, input: null }).catch((error: unknown) => {
-        if (!isStillInstalling(name, error) && !isNotInstalled(name, error)) claude.ui.warn(`settings:${name}:${pendingStepsMethod}`, `cmod: ${name} did not answer ${pendingStepsMethod}: ${messageOf(error)}`)
-        return undefined
+      if (!isOn) return []
+      return mods.pendingSteps(name).catch((error: unknown) => {
+        claude.ui.warn(`settings:${name}:pendingSteps`, `cmod: ${name} did not answer its pending setup steps: ${messageOf(error)}`)
+        return []
       })
-      return Array.isArray(answer) ? (answer as string[]) : []
     }
 
     const fill = async (view: ModView) => {
@@ -272,14 +251,19 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
 
     let isFilled = false
 
+    const readPreferenceRows = async () => {
+      const { exitCode, stdout, stderr } = await process.run(['cmod', 'preferences', '--json'])
+      if (exitCode !== 0) throw new Error(cmodError(stderr, 'preferences'))
+      mod.state.memory.preferences = JSON.parse(stdout) as readonly Preference[]
+    }
+
     const reload = async () => {
       isStale = false
       const failed = (what: string) => (error: unknown) => void (mod.state.session.notice = `${what} did not load: ${messageOf(error)}`)
       await load().then((views) => void (mod.state.memory.views = views), failed('The mods'))
       await readLog(mod).then((log) => void (mod.state.memory.log = log), failed('The Log'))
-      await readPreferences(mod).then((preferences) => void (mod.state.memory.preferences = preferences), failed('The preferences'))
       isFilled = isShown()
-      if (isFilled) await Promise.all(mod.state.memory.views.map(fill))
+      if (isFilled) await Promise.all([readPreferenceRows().catch(failed('The preferences')), ...mod.state.memory.views.map(fill)])
     }
 
     const refresh = async () => {
@@ -391,14 +375,7 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
     const section = (key: string, title: string, children: JSX.Children) => Box({ key: `section:${key}`, flexDirection: 'column', children: Panel({ title, children }) })
 
     const preferences = () =>
-      Object.entries(preferenceTitles).map(([key, title]) => {
-        const isOn = mod.state.memory.preferences[key as Exclude<keyof Preferences, 'profileServeUntil'>]
-        const turn = async () => {
-          await writePreference(mod, key as keyof Preferences, !isOn)
-          return undefined
-        }
-        return Toggle({ label: title, checked: isOn, onChange: () => act(turn) })
-      })
+      mod.state.memory.preferences.map(({ name, title, value }) => Toggle({ label: title, checked: value, onChange: () => act(() => runCmod(['preferences', 'set', name, String(!value)], '').then((notice) => notice || undefined)) }))
 
     const optionRows = (view: ModView) =>
       view.options.map((row) =>
@@ -423,8 +400,7 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
 
     const finishSetup = (view: ModView) =>
       act(async () => {
-        const opened: unknown = await claude.cmod.call({ to: view.name, method: finishStepsMethod, input: null })
-        if (isObject(opened)) parts.update(view.name, opened)
+        await mods.finishSteps(view.name)
         return undefined
       })
 

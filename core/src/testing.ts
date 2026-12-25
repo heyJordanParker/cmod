@@ -7,7 +7,7 @@ import type { Options, OptionValues } from './options.js'
 import { hotkeyCommand, isObject, readSteps, type Steps } from './records.js'
 import type { ModSession } from './harness.js'
 import { heldInput } from './runtime/held.js'
-import { answerCall, cmodPluginName, didNotAnswer, loadedMethod, noMethod, notInstalled } from './runtime/dependencies.js'
+import { answerCall, cmodPluginName, didNotAnswer, loadedMethod, modFinishStepsMethod, modPendingStepsMethod, noMethod, notInstalled } from './runtime/dependencies.js'
 import { closingContext, foldBefore, installBefore, withAnswer, type Answers, type Decide } from './runtime/before.js'
 import { permissionRoutes } from './runtime/permission-check.js'
 import type { RoutedEvent } from './runtime/hooks.js'
@@ -1087,6 +1087,8 @@ function fakeDependencies(caller: string, dependencies: NonNullable<TestOptions<
   const cmod = {
     forkParent: () => null,
     updateSettings: () => null,
+    [modPendingStepsMethod]: () => [],
+    [modFinishStepsMethod]: () => null,
     [loadedMethod]: ({ name }: { readonly name: string }) => name === caller || name === cmodPluginName || Object.hasOwn(dependencies, name) || sessionMods.has(name),
   }
   const apis = { [cmodPluginName]: cmod, ...dependencies } as Readonly<Record<string, Parameters<typeof answerCall>[1] | undefined>>

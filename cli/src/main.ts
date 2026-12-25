@@ -20,6 +20,7 @@ const commands: Record<string, () => Promise<Command>> = {
   teardown: () => import('./commands/teardown.js'),
   options: () => import('./commands/options.js'),
   hotkeys: () => import('./commands/hotkeys.js'),
+  preferences: () => import('./commands/preferences.js'),
   secrets: () => import('./commands/secrets.js'),
   data: () => import('./commands/data.js'),
   settings: () => import('./commands/settings.js'),

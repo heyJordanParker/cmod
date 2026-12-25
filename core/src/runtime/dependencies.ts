@@ -8,6 +8,8 @@ import type { Router } from './router.js'
 export { cmodPluginName } from '../records.js'
 
 export const loadedMethod = 'cmod:isLoaded'
+export const modPendingStepsMethod = 'cmod:modPendingSteps'
+export const modFinishStepsMethod = 'cmod:modFinishSteps'
 
 export async function answerCall(name: string, api: { readonly [method: string]: (input: never) => unknown }, e: EventInput<'cmod.call'>): Promise<EventAnswer<'cmod.call'>> {
   const method = Object.hasOwn(api, e.method) ? api[e.method] : undefined
