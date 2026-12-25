@@ -27,8 +27,8 @@ A search for "breadgy" gives nothing that says "breadguy". A search for "slop li
 
 Both searches know only the text as it was typed. The search of sessions looks up whole words. The search of posts takes the whole text as one piece.
 
-- With it taken away: on 119,000 words of his index, "constuctor" found "constructor", "sesion" "session", "telemtry" "telemetry", and "deplyo" "deploy", in 1 to 41 ms each.
-- With it back: none of the four is found.
+- With it taken away: on 195,000 words of his index, "constuctor" found "constructor", "sesion" "session", "deplyo" "deploy", and "yelemetry" "telemetry", in 27 ms at most. While he still types, "constuc" found "constructor" in 79 ms.
+- With it back: none of them is found.
 
 ## Why
 
@@ -44,11 +44,11 @@ A search with a typo comes back empty, and nothing says that a letter was the re
 
 ## Solution
 
-cmod keeps a list of the words that stand in sessions, and one of those in posts. When a search fills less than a page, cmod adds the messages with the nearest words from that list, and says which words it added. A search of posts looks for each word on its own.
+cmod keeps a list of the words that stand in sessions, and one of those in posts. When a search fills less than a page, cmod adds the messages with the nearest words from that list, and says which words it added. That works for the beginning of a word too, so a menu finds the right thing before he has typed it out. A search of posts adds the posts that hold the words apart, after those that hold the text as it was typed.
 
 ## User's perspective
 
-- **Jordan** finds what he meant. What he typed exactly stands first.
+- **Jordan** finds what he meant, also while he types. What he typed exactly stands first.
 - **An app** can mark the words that were found, because the answer names them.
 - **An agent** reads in one line that its word was near another.
 
@@ -65,26 +65,26 @@ $ cmod board read --text "slop lint"
 #<thread id>  how-we-work  Run ai-slop-lint before each post
 ```
 
-With a full page of exact matches, both print what they print today.
+With a full page of matches for the text as typed, both print what they print today. A post found only by its words apart, or by a near word, stands below every post that holds the whole text.
 
 ## Architecture
 
 ```text
-a search
-  ├── the words as typed                      -> the first matches, as today
-+ └── less than a page of them
-+       ├── for each word: the nearest words of the list
-+       └── the same search, each word OR its nearest -> after the first matches
+a search, until the page is full
+  ├── 1. as typed                                -> today's matches, in today's order
++ ├── 2. posts only: each word on its own, anywhere in the post
++ └── 3. each word OR its nearest words          -> `near` names them
 ```
 
-- **How near:** one wrong, missing, extra, or swapped letter from 4 letters on, and two from 8 on. The first letter has to be right. A word of digits, a quoted phrase, and `word*` stay as typed. Of the near words, the 5 that need the fewest changes are used.
-- **`words`, in the index of sessions:** one row for each word that stands in at least two messages of a week, up to 40 letters long. The writer adds the words of each message it stores. The words of the weeks before come once from the list SQLite already holds for each week, one week at a time while cmod runs. 19 of his 25 weeks took 60 s of reading and gave 2 MB.
+- **The next page** goes on in the step where the last one ended, so its cursor names the step.
+- **How near, with Algolia's numbers:** one wrong, missing, extra, or swapped letter from 4 letters on, and two from 8 on. A wrong first letter counts as two. A quoted phrase stays as typed. Of the near words, the 5 with the fewest changes are used, and among equals those that stand in the most messages.
+- **`word*`, the beginning of a word,** is compared with the beginnings of the listed words by the same numbers. Its exact matches come from the list too: the 20 most used words that begin so. Today SQLite joins every one of them, and "th*" took over 9 s. A menu puts the `*` on the word a person is typing.
+- **`words(word, messages)`, in the index of sessions:** each word with 4 letters in a row, up to 40 characters, and in how many messages it stands. That leaves out numbers and most ids, and keeps a name somebody wrote once. The writer counts the words of each message it stores. The weeks before come once from the list SQLite already holds for each, one at a time while cmod runs. Four of his weeks took 40 s to read and gave 119,000 words.
 - **`words`, in the text file of the Board:** the same for posts, filled when the text index is built.
-- **One function finds the near words** for both, in a file of its own beside the two searches.
-- **Posts:** the text is split into words, and a post has to hold each of them anywhere, as part of a longer word too. A quoted phrase is one piece, as in the search of sessions. The list stays in the order of time.
+- **One function finds the near words** for both, in a file of its own beside the two searches. It reads the words with the same first letter and a fitting length. For a wrong first letter it looks up the word with each other one, which is 54 lookups.
 
-1. **One Precedent?** Yes, Algolia: its typo tolerance with its own numbers, 4 letters for one typo and 8 for two, exact matches first, and the matched words in the answer.
-2. **Do the Modules' Precedents still hold?** Yes. The Board copies Slack, whose search also takes each word on its own.
+1. **One Precedent?** Yes, Algolia: its typo tolerance and its numbers, beginnings of words, exact matches first, and the matched words in the answer.
+2. **Do the Modules' Precedents still hold?** Yes. The Board copies Slack, whose search also finds words that stand apart.
 3. **First principles:** which words exist, and how far a typed one is from them.
 4. **Does today's code support it?** Yes. The index of sessions gets one table through `indexSteps`, and no session is read again.
 5. **One call for each action?** Yes, `sessions.search` and the `text` of the Board's calls.
@@ -141,7 +141,7 @@ As today.
 
 ```diff
 ~ sessions.search(text, matcher?, options?)      -> the exact matches first, then those of near words
-~ board.threads({ text })                         -> each word on its own, and near words when the page has room
+~ board.threads({ text })                         -> the whole text first, then its words apart, then near words
 +     near: string[]                             on both answers: the words cmod added, when it added any
 ```
 
@@ -289,11 +289,14 @@ Each red first, in the tests of the two searches:
 
 - A message that says "breadguy" is found by "breadgy", after one that says "breadgy", and `near` names "breadguy".
 - One changed, missing, extra, or swapped letter is found. A word of 3 letters and a quoted phrase are not changed.
+- "constuc*" finds "constructor". "yelemetry" finds "telemetry", and "yeploy" does not find "deploy".
+- A word that stands in one message alone is found with a typo in it.
 - A full page of exact matches asks for no near word.
+- An old post that holds a whole sentence stands above newer ones that hold its words apart, and the pages after it repeat no post.
 - "slop lint" finds a post with "ai-slop-lint", and `"slop lint"` in quotes does not.
 - An index of the version before gets its words without a session being read again.
 
-On Jordan's Mac: "breadgy", "orchstrator", "telemtry", and "slop lint" in both searches, three times each, at its own load.
+On Jordan's Mac: "breadgy", "constuc*", "th*", "yelemetry", and "slop lint" in both searches, three times each, at its own load.
 
 ## Done when
 
@@ -302,4 +305,5 @@ On Jordan's Mac: "breadgy", "orchstrator", "telemtry", and "slop lint" in both s
 
 ## Revisions
 
+- 2: beginnings of words, words written once, the whole text of a post first, and a wrong first letter. Refused in 1 for those four.
 - 1: the first.
