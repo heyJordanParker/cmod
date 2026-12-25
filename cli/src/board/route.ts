@@ -516,6 +516,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     renameChannel: (as, path, to) => engine.renameChannel(as as string | null, path as string, to as string),
     archiveChannel: (as, path) => engine.archiveChannel(as as string | null, path as string),
     unarchiveChannel: (as, path) => engine.unarchiveChannel(as as string | null, path as string),
+    openDirect: (as, direct) => engine.openDirect(as as string | null, direct),
     deleteChannel: (as, path) => engine.deleteChannel(as as string | null, path as string),
     tasksCreate: (as, target, input) => engine.tasksCreate(as as string | null, target as string | { readonly re: string }, input).finally(() => checks.look()),
     tasksList: (as, query) => own.tasksList(as as string | null, query as Readonly<Record<string, unknown>>),
@@ -640,7 +641,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const messages = sum(left.messages, right.messages)
     const threads = sum(left.threads, right.threads)
     const rules = left.rules ?? right.rules
-    return { path: left.path, ...(rules === undefined ? {} : { rules }), ...(lastIndex === 0 ? {} : { lastIndex }), ...(messages === undefined ? {} : { messages }), ...(threads === undefined ? {} : { threads }) }
+    const members = left.members ?? right.members
+    return { path: left.path, ...(members === undefined ? {} : { members }), ...(rules === undefined ? {} : { rules }), ...(lastIndex === 0 ? {} : { lastIndex }), ...(messages === undefined ? {} : { messages }), ...(threads === undefined ? {} : { threads }) }
   }
 
   const channelsMerged = async (as: unknown, query: unknown) => {
@@ -779,6 +781,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     renameChannel: (as, path, to) => channelChange('renameChannel', as, [path, to]),
     archiveChannel: (as, path) => channelChange('archiveChannel', as, [path]),
     unarchiveChannel: (as, path) => channelChange('unarchiveChannel', as, [path]),
+    openDirect: (as, direct) => channelChange('openDirect', as, [direct]),
     deleteChannel: (as, path) => channelChange('deleteChannel', as, [path]),
     tasksCreate: async (as, target, given) => {
       const input = await filed(as, given)

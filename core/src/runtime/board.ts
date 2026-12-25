@@ -40,6 +40,7 @@ export function createModBoard({ served, session, acting }: { readonly served: (
     renameChannel: async (path, to) => served().renameChannel(await writer(), path, to),
     archiveChannel: async (path) => served().archiveChannel(await writer(), path),
     unarchiveChannel: async (path) => served().unarchiveChannel(await writer(), path),
+    openDirect: async (direct) => served().openDirect(await writer(), direct),
     deleteChannel: async (path) => served().deleteChannel(await writer(), path),
     tasks: {
       create: async (target, input) => served().tasksCreate(await asCaller(), target, input),

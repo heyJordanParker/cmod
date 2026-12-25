@@ -316,11 +316,13 @@ export type BoardEventsQuery = BoardFilters & { after?: string; wait?: number; a
 
 export type BoardChannelRule = { channels: string[]; labels: string[] }
 
-export type BoardChannel = { path: string; lastIndex?: number; messages?: number; threads?: number; rules?: BoardChannelRule[] }
+export type BoardChannel = { path: string; members?: string[]; lastIndex?: number; messages?: number; threads?: number; rules?: BoardChannelRule[] }
 
 export type BoardChannels = { channels: BoardChannel[]; cursor: string | null; unreached?: BoardUnreached[] }
 
 export type BoardChannelsQuery = { prefix?: string; limit?: number; after?: string }
+
+export type BoardDirect = { agent: string }
 
 export type BoardChannelOptions = { rules?: BoardChannelRule[] }
 
@@ -480,6 +482,7 @@ export type Imports = {
     renameChannel(path: string, to: string): Promise<BoardChannel>
     archiveChannel(path: string): Promise<BoardChannel>
     unarchiveChannel(path: string): Promise<BoardChannel>
+    openDirect(direct: BoardDirect): Promise<BoardChannel>
     deleteChannel(path: string): Promise<{ ok: true }>
     readonly tasks: {
       create(target: string | { re: string }, input?: BoardTaskInput): Promise<{ task: BoardMessage; claim?: BoardClaim }>
@@ -648,6 +651,7 @@ export const board: Imports['board'] = {
   renameChannel: (path, to) => bound().board.renameChannel(path, to),
   archiveChannel: (path) => bound().board.archiveChannel(path),
   unarchiveChannel: (path) => bound().board.unarchiveChannel(path),
+  openDirect: (direct) => bound().board.openDirect(direct),
   deleteChannel: (path) => bound().board.deleteChannel(path),
   tasks: {
     create: (target, input) => bound().board.tasks.create(target, input),

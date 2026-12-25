@@ -123,6 +123,7 @@ type Board = {
   renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel>
   archiveChannel(as: string | null, path: string): Promise<BoardChannel>
   unarchiveChannel(as: string | null, path: string): Promise<BoardChannel>
+  openDirect(as: string | null, direct: { readonly agent: string }): Promise<BoardChannel>
   deleteChannel(as: string | null, path: string): Promise<{ ok: true }>
 }
 
@@ -3340,6 +3341,86 @@ test('archiving hides a channel from channels and keeps its threads, and unarchi
   expect((await board.threads(null, { channel: 'boardtest' })).threads.map((each) => each.message.id)).toEqual([root.id])
   await board.unarchiveChannel(lead, 'boardtest')
   expect((await board.channels(null)).channels.map((each) => each.path)).toEqual(['boardtest'])
+})
+
+const talker = 'ag_qrstuvwxyzab'
+const bystander = 'ag_mnopqrstuvwx'
+const direct = `dm/${talker}`
+
+test('a person and an agent write to each other in a direct message with no tag, and a mute does not stop it', async () => {
+  const { board, clock, wakes } = await boardOn()
+  const opened = await board.openDirect(null, { agent: talker })
+  await board.inboxLevel(talker, direct, 'mute')
+  await clock.advance(1_000)
+
+  const asked = await board.post(null, direct, 'what is your plan?')
+  const heard = wokenBy(wakes)
+  const answered = await board.post(talker, direct, 'the plan is in the design')
+  await clock.advance(1_000)
+  const replied = await board.reply(talker, asked.id, 'and one more thing')
+
+  expect(opened).toMatchObject({ path: direct, members: ['person', `person+${talker}`] })
+  expect((await board.openDirect(null, { agent: talker })).members).toEqual(opened.members)
+  expect(heard).toEqual([talker])
+  expect(wokenBy(wakes)).toEqual([talker])
+  expect((await board.threads(null, { unread: true })).threads.map((each) => each.message.id).sort()).toEqual([asked.id, answered.id].sort())
+  expect((await board.inboxItems(null, {})).items).toEqual([])
+  expect(replied.re).toBe(asked.id)
+  await board.post(talker, direct, 'ship it? @[person]')
+  expect((await board.inboxItems(null, {})).items).toHaveLength(1)
+})
+
+test("a direct message lists for its two members alone, a search finds it, and a thread opens by its id for anyone", async () => {
+  const { board } = await boardOn()
+  await board.openDirect(null, { agent: talker })
+  const said = await board.post(null, direct, 'the launch moves to friday')
+
+  const rows = (as: string | null) => board.channels(as).then((page) => page.channels.map((each) => each.path))
+  const events = (as: string | null) => board.poll(as, { last: 20 }).then((page) => page.events.some((event) => event.payload['channel'] === direct || event.message?.channel === direct))
+
+  expect([await rows(null), await rows(talker), await rows(bystander)]).toEqual([[direct], [direct], []])
+  expect((await board.threads(talker)).threads).toHaveLength(1)
+  expect((await board.threads(bystander)).threads).toEqual([])
+  expect((await board.threads(bystander, { text: 'friday' })).threads.map((each) => each.message.id)).toEqual([said.id])
+  expect((await board.thread(bystander, said.id)).message.id).toBe(said.id)
+  expect([await events(null), await events(talker), await events(bystander)]).toEqual([true, true, false])
+  await expect(board.openDirect(bystander, { agent: talker })).rejects.toMatchObject({ data: { code: 'forbidden', status: 403 } })
+  await expect(board.openDirect(null, { agent: 'cmod' })).rejects.toMatchObject({ data: { code: 'invalid_request' } })
+})
+
+test('a post lists an archived direct message again', async () => {
+  const { board } = await boardOn()
+  await board.openDirect(null, { agent: talker })
+  await board.archiveChannel(null, direct)
+  expect((await board.channels(null)).channels).toEqual([])
+
+  await board.post(talker, direct, 'one more thing')
+
+  expect((await board.channels(null)).channels.map((each) => each.path)).toEqual([direct])
+  await board.archiveChannel(null, direct)
+  expect((await board.openDirect(null, { agent: talker })).path).toBe(direct)
+  expect((await board.channels(null)).channels.map((each) => each.path)).toEqual([direct])
+})
+
+test('with two questions open in a direct message, a message that names the first ends it alone, an empty list ends neither, and a reply under the second ends that one', async () => {
+  const { board, clock } = await boardOn()
+  await board.openDirect(null, { agent: talker })
+  const first = await board.post(talker, direct, '@[person] ship it? #question')
+  await clock.advance(1_000)
+  const second = await board.post(talker, direct, '@[person] and the price? #question')
+  await clock.advance(1_000)
+  const open = async () => (await board.inboxItems(null, {})).items.filter((item) => item['question'] != null).map((item) => (item['post'] as BoardMessage).id).sort()
+
+  await board.post(null, direct, { text: 'one note first', answers: [] })
+  const both = await open()
+  await board.post(null, direct, { text: 'yes', answers: [first.id] })
+  const rest = await open()
+  await clock.advance(1_000)
+  await board.reply(null, second.id, '10 dollars')
+
+  expect(both).toEqual([first.id, second.id].sort())
+  expect(rest).toEqual([second.id])
+  expect(await open()).toEqual([])
 })
 
 test("a channel an older cmod made under a path today's refuses, such as a thread id with #, lists and can be renamed, archived, and deleted by that path", async () => {

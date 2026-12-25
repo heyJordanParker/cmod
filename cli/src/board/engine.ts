@@ -14,9 +14,10 @@ import { references } from '@cmodjs/core/src/references.js'
 import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newArtifactId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
 import { emptyLog, foldEntry, isThreadEntry, rootOf, textOfEntry, textsIn, textsOf, threadOf, threadOfEntry, type TextOf, type ArtifactState, type Answered, type AnsweredOn, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
+import { directMembers, isListedFor } from './direct.js'
 import { answeringOf, hashtagChanges, isSettled, postsIn, questionsOf } from './asks.js'
 import { causesOf, isAnswer, isClosed, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
-import { actorIdOf as namedActor, byOf, namedAccountOf, person } from './identity.js'
+import { actorIdOf as namedActor, byOf, namedAccountOf, person, sessionOfActor } from './identity.js'
 import { answerView, cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, wordsOf, refuse, type Author, type Cursor, type Filters } from './views.js'
 
 export type Acting = { readonly by: By; readonly author: Author }
@@ -394,7 +395,7 @@ export function createLocalBoard(options: BoardOptions) {
 
   const caller = (as: string | null) => {
     const acting = actorOf(as)
-    return { acting, filterCaller: { actor: acting.by.actor, handle: acting.author.handle } }
+    return { acting, filterCaller: { actor: acting.by.actor, handle: acting.author.handle, viewer: canonOf(acting.by.actor) } }
   }
 
   const replayed = (log: Log, input: PostInput, place: { readonly channel: string; readonly re: string | null; readonly replyTo: string | null }, by: By): Message | undefined => {
@@ -427,6 +428,11 @@ export function createLocalBoard(options: BoardOptions) {
     for (const id of answers) if (!isThere(messageIn(log, id))) refuse('invalid_request', 400, `answers: #${id} is in another ${where}`)
   }
 
+  // A post lists a closed direct message again.
+  const reopened = async (channel: string, acting: Acting) => {
+    if (directMembers(channel) !== undefined && channelStates().get(channel)?.archived === true) await channelWrite({ type: 'channel.unarchived', payload: { channel, by: acting.by } })
+  }
+
   const send = async (acting: Acting, target: { readonly channel: string } | { readonly re: string }, input: PostInput, schedule?: { readonly id: string; readonly n: number }): Promise<Message> => {
     await options.ready?.(input.text)
     if ('channel' in target) {
@@ -434,6 +440,7 @@ export function createLocalBoard(options: BoardOptions) {
       const place = heldOf(device)
       const again = replayed(place.log, input, { channel: target.channel, re: null, replyTo: null }, acting.by)
       if (again !== undefined) return again
+      await reopened(target.channel, acting)
       refuseAnswersElsewhere(place.log, input.answers, (asked) => asked.channel === target.channel, 'channel')
       const post = posted(place, acting, { channel: target.channel, re: null, replyTo: null, input, ...(schedule === undefined ? {} : { schedule }) })
       const { id, answers } = post.payload
@@ -447,6 +454,7 @@ export function createLocalBoard(options: BoardOptions) {
     const where = { channel: root.channel, re: root.id, replyTo: named.id === root.id ? null : named.id }
     const again = replayed(place.log, input, where, acting.by)
     if (again !== undefined) return again
+    await reopened(root.channel, acting)
     if (input.after !== undefined) {
       const ids = [root.id, ...(place.log.threads.get(root.id) ?? [])]
       if (!ids.includes(input.after)) return refuse('invalid_after', 400, `after names no message in #${root.id}'s thread`)
@@ -600,7 +608,7 @@ export function createLocalBoard(options: BoardOptions) {
 
   const checkedViews = new WeakMap<readonly ChannelRule[], WeakMap<Message, { readonly touched: number | undefined; readonly isMatch: boolean }>>()
 
-  const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string }, keeps: (root: string) => boolean = () => true, view?: readonly ChannelRule[], page?: Page) => {
+  const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string; readonly viewer: string }, keeps: (root: string) => boolean = () => true, view?: readonly ChannelRule[], page?: Page) => {
     const checked = view === undefined ? undefined : (checkedViews.get(view) ?? new WeakMap<Message, { readonly touched: number | undefined; readonly isMatch: boolean }>())
     if (view !== undefined && checked !== undefined) checkedViews.set(view, checked)
     const asksLabels = filters.some((each) => each.label !== undefined)
@@ -614,6 +622,7 @@ export function createLocalBoard(options: BoardOptions) {
       rootsOf(place.log).flatMap((rootId) => {
         if (wanted === 0 || !keeps(rootId) || !isOnPage(place.log, rootId)) return []
         const root = place.log.messages.get(rootId) as Message
+        if (searched === undefined && !isListedFor(root.channel, filterCaller.viewer)) return []
         const touched = place.log.touched.get(rootId)
         const known = checked?.get(root)
         const isKnown = known !== undefined && known.touched === touched
@@ -687,7 +696,7 @@ export function createLocalBoard(options: BoardOptions) {
     return rules == null ? [base] : ruleFilters(base, rules)
   }
 
-  const anyone = { actor: '', handle: '' }
+  const anyone = { actor: '', handle: '', viewer: person }
 
   const channelRows = (): { readonly row: BoardChannel; readonly isArchived: boolean }[] => {
     const states = channelStates()
@@ -711,7 +720,8 @@ export function createLocalBoard(options: BoardOptions) {
           return { row: { path, rules: state.rules.map((rule) => ({ channels: [...rule.channels], labels: [...rule.labels] })), ...(newest === 0 ? {} : { lastIndex: newest }) }, isArchived }
         }
         const counted = posted.get(path)
-        return { row: { path, ...(counted === undefined ? { messages: 0, threads: 0 } : { lastIndex: counted.last, messages: counted.messages, threads: counted.threads }) }, isArchived }
+        const members = directMembers(path)
+        return { row: { path, ...(members === undefined ? {} : { members: [...members] }), ...(counted === undefined ? { messages: 0, threads: 0 } : { lastIndex: counted.last, messages: counted.messages, threads: counted.threads }) }, isArchived }
       })
   }
 
@@ -1109,13 +1119,13 @@ export function createLocalBoard(options: BoardOptions) {
     },
 
     channels(as: string | null, query?: Readonly<Record<string, unknown>>): BoardChannels {
-      actorOf(as)
+      const { filterCaller } = caller(as)
       const given = query ?? {}
       const prefix = given['prefix'] === undefined ? '' : typeof given['prefix'] === 'string' ? given['prefix'] : refuse('invalid_request', 400, 'prefix: a prefix is the start of a channel path')
       const limit = given['limit'] === undefined ? 100 : typeof given['limit'] === 'number' && Number.isInteger(given['limit']) && given['limit'] >= 1 && given['limit'] <= 500 ? given['limit'] : refuse('invalid_request', 400, 'limit: a page is 1 to 500 channels')
       const after = typeof given['after'] === 'string' ? given['after'] : undefined
       const rows = channelRows()
-        .filter(({ row, isArchived }) => !isArchived && row.path.startsWith(prefix) && (after === undefined || row.path > after))
+        .filter(({ row, isArchived }) => !isArchived && row.path.startsWith(prefix) && (after === undefined || row.path > after) && isListedFor(row.path, filterCaller.viewer))
         .map(({ row }) => row)
       const page = rows.slice(0, limit)
       return { channels: page, cursor: rows.length > page.length ? ((page.at(-1) as BoardChannel).path) : null }
@@ -1175,6 +1185,19 @@ export function createLocalBoard(options: BoardOptions) {
       return found.row
     },
 
+    async openDirect(as: string | null, input: unknown): Promise<BoardChannel> {
+      const { acting, filterCaller } = caller(as)
+      const named = typeof input === 'object' && input !== null ? (input as Record<string, unknown>)['agent'] : undefined
+      const id = typeof named === 'string' ? sessionOfActor(canonOf(agentNamed(named))) : undefined
+      const path = `dm/${id}`
+      if (id === undefined || directMembers(path) === undefined) return refuse('invalid_request', 400, 'agent: name an agent by its id, such as ag_abcdefghijkl')
+      if (!isListedFor(path, filterCaller.viewer)) return refuse('forbidden', 403, `${path} is a direct message of two others`)
+      const found = channelRows().find((each) => each.row.path === path)
+      if (found === undefined) await channelWrite({ type: 'channel.created', payload: { channel: path, by: acting.by } })
+      else if (found.isArchived) await channelWrite({ type: 'channel.unarchived', payload: { channel: path, by: acting.by } })
+      return channelOn(path).row
+    },
+
     async deleteChannel(as: string | null, path: string): Promise<{ ok: true }> {
       const { acting } = caller(as)
       const found = channelOn(listedPathOf(path))
@@ -1217,7 +1240,8 @@ export function createLocalBoard(options: BoardOptions) {
           const changed = entryId === undefined ? undefined : scratch.messages.get(entryId)
           const root = changed === undefined ? undefined : rootOf(scratch, changed.id)
           const visible = !narrows || matchedBefore || (changed !== undefined && root !== undefined && matches(changed, root, filters, filterCaller, authorOf, undefined, holdsText))
-          if (!visible) continue
+          const channel = root?.channel ?? ('channel' in entry.payload && typeof entry.payload.channel === 'string' ? entry.payload.channel : undefined)
+          if (!visible || (channel !== undefined && filters.text === undefined && !isListedFor(channel, filterCaller.viewer))) continue
           const snapshot = changed === undefined ? undefined : messageView(changed, texts(changed), authorOf, titleOf)
           polled.push({ at: entry.at, seq: entry.seq, key, view: () => eventView(entry, cursorText({ ...position, [key]: entry.seq }), snapshot, authorOf) })
         }
