@@ -3,7 +3,7 @@ import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { HeldSession } from '@cmodjs/core/src/session/session.js'
 import { adapterUpdate } from './adapters.js'
 import type { Harness } from './launch.js'
-import { NotHeld, type AsyncSource } from './source.js'
+import { NotConnected, NotHeld, type AsyncSource } from './source.js'
 
 // A session no adapter listed a moment ago is not listed again for as long, so a question about a session of another computer costs no walk of every conversation file.
 const missedMs = 1000
@@ -19,7 +19,7 @@ export function harnessSource(harnesses: () => Promise<readonly Harness[]>, isCo
   const missed = new Map<string, number>()
   const list = async (): Promise<HeldSession[]> => {
     const asked = await harnesses()
-    if (asked.length === 0 || !(await isComplete())) throw new Error('An adapter is not connected to cmod serve yet, so the conversation index keeps its sessions as they are.')
+    if (asked.length === 0 || !(await isComplete())) throw new NotConnected('An adapter is not connected to cmod serve yet, so the conversation index keeps its sessions as they are.')
     const held = await Promise.all(
       asked.map(async (harness) => {
         try {

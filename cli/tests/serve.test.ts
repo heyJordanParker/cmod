@@ -12,7 +12,7 @@ import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { version } from '../package.json'
 import { cmodBinary } from './cmod-binary.js'
-import { cmod, cmodExecutable, cmodWith, environment, servedChanges, serveChanges, spawned, startCmod, procStartOf, runningIn, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, environment, servedChanges, serveChanges, spawned, startCmod, startCmodWith, procStartOf, runningIn, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
 import { clients, programPids, programServedHome, runningProgram, olderRecord, project, servedFiles, servedHome, backgroundClaude, woken, withoutExitLine, closeClients } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -689,6 +689,24 @@ esac
   expect(steps.filter((step) => step === 'open')).toEqual(['open'])
   expect(noted).toMatch(/open of session ended: hc terminal\.list \d+ ms, \d+ bytes/)
   expect(noted).toMatch(/open of session ended: index getSession \d+ ms, waited \d+ ms for the worker/)
+})
+
+test('cmod sessions list answers every session with no adapter connected, also one that is a branch of an agent whose own session the index does not hold', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const first = await servedHome({}, home)
+  await first.stopped()
+  const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  database.query("insert into agents (id, createdAt) values ('ag_jarvisagent4', '2026-12-22T10:00:00.000Z')").run()
+  database.query("insert into agent_sessions (session, agent, at, isBranch) values ('jarvis', 'ag_jarvisagent4', '2026-12-22T10:00:00.000Z', 0), ('ended', 'ag_jarvisagent4', '2026-12-22T10:00:01.000Z', 1)").run()
+  database.close()
+  const serving = startCmodWith(home, { adapters: '' }, 'serve')
+  await serving.waitForOutput('unix:')
+
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--every-project', '--json')
+  serving.child.kill()
+
+  expect([listed.exitCode, listed.stderr]).toEqual([0, ''])
+  expect((JSON.parse(listed.stdout) as { readonly id: string }[]).map(({ id }) => id).sort()).toEqual(['ended', 'older'])
 })
 
 test("cmod serve started again still holds a running copy's Board call for its agent's own session, and the listener that comes back decides cmod board in the copy's shell", async () => {
