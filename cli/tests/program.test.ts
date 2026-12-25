@@ -1085,8 +1085,7 @@ test.concurrent('cmod setup of a new version stops the copy of the old version t
 test.concurrent("a new version whose install step fails links the old program back and stops the new version's copy, so the service runs the old program again", async () => {
   const failsOnceTheNewCopyRuns = `#!/bin/sh
 [ "$CMOD_VERSION" = 0.2.0 ] || exit 0
-tries=0
-while [ $tries -lt 200 ] && ! grep -q 0.2.0.sock "$HOME/.local/share/cmod/instances/demo/fake-server.json" 2>/dev/null; do sleep 0.1; tries=$((tries + 1)); done
+while [ -d "$HOME/.local" ] && ! grep -q 0.2.0.sock "$HOME/.local/share/cmod/instances/demo/fake-server.json" 2>/dev/null; do sleep 0.1; done
 exit 1
 `
   const { home, root, instance } = await versionedServerHome(failsOnceTheNewCopyRuns)
