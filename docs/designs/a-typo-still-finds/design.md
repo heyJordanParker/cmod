@@ -76,6 +76,7 @@ a search, until the page is full
 + └── 3. each word OR its nearest words          -> `near` names them
 ```
 
+- **A typo beside a common word, in sessions:** today, when fewer than 3 messages hold every typed word, a search takes the messages that hold any of them. Those now come last. The messages that hold every word, as typed or near, come before them, so "breadgy repository" finds "the breadguy repository" above the messages that only say "repository".
 - **The next page** goes on in the step where the last one ended, so its cursor names the step.
 - **How near, with Algolia's numbers:** one wrong, missing, extra, or swapped letter from 4 letters on, and two from 8 on. A wrong first letter counts as two. A quoted phrase stays as typed. Of the near words, the 5 with the fewest changes are used, and among equals those that stand in the most messages.
 - **`word*` without a typo is found as today,** each match in today's order. Its speed is a task of its own, because it needs another kind of index in SQLite and no list of words.
@@ -293,12 +294,13 @@ Each red first, in the tests of the two searches:
 - "php*", "r2*", "36.2*", and the start of a commit find each message they find today.
 - "constuc*" finds "constructor". "yelemetry" finds "telemetry", and "yeploy" does not find "deploy".
 - A word that stands in one message alone is found with a typo in it.
+- With a page of 3, "breadgy repository" finds the message that says "the breadguy repository" first, above three that only say "repository", and the pages after it repeat no message.
 - A full page of exact matches asks for no near word.
 - An old post that holds a whole sentence stands above newer ones that hold its words apart, and the pages after it repeat no post.
 - "slop lint" finds a post with "ai-slop-lint", and `"slop lint"` in quotes does not.
 - An index of the version before gets its words without a session being read again.
 
-On Jordan's Mac: "breadgy", "constuc*", "constuc* breadgy", "yelemetry", and "slop lint" in both searches, in every project and in one, three times each, at its own load. The first run of a word reads it from the disk, so its time is posted beside the others.
+On Jordan's Mac: "breadgy", "constuc*", "constuc* breadgy", "yelemetry", "breadgy repository", and "slop lint" in both searches, in every project and in one, three times each, at its own load. The first run of a word reads it from the disk, so its time is posted beside the others.
 
 ## Done when
 
@@ -307,6 +309,7 @@ On Jordan's Mac: "breadgy", "constuc*", "constuc* breadgy", "yelemetry", and "sl
 
 ## Revisions
 
+- 6: in sessions, near words come before the messages that hold only one of the words. The build of 5 showed that a common word hid the typo beside it.
 - 5: the speed of `word*` is a task of its own. Refused in 4, because a second word or a filter brought the wait back.
 - 4: a common beginning starts from its most used words. Refused in 3, because "sessi*" and others that are no word themselves stayed slow.
 - 3: the exact matches of `word*` come from SQLite's index as today. Refused in 2, because the list has no short words, numbers, or ids.
