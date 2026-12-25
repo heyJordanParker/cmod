@@ -8,6 +8,8 @@ import { writeAtomically } from '../files.js'
 import { exportFormat, exportVersion } from '../launch.js'
 import { observe } from '../observer.js'
 import { cmodArgv, isAlive } from '../process.js'
+import { stopCopy } from '../program.js'
+import { startTime } from '../store.js'
 
 export const fakeHarness = HarnessId.parse('fake') as HarnessId & 'fake'
 
@@ -113,7 +115,7 @@ export async function end(native: NativeId): Promise<{ readonly isEnded: boolean
     return { isEnded: true }
   }
   if (!isAlive(session.pid)) return { isEnded: false }
-  process.kill(session.pid, 'SIGTERM')
+  await stopCopy(session.pid, await startTime(session.pid))
   return { isEnded: true }
 }
 
