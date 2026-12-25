@@ -11,9 +11,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `mods.pendingSteps` and `mods.finishSteps` read a running mod's open setup steps and open the first of them.
 - A mod in a session calls `cmod:screens` to read that cmod draws its screens, where you put each widget, and the tabs that session's Sidebar has open.
 - Agents now show a chart, diagram, or control as an artifact under the text it is about, and publish it again when it changes.
+- `cmod board accounts create <name>` makes a test user, which sees your Board with a copy of your inbox. `cmod board --as test+<name>` runs a command as it, and nothing it writes reaches you, your agents, or another computer.
+- A `cmod/Board` or `cmod/Sessions` call can name who makes it, and for you the press or the typing that made it.
 
 ### Changed
 
+- A schedule that runs a command now posts as `schedule`, not as whoever made it, so what a command prints is no longer shown as your own words.
 - A session's `lastAt` is the time of the last thing said or done in it, where the index took the time of any row of its file. A session whose file gained only an attachment row no longer moves up `cmod sessions list`.
 - `cmod update cmod` also updates the mod that connects cmod to your harness, such as cmod-claude-code.
 - A mod's test now skips a call into the mod while the mod's own `cmod.call` runs, as Claude Code does, so the call fails with `did not answer in time`. A test that relied on that call fails, as the mod does in a session.

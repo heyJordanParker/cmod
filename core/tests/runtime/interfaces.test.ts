@@ -4152,6 +4152,32 @@ test("a mod that listens again with the same id and the same listener sends cmod
   serve.close()
 })
 
+test("a session call that names an account needs the person's act, sends a press as the person's, and changes nothing for a test user", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold()
+  const { app, send } = appOn(fetch)
+  const refusal = (sent: Promise<unknown>) => sent.then(() => 'accepted', (error: unknown) => (error as Error).message)
+
+  await send('worker', { type: 'prompt', text: 'Ship it.', as: { account: 'person', by: 'press' } })
+  await send('worker', { type: 'prompt', text: 'Deployed.', as: { account: 'app+herdr' } })
+  await watched.deliveredTimes(2)
+  await app.request('cmod/Sessions.answer', ['worker', { question: 'Which key?', text: 'Use the old key.' }, { as: { account: 'app+herdr' } }])
+  await watched.deliveredTimes(3)
+
+  expect(await refusal(send('worker', { type: 'prompt', text: 'no act', as: { account: 'person' } }))).toContain('Say who does this')
+  expect(await refusal(send('worker', { type: 'prompt', text: 'only seen', as: { account: 'person', by: 'view' } }))).toContain('Say who does this')
+  expect(await refusal(send('worker', { type: 'prompt', text: 'from a test', as: { account: 'test+probe' } }))).toContain('A test user changes nothing real')
+  expect(await refusal(app.request('cmod/Sessions.end', ['worker', null, { as: { account: 'test+probe' } }]))).toContain('A test user changes nothing real')
+  expect(await refusal(app.request('cmod/Sessions.start', [{ as: { account: 'test+probe' } }]))).toContain('A test user changes nothing real')
+  expect(worker.acted.map((each) => ((each as readonly unknown[])[1] as { readonly as?: string }).as)).toEqual(['person', undefined, undefined])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
 function appOn(fetch: HttpFetch) {
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   return { app, send: (session: string, message: object, context: object = {}) => app.request('cmod/Sessions.send', [session, message, context]) }

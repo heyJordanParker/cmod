@@ -14,7 +14,7 @@ export type Started = { readonly error: string | null }
 
 export const boardCallEvent = 'Call'
 
-const unheard: readonly string[] = ['versions', 'inboxRestoreFollows', 'inboxMarkPosts']
+const unheard: readonly string[] = ['versions', 'inboxRestoreFollows', 'inboxMarkPosts', 'accountsList', 'accountsCreate', 'accountsDelete']
 
 export function boardMethodName(method: string): string {
   if (method === 'tasksBlockedBy') return 'tasks.block'

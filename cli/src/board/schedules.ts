@@ -16,6 +16,7 @@ const aheadMs = 366 * 24 * 3_600_000
 const hopMs = 5 * 24 * 3_600_000
 const runOutputMax = 20_000
 const runLimitMs = 10 * 60_000
+const scheduleApp = 'app+schedule'
 
 type Canceled = { readonly by: By | null; readonly reason: 'canceled' | 'thread_deleted' }
 
@@ -277,7 +278,8 @@ export function createScheduler(options: SchedulerOptions) {
       const n = schedule.sent
       const output = schedule.run === null ? { text: schedule.text as string, exit: null, log: null, isSilent: false } : await ran(schedule, n)
       if (output.isSilent) return await skip(schedule, 'its command printed nothing')
-      const acting = { by: schedule.by, author: authorOf(schedule.by.actor) }
+      const by = schedule.run === null ? schedule.by : byOf(scheduleApp)
+      const acting = { by, author: authorOf(by.actor) }
       const target = schedule.re === null ? { channel: schedule.channel } : { re: schedule.re }
       const text = schedule.run === null ? output.text : await board.settle(schedule.holder, output.text, false)
       const posted: BoardMessage = await board.send(acting, target, { text, labels: schedule.labels, noSync: schedule.noSync, key: `${schedule.id}:${n}`, attachments: schedule.attachments ?? [] }, { id: schedule.id, n })

@@ -223,6 +223,99 @@ test("a person names themself once, and every post of theirs shows the name, a p
   await expect(mac.board.profile(null, { name: 'Jo @[x]' })).rejects.toThrow('name:')
 })
 
+const accountOf = (account: string, by?: 'press' | 'type' | 'view') => ({ account, ...(by === undefined ? {} : { by }) }) as unknown as string
+
+test("a call that names an account says who does it, and a person's account needs the act that made the call", async () => {
+  const { board } = await boardOn()
+  const asked = await board.post(worker, 'dev', 'Ship it @[person]?')
+
+  const pressed = await board.reply(accountOf('person', 'press'), asked.id, 'Ship it.')
+  const read = board.inboxMark(accountOf('person', 'view'), asked.id)
+
+  expect(pressed.author.kind).toBe('person')
+  expect(await messageOf(read)).toBe('accepted')
+  expect(await messageOf(board.reply(accountOf('person'), asked.id, 'no act'))).toContain('Say who does this')
+  expect(await messageOf(board.reply({} as unknown as string, asked.id, 'no account'))).toContain('Say who does this')
+  expect(await messageOf(board.reply(accountOf('person', 'view'), asked.id, 'seen is not said'))).toContain('Say who does this')
+  expect(await messageOf(board.inboxFollow(accountOf('person', 'view'), { id: asked.id }))).toContain('Say who does this')
+  expect(await repliesOf(board, asked.id)).toEqual(['Ship it.'])
+  expect((await board.reply(accountOf(`person+${worker}`), asked.id, 'shipped')).author).toEqual(asked.author)
+})
+
+test("an app posts as itself, and changes nothing of the person's", async () => {
+  const { board } = await boardOn()
+  const asked = await board.post(worker, 'dev', 'Ship it @[person]?')
+  const before = await board.inboxItems(null)
+
+  const posted = await board.reply(accountOf('app+schedule'), asked.id, '14 threads')
+
+  expect(posted.author).toEqual({ kind: 'app', handle: 'schedule', name: 'schedule', avatar: null })
+  expect(await messageOf(board.inboxFollow(accountOf('app+herdr'), { id: asked.id }))).toContain('changes nothing of a person')
+  expect(await messageOf(board.inboxDone(accountOf('app+herdr'), asked.id))).toContain('changes nothing of a person')
+  expect(await messageOf(board.edit(accountOf('app+herdr'), asked.id, 'mine now'))).toContain('only the author')
+  expect((await board.reply(worker, asked.id, 'ask @schedule')).text).toBe('ask @schedule')
+  expect((await board.inboxItems(accountOf('app+herdr'))).items.map((item) => item['thread'])).toEqual(before.items.map((item) => item['thread']))
+})
+
+test('a reply of the person to a thread an app opened wakes no session, and a schedule that runs a command posts as the app schedule', async () => {
+  const { board, wakes, clock } = await boardOn({ run: async () => ({ exit: 0, output: '14 threads' }) })
+  const opened = await board.post(accountOf('app+herdr'), 'dev', 'the feed broke')
+  await board.reply(null, opened.id, 'looking')
+  const root = await board.post(null, 'dev', 'daily flow')
+  await board.schedule(null, { re: root.id }, { run: 'flow', folder: '/work', in: '5m' })
+  await clock.advance(5 * 60_000)
+
+  const posted = (await board.thread(null, root.id)).replies[0]
+
+  expect(wakes.map((wake) => wake.session)).toEqual([])
+  expect(posted?.author).toEqual({ kind: 'app', handle: 'schedule', name: 'schedule', avatar: null })
+})
+
+type Accounts = Board & {
+  accountsList(as: string | null): Promise<{ id: string; kind: string; name: string }[]>
+  accountsCreate(as: string | null, name: string, options?: { readonly empty?: boolean }): Promise<{ id: string }>
+  accountsDelete(as: string | null, name: string): Promise<{ ok: true }>
+}
+
+test("a test user sees the Board with a copy of the person's inbox, and nothing it writes reaches the real Board or an agent", async () => {
+  const served = await boardOn()
+  const board = served.board as Accounts
+  const asked = await board.post(worker, 'dev', 'Ship it @[person]?')
+  await board.accountsCreate(lead, 'probe')
+  const probe = accountOf('test+probe')
+  const real = () => JSON.stringify(served.database.changes())
+  const before = { real: real(), inbox: (await board.inboxItems(null)).items.map((item) => item['thread']), wakes: served.wakes.length }
+
+  expect((await board.inboxItems(probe)).items.map((item) => item['thread'])).toEqual(before.inbox)
+  await board.reply(probe, asked.id, `tried it @[person+${worker}]`)
+  await board.post(probe, 'dev', 'from the test user @[person]')
+  await board.inboxDone(probe, asked.id)
+
+  expect(await repliesOf(board, asked.id)).toEqual([])
+  expect((await board.thread(probe, asked.id)).replies.length).toBe(1)
+  expect((await board.inboxItems(probe)).items.map((item) => item['thread'])).not.toContain(asked.id)
+  expect({ real: real(), inbox: (await board.inboxItems(null)).items.map((item) => item['thread']), wakes: served.wakes.length }).toEqual(before)
+
+  const later = await board.post(worker, 'dev', 'posted after the test user was made')
+  expect((await board.thread(probe, later.id)).message.text).toBe('posted after the test user was made')
+
+  await board.accountsDelete(lead, 'probe')
+  expect(await messageOf(board.threads(probe))).toContain('no test user named probe')
+})
+
+test('an empty test user starts with nothing, and accounts list names every person, agent, app, and test user', async () => {
+  const served = await boardOn()
+  const board = served.board as Accounts
+  await board.post(worker, 'dev', 'here')
+  await board.post(accountOf('app+schedule'), 'dev', '14 threads')
+  await board.accountsCreate(worker, 'bare', { empty: true })
+
+  expect((await board.threads(accountOf('test+bare'))).threads).toEqual([])
+  expect((await board.accountsList(worker)).map(({ id, kind }) => `${kind} ${id}`).sort()).toEqual([`agent person+${worker}`, 'app app+schedule', 'person person', 'test test+bare'])
+  expect(await messageOf(board.accountsCreate(worker, 'bare'))).toContain('a test user named bare exists')
+  expect(await messageOf(board.accountsCreate(worker, 'No Good'))).toContain('lowercase')
+})
+
 const pageOf = (text: string) => ({ data: Buffer.from(text).toString('base64'), name: 'tests.html' })
 
 test('an agent publishes a page and publishes it again to the same id, every version stays readable, a stale publish names the newest, and only its author or the person deletes it', async () => {
@@ -3297,6 +3390,31 @@ test('cmod board --board scratch writes to its own store and nothing to the defa
   expect(read.stdout).toContain('hello')
   expect(existsSync(join(store, 'boards', 'scratch', 'cmod.sqlite'))).toBe(true)
   expect(await readdir(join(store, 'board')).catch(ifMissing('none'))).toBe('none')
+})
+
+test('cmod board --as runs a command as a test user that accounts create made, and the real Board holds none of it', async () => {
+  const home = await temporaryHome()
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  await cmod(home, 'board', 'post', 'probe', 'real')
+
+  const made = await cmod(home, 'board', 'accounts', 'create', 'agent-run')
+  const posted = await cmod(home, 'board', 'post', 'probe', 'tried', '--as', 'test+agent-run')
+  const tried = await cmod(home, 'board', 'read', 'probe', '--as', 'test+agent-run')
+  const real = await cmod(home, 'board', 'read', 'probe')
+  const listed = await cmod(home, 'board', 'accounts', 'list')
+  const asPerson = await cmod(home, 'board', 'read', '--as', 'person')
+  const removed = await cmod(home, 'board', 'accounts', 'delete', 'agent-run')
+  serving.child.kill()
+  await serving.child.exited
+
+  expect([made, posted, tried, real, listed, removed].map((run) => [run.exitCode, run.stderr])).toEqual(Array.from({ length: 6 }, () => [0, '']))
+  expect(tried.stdout).toContain('tried')
+  expect(tried.stdout).toContain('real')
+  expect(real.stdout).not.toContain('tried')
+  expect(listed.stdout).toContain('test+agent-run')
+  expect(asPerson.stderr).toContain('--as takes a test user or an app')
+  expect(existsSync(join(storeFolder({ HOME: home }), 'test-users', 'agent-run'))).toBe(false)
 })
 
 const pictureOf = (width: number, height: number): Buffer => {

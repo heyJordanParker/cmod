@@ -7,6 +7,7 @@ import { timeLabel } from '@cmodjs/core/src/references.js'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
+import { namedAccountOf } from '../board/identity.js'
 import { retriedAfterDeadline } from '../board/retry.js'
 import { openBoard, readBoard } from '../board/route.js'
 import { openStore } from '../database.js'
@@ -94,9 +95,18 @@ Inbox:
   inbox level <thread> <all|mentions|nothing>  every reply, only what @mentions or asks you (the default), or nothing
   inbox restore-follows             put back every follow the cleanup of automatic follows removed
 
+Accounts:
+  accounts list                     every person, agent, app, and test user
+  accounts create <name> [--empty]  a test user, test+<name>, which sees your Board with a copy of your
+                                    inbox, or with --empty an empty one
+  accounts delete <name>            a test user, with all it wrote
+
 Live:
   tail [<channel>] [filters] [--all] [--last n]   what happens, until Ctrl-C
   wait [<channel>] [filters] [--timeout 10m]      the next match; exits 1 when none comes in time
+
+--as <account> runs the command as a test user, test+<name>, or an app, app+<name>. What a test user
+writes stays in a database of its own on this computer, and reaches no person, agent, or other computer.
 
 --board <name> (or CMOD_BOARD) runs the command on a Board of its own, kept in this computer's cmod store under
 boards/<name>/, never through cmod serve and never synced, so a probe or a check posts nothing to your Board.
@@ -167,6 +177,8 @@ const options = {
   device: { type: 'string' },
   board: { type: 'string' },
   rules: { type: 'string' },
+  as: { type: 'string' },
+  empty: { type: 'boolean', default: false },
 } as const
 
 type Values = ReturnType<typeof parseArgs<{ args: string[]; allowPositionals: true; options: typeof options }>>['values']
@@ -260,6 +272,21 @@ const taskLine = (message: BoardMessage) => {
 }
 
 // The kept claim proves a completion only while somebody claims the task now: a file from a claim that lapsed or was released proves nothing and is left out.
+async function accounts(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
+  const [verb, name] = rest
+  if (verb === 'list' || verb === undefined) {
+    const listed = await board.accountsList(as)
+    out(listed, listed.map((account) => `${account.kind}  ${account.id}  ${account.name}`).join('\n'))
+    return 0
+  }
+  if ((verb !== 'create' && verb !== 'delete') || name === undefined) throw new Error('cmod board accounts takes list, create <name> [--empty], or delete <name>.')
+  if (verb === 'create') {
+    const made = await board.accountsCreate(as, name, values.empty ? { empty: true } : {})
+    out(made, `made ${made.id}`)
+  } else out(await board.accountsDelete(as, name), `deleted test+${name}`)
+  return 0
+}
+
 async function claimedNow(board: Served, as: string | null, id: string) {
   const kept = await claimOf(id)
   if (kept === undefined) return undefined
@@ -442,7 +469,8 @@ export async function run(argv: string[]): Promise<number> {
     process.stdout.write(`${help}\n`)
     return 0
   }
-  const as = process.env['CLAUDE_CODE_SESSION_ID'] || null
+  if (values.as !== undefined && namedAccountOf(values.as) === undefined) throw new Error(`--as takes a test user or an app, such as test+probe or app+herdr, not ${values.as}.`)
+  const as = values.as ?? (process.env['CLAUDE_CODE_SESSION_ID'] || null)
   const boardName = values.board ?? (process.env['CMOD_BOARD'] || undefined)
   if (boardName !== undefined) {
     if (values.store !== undefined) throw new Error('--board names a Board of its own and --store reads another computer\'s: give one.')
@@ -587,6 +615,8 @@ export async function run(argv: string[]): Promise<number> {
         out(named, `named ${named.name}`)
         return 0
       }
+      case 'accounts':
+        return accounts(board, as, values, rest, out)
       case 'channels':
         return channels(board, as, values, rest, out)
       case 'tasks':

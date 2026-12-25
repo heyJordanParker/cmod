@@ -898,6 +898,24 @@ export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'cal
 
 export const showLeaseMs = 16_000
 
+const readingActions: readonly string[] = ['usage', 'surfaces', 'commands', 'hooks']
+
+function senderOfAccount(method: string, named: unknown): typeof Person | undefined {
+  if (!isObject(named)) return named === Person ? Person : undefined
+  const { account, by } = named
+  const isActed = by === 'press' || by === 'type' || (by === 'view' && method === 'visit')
+  if (typeof account !== 'string' || account === '' || (account === Person && !isActed)) throw new RpcError(rpcCodes.invalidParams, 'Say who does this: name the account, and for a person the act, as {"account":"person","by":"press"}', { code: 'unsaid_caller', status: 400 })
+  if (account.startsWith('test+')) throw new RpcError(rpcCodes.invalidParams, 'A test user changes nothing real', { code: 'forbidden', status: 403 })
+  return account === Person ? Person : undefined
+}
+
+function actedInput(action: string, input: unknown, context: Readonly<Record<string, unknown>>): unknown {
+  if (readingActions.includes(action)) return input
+  const message = action === 'send' && isObject(input) ? input : undefined
+  const sender = senderOfAccount(action, message === undefined ? context['as'] : message['as'])
+  return message !== undefined && isObject(message['as']) ? { ...message, as: sender } : input
+}
+
 const minLeaseMs = 3000
 
 function questionAnswerOf(input: unknown): QuestionAnswer {
@@ -1323,7 +1341,7 @@ export function routeSessions({
       if (runner !== undefined) throw await refusedOn(session, action, runner, context, 'so this computer answers no question of it')
       const answer = questionAnswerOf(input)
       await computer.answer(session, answer)
-      if ('text' in answer) await send(session, { type: Prompt, text: answer.text, as: Person }, context)
+      if ('text' in answer) await send(session, { type: Prompt, text: answer.text, as: isObject(context['as']) ? senderOfAccount(action, context['as']) : Person }, context)
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
@@ -2001,6 +2019,7 @@ export function routeSessions({
   }
 
   const start = async (task: unknown): Promise<SessionData> => {
+    if (isObject(task)) senderOfAccount('start', task['as'])
     try {
       return await startClaimed(task)
     } catch (error) {
@@ -2855,7 +2874,8 @@ export function routeSessions({
     return all.filter((row) => row.id !== parent && (row.parent === parent || (row.agent === agent && computer.isBranch(row.id))))
   }
 
-  const callAgent = async (asked: SessionId, action: string, input: unknown, context: SessionContext): Promise<unknown> => {
+  const callAgent = async (asked: SessionId, action: string, given: unknown, context: SessionContext): Promise<unknown> => {
+    const input = actedInput(action, given, context)
     if (action === 'send' && context['task'] === undefined && computer.isBranch(asked)) {
       const from = isObject(input) && isObject(input['from']) && SessionId.is(input['from']['session']) ? input['from']['session'] : undefined
       const isReached = isOfAgent(from, asked) || computer.agentSessions(computer.agentOf(asked)).length === 0
@@ -2899,6 +2919,7 @@ export function routeSessions({
       return computer.export(SessionId.parse(session), options as ExportOptions, isObject(context) ? context : {}, signal)
     }),
     import: async (from: unknown, context?: unknown) => {
+      if (isObject(context)) senderOfAccount('import', context['as'])
       if (!isObject(from) || !Array.isArray(from['paths']) || from['paths'].length === 0 || !from['paths'].every((path) => typeof path === 'string') || ['cwd', 'id', 'title'].some((key) => from[key] !== undefined && typeof from[key] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.import takes the export files to read as { paths, cwd?, id?, title? }.`)
       const { import: importSession } = computer
       return importSession(from as { readonly paths: readonly string[]; readonly cwd?: string; readonly id?: string; readonly title?: string }, isObject(context) ? context : {})
