@@ -4,7 +4,7 @@ import type { RenderElement, UiPressArgument } from '../ui/types.js'
 import type { Caught, ClassicHookInputs, PluginOptions, Timer, EventInput, EventAnswer } from '../harness.js'
 import type { Step } from '../installer.js'
 
-import type { Imports, InterfaceProvider, Mod, ModDefinition, Reservation, SettingsFile, SettingsFileChange, Subscription, Timer as ModTimer } from '../mod.js'
+import type { Imports, InterfaceProvider, Mod, ModAsk, ModDefinition, Reservation, SettingsFile, SettingsFileChange, Subscription, Timer as ModTimer } from '../mod.js'
 import type { Options, OptionValues } from '../options.js'
 import { cacheFolder, claudeCodeHarness, dataFolder, finishStepsMethod, hookTimesMethod, isAtLeast, isNerdFontTerminal, parsePreferences, preferencesPath, programPath, isProgramNewer, oldestCmodVersion, pendingStepsMethod, parseEvent, programModifiedMs, readRecord, readSteps, recordPath, isObject, scriptsSha256, serviceFolder, type ReadFile, type RunnerEvent, type Steps } from '../records.js'
 import { homePrefix, ifMissing, relativePath } from '../utils/paths.js'
@@ -15,7 +15,7 @@ import { announcementMs, announcementOf } from './announce.js'
 import { bind } from './bound.js'
 import type { Conversations, Replies } from './conversations.js'
 import { hookTimes } from './hook-times.js'
-import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, modFinishStepsMethod, modPendingStepsMethod, noMethod, overranHook, stillInstalling, timingCalls, whileCmodInstalls, withBareRefusals } from './dependencies.js'
+import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, closeStepMethod, drawStepMethod, modFinishStepsMethod, modPendingStepsMethod, openStepsMethod, pressStepMethod, noMethod, overranHook, stillInstalling, timingCalls, whileCmodInstalls, withBareRefusals } from './dependencies.js'
 import type { Device } from '../session/context/turn/device.js'
 import { engineOf, keepEngine } from './engine.js'
 import { classicFailure, classicHook, userSkillHook, type Hook, type HookFields, type HookListener, type RoutedEvent } from './hooks.js'
@@ -26,7 +26,7 @@ import { createModArtifacts } from './artifacts.js'
 import { createModBoard } from './board.js'
 import { createModFiles, resolvedPath, type Places } from './metadata.js'
 import { fitsOption } from '../options.js'
-import { createInstaller, type Installer } from './installer.js'
+import { createInstaller, installView, type Installer } from './installer.js'
 import { createOptions, MissingOptions } from './options.js'
 import { createRouter, unaborted, type Router, type RouterNext } from './router.js'
 import { commandsOf, conversationMethods, createSessionsClient, type SessionColor, type SessionsClient, type ToldMetadata } from './sessions.js'
@@ -41,10 +41,10 @@ import { createHotkeys } from './hotkeys.js'
 import { agentsInterface, boardInterface, createProviders, devicesInterface, filesInterface, interfaceMethods, modsInterface, sessionsInterface, telemetryInterface, type Providers, type Registering, type SequencedChange } from './interfaces.js'
 import { drawnParts, type DrawnParts, type Parts } from './parts.js'
 import { createWatches, type FilesWatcher } from './watches.js'
-import { createUi, openLink, partMethods, stalePress, styledAt, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
+import { createUi, openLink, partMethods, stalePress, styledAt, type BorrowedMarkdown, type DrawnPart, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
 import type { PartsRedrawn, Widgets } from './widgets.js'
 import { Progress } from '../ui/components.js'
-import { Box, forClaudeCode, Text, type DrawnIn } from '../ui/elements.js'
+import { Box, elementOf, forClaudeCode, Text, type DrawnIn } from '../ui/elements.js'
 
 export type Plugin = {
   readonly name: string
@@ -1161,7 +1161,22 @@ async function createMod<State extends object, Declared extends Options>(definit
     mods: {
       isLoaded: async (name) => (await claude.cmod.call({ to: cmodPluginName, method: loadedMethod, input: { name } })) === true,
       pendingSteps: async (name) => (await claude.cmod.call({ to: cmodPluginName, method: modPendingStepsMethod, input: { name } })) as readonly string[],
-      finishSteps: async (name) => (await claude.cmod.call({ to: cmodPluginName, method: modFinishStepsMethod, input: { name } })) as { view: string } | null,
+      finishSteps: async (name) => area.heard((await claude.cmod.call({ to: cmodPluginName, method: modFinishStepsMethod, input: { name } })) as readonly ModAsk[]),
+      openSteps: async () => (await claude.cmod.call({ to: cmodPluginName, method: openStepsMethod, input: { hearsAsks: area.hearsAsks() } })) as readonly string[],
+      onAsk: (listener) => area.onAsk((asked) => {
+        bind(imports)
+        return listener(asked)
+      }),
+      drawStep: async (name, props) => {
+        const drawn = (await claude.cmod.call({ to: cmodPluginName, method: drawStepMethod, input: { name, props } })) as Extract<DrawnPart, { readonly tree: unknown }>
+        const press = (handler: number, args: readonly unknown[]) =>
+          void claude.cmod.call({ to: cmodPluginName, method: pressStepMethod, input: { name, press: { draw: drawn.draw, handler, args } } }).then(
+            (asks) => area.heard(asks as readonly ModAsk[]),
+            (error: unknown) => report({ id: `press:${name}`, message: `${name} did not take the press`, error, isCritical: true }),
+          )
+        return elementOf(drawn.tree, `${name}/${installView}:`, press) as JSX.Element
+      },
+      closeStep: async (name) => area.heard((await claude.cmod.call({ to: cmodPluginName, method: closeStepMethod, input: { name } })) as readonly ModAsk[]),
       list: async (options) => servedMods().list(options?.folder ?? (await claude.session.root())),
       onChange: (listener) => servedMods().onChange(() => {
         bind(imports)
@@ -1431,6 +1446,8 @@ async function createMod<State extends object, Declared extends Options>(definit
       }
       return { value: { isHeld: servedParts.update(call.caller, update), stylers: servedParts.stylers() } }
     }
+    const stepped = call.caller === undefined ? undefined : servedParts?.steps(e.method, e.input, call.caller)
+    if (stepped !== undefined) return stepped.then((value) => ({ value }), (error: unknown) => ({ deny: `${definition.name}: ${messageOf(error)}` }))
     if (call.caller !== undefined) {
       const turn = e.method === partMethods.draw ? (e.input as { readonly turn?: TurnData }).turn : undefined
       const answered = area.answer(e.method, turn === undefined ? e.input : { ...(e.input as PartDraw), turn: client.turn(turn) }, call.caller)

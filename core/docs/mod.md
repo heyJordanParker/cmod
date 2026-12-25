@@ -767,7 +767,15 @@ mods.isLoaded(name: string): Promise<boolean>
 mods.list(options?: { folder?: string }): Promise<readonly ModRow[]>
 mods.onChange(listener: () => unknown): Subscription
 mods.pendingSteps(name: string): Promise<readonly string[]>
-mods.finishSteps(name: string): Promise<{ view: string } | null>
+mods.finishSteps(name: string): Promise<void>
+mods.openSteps(): Promise<readonly string[]>
+mods.onAsk(listener: (asked: ModAsk) => unknown): Subscription
+mods.drawStep(name: string, props: ViewProps<undefined>): Promise<JSX.Element>
+mods.closeStep(name: string): Promise<void>
+
+type ModAsk =
+  | { readonly mod: string; readonly asks: 'settings' }
+  | { readonly mod: string; readonly asks: 'step'; readonly is: 'opened' | 'changed' | 'closed' }
 ```
 
 `isLoaded` answers whether a mod runs in this Claude Code process, so a mod calls another mod it does not list only when the person has it ([dependencies.md](dependencies.md#call-a-mod-only-when-it-runs-mods-isloaded)).
@@ -787,7 +795,29 @@ for (const row of await mods.list()) if (row.buildError !== null) mod.toast.erro
 - `buildError`, `needsCmod`, `uninstallError`: why a linked mod does not build, why it is off until `cmod update cmod` runs, and why its uninstall step failed, each null when nothing went wrong.
 - `folder`, `dataFolder`, `projectPath`, `services`, `stopped`, `unsatisfied`: as `cmod list --help` says.
 
-`pendingSteps` answers the titles of a running mod's setup steps that are not done, and `finishSteps` opens the first of them, answering the view of that mod that asks it, or null when no step is left. Each takes the mod's name, as `isLoaded` does. In a test, a mod has no open step unless the test fakes the call to cmod.
+`pendingSteps` answers the titles of a running mod's setup steps that are not done, and `finishSteps` makes that mod ask the first of them, for a "Finish setup" button. With no step left, nothing opens. Each takes the mod's name, as `isLoaded` does.
+
+A mod that draws the screens places the setup step of another mod, as VS Code's workbench places a view an extension fills:
+
+- `openSteps` names each mod whose step is open now.
+- `onAsk` hears each request of any mod in the session: a step that opened, changed, or closed, or a mod that asked for Settings. Draw the step again after `opened` or `changed`. Call `onAsk` first and then `openSteps`, so a step that opened before your mod started is not missed.
+- `drawStep` answers the open step, for you to place in a view of your own. Its buttons and fields run in the mod that owns the step. With no step open, it says that the mod needs nothing.
+- `closeStep` says the person closed your view of the step, which counts as "Not now".
+
+```tsx
+let step: JSX.Element | undefined
+const view = mod.views.add({ id: 'setup', title: 'Setup', render: (own) => (own.state.memory.drawn > 0 && step !== undefined ? step : <Text>Nothing to set up.</Text>) })
+const draw = async (name: string) => {
+  step = await mods.drawStep(name, { columns: 80, isFocused: true, surface: 'terminal', params: undefined })
+  mod.state.memory.drawn += 1
+}
+mods.onAsk(async (asked) => {
+  if (asked.asks === 'step' && asked.is !== 'closed') await draw(asked.mod)
+})
+for (const name of await mods.openSteps()) await draw(name)
+```
+
+In a test, a mod has no open step unless the test fakes the call to cmod.
 
 ## provide and providers: the mods that answer an interface
 

@@ -1,7 +1,7 @@
 import type { ElementTable, MarkdownProps, PaneOpenArgs, RenderElement, RenderSurface } from '../ui/types.js'
 import type { EventInput } from '../harness.js'
 import { heldFor } from './holds.js'
-import type { Mod, Surface, Turn } from '../mod.js'
+import type { Mod, ModAsk, Surface, Turn } from '../mod.js'
 import { browserCommand, isObject } from '../records.js'
 import { TurnEnd, type Area, type Widget, type WidgetContext, type WidgetInit } from '../ui/areas.js'
 import { Box, drawKeyed, drawnAs, drawsFocusable, drawWith, elementData, elementOf, Markdown, plainTerminal, Text, type DrawnIn, type Handler } from '../ui/elements.js'
@@ -27,6 +27,7 @@ export const partMethods = {
   changed: 'cmod:partsChanged',
   stylers: 'cmod:markdownStylers',
   readResource: 'cmod:readResource',
+  asked: 'cmod:asked',
 } as const
 
 export const stalePress = 'that button drew before the last redraw. Press the one it shows now.'
@@ -45,7 +46,7 @@ export type DrawnRow = 'prompt' | 'notice' | 'commandOutput'
 
 const drawnRows: readonly string[] = ['prompt', 'notice', 'commandOutput']
 
-export type PartList = { readonly widgets: readonly WidgetDeclaration[]; readonly pages: readonly PartDeclaration[]; readonly provides?: readonly string[]; readonly rows?: readonly DrawnRow[] }
+export type PartList = { readonly widgets: readonly WidgetDeclaration[]; readonly pages: readonly PartDeclaration[]; readonly provides?: readonly string[]; readonly rows?: readonly DrawnRow[]; readonly hearsAsks?: true }
 
 export type PartDraw =
   | { readonly widget: string; readonly area: Area; readonly columns: number; readonly surface: Surface; readonly turn?: Turn }
@@ -253,6 +254,9 @@ export type UiArea<State extends object> = {
   restyled(stylers: readonly string[]): void
   drawsOnScreen(): Promise<boolean>
   relisted(): Promise<void>
+  onAsk(listener: (asked: ModAsk) => unknown): Subscription
+  hearsAsks(): boolean
+  heard(asks: readonly ModAsk[]): void
   started(): void
   changed(key?: string): void
   told(): Promise<void>
@@ -293,6 +297,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
   let isResizeQueued = false
   const widgets = new Map<string, WidgetInit<State>>()
   const parts = new Map<string, AddedPart<State>>()
+  const askListeners = new Set<(asked: ModAsk) => unknown>()
   let shownParts: ShownParts = { open: [], shown: null, isFocused: false }
   const draws = new Map<number, { readonly id: string; readonly handlers: readonly Handler[] }>()
   const latestDraws = new Map<string, Map<string, SentDrawing>>()
@@ -318,7 +323,15 @@ export function createUi<State extends object>({ name, claude, router, report, a
       pages: [...parts.values()].map(({ init, place }) => ({ id: init.id, title: init.title, ...(place === undefined ? {} : { place }), ...(init.app === undefined ? {} : { app: { uri: init.app, fallback: init.fallback } }) })),
       ...(provides.length === 0 ? {} : { provides }),
       ...(rows.length === 0 ? {} : { rows }),
+      ...(askListeners.size === 0 ? {} : { hearsAsks: true }),
     }
+  }
+
+  const heard = (asks: readonly ModAsk[]) => {
+    if (asks.length === 0) return
+    claude.clock.after(0, () => {
+      for (const asked of asks) for (const listener of askListeners) void Promise.resolve().then(() => listener(asked)).catch((error: unknown) => report({ id: 'ask', message: 'Its onAsk listener failed', error }))
+    })
   }
 
   const hear = (listed: unknown, isRestyled: boolean) => {
@@ -960,6 +973,10 @@ export function createUi<State extends object>({ name, claude, router, report, a
           .then(() => resource.read(uri))
           .then((value) => ({ value }))
       }
+      if (method === partMethods.asked) {
+        heard([input as ModAsk])
+        return Promise.resolve({ value: null })
+      }
       if (method === partMethods.stylers) {
         hear(input, true)
         return Promise.resolve({ value: null })
@@ -985,7 +1002,18 @@ export function createUi<State extends object>({ name, claude, router, report, a
       const told = send({ parts: partList() })
       return isStarting ? new Promise<void>((resolve) => startWaiters.push(resolve)) : (told ?? Promise.resolve())
     },
-  started() {
+  onAsk(listener) {
+      askListeners.add(listener)
+      if (askListeners.size === 1) void send({ parts: partList() })
+      return {
+        remove: () => {
+          if (askListeners.delete(listener) && askListeners.size === 0) void send({ parts: partList() })
+        },
+      }
+    },
+    hearsAsks: () => askListeners.size > 0,
+    heard,
+    started() {
       const held = merged(beforeStart ?? [])
       beforeStart = undefined
       const waiting = startWaiters

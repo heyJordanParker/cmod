@@ -13,7 +13,7 @@ import type { SessionId } from './ids.js'
 import { Mod as modSender } from './session/context/turn/message/sender.js'
 import type { BeforeMethod, CommandRun, CommandRunAnswer, Job as SessionJob, JsonValue, OnMethod, ProcessRunner, ProcessStatus, ReleasePolicy, SessionEnd, Sessions } from './session/session.js'
 import type { Widget, WidgetInit } from './ui/areas.js'
-import type { Page, PageInit, Pane, PaneInit, View, ViewInit } from './ui/panes.js'
+import type { Page, PageInit, Pane, PaneInit, View, ViewInit, ViewProps } from './ui/panes.js'
 import type { Resource, ResourceInit } from './ui/resources.js'
 import type { Kind, Style, StyleInit } from './ui/styles.js'
 import type { Matcher } from './utils/matcher.js'
@@ -425,7 +425,11 @@ export type Imports = {
     list(options?: { folder?: string }): Promise<readonly ModRow[]>
     onChange(listener: () => unknown): Subscription
     pendingSteps(name: string): Promise<readonly string[]>
-    finishSteps(name: string): Promise<{ view: string } | null>
+    finishSteps(name: string): Promise<void>
+    openSteps(): Promise<readonly string[]>
+    onAsk(listener: (asked: ModAsk) => unknown): Subscription
+    drawStep(name: string, props: ViewProps<undefined>): Promise<JSX.Element>
+    closeStep(name: string): Promise<void>
   }
   readonly telemetry: {
     query(filter: TelemetryFilter, options?: { on?: 'every' }): Promise<TelemetryPage>
@@ -687,6 +691,10 @@ export const mods: Imports['mods'] = {
   onChange: (listener) => bound().mods.onChange(listener),
   pendingSteps: (name) => bound().mods.pendingSteps(name),
   finishSteps: (name) => bound().mods.finishSteps(name),
+  openSteps: () => bound().mods.openSteps(),
+  onAsk: (listener) => bound().mods.onAsk(listener),
+  drawStep: (name, props) => bound().mods.drawStep(name, props),
+  closeStep: (name) => bound().mods.closeStep(name),
 }
 
 export const provide: Imports['provide'] = (name, methods) => bound().provide(name, methods)
@@ -771,6 +779,9 @@ export function defineMod<State extends StateGroups = Record<never, never>, Name
 
 export type { Matcher } from './utils/matcher.js'
 export type { ModRow } from './plugins.js'
+export type ModAsk =
+  | { readonly mod: string; readonly asks: 'settings' }
+  | { readonly mod: string; readonly asks: 'step'; readonly is: 'opened' | 'changed' | 'closed' }
 export type { Combo, Hotkey, HotkeyInit, Key } from './hotkeys.js'
 export type { AppViewInit, DrawnViewInit } from './ui/panes.js'
 export type { Resource, ResourceContents, ResourceInit, ResourceRead } from './ui/resources.js'

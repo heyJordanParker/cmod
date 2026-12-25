@@ -8,7 +8,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `mods.list` and `mods.onChange` read every mod and plugin on the computer and hear when one changes. `cmod list --json` prints the same rows, which now say whether each mod is on, linked, or removed, its hotkeys and web apps, and why it does not build, waits for `cmod update cmod`, or did not uninstall.
 - `cmod preferences` lists what cmod itself does for all your mods, and `cmod preferences set` turns one on or off.
-- `mods.pendingSteps` and `mods.finishSteps` read a running mod's open setup steps and open the first of them.
+- `mods.pendingSteps` reads a running mod's open setup steps, and `mods.finishSteps` makes the mod ask the first of them.
+- A mod can draw the setup steps of every other mod. `mods.onAsk` hears a step open, change, or close, and a mod that asks for Settings, `mods.openSteps` lists the open ones, `mods.drawStep` draws one, and `mods.closeStep` closes it as "Not now". Installed mods need no new build.
 - A mod in a session calls `cmod:screens` to read that cmod draws its screens, where you put each widget, and the tabs that session's Sidebar has open.
 - Agents now show a chart, diagram, or control as an artifact under the text it is about, and publish it again when it changes.
 - `cmod board accounts create <name>` makes a test user, which sees your Board with a copy of your inbox. `cmod board --as test+<name>` runs a command as it, and nothing it writes reaches you, your agents, or another computer.
