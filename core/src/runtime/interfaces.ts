@@ -4292,7 +4292,7 @@ export function routeProviders({
 
 export type ProviderList = { readonly mods: readonly string[]; readonly programs: readonly ProviderIdentity[]; readonly device?: Pick<Device, 'id' | 'name'> }
 
-export type ProvidedListen = Omit<Listening, 'id' | 'args' | 'after' | 'provider'> & ProviderIdentity & { readonly id: string }
+export type ProvidedListen = Omit<Listening, 'id' | 'args' | 'after' | 'provider'> & ProviderIdentity & { readonly id: string; readonly load?: string }
 
 export type ProvidedHeard = { readonly id: string; readonly payload: unknown; readonly replyTo?: string }
 
@@ -4411,6 +4411,7 @@ export function createProviders({ name, call, changed, after, report, held, sess
   }
   const unheard = new Set<string>()
   const listenedSince = new Map<string, number>()
+  const load = globalThis.crypto.randomUUID()
   const replyingTo = new Map<string, AbortController>()
   const replying = async (replyTo: string, run: (signal: AbortSignal) => Promise<unknown>) => {
     const cancel = new AbortController()
@@ -4454,7 +4455,7 @@ export function createProviders({ name, call, changed, after, report, held, sess
       (kind, event, matcher, listener, options) => {
         const id = `${named}#${(nextListener += 1)}`
         heard.set(id, listener)
-        const ready = toCmod(interfaceMethods.listen, { id, interface: named, kind, event, ...identity, ...(matcher === undefined ? {} : { matcher: sentMatcher(matcher) }), ...options } satisfies ProvidedListen).then(
+        const ready = toCmod(interfaceMethods.listen, { id, interface: named, kind, event, ...identity, load, ...(matcher === undefined ? {} : { matcher: sentMatcher(matcher) }), ...options } satisfies ProvidedListen).then(
           () => undefined,
           (error: unknown) => {
             heard.delete(id)
@@ -4477,7 +4478,7 @@ export function createProviders({ name, call, changed, after, report, held, sess
     provided: () => [...provided.keys()],
     async started(error) {
       await Promise.allSettled([...listening.values()].flatMap((pending) => [...pending]))
-      await toCmod(interfaceMethods.started, error === undefined ? {} : { error }).catch((failure: unknown) => {
+      await toCmod(interfaceMethods.started, { load, ...(error === undefined ? {} : { error }) }).catch((failure: unknown) => {
         if (!isNoMethod(cmodPluginName, interfaceMethods.started, failure)) report(failure)
       })
     },
@@ -4517,6 +4518,7 @@ export type KeptListen = { readonly caller: string; readonly listen: ProvidedLis
 
 export type ServedProviders = {
   listened(): readonly KeptListen[]
+  restore(caller: string, listening: ProvidedListen): Promise<unknown> | undefined
   providersChanged(name: string): Promise<void>
   forget(caller: string): void
   answer(method: string, input: unknown, caller: string | undefined): Promise<unknown> | undefined
@@ -4600,6 +4602,13 @@ export function serveProviders({
     if (kept.delete(`${caller}\n${id}`)) changed()
     return null
   }
+  // A listener is the code of one load of its mod, as VS Code drops what an extension host registered when that host ends.
+  const loads = new Map<string, string>()
+  const loaded = (caller: string | undefined, load: unknown) => {
+    if (typeof load !== 'string' || loads.get(String(caller)) === load) return
+    loads.set(String(caller), load)
+    for (const each of kept.values()) if (each.caller === caller && each.listen.load !== load) stopListening(caller, each.listen.id)
+  }
   const ask = (name: string, event: string, payload: unknown, options?: ProvidedAskOptions) => askListeners(server, name, event, payload, after, report, options?.first === true)
   const listed = async (named: string): Promise<ProviderList> => {
     const mods = sessionCode(named)
@@ -4625,8 +4634,16 @@ export function serveProviders({
       const asked = isObject(input) ? input : {}
       if (method === interfaceMethods.providers) return listed(String(asked['name']))
       if (method === interfaceMethods.provider) return waitForProvider(asked)
-      if (method === interfaceMethods.listen) return new Promise((resolve) => resolve(listenFor(caller, input as ProvidedListen)))
-      if (method === interfaceMethods.started) return listeners.started(serve, String(caller), typeof asked['error'] === 'string' ? asked['error'] : undefined).then(() => null)
+      if (method === interfaceMethods.listen) {
+        return new Promise((resolve) => {
+          loaded(caller, asked['load'])
+          resolve(listenFor(caller, input as ProvidedListen))
+        })
+      }
+      if (method === interfaceMethods.started) {
+        loaded(caller, asked['load'])
+        return listeners.started(serve, String(caller), typeof asked['error'] === 'string' ? asked['error'] : undefined).then(() => null)
+      }
       if (method === interfaceMethods.unlisten) return Promise.resolve(stopListening(caller, String(asked['id'])))
       if (method === interfaceMethods.tell) return Promise.resolve(sessionListeners.tell(String(caller), input as ProvidedTell))
       if (method === interfaceMethods.ask) {
@@ -4659,6 +4676,11 @@ export function serveProviders({
     tell: (name, event, payload) => server.emit(name, event, payload),
     ask,
     listened: () => [...kept.values()],
+    restore(caller, listening) {
+      const newest = loads.get(caller)
+      if (newest !== undefined && newest !== listening.load) return undefined
+      return new Promise((resolve) => resolve(listenFor(caller, listening)))
+    },
     async providersChanged(name) {
       if (device === undefined) return
       const here = await device()

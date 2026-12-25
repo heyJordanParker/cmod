@@ -1149,6 +1149,21 @@ test("a session whose saved listeners do not read is still reached through cmod 
   expect({ held: fake.serve.routing.registeredSessions().map(({ session }) => session), reported }).toEqual({ held: [SessionId.parse('next')], reported: ["Could not read back the mods' listeners of this session"] })
 })
 
+test("a resumed session keeps a saved listener until its mod loads again, and then only what the new load listens to", async () => {
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  const listening = (id: string, load: string) => ({ id, interface: 'other/Thing', kind: 'on', event: 'Change', mod: 'other', load })
+  const saved = JSON.stringify({ provided: [{ caller: 'demo', listen: listening('other/Thing#1', 'first') }, { caller: 'demo', listen: listening('other/Thing#2', 'second') }] })
+  const plugin = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.fs = fakeFiles({ '/store/data/cmod/listeners/here.json': saved })) })
+  const kept = async () => (JSON.parse(await plugin.fake.claude.fs.read('/store/data/cmod/listeners/here.json')) as { readonly provided: readonly { readonly listen: { readonly id: string } }[] }).provided.map(({ listen }) => listen.id)
+  await settled(plugin)
+  const restored = await kept()
+
+  await plugin.served.answer({ to: 'cmod', method: interfaceMethods.listen, input: listening('other/Thing#3', 'third'), caller: 'demo' })
+  await settled(plugin)
+
+  expect([restored, await kept()]).toEqual([['other/Thing#1', 'other/Thing#2'], ['other/Thing#3']])
+})
+
 test('a cmod plugin started into a running session, as /reload-plugins starts it, holds that session at once, with no prompt and no SessionStart', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   fake.fakes.fs = fakeFiles({ '/test/transcripts/test-session.jsonl': '{}\n' })
