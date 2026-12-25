@@ -289,6 +289,8 @@ test.concurrent('a session started by one that ends works on through its turn an
   await owned.request('$/status', { session: 'owned', status: 'idle', hasBackgroundWork: true })
   await cmod(home, 'sessions', 'list', '--running', '--json')
   const inBackground = existsSync(ownedFile(home))
+  // Its command finishing starts a turn of its own, which is no message to it.
+  await owned.request('$/status', { session: 'owned', status: 'busy' })
   await owned.request('$/status', { session: 'owned', status: 'idle', hasBackgroundWork: false })
   await stopped('owned')
   await askedToEnd('deeper')
