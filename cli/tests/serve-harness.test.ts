@@ -10,7 +10,7 @@ import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { capture } from '../src/process.js'
 import { cmod, cmodWith, environment, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
-import { clients, closeClients, coreSource, project, projectFolder, servedFiles, servedHome, transcript, woken } from './serving.js'
+import { clients, closeClients, connected, coreSource, project, projectFolder, servedFiles, servedHome, transcript, woken } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 
@@ -691,6 +691,45 @@ test.concurrent('cmod artifacts publishes a page twice, reads both versions, ref
   expect(old.stdout).toBe('<h1>Deploy latency</h1>\n')
   expect(newest.stdout).toBe('<h1>Deploy latency is down</h1>\n')
   expect((JSON.parse(found.stdout) as { readonly threads: unknown[] }).threads).toHaveLength(1)
+})
+
+test.concurrent('cmod artifacts checks and publishes a file of options, and the answer a person gives prints under its post and with the artifact', async () => {
+  const { home, client, stop } = await servedHome()
+  const inside = { CLAUDE_CODE_SESSION_ID: 'older' }
+  const folder = await mkdtemp(join(tmpdir(), 'options-'))
+  const file = join(folder, 'options.json')
+  await writeFile(file, '{"questions":[{"question":"Which chart?","header":"Chart","options":[{"label":"The flow"}]}]}')
+  await writeFile(join(folder, 'broken.json'), '{"questions":[{"question":"Which chart?","options":[{"label":"The flow"}]}]}')
+
+  const previewed = await cmodWith(home, inside, 'artifacts', 'preview', file)
+  const broken = await cmodWith(home, inside, 'artifacts', 'preview', join(folder, 'broken.json'))
+  const refused = await cmodWith(home, inside, 'artifacts', 'publish', join(folder, 'broken.json'))
+  const { id } = JSON.parse((await cmodWith(home, inside, 'artifacts', 'publish', file, '--json')).stdout) as { readonly id: string }
+  const post = JSON.parse((await cmodWith(home, inside, 'board', 'post', 'dev', `Pick:\n![options](artifact:${id})`, '--json')).stdout) as { readonly id: string }
+  const mailed = Promise.withResolvers<string>()
+  const plugin = connected(home, async (method, params) => {
+    const { action, input } = params as { readonly action: string; readonly input: { readonly text: string } }
+    if (method === '$/act' && action === 'send') mailed.resolve(input.text)
+    return null
+  })
+  await plugin.request('$/registerSession', { session: 'older', project: project(home), cwd: project(home), acceptsMail: true })
+  await client.request('cmod/Board.artifactAnswer', [null, id, { id: 'first', version: 1, text: '**Which chart?**\n- Picked: The flow', items: { 'pick 0 0': '1' }, on: { post: post.id } }])
+  const read = await cmodWith(home, inside, 'artifacts', 'read', id)
+  const json = await cmodWith(home, inside, 'artifacts', 'read', id, '--json')
+  const thread = await cmodWith(home, inside, 'board', 'read', post.id)
+  const help = await cmodWith(home, inside, 'artifacts', 'help')
+  const heard = await mailed.promise
+  stop()
+  await rm(folder, { recursive: true, force: true })
+
+  expect(heard).toContain('"type":"artifact.answered"')
+  expect(heard).toContain('"text":"**Which chart?**\\n- Picked: The flow"')
+  expect([previewed.exitCode, previewed.stdout]).toEqual([0, 'options.json is a file of options: a client draws its questions, so it has no picture.\n'])
+  expect([broken.stderr, refused.stderr]).toEqual([expect.stringContaining('questions[0].header'), expect.stringContaining('questions[0].header')])
+  expect(read.stdout).toMatch(new RegExp(`^\\{"questions".*\\}\n\nanswered  version 1 · [^\\n]+ · [^\\n]+ · on #${post.id}\n\\*\\*Which chart\\?\\*\\*\n- Picked: The flow\n$`))
+  expect((JSON.parse(json.stdout) as { readonly answers: readonly { readonly items: unknown }[] }).answers.map((each) => each.items)).toEqual([{ 'pick 0 0': '1' }])
+  expect(thread.stdout).toMatch(/\n      answered  ar_[a-z2-7]{12} version 1 · [^\n]+ · [^\n]+\n      \*\*Which chart\?\*\*\n      - Picked: The flow/)
+  expect(help.stdout).toContain('"questions"')
 })
 
 test.concurrent('cmod board schedule edit changes the text and the repeat of a schedule through cmod serve, and schedules shows them', async () => {

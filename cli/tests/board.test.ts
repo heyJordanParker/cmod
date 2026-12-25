@@ -117,6 +117,8 @@ type Board = {
   artifactVersions(as: string | null, id: string): Promise<Record<string, unknown>[]>
   artifacts(as: string | null): Promise<Record<string, unknown>[]>
   artifactDelete(as: string | null, id: string): Promise<{ ok: true }>
+  artifactAnswer(as: string | null, id: string, answer: unknown): Promise<Record<string, unknown>>
+  artifactAnswers(as: string | null, id: string): Promise<Record<string, unknown>[]>
   createChannel(as: string | null, path: string, options?: unknown): Promise<{ channel: BoardChannel; created: boolean }>
   renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel>
   archiveChannel(as: string | null, path: string): Promise<BoardChannel>
@@ -349,12 +351,92 @@ test('an agent publishes a page and publishes it again to the same id, every ver
   expect((await board.artifacts(null)).map((each) => [each['id'], each['version']])).toEqual([[id, 2]])
   expect((await board.artifactVersions(null, id)).map((each) => each['version'])).toEqual([1, 2])
   await expect(board.artifactPublish(worker, { ...pageOf('<p>late</p>'), to: id, from: 1 })).rejects.toThrow('is at version 2')
-  await expect(board.artifactPublish(worker, { data: pageOf('x').data, name: 'notes.txt' })).rejects.toThrow('.html or .md')
+  await expect(board.artifactPublish(worker, { data: pageOf('x').data, name: 'notes.txt' })).rejects.toThrow('.html, .md, or .json')
   await expect(board.artifactRead(null, id, { version: 3 })).rejects.toThrow('no version 3')
   await expect(board.artifactDelete(lead, id)).rejects.toThrow('only the artifact')
   await board.artifactDelete(worker, id)
   expect(await board.artifacts(null)).toEqual([])
   await expect(board.artifactRead(null, id)).rejects.toThrow('artifact not found')
+})
+
+const stateChart = { questions: [{ question: 'Which state chart should agents draw?', header: 'State chart', options: [{ label: 'The flow' }, { label: 'The machine' }] }] }
+
+const optionsFile = (options: unknown) => ({ data: Buffer.from(JSON.stringify(options)).toString('base64'), name: 'options.json' })
+
+const eventOf = (wake: Wake | undefined) => JSON.parse((wake?.text ?? '').slice('<board-event>'.length, -'</board-event>'.length)) as { type: string; payload: Record<string, unknown>; message?: { id: string } }
+
+test('a file of options publishes as an artifact that a search finds by a word of an option, and one with a missing field is refused, naming it', async () => {
+  const { board } = await boardOn()
+
+  const published = await board.artifactPublish(worker, optionsFile(stateChart))
+  const post = await board.post(worker, 'dev', `Pick one:\n![options](artifact:${published['id'] as string})`)
+
+  expect([published['type'], published['title']]).toEqual(['application/json', 'options'])
+  expect((await board.threads(null, { text: 'machine' })).threads.map(({ message }) => message.id)).toEqual([post.id])
+  await expect(board.artifactPublish(worker, optionsFile({ questions: [{ question: 'Q', options: [{ label: 'A' }] }] }))).rejects.toThrow('questions[0].header')
+})
+
+test("a person's answer stays on the post with its version and picks, is no message of the thread, wakes the agent that posted it once with the words, and takes the question out of their inbox", async () => {
+  const { board, wakes } = await boardOn()
+  const { id } = (await board.artifactPublish(worker, optionsFile(stateChart))) as { id: string }
+  const asked = await board.post(worker, 'dev', `@[person] #options Which one?\n![options](artifact:${id})`)
+  const before = (await board.inboxItems(null)).items.map((item) => [item['thread'], item['question']?.label])
+  await board.artifactPublish(worker, { ...optionsFile(stateChart), to: id })
+  const input = { id: 'first', version: 1, text: '- Picked: The machine', items: { 'pick 0 1': '1' }, on: { post: asked.id } }
+
+  const sent = await board.artifactAnswer(null, id, input)
+  const again = await board.artifactAnswer(null, id, input)
+
+  const { items: _items, ...shown } = sent
+  const thread = await board.thread(null, asked.id)
+  expect(sent).toEqual({ ...input, artifact: id, by: expect.objectContaining({ kind: 'person' }), createdAt: expect.any(String) })
+  expect(again).toEqual(sent)
+  expect(await board.artifactAnswers(null, id)).toEqual([sent])
+  expect([thread.replies, thread.message.answers]).toEqual([[], [shown as never]])
+  expect(before).toEqual([[asked.id, 'options']])
+  expect((await board.inboxItems(null)).items.map((item) => [item['thread'], item['question']])).toEqual([[asked.id, null]])
+  expect(wakes.map((wake) => [wake.session, eventOf(wake).type, eventOf(wake).payload['answer'], eventOf(wake).message?.id])).toEqual([[worker, 'artifact.answered', shown, asked.id]])
+})
+
+test('an answer on a session reply wakes that session, and an agent that answers for itself wakes nobody', async () => {
+  const { board, wakes } = await boardOn()
+  const { id } = (await board.artifactPublish(worker, optionsFile(stateChart))) as { id: string }
+  const own = await board.post(lead, 'dev', `![options](artifact:${id})`)
+
+  const inReply = await board.artifactAnswer(null, id, { id: 'in-reply', version: 1, text: '- Picked: The flow', items: {}, on: { session: worker } })
+  const self = await board.artifactAnswer(lead, id, { id: 'self', version: 1, text: '- Picked: The machine', items: {}, on: { post: own.id } })
+
+  expect(wakes.map((wake) => [wake.session, (eventOf(wake).payload['answer'] as { id: string }).id])).toEqual([[worker, 'in-reply']])
+  expect((await board.artifactAnswers(null, id)).map((each) => [each['id'], each['on']])).toEqual([['in-reply', { session: worker }], ['self', { post: own.id }]])
+  expect([inReply['by'], self['by']]).toEqual([expect.objectContaining({ kind: 'person' }), expect.objectContaining({ kind: 'agent' })])
+})
+
+test("an answer ends a task's block on the person, as their reply does", async () => {
+  const { board } = await boardOn()
+  const { id } = (await board.artifactPublish(worker, optionsFile(stateChart))) as { id: string }
+  const task = await board.post(worker, 'dev', `![options](artifact:${id})`)
+  await board.tasksCreate(worker, { re: task.id }, { for: worker })
+  await board.tasksBlockedBy(worker, task.id, { by: 'person' })
+
+  await board.artifactAnswer(null, id, { id: 'first', version: 1, text: '- Picked: The flow', items: {}, on: { post: task.id } })
+
+  expect((await board.thread(null, task.id)).message.task?.['state']).toBe('ready')
+})
+
+test('an answer is refused from an app, for a version or a post that is not there, for more than a page can store, and under an id that was used for another answer', async () => {
+  const { board } = await boardOn()
+  const { id } = (await board.artifactPublish(worker, optionsFile(stateChart))) as { id: string }
+  const post = await board.post(worker, 'dev', `![options](artifact:${id})`)
+  const input = { id: 'first', version: 1, text: 'No answer.', items: {}, on: { post: post.id } }
+  await board.artifactAnswer(null, id, input)
+
+  await expect(board.artifactAnswer(accountOf('app+schedule'), id, { ...input, id: 'app' })).rejects.toThrow('a person or an agent')
+  await expect(board.artifactAnswer(null, id, { ...input, id: 'second', version: 2 })).rejects.toThrow('no version 2')
+  await expect(board.artifactAnswer(null, id, { ...input, id: 'third', on: { post: 'th_222222222222' } })).rejects.toThrow('message not found')
+  await expect(board.artifactAnswer(null, id, { ...input, id: 'fourth', items: { a: 'x'.repeat(200_000) } })).rejects.toThrow('200,000')
+  await expect(board.artifactAnswer(null, id, { ...input, id: 'fifth', text: '' })).rejects.toThrow('text')
+  await expect(board.artifactAnswer(worker, id, input)).rejects.toThrow('already used')
+  expect((await board.artifactAnswers(null, id)).map((each) => each['id'])).toEqual(['first'])
 })
 
 test('a post that places an artifact carries its title and newest version, and a code span places none', async () => {

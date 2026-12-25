@@ -171,6 +171,9 @@ export type ArtifactVersion = { version: number; by: BoardMessage['author']; cre
 
 export type ArtifactRead = BoardArtifact & { text: string }
 
+/** An answer a person gave in an artifact, which the Board keeps as no message. `text` is the answer in words, `items` what the page held, or what `wordsOf` reads for a file of options, and `on` the post or the session whose reply placed the artifact. */
+export type ArtifactAnswer = { id: string; artifact: ArtifactId; version: number; text: string; items: Record<string, string>; on: { post: string } | { session: string }; by: BoardMessage['author']; createdAt: string }
+
 export type BoardMessage = {
   id: string
   channel: string
@@ -193,6 +196,7 @@ export type BoardMessage = {
   references: BoardReference[]
   title: string
   artifacts?: BoardArtifact[]
+  answers?: Omit<ArtifactAnswer, 'items'>[]
   task?: Record<string, JsonValue>
   closed?: { at: string; by: string; as: 'completed' | 'canceled' }
 }
@@ -445,9 +449,10 @@ export type Imports = {
   }
   readonly artifacts: {
     publish(file: { data: Uint8Array; name: string }, options?: { title?: string; to?: ArtifactId; from?: number }): Promise<Artifact>
-    get(id: ArtifactId): { read(options?: { version?: number }): Promise<string>; versions(): Promise<ArtifactVersion[]>; delete(): Promise<void> }
+    get(id: ArtifactId): { read(options?: { version?: number }): Promise<string>; versions(): Promise<ArtifactVersion[]>; answer(answer: Pick<ArtifactAnswer, 'id' | 'version' | 'text' | 'items' | 'on'>): Promise<ArtifactAnswer>; answers(): Promise<ArtifactAnswer[]>; delete(): Promise<void> }
     list(): Promise<Artifact[]>
     onPublish(listener: (artifact: BoardArtifact) => unknown): Subscription
+    onAnswer(listener: (answer: Omit<ArtifactAnswer, 'items'>) => unknown): Subscription
   }
   readonly board: {
     upload(file: { data: Uint8Array; name: string; type?: string }): Promise<BoardAttachment>
@@ -614,6 +619,7 @@ export const artifacts: Imports['artifacts'] = {
   get: (id) => bound().artifacts.get(id),
   list: () => bound().artifacts.list(),
   onPublish: (listener) => bound().artifacts.onPublish(listener),
+  onAnswer: (listener) => bound().artifacts.onAnswer(listener),
 }
 
 export const board: Imports['board'] = {
@@ -824,7 +830,7 @@ export { AttachedFile, type AttachmentType } from './session/context/turn/messag
 export { Notice } from './session/context/turn/message/notice.js'
 export { Channel, Engine, Person, Schedule, Sdk, type Sender, type SenderType } from './session/context/turn/message/sender.js'
 export { Subagent, type SubagentStatus } from './session/subagent.js'
-export { artifactColors, artifactPage, artifactsIn, type ArtifactId, type ArtifactMessage, type ArtifactTheme, type ArtifactThemeMessage, type ArtifactType } from './artifacts.js'
+export { artifactColors, artifactPage, artifactsIn, optionsOf, wordsOf, type ArtifactId, type ArtifactMessage, type OptionsFile, type ArtifactTheme, type ArtifactThemeMessage, type ArtifactType } from './artifacts.js'
 export { describe, open, references, timeLabel, type FoundReference, type Opened, type Reference, type ReferenceKind } from './references.js'
 export { longestMs } from './runtime/deadline.js'
 export { notInstalled } from './runtime/dependencies.js'

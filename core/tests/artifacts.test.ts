@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { artifactViewportHeight } from '../src/artifact-height.js'
-import { artifactPage, artifactsIn } from '../src/artifacts.js'
+import { artifactPage, artifactsIn, optionsOf, wordsOf } from '../src/artifacts.js'
 
 test('artifactsIn finds each artifact a post or a reply places, once, in order, and none in code', () => {
   const text = 'Chart:\n![Tests](artifact:ar_abcdefghijkl)\nAgain ![Tests](artifact:ar_abcdefghijkl) and ![Map](artifact:ar_mnopqrstuvwx)\n`![in code](artifact:ar_222222222222)`\n```\n![in a block](artifact:ar_333333333333)\n```\n![not an id](artifact:abc)'
@@ -82,4 +82,39 @@ test('artifactPage gives a page with no <head> its script after the doctype, ahe
   expect(page.startsWith('<!doctype html><')).toBe(true)
   expect(page.indexOf('window.artifact=')).toBeLessThan(page.indexOf('<header>'))
   expect(page.endsWith(html.slice('<!doctype html>'.length))).toBe(true)
+})
+
+const asked = {
+  questions: [
+    { question: 'Which state chart should agents draw?', header: 'State chart', options: [{ label: 'The flow', description: 'Left to right', preview: '![flow](artifact:ar_abcdefghijkl)' }, { label: 'The machine' }, { label: 'A table' }] },
+    { question: 'Which sources?', header: 'Source', multiSelect: true, options: [{ label: 'Code' }, { label: 'Docs' }] },
+    { question: 'Which parts?', header: 'Parts', options: [{ label: 'Guards' }] },
+  ],
+}
+
+test('optionsOf reads a file of options as its questions', () => {
+  expect(optionsOf(JSON.stringify(asked))).toEqual(asked)
+})
+
+test('optionsOf refuses a file of options with a missing field or a wrong one, and names it', () => {
+  const withOption = (option: unknown) => JSON.stringify({ questions: [{ question: 'Q', header: 'H', options: [option] }] })
+
+  expect(() => optionsOf('{')).toThrow('not JSON')
+  expect(() => optionsOf('{}')).toThrow('questions')
+  expect(() => optionsOf('{"questions":[]}')).toThrow('questions')
+  expect(() => optionsOf('{"questions":[{"header":"H","options":[{"label":"A"}]}]}')).toThrow('questions[0].question')
+  expect(() => optionsOf('{"questions":[{"question":"Q","options":[{"label":"A"}]}]}')).toThrow('questions[0].header')
+  expect(() => optionsOf('{"questions":[{"question":"Q","header":"H","options":[]}]}')).toThrow('questions[0].options')
+  expect(() => optionsOf('{"questions":[{"question":"Q","header":"H","multiSelect":"yes","options":[{"label":"A"}]}]}')).toThrow('questions[0].multiSelect')
+  expect(() => optionsOf(withOption({ description: 'no label' }))).toThrow('questions[0].options[0].label')
+  expect(() => optionsOf(withOption({ label: 'A', preview: 1 }))).toThrow('questions[0].options[0].preview')
+  expect(() => optionsOf(withOption({ label: 'A', description: 1 }))).toThrow('questions[0].options[0].description')
+})
+
+test('wordsOf says each question with what was picked, each comment, also on an option not picked, and what was written beside the options, and says when there is no answer', () => {
+  const picks = { 'pick 0 1': '1', 'comment 0 0': 'Its overview,\nzoomed out', 'comment 0 2': ' ', 'pick 1 0': '1', 'pick 1 1': '1', 'other 1': 'The runtime too' }
+
+  expect(wordsOf(optionsOf(JSON.stringify(asked)), picks)).toBe(
+    ['**Which state chart should agents draw?**\n- Not picked: The flow\n  > Its overview,\n  > zoomed out\n- Picked: The machine', '**Which sources?**\n- Picked: Code\n- Picked: Docs\n- Something else: The runtime too', '**Which parts?**\nNo answer.'].join('\n\n'),
+  )
 })

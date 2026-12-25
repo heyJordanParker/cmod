@@ -1,6 +1,9 @@
 export type ArtifactId = string
 
-export type ArtifactType = 'text/markdown' | 'text/html'
+export type ArtifactType = 'text/markdown' | 'text/html' | 'application/json'
+
+/** What an artifact of the type `application/json` holds: questions with options to choose from, as Claude Code's question tool takes them. Each `preview` is Markdown. */
+export type OptionsFile = { questions: { question: string; header: string; multiSelect?: boolean; options: { label: string; description?: string; preview?: string }[] }[] }
 
 export type ArtifactTheme = { readonly appearance: 'light' | 'dark'; readonly colors: Readonly<Record<string, string>> }
 
@@ -90,9 +93,60 @@ export function artifactPage(html: string, theme: ArtifactTheme, stored: Readonl
   return `${doctype ?? (isClosed ? '' : '<!doctype html>')}${first}${page.slice(doctype?.length ?? 0)}`
 }
 
-/** The words of a page, for a search: an HTML page without its scripts, styles, and tags. */
+const wrong = (field: string, what: string): never => {
+  throw new Error(`A file of options needs ${field}, ${what}.`)
+}
+
+const listed = (value: unknown, field: string): Record<string, unknown>[] => (Array.isArray(value) && value.length > 0 ? value.map((each, at) => (typeof each === 'object' && each !== null && !Array.isArray(each) ? (each as Record<string, unknown>) : wrong(`${field}[${at}]`, 'an object'))) : wrong(field, 'a list with at least one entry'))
+
+const text = (value: unknown, field: string): void => {
+  if (typeof value !== 'string' || value.trim() === '') wrong(field, 'a text')
+}
+
+/** The questions of a file of options, as an app draws them, checked: it throws, naming the first field that is missing or wrong. */
+export function optionsOf(source: string): OptionsFile {
+  let read: unknown
+  try {
+    read = JSON.parse(source)
+  } catch (error) {
+    throw new Error(`A file of options is JSON, and this one is not JSON: ${(error as Error).message}`)
+  }
+  listed((read as { questions?: unknown } | null)?.questions, 'questions').forEach((question, at) => {
+    const field = `questions[${at}]`
+    text(question['question'], `${field}.question`)
+    text(question['header'], `${field}.header`)
+    if (question['multiSelect'] !== undefined && typeof question['multiSelect'] !== 'boolean') wrong(`${field}.multiSelect`, 'true or false')
+    listed(question['options'], `${field}.options`).forEach((option, place) => {
+      const named = `${field}.options[${place}]`
+      text(option['label'], `${named}.label`)
+      for (const part of ['description', 'preview']) if (option[part] !== undefined && typeof option[part] !== 'string') wrong(`${named}.${part}`, 'a text')
+    })
+  })
+  return read as OptionsFile
+}
+
+/** An answer in words, the same from every app. `picks` is what the app keeps of one: `pick <question> <option>` is `1` for a picked option, `comment <question> <option>` is the comment on an option, picked or not, and `other <question>` is what was written beside the options, each number counted from 0 in the file's order. */
+export function wordsOf(options: OptionsFile, picks: Readonly<Record<string, string>>): string {
+  return options.questions
+    .map((question, at) => {
+      const lines = question.options.flatMap((option, place) => {
+        const isPicked = picks[`pick ${at} ${place}`] === '1'
+        const comment = picks[`comment ${at} ${place}`]?.trim() ?? ''
+        if (!isPicked && comment === '') return []
+        return [`- ${isPicked ? 'Picked' : 'Not picked'}: ${option.label}${comment === '' ? '' : `\n  > ${comment.replaceAll('\n', '\n  > ')}`}`]
+      })
+      const other = picks[`other ${at}`]?.trim() ?? ''
+      if (other !== '') lines.push(`- Something else: ${other}`)
+      const isAnswered = other !== '' || question.options.some((_, place) => picks[`pick ${at} ${place}`] === '1')
+      return [`**${question.question}**`, ...(isAnswered ? [] : ['No answer.']), ...lines].join('\n')
+    })
+    .join('\n\n')
+}
+
+/** The words of a page, for a search: an HTML page without its scripts, styles, and tags, and a file of options without its JSON. */
 export function artifactText(type: ArtifactType, source: string): string {
   if (type === 'text/markdown') return source
+  if (type === 'application/json') return optionsOf(source).questions.flatMap((question) => [question.header, question.question, ...question.options.flatMap((option) => [option.label, option.description ?? '', option.preview ?? ''])]).filter((each) => each !== '').join(' ')
   return source
     .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<[^>]*>/g, ' ')

@@ -31,7 +31,7 @@ export type Question = { readonly post: string; readonly label: AskLabel; readon
 
 export const postsIn = (log: Log, root: Message): Message[] => [root, ...(log.threads.get(root.id) ?? []).flatMap((id) => log.messages.get(id) ?? [])]
 
-const isAnsweredSince = (posts: readonly Message[], post: Message, since: string) => posts.some((each, index) => each.by.actor === person && each !== posts[0] && (each.createdAt > since || (each.createdAt === since && index > posts.indexOf(post))))
+const isAnsweredSince = (posts: readonly Message[], post: Message, since: string) => posts.some((each, index) => (each.by.actor === person && each !== posts[0] && (each.createdAt > since || (each.createdAt === since && index > posts.indexOf(post)))) || each.answers?.some((answer) => answer.by.actor === person && answer.createdAt >= since) === true)
 
 export const linksIn = (text: string) => references(text).flatMap(({ kind, id }) => (kind === 'thread' ? [id] : []))
 

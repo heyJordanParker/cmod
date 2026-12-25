@@ -286,10 +286,9 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const queueWakes = async (log: Log, entries: readonly BoardEntry[], arrivals: readonly Arrival[]) => {
     const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
-    const threads = entries.filter(isThreadEntry)
     const telling = { authorOf, cursorOf: (entry: BoardEntry) => cursorText({ [engine.deviceKey]: entry.seq }), agentOf: sessions.agentOf ?? ((session: string) => session), titleOf: engine.titleOf, textOf: engine.textOf }
-    for (const wake of wakesOf(log, threads, arrivals, (session) => running.has(session), telling)) await send(wake)
-    for (const entry of threads) if (entry.type === 'message.edited') await correct(log, entry, telling)
+    for (const wake of wakesOf(log, entries, arrivals, (session) => running.has(session), telling)) await send(wake)
+    for (const entry of entries.filter(isThreadEntry)) if (entry.type === 'message.edited') await correct(log, entry, telling)
     options.database.putLocal(queuedSeq, Math.max(queuedUpTo(), ...entries.map((entry) => entry.seq)))
   }
   const send = (wake: Wake) =>
@@ -472,6 +471,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     artifactVersions: (as, id) => engine.artifactVersions(as as string | null, id as string),
     artifacts: (as) => engine.artifacts(as as string | null),
     artifactDelete: (as, id) => engine.artifactDelete(as as string | null, id as string),
+    artifactAnswer: (as, id, answer) => engine.artifactAnswer(as as string | null, id as string, answer),
+    artifactAnswers: (as, id) => engine.artifactAnswers(as as string | null, id as string),
     post: (as, channel, input) => engine.post(as as string | null, channel as string, input),
     reply: (as, id, input) => engine.reply(as as string | null, id as string, input),
     delete: (as, id) => engine.delete(as as string | null, id as string),
@@ -765,6 +766,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     artifactVersions: (as, id) => local.artifactVersions(as, id),
     artifacts: (as) => local.artifacts(as),
     artifactDelete: (as, id) => channelChange('artifactDelete', as, [id]),
+    artifactAnswer: (as, id, answer) => channelChange('artifactAnswer', as, [id, answer]),
+    artifactAnswers: (as, id) => local.artifactAnswers(as, id),
     createChannel: (as, path, options) => channelChange('createChannel', as, [path, options]),
     renameChannel: (as, path, to) => channelChange('renameChannel', as, [path, to]),
     archiveChannel: (as, path) => channelChange('archiveChannel', as, [path]),

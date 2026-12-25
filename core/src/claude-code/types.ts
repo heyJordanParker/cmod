@@ -1,6 +1,6 @@
 import type { AgentSettings as ClaudeAgentSettings, CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
 import type { AgentDefinition, AgentRecord, File, Folder, Hook as HarnessHook, Listed, Project, SkillDefinition, Tool } from '../agent.js'
-import type { ActingAccount, Artifact, ArtifactRead, ArtifactVersion, BoardAccount, BoardAttachment, BoardBlockedBy, BoardCall, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
+import type { ActingAccount, Artifact, ArtifactAnswer, ArtifactRead, ArtifactVersion, BoardAccount, BoardAttachment, BoardBlockedBy, BoardCall, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Contact, SessionMetadata } from '../records.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { BoundKey, LinkedRules, ModRow, Plugin, PluginChange, Release, SettingChange, TextFile } from '../plugins.js'
@@ -56,6 +56,8 @@ declare module 'claude-code' {
         artifactVersions(as: ActingAccount | null, id: string): ArtifactVersion[]
         artifacts(as: ActingAccount | null): Artifact[]
         artifactDelete(as: ActingAccount | null, id: string): { ok: true }
+        artifactAnswer(as: ActingAccount | null, id: string, answer: Pick<ArtifactAnswer, 'id' | 'version' | 'text' | 'items' | 'on'>): ArtifactAnswer
+        artifactAnswers(as: ActingAccount | null, id: string): ArtifactAnswer[]
         createChannel(as: ActingAccount | null, path: string, options?: BoardChannelOptions): { channel: BoardChannel; created: boolean }
         renameChannel(as: ActingAccount | null, path: string, to: string): BoardChannel
         archiveChannel(as: ActingAccount | null, path: string): BoardChannel

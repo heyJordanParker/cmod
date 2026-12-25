@@ -338,7 +338,7 @@ const messageText = (message: BoardMessage, depth = 0, answers?: string) => {
   const schedule = (message as BoardMessage & { schedule?: { readonly id: string } }).schedule
   const head = `${depth === 0 ? '' : `${'    '.repeat(depth - 1)}  ↳ `}#${message.id}  ${message.author.name} · ${timeLabel(message.createdAt)}${message.deleted ? ' (deleted)' : ''}${message.editedAt === null ? '' : ' (edited)'}${schedule === undefined ? '' : ` · scheduled ${schedule.id}`}${labelText(message)}${answers === undefined ? '' : ` · answers #${answers}`}`
   const reacted = Object.entries(message.reactions).map(([emoji, actors]) => `${emoji} ${(actors as string[]).length}`)
-  return [head, ...message.text.split('\n').map((line) => `${pad}${line}`), ...message.attachments.map((file) => `${pad}${attachmentText(file)}`), ...taskLine(message), ...(reacted.length === 0 ? [] : [`${pad}${reacted.join('   ')}`])].join('\n')
+  return [head, ...message.text.split('\n').map((line) => `${pad}${line}`), ...message.attachments.map((file) => `${pad}${attachmentText(file)}`), ...(message.answers ?? []).flatMap((answer) => [`${pad}answered  ${answer.artifact} version ${answer.version} · ${answer.by.name} · ${timeLabel(answer.createdAt)}`, ...answer.text.split('\n').map((line) => `${pad}${line}`)]), ...taskLine(message), ...(reacted.length === 0 ? [] : [`${pad}${reacted.join('   ')}`])].join('\n')
 }
 
 const eventText = (event: BoardEvent) => (event.message === undefined ? `${event.type}  ${JSON.stringify(event.payload)}` : `${event.type}  #${event.message.id}  ${event.message.channel}  ${event.actor.name}: ${firstLine(event.message)}`)

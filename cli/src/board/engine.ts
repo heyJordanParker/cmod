@@ -9,15 +9,15 @@ import { createPictures, madeOf, type BoardRepository, type PictureDocument } fr
 import { ifMissing } from '../files.js'
 import type { Database } from '../database.js'
 import { createStream, timeOfKey, type Streamed } from './stream.js'
-import { artifactText, artifactsIn } from '@cmodjs/core/src/artifacts.js'
+import { artifactStoreLimit, artifactText, artifactsIn, type ArtifactType } from '@cmodjs/core/src/artifacts.js'
 import { references } from '@cmodjs/core/src/references.js'
 import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newArtifactId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
-import { emptyLog, foldEntry, isThreadEntry, rootOf, textOfEntry, textsIn, textsOf, threadOf, threadOfEntry, type TextOf, type ArtifactState, type ArtifactType, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
+import { emptyLog, foldEntry, isThreadEntry, rootOf, textOfEntry, textsIn, textsOf, threadOf, threadOfEntry, type TextOf, type ArtifactState, type Answered, type AnsweredOn, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { hashtagChanges } from './asks.js'
 import { causesOf, isAnswer, isClosed, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
 import { actorIdOf as namedActor, byOf, namedAccountOf, person } from './identity.js'
-import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, wordsOf, refuse, type Author, type Cursor, type Filters } from './views.js'
+import { answerView, cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, wordsOf, refuse, type Author, type Cursor, type Filters } from './views.js'
 
 export type Acting = { readonly by: By; readonly author: Author }
 
@@ -631,6 +631,13 @@ export function createLocalBoard(options: BoardOptions) {
     return write(place, [{ type: 'task.unblocked', payload: { id: task.id, thread: task.id, by: acting.by } }])
   }
 
+  const unblockedByAnswer = async (id: string, acting: Acting) => {
+    const place = heldFor(id)
+    const root = rootOf(place.log, id) as Message
+    const kind = root.task?.state === 'blocked' ? root.task.blocked?.kind : undefined
+    if (root.task !== undefined && kind !== undefined && kind !== null && kind !== 'edited' && (kind === 'jordan' ? acting.by.profile === null : acting.by.profile === kind)) await unblocked(place, root as Message & { task: Task }, acting)
+  }
+
   const channelStates = () => heldOf(device).log.channels
 
   const isMessageId = (path: string) => [...held.values()].some((place) => place.log.messages.has(path))
@@ -766,7 +773,29 @@ export function createLocalBoard(options: BoardOptions) {
     const answered = options.fetchFull === undefined ? undefined : await Promise.race([options.fetchFull(key, found.file).catch((error: unknown) => (options.report?.(new Error(`version ${version} of ${id} was not fetched from ${found.on}`, { cause: error })), undefined)), new Promise<undefined>((done) => after(artifactWaitMs, () => done(undefined)))])
     return answered ?? refuse('artifact_unreachable', 503, `${found.on} is off, and it holds version ${version} of ${id}. Read it again once ${found.on} is on.`)
   }
-  const artifactMediaOf = (name: string): ArtifactType => (/\.html?$/i.test(name) ? 'text/html' : /\.(?:md|markdown)$/i.test(name) ? 'text/markdown' : refuse('invalid_request', 400, `name: an artifact is an .html or .md file, not ${JSON.stringify(name)}`))
+  const artifactMediaOf = (name: string): ArtifactType => (/\.html?$/i.test(name) ? 'text/html' : /\.(?:md|markdown)$/i.test(name) ? 'text/markdown' : /\.json$/i.test(name) ? 'application/json' : refuse('invalid_request', 400, `name: an artifact is an .html, .md, or .json file, not ${JSON.stringify(name)}`))
+  const searchTextOf = (kind: ArtifactType, source: string): string => {
+    try {
+      return artifactText(kind, source)
+    } catch (error) {
+      return refuse('invalid_request', 400, (error as Error).message)
+    }
+  }
+  const answeredOn = (on: unknown): AnsweredOn => {
+    const { post, session } = typeof on === 'object' && on !== null ? (on as Record<string, unknown>) : {}
+    if (typeof post === 'string') return { post: messageIn(heldFor(post).log, post).id }
+    if (typeof session === 'string' && byOf(session).profile !== null) return { session }
+    return refuse('invalid_request', 400, 'on: an answer is given on { post } or { session }')
+  }
+  const itemsOf = (items: unknown): Record<string, string> => {
+    if (typeof items !== 'object' || items === null || Array.isArray(items) || Object.values(items).some((each) => typeof each !== 'string')) return refuse('invalid_request', 400, 'items: what was picked and written, each value a string')
+    if (JSON.stringify(items).length > artifactStoreLimit) return refuse('text_too_long', 400, `items: an answer holds at most ${artifactStoreLimit.toLocaleString('en-US')} characters`)
+    return items as Record<string, string>
+  }
+  const answersWith = (answered: readonly Answered[]) => {
+    const items = new Map(stream.get<BoardEntry>(answered.map((each) => each.seq)).map(({ sequence, entry }) => [sequence, entry.type === 'artifact.answered' ? entry.payload.answer.items : {}]))
+    return answered.map((each) => ({ ...answerView(each, authorOf), items: items.get(each.seq) ?? {} }))
+  }
   const artifactHeld = (id: unknown): ArtifactState => {
     const found = typeof id === 'string' ? place.log.artifacts.get(id) : undefined
     return found === undefined || found.isDeleted ? refuse('artifact_not_found', 404, `artifact not found: ${String(id)}`) : found
@@ -799,10 +828,10 @@ export function createLocalBoard(options: BoardOptions) {
       if (typeof given['data'] !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(given['data'])) return refuse('invalid_request', 400, 'data: a file is its bytes in base64')
       const bytes = Buffer.from(given['data'], 'base64')
       if (bytes.length > attachmentBytesMax) return refuse('file_too_large', 413, `data: a page is at most ${attachmentBytesMax / 1024 / 1024} MB`)
+      const text = searchTextOf(kind, bytes.toString('utf8'))
       const file = `${device.device}-a${randomBytes(16).toString('hex')}`
       await mkdir(artifactsFolder, { recursive: true })
       await writeFile(join(artifactsFolder, file), bytes)
-      const text = artifactText(kind, bytes.toString('utf8'))
       const id = held?.id ?? newArtifactId()
       const version = held === undefined ? 1 : artifactNewest(held) + 1
       await channelWrite({ type: 'artifact.published', payload: { id, version, title: title ?? held?.title ?? name.replace(/\.[^.]+$/, ''), type: kind, file, on: options.deviceName ?? 'this computer', text, by: acting.by } })
@@ -833,6 +862,35 @@ export function createLocalBoard(options: BoardOptions) {
       await channelWrite({ type: 'artifact.deleted', payload: { id, by: acting.by } })
       for (const { file } of held.versions.values()) if (file.startsWith(`${device.device}-`)) await rm(join(artifactsFolder, file), { force: true })
       return { ok: true as const }
+    },
+    async artifactAnswer(as: string | null, id: string, input: unknown) {
+      const acting = actorOf(as)
+      if (namedAccountOf(acting.by.actor) !== undefined) return refuse('forbidden', 403, 'only a person or an agent answers')
+      artifactHeld(id)
+      const given = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : refuse('invalid_request', 400, 'an answer is { id, version, text, items, on }')
+      const key = idempotencyKeyOf(given['id']) ?? refuse('invalid_request', 400, 'id: an answer has an id, so a second send of it repeats it')
+      const place = heldOf(device)
+      const on = answeredOn(given['on'])
+      const again = place.log.answers.get(key)
+      if (again !== undefined) {
+        if (again.artifact !== id || again.by.actor !== acting.by.actor || JSON.stringify(again.on) !== JSON.stringify(on)) return refuse('duplicate_id', 409, 'that id was already used for a different write')
+        return answersWith([again])[0]!
+      }
+      const version = given['version']
+      if (typeof version !== 'number' || !artifactHeld(id).versions.has(version)) return refuse('artifact_not_found', 404, `${id} has no version ${String(version)}`)
+      const answer = { id: key, artifact: id, version, text: textOf(given['text']), items: itemsOf(given['items']) }
+      if ('session' in on) await write(place, [{ type: 'artifact.answered', payload: { session: on.session, answer, by: acting.by } }])
+      else {
+        const root = rootOf(place.log, on.post) as Message
+        await write(place, [{ type: 'artifact.answered', payload: { id: on.post, thread: root.id, answer, by: acting.by } }, ...answeredBlockers(acting, { id: key, root: root.id, actor: acting.by.actor, replyTo: on.post })])
+        await unblockedByAnswer(on.post, acting)
+      }
+      return answersWith([place.log.answers.get(key)!])[0]!
+    },
+    async artifactAnswers(as: string | null, id: string) {
+      actorOf(as)
+      artifactHeld(id)
+      return answersWith([...heldOf(device).log.answers.values()].filter((each) => each.artifact === id))
     },
     async attachment(as: string | null, id: string): Promise<BoardAttachment> {
       actorOf(as)
@@ -898,10 +956,7 @@ export function createLocalBoard(options: BoardOptions) {
     async reply(as: string | null, id: string, input: unknown): Promise<BoardMessage> {
       const acting = actorOf(as)
       const replied = await send(acting, { re: id }, postInputOf(input, true))
-      const place = heldFor(id)
-      const root = rootOf(place.log, id) as Message
-      const kind = root.task?.state === 'blocked' ? root.task.blocked?.kind : undefined
-      if (root.task !== undefined && kind !== undefined && kind !== null && kind !== 'edited' && (kind === 'jordan' ? acting.by.profile === null : acting.by.profile === kind)) await unblocked(place, root as Message & { task: Task }, acting)
+      await unblockedByAnswer(id, acting)
       return view(replied)
     },
 
