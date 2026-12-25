@@ -776,7 +776,7 @@ test.concurrent.skipIf(!isMac)("a service whose program exits at once is removed
 
 const failedStarts = 5
 
-const failedBefore = (home: string) => writeFiles(instances(home), { 'fake-server.starts': `${Date.now()}\n`.repeat(failedStarts - 1) })
+const failedBefore = (home: string, times = failedStarts - 1) => writeFiles(instances(home), { 'fake-server.starts': `${Date.now()}\n`.repeat(times) })
 
 async function heldHome(program: string): Promise<{ home: string; starts: string }> {
   const home = await serviceHome()
@@ -871,7 +871,8 @@ test.concurrent.skipIf(!isMac)('a service whose program fails four times and the
   const home = await serviceHome()
   const runs = join(home, 'runs')
   const instance = join(home, '.local/share/cmod/instances/demo/fake-server.json')
-  await writeExecutables(home, { '.local/share/cmod/programs/fake-server': `#!/bin/sh\necho run >> ${runs}\nif [ "$(wc -l < ${runs})" -le 4 ]; then exit 1; fi\necho unix:/tmp/kept.sock\nexec tail -f /dev/null\n` })
+  await writeExecutables(home, { '.local/share/cmod/programs/fake-server': `#!/bin/sh\necho run >> ${runs}\nif [ "$(wc -l < ${runs})" -le 1 ]; then exit 1; fi\necho unix:/tmp/kept.sock\nexec tail -f /dev/null\n` })
+  await failedBefore(home, failedStarts - 2)
 
   expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
   await changedTo(home, () => existsSync(instance))
