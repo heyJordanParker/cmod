@@ -59,7 +59,9 @@ core/src/testing.ts
 ```
 
 - **The mark follows the call**, through `AsyncLocalStorage`, and is lifted when the call ends. Two calls of one mod at the same time don't touch each other.
-- **A call that starts outside is run.** cmod reaches a mod from a timer or from its own queue for that reason. Node carries the mark into a timer, and Claude Code doesn't, so the test kit's timer drops it.
+- **A timer set inside the call carries the mark.** The first build of [unheard-ask](/Users/jordan/Developer/cmod/docs/designs/unheard-ask/design.md) sent its call from a timer of 0 ms, and Claude Code still skipped it. `AsyncLocalStorage` carries the mark the same way.
+- **A call that starts outside is run.** cmod's own queue is a loop made outside the call, and its calls ran in the real session.
+- **A timer that fires after the call ended** is the one case no session has shown. A probe in a real session settles it before the test kit is written, and the test kit does what the probe shows.
 - **Every way into the mod is covered,** both `callMod` and a call that a test fires.
 - **The other mods a test gives** run in the test kit itself and stay as they are.
 
@@ -131,14 +133,15 @@ none
 
 ## Plan
 
-1. The test below, red first.
-2. The mark and the check.
-3. The suites of our mods, run on this build of the library.
+1. The probe of a 0 ms timer, and of one that fires after the call ended, in a real session.
+2. The tests below, red first.
+3. The mark and the check.
+4. The suites of our mods, run on this build of the library.
 
 ## Verification
 
 - `env -C core bun test tests/testing.test.ts` holds a test of a mod whose call leads to a call back into it. The call back fails with `did not answer in time`. Red today.
-- A call into the mod from a timer that was set inside the mod's call is answered.
+- A call into the mod from a 0 ms timer that was set inside the mod's call is refused the same way. A call from a loop made outside it is answered. A call from a timer that fires after the call ended does what the probe showed.
 - The test of `core/tests/runtime/conversations.test.ts` that holds its own `AsyncLocalStorage` uses the test kit's skip, and still fails when cmod tells the mod from inside the call.
 - The whole core suite passes.
 - The suites of totalrecall, claude-roles, oneclaude, rulebook, and cmod-claude-code run on a packed copy of this library, each in a temporary copy of its folder. Each test that fails there is named with the call it makes.
@@ -151,3 +154,4 @@ none
 ## Revisions
 
 - 1: the first.
+- 2: a timer set inside the call carries the mark, as the real session showed. Revision 1 said the opposite, and nobody had checked it.
