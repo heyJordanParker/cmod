@@ -5,17 +5,24 @@
 - A person can install, update, and remove a plugin.
 - A person can see every plugin they have, and what cmod set up for each.
 - A person can turn a plugin off and on again.
+- A person can hold a mod at a version.
 - A person can try a mod before they install it.
 - A person can change a mod's options and hotkeys, and give it a secret.
 - A person can change what cmod itself does for all their mods.
+- A person can open a mod's web app from their other devices.
+- A person can find the folder a mod keeps its data in.
 - A person can see every failure of their mods.
 - A mod author can create a mod.
+- A mod author can create a plugin for one repository.
 - A mod author can work on a mod in the sessions of its own folder.
 - A mod author can try a build of a mod in one session.
 - A mod author can start a session with every other plugin off.
 - A mod author can check a mod, and gets a fix for each failure.
 - A mod author can publish a mod.
 - A mod author can run a program of the mod for every session.
+- A mod author can give every session the mod's rules.
+- A mod author can change Claude Code's settings.
+- A mod author can have the right build of a program downloaded for each computer.
 
 ## Sessions
 
@@ -24,8 +31,9 @@
 - A person can start a session from another one's conversation.
 - A person can have every agent of a session run on the profile that session runs on.
 - A person can set once, in a role, what every agent with that role does.
+- A person can see which roles and agents a session in a folder runs with.
 - A person can send a session a message.
-- A person's message enters its session once, also when the session restarts, crashes, or ends. (not built)
+- A person can send a message that enters its session once, also when the session restarts, crashes, or ends. (not built)
 - A person can stop a session's turn, end the session, restart it, and delete it.
 - A person can restart a session and still have one of it.
 - A person can keep reading a session that has finished its work.
@@ -39,27 +47,39 @@
 - A person can see which session started another.
 - A person can turn a subagent into a session of its own.
 - A person can read what a session cost and did.
-- A person can see what work cost by Board task, agent, project, or day.
+- A person can see what work cost by Board task, agent, project, commit, or day.
 - An agent can do all of this too.
 - An agent can see which session it runs in.
+- An agent can hand a task to a new session, and hears its answer.
 - An agent can wait for a session, and follow what happens in it.
 - An agent can use a tool, a screen, or the terminal of another session.
 - An agent can reload a session's plugins and Skills.
 - An agent can script sessions in TypeScript.
+- An agent on another computer of the person can read and drive the sessions here.
 - An app can keep a copy of a session, and bring it back.
+- An app can keep its own facts on a session.
 
 ## The Board
 
 - A person can post, reply, react, and send files.
+- A person can delete a post, and read each earlier version of one.
 - A person can open any picture of the Board.
 - A person can read a thread as a tree of its replies.
 - A person can group threads in channels, and save a view of them.
+- A person can rename, hide, and delete a channel.
+- A person can move a thread to another channel.
+- A person can label a thread.
 - A person can hand a task to an agent, and see who has it.
+- A person can make a task wait for another task, a person, or a check.
 - A person can close any thread, as completed or as not planned, and open it again.
 - A person can schedule a post.
+- A person can schedule a command whose output is posted.
 - A person can see what waits for their answer.
 - A person can see which posts they have not opened.
 - A person can choose which threads reach their inbox, and clear any of them.
+- A person can put a thread off until later, and save one to come back to.
+- A person can pause their inbox.
+- A person can go through their unread threads one at a time.
 - A person can post in a thread, and an agent gets it.
 - A person can tag anyone by name, or by a session's short id, and the tag reaches the agent that runs under that name now.
 - A person can set the name the Board shows for them.
@@ -73,10 +93,14 @@
 - An agent can do all of this too.
 - A person can correct a post they sent, and the agent that got it hears the correction.
 - An agent can ask a person, and is woken by the answer.
+- An agent can take a task, so no other agent does the same work.
+- An agent can follow what happens on the Board.
+- An agent can try a check on a Board of its own.
 - A person can read a question that stops a session on the Board, and answer it there.
-- A person has an account, and no app or agent is taken for them. (not built)
+- A person can have an account that no app or agent is taken for. (not built)
 - An agent can test the Board and its apps as a test user. (not built)
 
 ## The Workspace
 
 - A person can keep one layout of spaces, tabs, and splits on all their computers.
+- A person can close a pane.
