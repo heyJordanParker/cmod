@@ -197,6 +197,30 @@ const inlineCodeFlags = new Map<string, readonly string[]>([
   ['osascript', ['-e']],
 ])
 
+// The variables a line has set to fixed text so far, which the shell fills in where a command changes folder. A substitution and a subshell start with a copy, and leave the outer ones as they were.
+const variables = new WeakMap<ParsedShell, Map<string, string>>()
+
+const variablePattern = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g
+
+function fillVariables(result: ParsedShell, text: string): string {
+  const known = variables.get(result)
+  return known === undefined ? text : text.replace(variablePattern, (name, braced?: string, plain?: string) => known.get(braced ?? plain ?? '') ?? name)
+}
+
+function setVariable(result: ParsedShell, assignment: string): void {
+  const known = variables.get(result)
+  const at = assignment.indexOf('=')
+  if (known === undefined || at < 1) return
+  const name = assignment.slice(0, at)
+  const value = fillVariables(result, assignment.slice(at + 1))
+  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !/[$`\u0001~*?[]/.test(value)) known.set(name, value)
+  else known.delete(name.replace(/[+[].*$/, ''))
+}
+
+function forgetVariables(result: ParsedShell, names: Word[]): void {
+  for (const { text } of names) if (!text.startsWith('-')) variables.get(result)?.delete(text)
+}
+
 export function parseShell(line: string): ParsedShell {
   const result: ParsedShell = { commands: [], writes: [], reads: [], fetches: [], isFullyParsed: true }
   parseLine(line, '', result)
@@ -470,8 +494,19 @@ function readHeredocBodies(source: string, from: number, heredocs: Heredoc[]): n
 }
 
 function walk(tokens: ParseEntry[], markers: Marker[], start: string, result: ParsedShell): void {
+  const outer = variables.get(result)
+  variables.set(result, new Map(outer))
+  try {
+    walkTokens(tokens, markers, start, result)
+  } finally {
+    if (outer === undefined) variables.delete(result)
+    else variables.set(result, outer)
+  }
+}
+
+function walkTokens(tokens: ParseEntry[], markers: Marker[], start: string, result: ParsedShell): void {
   let folder = start
-  const subshells: string[] = []
+  const subshells: { folder: string; variables: Map<string, string> }[] = []
   let command = newCommand(undefined)
   let caseState: 'header' | 'pattern' | undefined
   for (let index = 0; index < tokens.length; index += 1) {
@@ -510,11 +545,12 @@ function walk(tokens: ParseEntry[], markers: Marker[], start: string, result: Pa
     folder = finish(command, operator, folder, result)
     const writer = result.commands.length > before ? result.commands.length - 1 : undefined
     command = newCommand(operator === '|' || operator === '|&' ? { writer } : undefined)
-    if (operator === '(') subshells.push(folder)
+    if (operator === '(') subshells.push({ folder, variables: new Map(variables.get(result)) })
     else if (operator === ')') {
       const outer = subshells.pop()
       if (outer === undefined) throw new SyntaxError('The line closes a subshell it never opened.')
-      folder = outer
+      folder = outer.folder
+      variables.set(result, outer.variables)
     } else if (casePatternStarts.has(operator)) caseState = 'pattern'
     else if (!sequenceOperators.has(operator)) throw new SyntaxError(`The parser does not know the operator ${operator}.`)
   }
@@ -545,7 +581,12 @@ function finish(command: Command, operator: string, folder: string, result: Pars
   for (const redirect of command.redirects) addRedirect(redirect, folder, result)
   const words = withoutPrefixes(command.words)
   const [first, ...args] = words
+  const isPiped = command.pipe !== undefined || operator === '|' || operator === '|&' || operator === '&'
+  if (first === undefined && !isPiped) for (const { text } of command.words) if (assignmentPattern.test(text)) setVariable(result, text)
+  if (first?.text === 'for') forgetVariables(result, args.slice(0, 1))
   if (first === undefined || first.text === 'for' || first.text === 'select') return folder
+  if (!isPiped && first.text === 'export') for (const { text } of args) if (assignmentPattern.test(text)) setVariable(result, text)
+  if (first.text === 'unset' || first.text === 'read') forgetVariables(result, args)
   const here = command.redirects.findLast((redirect) => redirect.operator === '<<<')
   const stdin: Stdin | undefined = here !== undefined ? { type: 'text', text: here.target.text } : command.pipe !== undefined ? { type: 'pipe' } : undefined
   const reader = result.commands.length
@@ -553,7 +594,6 @@ function finish(command: Command, operator: string, folder: string, result: Pars
   const read = result.commands[reader]
   const writer = command.pipe?.writer
   if (read !== undefined && writer !== undefined && here === undefined) result.commands[reader] = { ...read, input: writer }
-  const isPiped = command.pipe !== undefined || operator === '|' || operator === '|&' || operator === '&'
   return changed === undefined || isPiped ? folder : changed
 }
 
@@ -585,7 +625,7 @@ function addCommand(first: Word, args: Word[], folder: string, stdin: Stdin | un
     const runner = result.commands.push({ argv: [first.text, ...flags], folder }) - 1
     addEffects(program, args, flags, folder, stdin, result)
     runBy(runner, result)
-    if (program === 'cd') return changedFolder(args, folder)
+    if (program === 'cd') return changedFolder(args, folder, result)
   }
   return undefined
 }
@@ -596,7 +636,7 @@ function addGit(first: Word, args: Word[], folder: string, result: ParsedShell):
   const settings: string[] = []
   for (let text = args[0]?.text; text?.startsWith('-') === true; text = args[index]?.text) {
     const value = args[index + 1]?.text ?? ''
-    if (text === '-C') gitFolder = joinFolder(gitFolder, value)
+    if (text === '-C') gitFolder = joinFolder(gitFolder, fillVariables(result, value))
     if (text === '-c' && /^alias\.[^=]*=\s*!/i.test(value)) result.isFullyParsed = false
     if (text === '-c' || text === '--config-env') settings.push(text, value)
     if (text.startsWith('--config-env=')) settings.push(text)
@@ -666,7 +706,7 @@ function addWrapper(first: Word, program: string, args: Word[], folder: string, 
   const hasTrailingCode = wrapper.codeOptions?.includes(args[start]?.text ?? '') === true
   const runner = result.commands.push({ argv: [first.text, ...expandFlags(program, args.slice(0, start))], folder }) - 1
   const innerFolder = options.findLast((option) => wrapper.folderOptions?.includes(option.name) === true)?.value
-  const wrappedFolder = innerFolder === undefined ? folder : joinFolder(folder, innerFolder.text)
+  const wrappedFolder = innerFolder === undefined ? folder : joinFolder(folder, fillVariables(result, innerFolder.text))
   const code = hasTrailingCode ? args[start + 1] : options.findLast((option) => wrapper.codeOptions?.includes(option.name) === true)?.value
   const rest = args.slice(hasTrailingCode ? start + 2 : start)
   const isShell = wrapper.shellUnless !== undefined && !options.some((option) => wrapper.shellUnless?.includes(option.name) === true)
@@ -835,10 +875,10 @@ function expandCluster(cluster: string, takesValue: string): string[] {
   return flags
 }
 
-function changedFolder(args: Word[], folder: string): string {
+function changedFolder(args: Word[], folder: string, result: ParsedShell): string {
   const target = args.find((word) => !word.text.startsWith('-') || word.text === '-')
   if (target === undefined) return '~'
-  return joinFolder(folder, target.text === '-' ? '$OLDPWD' : target.text)
+  return joinFolder(folder, target.text === '-' ? '$OLDPWD' : fillVariables(result, target.text))
 }
 
 function addPath(result: ParsedShell, access: Access, word: Word | undefined, folder: string): void {
