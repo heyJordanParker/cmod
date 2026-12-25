@@ -664,8 +664,8 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     const listed = await index.listSessions({ project: project ?? '', everyProject, since, held: [...told.keys()], harnessRunning: shown.map((each) => each.session), parented: records.parented(), ...(typeof scope['running'] === 'boolean' ? { running: scope['running'] } : {}), ...(metadata === undefined ? {} : { metadata }) })
     const isInScope = (session: IndexedSession | SessionData) => (everyProject || session.cwd === project || session.cwd.startsWith(`${project}${sep}`)) && session.startedAt >= since && holdsMetadata(session.metadata, metadata ?? {})
     const unindexed = scope['running'] === false ? [] : [...byId.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
-    // A start that has answered has no process while its conversation is copied, so its launch is all that lists it.
-    const starting = scope['running'] === false ? [] : records.launches().flatMap((each) => (each.pid === undefined && each.started !== undefined && isLive(each, shown) && !byId.has(each.session) && !listed.some((session) => session.id === each.session) ? [{ ...each.started, activity: 'starting' }] : [])).filter(isInScope)
+    // A start that has answered has no process while its conversation is copied, and then one no read of the running sessions holds yet, so its launch is all that lists it.
+    const starting = scope['running'] === false ? [] : records.launches().flatMap((each) => (each.started !== undefined && isLive(each, shown) && !byId.has(each.session) && !listed.some((session) => session.id === each.session) ? [{ ...each.started, activity: 'starting' }] : [])).filter(isInScope)
     return sessionsData([...starting, ...unindexed, ...listed].map(withChoice), device, visits, byId, told)
   }
   const writeChoice = async (found: IndexedSession, { title, model, effort, agentType }: ChosenSettings, context: SessionContext): Promise<{ readonly note: string } | null> => {
