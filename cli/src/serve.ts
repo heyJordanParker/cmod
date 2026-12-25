@@ -1099,6 +1099,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         const found = await index.getSession({ session, held: [], harnessRunning: runningSessions(), by: 'remove' })
         if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         await (await harnessNamed(localHarnesses, found.harness)).delete(session)
+        await rm(join(dataFolder(storeFolder(process.env), 'cmod'), 'goals', `${session}.txt`), { force: true })
         await askedOnBoard.settle([])
         forgetSession(session)
         mail.forgetTasks(session)

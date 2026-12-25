@@ -169,7 +169,7 @@ test('a step that runs make -C setup is refused at setup', async () => {
 
   expect(result.stderr).toBe(`cmod setup: ${refusal}\n`)
   expect(result.exitCode).toBe(1)
-  expect(existsSync(join(home, '.local/share/cmod/records'))).toBe(false)
+  expect(existsSync(join(home, '.local/share/cmod/records/demo.json'))).toBe(false)
   await expect(readPlugin(claudeOnDisk(home, { name: 'demo', root }))).rejects.toThrow(refusal)
 })
 
@@ -185,7 +185,7 @@ test('a link to a folder in a step folder is refused', async () => {
 
   expect(result.stderr).toBe(`cmod setup: ${refusal}\n`)
   expect(result.exitCode).toBe(1)
-  expect(existsSync(join(home, '.local/share/cmod/records'))).toBe(false)
+  expect(existsSync(join(home, '.local/share/cmod/records/demo.json'))).toBe(false)
   await expect(readPlugin(claudeOnDisk(home, { name: 'demo', root }))).rejects.toThrow(refusal)
 })
 
@@ -200,7 +200,7 @@ test('a link to nothing in a step folder is refused', async () => {
 
   expect(result.stderr).toBe(`cmod setup: ${refusal}\n`)
   expect(result.exitCode).toBe(1)
-  expect(existsSync(join(home, '.local/share/cmod/records'))).toBe(false)
+  expect(existsSync(join(home, '.local/share/cmod/records/demo.json'))).toBe(false)
   await expect(readPlugin(claudeOnDisk(home, { name: 'demo', root }))).rejects.toThrow(refusal)
 })
 

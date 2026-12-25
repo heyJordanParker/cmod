@@ -774,6 +774,7 @@ test('search --session takes the start of a session id, as read does', async () 
   const project = join(home, 'work/app')
   const session = 'b0c1aad3-944c-433e-aa6c-7c174fa0a74d'
   await writeFiles(home, { [`${projectFolder(project)}/${session}.jsonl`]: lines(conversation(project)) })
+  await cmod(home, 'sessions', 'index')
 
   expect(ids(await json(home, 'search', 'tree pane', '--project', project, '--session', 'b0c1aad3'))).toEqual(['u1', 'a1:1'])
 })

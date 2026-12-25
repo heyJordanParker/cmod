@@ -406,9 +406,9 @@ const transcriptPath = (home: string) => `.claude/projects/${join(home, 'work').
 test('cmod sessions open on an ended session resumes it, and its process reads isOwned: true', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'bin/hc': hcResuming(home), 'work/.keep': '', [transcriptPath(home)]: endedTranscript(home) })
-  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   const serving = startCmod(home, 'serve')
   await serving.waitForOutput('unix:')
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
 
   const opening = await cmod(home, 'sessions', 'open', 'ended')
   const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--running', '--json')).stdout) as { id: string; process: { isOwned: boolean; id: string } }[]
@@ -434,8 +434,8 @@ esac
     'work/.keep': '',
     [transcriptPath(home)]: endedTranscript(home),
   })
-  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   await startCmod(home, 'serve').waitForOutput('unix:')
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
 
   const opening = await cmod(home, 'sessions', 'open', 'ended')
   const openedId = /process (\S+), starting/.exec(opening.stdout)?.[1] ?? 'none'
@@ -462,8 +462,8 @@ esac
     'work/.keep': '',
     [transcriptPath(home)]: endedTranscript(home),
   })
-  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   await startCmod(home, 'serve').waitForOutput('unix:')
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
 
   await cmod(home, 'sessions', 'open', 'ended')
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: copy.pid, sessionId: 'cleared', cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now(), statusUpdatedAt: Date.now() }) })
@@ -487,8 +487,8 @@ esac
     'work/.keep': '',
     [transcriptPath(home)]: endedTranscript(home),
   })
-  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   await startCmod(home, 'serve').waitForOutput('unix:')
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
 
   await cmod(home, 'sessions', 'open', 'ended')
   const waited = await cmod(home, 'sessions', 'wait', 'ended', '--condition', 'starting,ready,running,waiting', '--timeout', '5s')
@@ -501,9 +501,9 @@ esac
 test('cmod sessions update --pinned and --resting keep the marks across a serve restart, list shows them, and false clears them', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'work/.keep': '', [transcriptPath(home)]: endedTranscript(home) })
-  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   const first = startCmod(home, 'serve')
   await first.waitForOutput('unix:')
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   const marksOf = async () => {
     const [found] = JSON.parse((await cmod(home, 'sessions', 'list', '--every-project', '--json')).stdout) as { pinned: boolean; resting: boolean }[]
     return [found?.pinned, found?.resting]
@@ -634,8 +634,8 @@ esac
     'work/.keep': '',
     [transcriptPath(home)]: endedTranscript(home),
   })
-  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   await startCmod(home, 'serve').waitForOutput('unix:')
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
 
   await cmod(home, 'sessions', 'open', 'ended')
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: copy.pid, sessionId: 'cleared', cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now(), statusUpdatedAt: Date.now() }) })

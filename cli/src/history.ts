@@ -535,6 +535,8 @@ function applyPage(history: History, session: SessionId, page: ChangePage, revis
          where id = ?16`,
       )
       .run(startedAt, lastAt, facts.cwd ?? '', facts.model, facts.title, facts.color, facts.agentType, facts.effort, facts.forkedFrom, isPrompted, JSON.stringify(facts.metadata), facts.goal, page.cursor, seq, revision ?? null, session)
+    const kept = keptRepositories.get(session)
+    if (kept !== undefined) catalog.query('update sessions set repository = ?1, repository_url = ?2, repository_root = ?3 where id = ?4 and (repository is not ?1 or repository_url is not ?2 or repository_root is not ?3)').run(kept.repository, kept.repositoryUrl, kept.root ?? null, session)
     if (page.isLast && isRebuilding) {
       for (const week of sessionWeeks(catalog, session)) writes.forget(week, session, `m.built < ${generation}`)
       for (const table of ['turns', 'contexts', 'tasks']) catalog.query(`delete from ${table} where session = ? and built < ?`).run(session, generation)
@@ -923,7 +925,7 @@ export function readOpenings(history: History, request: { readonly session: Sess
       (
         history.shards
           .existing(week)
-          ?.query<Omit<OpeningPlace, 'week'>, [Params]>(`select ${placeColumns}, k.name as type, m.at from messages m ${placeNames} join names k on k.id = +m.type where ${named('session', '$session')} and m.task = 0 and m.seq >= $from and m.at <= $until and k.name in ('${Prompt}', '${Note}', '${Reply}', '${ToolCall}') order by m.offset, m.part`)
+          ?.query<Omit<OpeningPlace, 'week'>, [Params]>(`select ${placeColumns}, k.name as type, m.at from messages m ${placeNames} join names k on k.id = +m.type where ${named('session', '$session')} and m.task = 0 and m.seq >= $from and m.at <= $until and k.name in ('${Prompt}', '${Note}', '${Reply}', '${ToolCall}') order by m.seq`)
           .all({ $session: session, $from: from?.seq ?? 0, $until: until === undefined ? Number.MAX_SAFE_INTEGER : Date.parse(until) }) ?? []
       ).map((row) => ({ ...row, week })),
     )
