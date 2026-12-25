@@ -174,7 +174,7 @@ type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] exte
 
 type SessionAsk = (request: Parameters<IndexReads['getSession']>[1] & { readonly by?: string }) => Promise<ReturnType<IndexReads['getSession']>>
 
-export type HistoryIndex = Omit<Asked<Omit<IndexReads, 'isIndexed' | 'isMoving'>>, 'getSession' | 'titlesOf'> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories' | 'metadataParents'> & { getSession: SessionAsk; findSession: SessionAsk; titles(sessions: readonly string[]): Promise<readonly { readonly id: string; readonly title: string }[]>; indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+export type HistoryIndex = Omit<Asked<Omit<IndexReads, 'isIndexed' | 'isMoving'>>, 'getSession' | 'titlesOf'> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories' | 'metadataParents'> & { getSession: SessionAsk; findSession: SessionAsk; routedSession(session: SessionId, isListed: boolean): Promise<IndexedSession | undefined>; titles(sessions: readonly string[]): Promise<readonly { readonly id: string; readonly title: string }[]>; indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
 export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number; readonly toWorkerMs?: number; readonly backMs?: number; readonly peak?: number; readonly by?: Readonly<Record<string, number>> }
 
@@ -272,14 +272,19 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
   const reads = counted(startIndexWorker(ran, source))
   const scans = counted(startIndexWorker(ran, source))
   const writes = counted(startIndexWorker(ran, source))
+  const texts = counted(startIndexWorker(ran, source))
   const moves = startIndexWorker(() => undefined, undefined)
   let isClosed = false
   const written = <Method extends keyof IndexWrites>(method: Method) => ((...args: readonly unknown[]) => writes.ask(method, args)) as Asked<IndexWrites>[Method]
   const listeners = new Set<(sessions: readonly SessionId[]) => void>()
+  const routed = new Map<SessionId, Promise<IndexedSession | undefined>>()
   const untranscribed = new Set<string>()
   const told = (sessions: readonly SessionId[]): SessionId[] => {
     const changed = [...new Set(sessions)]
-    for (const session of changed) untranscribed.delete(session)
+    for (const session of changed) {
+      untranscribed.delete(session)
+      routed.delete(session)
+    }
     if (changed.length > 0) for (const listener of listeners) listener(changed)
     return changed
   }
@@ -350,7 +355,7 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
       healed(() => worker.ask(method, args), isFresh(...args)) as ReturnType<Asked<IndexReads>[Method]>
   const fresh = (request: { readonly session: SessionId }) => ({ session: request.session })
   const readList = read('listSessions', reads)
-  const readFreshMessages = read('readMessages', reads, fresh)
+  const readFreshMessages = read('readMessages', texts, fresh)
   const readHeldPage = read('readMessages', scans)
   const readMessages: Asked<IndexReads>['readMessages'] = async (request) => {
     if (request.limit !== undefined && request.after !== undefined) {
@@ -447,6 +452,16 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
       noting('getSession', by)
       return readIndexedSession(request).then(withReply)
     },
+    routedSession(session, isListed) {
+      const held = routed.get(session)
+      if (held !== undefined) return held
+      noting('getSession', 'routes')
+      const asked = (isListed ? readGetSession : readIndexedSession)({ session, held: [], harnessRunning: [] })
+      routed.set(session, asked)
+      const forget = () => void (routed.get(session) === asked && routed.delete(session))
+      void asked.then((found) => (found === undefined ? forget() : undefined), forget)
+      return asked
+    },
     async titles(sessions) {
       const found = await readTitles(sessions)
       const held = new Set(found.map((row) => row.id))
@@ -466,13 +481,16 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
     },
     searchMessages: (text, scope) => readSearch(text, scoped(scope)),
     readMessages,
-    readTurns: read('readTurns', reads, fresh),
+    readTurns: read('readTurns', texts, fresh),
     readContexts: read('readContexts', reads, fresh),
     readOpenings: readIndexedOpenings,
     readTasks: read('readTasks', reads, fresh),
     readGoal: read('readGoal', reads, fresh),
     readUsage: read('readUsage', reads, fresh),
-    removeSession: written('removeSession'),
+    removeSession(...args) {
+      routed.delete(args[0])
+      return written('removeSession')(...args)
+    },
     setRepository: written('setRepository'),
     forgetRepository: written('forgetRepository'),
     seedRepositories: written('seedRepositories'),
@@ -490,7 +508,7 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
     },
     async close() {
       isClosed = true
-      await Promise.all([reads.close(), scans.close(), writes.close(), moves.close()])
+      await Promise.all([reads.close(), scans.close(), writes.close(), texts.close(), moves.close()])
     },
   }
 }

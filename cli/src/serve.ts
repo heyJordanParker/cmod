@@ -941,7 +941,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         const record = listed.get(session)
         const request = { session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: runningSessions(), by }
         const launch = record === undefined ? liveLaunch(session) : undefined
-        const indexed = await (record === undefined ? index.getSession(request) : index.findSession(request))
+        const indexed = await (by === 'routes' ? index.routedSession(session, record !== undefined).then((row) => row && { ...row, isRunning: request.harnessRunning.includes(session) || told.has(session) }) : record === undefined ? index.getSession(request) : index.findSession(request))
         const starting = record === undefined ? (launch?.started ?? restarted) : undefined
         const base = starting ?? indexed
         const found = (launch === undefined && starting === undefined) || base === undefined ? (indexed ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })) : { ...base, ...indexed, id: session, isRunning: true, metadata: { ...indexed?.metadata, ...starting?.metadata }, ...(starting?.forkedFrom === undefined ? {} : { forkedFrom: starting.forkedFrom }) }

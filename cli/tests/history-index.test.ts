@@ -597,6 +597,61 @@ test('a list, one session, and the names answer within 1.5 s while the adapter a
   })
 })
 
+test('a list answers while a page of a conversation waits for the adapter', async () => {
+  const home = await temporaryHome()
+  await writeHistory(home)
+  const files = adapterSource(home)
+  const slow = Promise.withResolvers<void>()
+  const asked = Promise.withResolvers<void>()
+  let isSlow = false
+  const source = {
+    sessions: async () => files.sessions(),
+    holds: async (native: string) => files.sessions().some((each) => each.native === native),
+    changes: async (native: string, after: string | null) => files.changes(native, after),
+    messages: async (native: string, places: readonly string[]) => {
+      if (isSlow) {
+        asked.resolve()
+        await slow.promise
+      }
+      return files.messages(native, places)
+    },
+  }
+
+  await inHome(home, async () => {
+    const index = openIndex({ source })
+    try {
+      await index.indexSessions()
+      isSlow = true
+      const order: string[] = []
+      const page = Promise.all([index.readMessages({ session: s1 }), index.readTurns({ session: s1 })]).then(() => order.push('page'))
+      await asked.promise
+      await index.listSessions({ project: '', everyProject: true, since: undefined })
+      order.push('list')
+      slow.resolve()
+      await page
+
+      expect(order).toEqual(['list', 'page'])
+    } finally {
+      await index.close()
+    }
+  })
+})
+
+test('100 looks of routes at one unchanged session read the index once, and a change of the session reads it again', () =>
+  withCounted(async (index, _, home, project) => {
+    await index.indexSessions()
+    index.work()
+    const titles = new Set<string | undefined>()
+    for (let look = 0; look < 100; look += 1) titles.add((await index.routedSession(s1, false))?.title)
+    const unchanged = index.work().find(({ method }) => method === 'getSession')?.calls
+
+    await appendFile(join(home, projectFolder(project), 's1.jsonl'), lines([{ type: 'custom-title', customTitle: 'Upgrade', sessionId: 's1' }]))
+    await index.indexSessions([s1])
+    const changed = (await index.routedSession(s1, false))?.title
+
+    expect([[...titles], unchanged, changed]).toEqual([['Tree pane rename'], 1, 'Upgrade'])
+  }))
+
 test("a session that a branch copied never lists the branch as its own parent, even when the branch's first row is older", async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)

@@ -14,6 +14,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - A list of sessions comes within a second while the Claude Code adapter starts or is busy. Before, cmod asked the adapter for the last reply of each session with no cmod plugin and did nothing else until it answered, up to 30 seconds, so every name and session waited behind it. A reply that comes late shows in the next list.
+- A page of a long conversation no longer holds a list back while the adapter reads it. cmod reads messages apart from sessions and names, and asks for a session once for each change of it, where it asked each time it checked whether to release or restart it.
 
 ## [36.0.1] - 2026-12-25
 
