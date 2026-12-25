@@ -610,7 +610,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "36.2.0";
+var coreVersion = "36.3.0";
 var oldestCmodVersion = "36.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -3097,6 +3097,7 @@ function createModBoard({ served, session, acting }) {
     renameChannel: async (path, to) => served().renameChannel(await writer(), path, to),
     archiveChannel: async (path) => served().archiveChannel(await writer(), path),
     unarchiveChannel: async (path) => served().unarchiveChannel(await writer(), path),
+    openDirect: async (direct) => served().openDirect(await writer(), direct),
     deleteChannel: async (path) => served().deleteChannel(await writer(), path),
     tasks: {
       create: async (target, input) => served().tasksCreate(await asCaller(), target, input),
@@ -14632,7 +14633,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-nEH3F2/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-B2mXrH/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: null, reporting: null, preferences: [] };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -15034,7 +15035,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-nEH3F2/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-B2mXrH/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -15224,7 +15225,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-nEH3F2/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-B2mXrH/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15575,7 +15576,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-nEH3F2/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-B2mXrH/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ruleFolders: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -16343,7 +16344,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-nEH3F2/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-B2mXrH/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
