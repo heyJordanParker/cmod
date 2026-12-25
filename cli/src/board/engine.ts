@@ -9,10 +9,10 @@ import { createPictures, madeOf, type BoardRepository, type PictureDocument } fr
 import { ifMissing } from '../files.js'
 import type { Database } from '../database.js'
 import { createStream, timeOfKey, type Streamed } from './stream.js'
-import { artifactText } from '@cmodjs/core/src/artifacts.js'
+import { artifactText, artifactsIn } from '@cmodjs/core/src/artifacts.js'
 import { references } from '@cmodjs/core/src/references.js'
 import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newArtifactId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
-import { emptyLog, foldEntry, isThreadEntry, rootOf, threadOf, threadOfEntry, type ArtifactState, type ArtifactType, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
+import { emptyLog, foldEntry, isThreadEntry, rootOf, textOfEntry, textsIn, textsOf, threadOf, threadOfEntry, type TextOf, type ArtifactState, type ArtifactType, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { hashtagChanges } from './asks.js'
 import { causesOf, isAnswer, isClosed, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
@@ -203,6 +203,8 @@ function postInputOf(input: unknown, isReply: boolean): PostInput {
 
 export type LocalBoard = ReturnType<typeof createLocalBoard>
 
+type Page = { readonly limit: number; readonly bound: readonly [number, string] | undefined }
+
 export function createLocalBoard(options: BoardOptions) {
   const { store, now, after, authorOf, onWrite } = options
   const actorOf = (as: string | null): Acting => {
@@ -212,6 +214,7 @@ export function createLocalBoard(options: BoardOptions) {
   const device: Holder = { kind: 'device', device: deviceKeyOf(options.device) }
   const { database } = options
   const stream = createStream(database, device.device)
+  const index = database.index((body) => textOfEntry(body as unknown as BoardEntry))
   const deviceTag = deviceTagOf(device.device)
   const place: Held = { holder: device, log: emptyLog(options.canon) }
   const held = new Map<string, Held>([[device.device, place]])
@@ -320,14 +323,39 @@ export function createLocalBoard(options: BoardOptions) {
   }
 
   const titleOf = titlesIn(() => [place.log])
-  const view = (message: Message) => messageView(message, authorOf, titleOf)
+  const shownText: TextOf = (post) => textsOf(stream, [post])(post)
+  const views = (messages: readonly Message[]) => {
+    const texts = textsOf(stream, messages)
+    return messages.map((message) => messageView(message, texts(message), authorOf, titleOf))
+  }
+  const view = (message: Message) => views([message])[0]!
+
+  const searching = (needle: string) => {
+    const wanted = needle.toLowerCase()
+    const placing = new Set([...place.log.artifacts.values()].filter((held) => held.text.toLowerCase().includes(wanted)).map((held) => held.id))
+    return { terms: [wanted, ...placing], holds: (text: string) => text.toLowerCase().includes(wanted) || (placing.size > 0 && artifactsIn(text).some((id) => placing.has(id))) }
+  }
+
+  const postsHolding = (needle: string): ((posts: readonly Message[]) => (message: Message) => boolean) => {
+    const { terms, holds } = searching(needle)
+    const found = terms.map((term) => index.search(term))
+    const candidates = found.every((each) => each !== undefined) ? new Set(found.flat()) : undefined
+    return (posts) => {
+      const asked = posts.filter((message) => message.textAt !== 0 && (candidates?.has(message.textAt) ?? true))
+      const texts = textsOf(stream, asked)
+      const holding = new Set(asked.filter((message) => holds(texts(message))))
+      return (message) => holding.has(message)
+    }
+  }
 
   const sessionMention = /@\[person\+person\]\+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|(?<![\w@.-])@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w-])/gi
 
   /** `#th_…`, `#channel:…`, `#project:…`, and `#time:…` become their `@` forms, because a `#` only starts a hashtag. */
   const atted = (part: string): string => references(part).reduceRight((text, { start }) => (text[start] === '#' ? `${text.slice(0, start)}@${text.slice(start + 1)}` : text), part)
 
-  const settled = (log: Log, text: string): string => {
+  const bracketMention = /@\[person\+([^\]\s/]+)(\/[^\]\s]+)?\]/g
+
+  const settled = (log: Log, text: string, refusesNobody = true): string => {
     const known = new Map<string, string[]>()
     for (const message of log.messages.values()) {
       if (namedAccountOf(message.by.actor) !== undefined) continue
@@ -335,11 +363,18 @@ export function createLocalBoard(options: BoardOptions) {
       const ids = known.get(handle) ?? []
       if (!ids.includes(message.by.actor)) known.set(handle, [...ids, message.by.actor])
     }
+    const posters = new Set([...known.values()].flat())
+    const bracketed = (whole: string, name: string, behind = ''): string => {
+      if (agentIdShape.test(name) || posters.has(`${person}+${name}`)) return whole
+      const ids = known.get(name.toLowerCase())
+      const target = ids?.length === 1 ? ids[0] : options.resolve?.(name)
+      return target !== undefined ? `@[${target}${behind}]` : refusesNobody ? nobody(whole) : whole
+    }
     const parts = text.split(/(```[\s\S]*?```|`[^`]*`)/)
     const out = parts.map((part, index) =>
       index % 2 === 1
         ? part
-        : atted(part.replace(sessionMention, (_whole, typed: string | undefined, bare: string | undefined) => `@[person+${(typed ?? bare) as string}]`).replace(/(?<![\w@.-])@([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)*)(?![a-z0-9_/-]|\.[a-z0-9]|:\S)/gi, (whole, handle: string) => {
+        : atted(part.replace(sessionMention, (_whole, typed: string | undefined, bare: string | undefined) => `@[person+${(typed ?? bare) as string}]`).replace(bracketMention, bracketed).replace(/(?<![\w@.-])@([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)*)(?![a-z0-9_/-]|\.[a-z0-9]|:\S)/gi, (whole, handle: string) => {
             const ids = known.get(handle.toLowerCase())
             if (ids !== undefined) return ids.length === 1 ? `@[${ids[0] as string}]` : whole
             const target = handle.includes('/') ? undefined : options.resolve?.(handle)
@@ -504,6 +539,8 @@ export function createLocalBoard(options: BoardOptions) {
 
   const agentIdShape = /^(?:ag_[a-z0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/.+)?$/
 
+  const nobody = (typed: string) => refuse('invalid_request', 400, `${typed}: no agent of that id, short id, or name has posted on the Board. Name its id, such as person+ag_...`)
+
   // What a caller typed to name an agent: its whole id, even before its first post, or its short id or its name, in any case, as the agents that posted here hold it. A poster that is no agent, such as the cmod program, answers to its id after that.
   const agentNamed = (typed: string): string => {
     const wanted = (typed.startsWith(`${person}+`) ? typed.slice(person.length + 1) : typed).trim().toLowerCase()
@@ -515,7 +552,8 @@ export function createLocalBoard(options: BoardOptions) {
     if (found.length === 1) return found[0] as string
     if (found.length === 0 && posters.includes(`${person}+${wanted}`)) return `${person}+${wanted}`
     if (found.length === 0 && agentIdShape.test(wanted)) return namedActor(wanted)
-    return refuse('invalid_request', 400, found.length === 0 ? `${typed}: no agent of that id, short id, or name has posted on the Board. Name its id, such as person+ag_...` : `${typed}: ${found.length} agents have that name. Name one by its id: ${found.join(', ')}`)
+    if (found.length === 0) return nobody(typed)
+    return refuse('invalid_request', 400, `${typed}: ${found.length} agents have that name. Name one by its id: ${found.join(', ')}`)
   }
 
   const actorIdOf = (value: string | null): string | null => (value === null ? null : agentNamed(value))
@@ -533,13 +571,19 @@ export function createLocalBoard(options: BoardOptions) {
 
   const checkedViews = new WeakMap<readonly ChannelRule[], WeakMap<Message, { readonly touched: number | undefined; readonly isMatch: boolean }>>()
 
-  const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string }, keeps: (root: string) => boolean = () => true, view?: readonly ChannelRule[]) => {
+  const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string }, keeps: (root: string) => boolean = () => true, view?: readonly ChannelRule[], page?: Page) => {
     const checked = view === undefined ? undefined : (checkedViews.get(view) ?? new WeakMap<Message, { readonly touched: number | undefined; readonly isMatch: boolean }>())
     if (view !== undefined && checked !== undefined) checkedViews.set(view, checked)
     const asksLabels = filters.some((each) => each.label !== undefined)
+    const searched = filters.find((each) => each.text !== undefined)?.text
+    const holdingIn = searched === undefined ? undefined : postsHolding(searched)
+    let wanted = page === undefined || holdingIn === undefined ? Number.POSITIVE_INFINITY : page.limit + 1
+    const placeOf = (log: Log, root: string) => ({ at: Date.parse((log.messages.get(log.threads.get(root)?.at(-1) ?? root) as Message).createdAt), id: root })
+    const isOnPage = (log: Log, root: string) => page?.bound === undefined || byPlace(placeOf(log, root), { at: page.bound[0], id: page.bound[1] }) < 0
+    const rootsOf = (log: Log) => (holdingIn === undefined ? [...log.threads.keys()] : [...log.threads.keys()].map((root) => placeOf(log, root)).sort((left, right) => byPlace(right, left)).map(({ id }) => id))
     return [...held.values()].flatMap((place) =>
-      [...place.log.threads.keys()].flatMap((rootId) => {
-        if (!keeps(rootId)) return []
+      rootsOf(place.log).flatMap((rootId) => {
+        if (wanted === 0 || !keeps(rootId) || !isOnPage(place.log, rootId)) return []
         const root = place.log.messages.get(rootId) as Message
         const touched = place.log.touched.get(rootId)
         const known = checked?.get(root)
@@ -548,10 +592,12 @@ export function createLocalBoard(options: BoardOptions) {
         const thread = threadOf(place.log, root)
         if (!isKnown) {
           const rooted = asksLabels ? wordsOf(root) : undefined
-          const isMatch = !root.deleted && [root, ...thread.replies].some((message) => filters.some((each) => matches(message, root, each, filterCaller, authorOf, rooted)))
+          const holdsText = holdingIn?.([root, ...thread.replies])
+          const isMatch = !root.deleted && [root, ...thread.replies].some((message) => filters.some((each) => matches(message, root, each, filterCaller, authorOf, rooted, holdsText)))
           checked?.set(root, { touched, isMatch })
           if (!isMatch) return []
         }
+        wanted -= 1
         const last = thread.replies.at(-1)
         return [{ thread, at: Date.parse((last ?? root).createdAt), last }]
       }),
@@ -733,7 +779,9 @@ export function createLocalBoard(options: BoardOptions) {
     stream,
     titleOf,
     upload,
-    artifactTextOf: (id: string) => place.log.artifacts.get(id)?.text,
+    textOf: shownText,
+    indexPage: () => index.step(),
+    isIndexed: () => index.isBuilt(),
     artifactPlaced: (id: string) => {
       const held = place.log.artifacts.get(id)
       return held === undefined || held.isDeleted ? undefined : { id, title: held.title, type: held.kind, version: artifactNewest(held) }
@@ -805,7 +853,10 @@ export function createLocalBoard(options: BoardOptions) {
 
     holders: () => [place.holder],
 
-    settle: (_holder: Holder, text: string) => settled(place.log, text),
+    settle: async (_holder: Holder, text: string, refusesNobody?: boolean) => {
+      await options.ready?.(text)
+      return settled(place.log, text, refusesNobody)
+    },
 
     cursor: headCursor,
 
@@ -875,7 +926,9 @@ export function createLocalBoard(options: BoardOptions) {
       const { log } = heldFor(id)
       const message = messageIn(log, id)
       if (message.deleted) return []
-      return (log.edits.get(message.id) ?? [{ text: message.text, at: message.createdAt, actor: message.by.actor }]).map(({ text, at, actor }) => ({ text, at, author: authorOf(canonOf(actor)) }))
+      const versions = log.edits.get(message.id) ?? [{ textAt: message.textAt, at: message.createdAt, actor: message.by.actor }]
+      const texts = textsOf(stream, versions)
+      return versions.map((version) => ({ text: texts(version), at: version.at, author: authorOf(canonOf(version.actor)) }))
     },
 
     async move(as: string | null, id: string, channel: string): Promise<BoardMessage> {
@@ -946,7 +999,8 @@ export function createLocalBoard(options: BoardOptions) {
       const start = range?.after === undefined ? undefined : range.after === root.id ? 0 : replies.findIndex((reply) => reply.id === range.after) + 1
       if (start === 0 && range?.after !== undefined && range.after !== root.id) return refuse('invalid_request', 400, `after: ${range.after} isn't a message of this thread`)
       const shown = start === undefined ? (limit === undefined ? replies : replies.slice(-limit)) : replies.slice(start, limit === undefined ? undefined : start + limit)
-      return { message: view(root), replies: shown.map(view), labelChanges: labelChangesOf(place.log, root.id), statuses: options.statusesOf?.(root.id) ?? [], cursor: cursorText(headCursor()) }
+      const [message, ...viewed] = views([root, ...shown])
+      return { message: message!, replies: viewed, labelChanges: labelChangesOf(place.log, root.id), statuses: options.statusesOf?.(root.id) ?? [], cursor: cursorText(headCursor()) }
     },
 
     threads(as: string | null, query?: Readonly<Record<string, unknown>>, keeps: (root: string) => boolean = () => true): BoardThreads {
@@ -956,13 +1010,13 @@ export function createLocalBoard(options: BoardOptions) {
       const bound = typeof before === 'string' ? parsePage(before) : undefined
       const filters = filtersOf(query)
       const isWholeView = filters.channel !== undefined && Object.keys(filters).length === 1
-      const found = allThreads(filtersFor(filters), filterCaller, keeps, isWholeView ? (channelStates().get(filters.channel)?.rules ?? undefined) : undefined)
-        .filter((each) => bound === undefined || byPlace({ at: each.at, id: each.thread.root.id }, { at: bound[0], id: bound[1] }) < 0)
+      const found = allThreads(filtersFor(filters), filterCaller, keeps, isWholeView ? (channelStates().get(filters.channel)?.rules ?? undefined) : undefined, { limit, bound })
         .sort((left, right) => byPlace({ at: left.at, id: left.thread.root.id }, { at: right.at, id: right.thread.root.id }))
       const page = found.slice(-limit)
       const oldest = page[0]
+      const viewed = new Map(views(page.flatMap((each) => [each.thread.root, ...(each.last === undefined ? [] : [each.last])])).map((each) => [each.id, each]))
       return {
-        threads: page.map((each) => ({ message: view(each.thread.root), replies: each.thread.replies.length, last: each.last === undefined ? null : view(each.last), statuses: options.statusesOf?.(each.thread.root.id) ?? [] })),
+        threads: page.map((each) => ({ message: viewed.get(each.thread.root.id)!, replies: each.thread.replies.length, last: each.last === undefined ? null : viewed.get(each.last.id)!, statuses: options.statusesOf?.(each.thread.root.id) ?? [] })),
         cursor: cursorText(headCursor()),
         older: found.length > page.length && oldest !== undefined ? pageKey(oldest.at, oldest.thread.root.id) : null,
       }
@@ -1054,6 +1108,7 @@ export function createLocalBoard(options: BoardOptions) {
       const fromOf = (key: string, place: Held) => (last !== undefined ? 0 : typeof afterGiven === 'string' ? (start[key] ?? 0) : place.log.seq)
       if (last === undefined && [...held].every(([key, place]) => fromOf(key, place) >= place.log.seq)) return { events: [], cursor: cursorText(position) }
       const wanted = typeof last === 'number' ? Math.max(last, 1) : pageSize
+      const holds = filters.text === undefined ? undefined : searching(filters.text).holds
       const read = (key: string, place: Held, candidates: readonly Streamed<BoardEntry>[]): Polled[] => {
         const isCandidate = new Set(candidates.map(({ sequence }) => sequence))
         const threads = new Set(candidates.flatMap(({ entry }) => threadOfEntry(entry) ?? []))
@@ -1061,20 +1116,23 @@ export function createLocalBoard(options: BoardOptions) {
         const sequences = candidates.length === 0 ? [] : ['', ...threads].flatMap((thread) => place.log.threadSequences.get(thread) ?? [])
         const polled: Polled[] = []
         const scratch = emptyLog()
-        for (const each of stream.get<BoardEntry>(sequences)) {
+        const read = stream.get<BoardEntry>(sequences)
+        const texts = textsIn(read)
+        const holdsText = (message: Message) => holds?.(texts(message)) === true
+        for (const each of read) {
           if (each.id > newest) break
           const entry = { ...each.entry, seq: each.sequence }
           const entryId = isThreadEntry(entry) ? entry.payload.id : undefined
           const before = entryId === undefined ? undefined : scratch.messages.get(entryId)
           const beforeRoot = before === undefined ? undefined : rootOf(scratch, before.id)
-          const matchedBefore = before !== undefined && beforeRoot !== undefined && matches(before, beforeRoot, filters, filterCaller, authorOf)
+          const matchedBefore = before !== undefined && beforeRoot !== undefined && matches(before, beforeRoot, filters, filterCaller, authorOf, undefined, holdsText)
           foldEntry(scratch, entry)
           if (!isCandidate.has(each.sequence)) continue
           const changed = entryId === undefined ? undefined : scratch.messages.get(entryId)
           const root = changed === undefined ? undefined : rootOf(scratch, changed.id)
-          const visible = !narrows || matchedBefore || (changed !== undefined && root !== undefined && matches(changed, root, filters, filterCaller, authorOf))
+          const visible = !narrows || matchedBefore || (changed !== undefined && root !== undefined && matches(changed, root, filters, filterCaller, authorOf, undefined, holdsText))
           if (!visible) continue
-          const snapshot = changed === undefined ? undefined : view(changed)
+          const snapshot = changed === undefined ? undefined : messageView(changed, texts(changed), authorOf, titleOf)
           polled.push({ at: entry.at, seq: entry.seq, key, view: () => eventView(entry, cursorText({ ...position, [key]: entry.seq }), snapshot, authorOf) })
         }
         return polled
@@ -1197,7 +1255,7 @@ export function createLocalBoard(options: BoardOptions) {
         .map(({ place, message }) => ({ message, at: Date.parse(message.createdAt), active: given['latest'] === true ? Date.parse((threadOf(place.log, message).replies.at(-1) ?? message).createdAt) : 0 }))
       const ordered = given['latest'] === true ? rows.sort((left, right) => left.active - right.active).slice(-limit) : rows.sort((left, right) => byPlace({ at: left.at, id: left.message.id }, { at: right.at, id: right.message.id })).filter((row) => bound === undefined || byPlace({ at: row.at, id: row.message.id }, { at: bound[0], id: bound[1] }) > 0).slice(0, limit)
       const lastRow = ordered.at(-1)
-      return { tasks: ordered.map((row) => view(row.message)), cursor: lastRow === undefined ? (bound === undefined ? null : pageKey(bound[0], bound[1])) : pageKey(lastRow.at, lastRow.message.id) }
+      return { tasks: views(ordered.map((row) => row.message)), cursor: lastRow === undefined ? (bound === undefined ? null : pageKey(bound[0], bound[1])) : pageKey(lastRow.at, lastRow.message.id) }
     },
 
     async tasksClaim(as: string | null, target: unknown, options?: { readonly lease?: number; readonly token?: string }): Promise<BoardClaim | null> {
