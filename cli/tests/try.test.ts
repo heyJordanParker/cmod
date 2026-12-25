@@ -1,9 +1,9 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, realpathSync } from 'node:fs'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { chmod, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readText } from '../src/files.js'
-import { cmod, cmodInTerminal, cmodOfStep, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, cmodInTerminal, cmodOfStep, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -251,6 +251,27 @@ test('cmod try --home keeps the folder, with the cmod plugin and no mod left set
   expect(await readFile(join(home, 'uninstalls'), 'utf8')).toBe('uninstalled\n')
   expect(existsSync(join(kept, '.local/share/cmod/records/demo.json'))).toBe(false)
   await rm(kept, { recursive: true, force: true })
+})
+
+test('cmod try --home leaves no service of that home, also the cmod serve its session installed', async () => {
+  const home = await temporaryHome()
+  const kept = realpathSync(await mkdtemp('/tmp/cmod-kept-'))
+  const installingServe = `cmod program cmod --service -- "$HOME/.local/share/cmod/programs/cmod" serve
+ls "$HOME/services-loaded" > "${home}/session-services"`
+  await writeFiles(home, { 'bin/claude': claudeAnswering(cmodPluginListed, installingServe), 'bin/cmod': cmodExecutable })
+  await writeFiles(join(home, 'demo'), demoMod(home))
+  await writeFiles(kept, { '.local/share/cmod/programs/cmod': cmodExecutable })
+  await chmod(join(kept, '.local/share/cmod/programs/cmod'), 0o755)
+
+  const result = await cmod(home, 'try', join(home, 'demo'), '--home', kept)
+
+  const installed = await readFile(join(home, 'session-services'), 'utf8')
+  const left = (await readdir(join(kept, 'services-loaded'))).filter((name) => name.endsWith('.unit'))
+  await Bun.spawn([join(home, 'bin/launchctl'), 'bootout', 'tests'], { env: { ...process.env, HOME: kept } }).exited
+  await rm(kept, { recursive: true, force: true })
+  expect(result.exitCode).toBe(0)
+  expect(installed).toContain('com.claudemodmanager.cmod.cmod@')
+  expect(left).toEqual([])
 })
 
 test('cmod try loads a fresh cmod new mod in a home without the cmod plugin', async () => {
