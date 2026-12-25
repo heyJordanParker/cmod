@@ -100,7 +100,7 @@ export async function endServe(store: string): Promise<void> {
     }
   }
   const until = performance.now() + serveEndMs
-  while (holders.length > 0 && performance.now() < until && (await readdir(lock).catch(ifMissing([] as string[]))).length > 0) await new Promise((resolve) => setTimeout(resolve, 50))
+  while (holders.some((holder) => isAlive(Number(holder))) && performance.now() < until) await new Promise((resolve) => setTimeout(resolve, 50))
 }
 
 // Changes the plugins Claude Code holds, and answers the plugin the change left.
