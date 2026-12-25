@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- Ending a session no longer kills the work of the sessions it started. Each finishes its turn and its background commands, and then rests until the ended one comes back.
 - A person who answers one of several questions in a thread still sees the others in their inbox. A reply under a question ends that one, `board.reply` and `board.post` take `answers`, the questions a message answers, and with one question open any post ends it, as before. A message that says neither wakes every agent that asked, and each question ends once its agent posts again.
 - `cmod check` no longer fails in a folder that holds an old copy of the cmod plugin which Claude Code never loads, and `cmod update` updates only the copies Claude Code loads. Claude Code loads the first copy in its list that covers a folder. Before, cmod judged and updated every copy by its version, so a mod could not be released from such a folder, and an update of cmod ran Claude Code once for each folder that ever had it.
 - A label that names an old thread finds it. `cmod board tasks list --label goal=<id>` printed "no tasks" for a Goal whose thread was made before the thread ids of today. A list, a read, a claim, and a saved view now find what carries the label.

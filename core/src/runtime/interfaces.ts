@@ -778,6 +778,9 @@ export type SessionComputer = {
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf, prompt?: string): Promise<SessionProcess>
   start(task: SessionStartWire): Promise<TaskData>
   release(session: SessionId, end: SessionEnd): Promise<void>
+  /** Keeps the release of a session whose starter ended, which stops it once its turn and its background work are done. */
+  restWithStarter(session: SessionId, end: SessionEnd, starter: SessionId): Promise<void>
+  restsWith(session: SessionId): SessionId | undefined
   keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): Promise<void>
   choose(session: SessionId, chosen: ChosenSettings, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<{ readonly note: string } | null>
   repository(folder: string): Promise<(Pick<SessionData, 'repository' | 'repositoryUrl' | 'root'> & { readonly isGuarded?: true }) | null>
@@ -869,6 +872,8 @@ export type SessionRouting = {
   readonly providers: Pick<ProviderRouting, 'list' | 'call' | 'hear'>
   unreached(lost: readonly SessionId[]): void
   readonly works: (session: SessionId) => Promise<boolean>
+  /** Pauses the tasks of a session that stopped because its starter ended. */
+  pauseTasksOf(session: SessionId, by?: string): Promise<void>
   readonly turnOf: (session: string) => { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined
   registeredSession: RegisteredSessionOf
   registeredSessions(): readonly RegisteredSession[]
@@ -1363,6 +1368,14 @@ export function routeSessions({
     }
     const askedAt = now()
     const pausedWith = action === 'end' && isObject(input) && SessionId.is(input['pausedWith']) ? SessionId.parse(input['pausedWith']) : undefined
+    // A started session that works rests once it is done. Its own tasks are paused once it has stopped.
+    if (pausedWith !== undefined && (await works(session))) {
+      note(`end of session ${pausedWith} leaves session ${session} to finish its work and then rest, asked by ${await askedBy(context)}`)
+      await computer.keepSession(session, new Date(askedAt).toISOString())
+      await computer.moveSession(session, { pausedWith })
+      await computer.restWithStarter(session, endOf('release', callerOf(context)), pausedWith)
+      return { ends: 'turn' }
+    }
     const end = action === 'end' ? endOf('end', callerOf(context), endMessageOf(input)) : undefined
     const isAtQuestion = end !== undefined && (await standsAtQuestion(session))
     if (end !== undefined) {
@@ -1373,7 +1386,7 @@ export function routeSessions({
     const answer = end !== undefined && isAtQuestion ? await endAtQuestion(session, end, context) : await acted(session, action, pausedWith === undefined ? input : null, context)
     if (action !== 'end') return answer
     if (registrationOf(session) === undefined) settleMail(session)
-    const unreached = await pauseTasks(await unstoppedTasksOf(session), session)
+    const unreached = await pauseTasks(await unstoppedTasksOf(session), session, context)
     const answered: Readonly<Record<string, unknown>> = isObject(answer) ? answer : {}
     const told = unreached.length === 0 ? answer : { ...answered, unreached }
     if (answered['ends'] !== 'now') return told
@@ -1511,6 +1524,11 @@ export function routeSessions({
     changed({ session: parent, part: 'tasks' })
   }
 
+  const works = async (session: SessionId): Promise<boolean> => {
+    const process = await processOf(session)
+    return process !== undefined && (process.status === 'starting' || process.status === 'running' || process.status === 'waiting' || process.hasBackgroundWork === true)
+  }
+
   const unstoppedTasksOf = async (parent: SessionId) => (await computer.tasks({ parent })).filter((task) => !closedTasks.includes(task.status))
 
   const stopTaskOf = async (child: SessionId) => {
@@ -1549,16 +1567,16 @@ export function routeSessions({
     )
   }
 
-  const endTask = async (task: KeptTask, pausedWith?: SessionId): Promise<readonly SessionId[]> => {
+  const endTask = async (task: KeptTask, pausedWith?: SessionId, context: SessionContext = {}): Promise<readonly SessionId[]> => {
     const input = pausedWith === undefined ? null : { pausedWith }
     if (task.device === undefined) {
-      await call(task.child, 'end', input).catch((error: unknown) => {
+      await call(task.child, 'end', input, context).catch((error: unknown) => {
         if (!isNotHeld(error)) throw error
       })
       return pausedWith === undefined ? endTasks(await unstoppedTasksOf(task.child)) : []
     }
     if (pausedWith === undefined) await stopTaskOf(task.child)
-    if (await askRunnerOf(task, 'end', [task.child, input, {}])) return []
+    if (await askRunnerOf(task, 'end', [task.child, input, context])) return []
     throw new Error(`cmod reached no device that runs task ${task.child}, so it still runs. cmod sessions end ${task.child} ends it.`)
   }
 
@@ -1577,13 +1595,13 @@ export function routeSessions({
 
   const endTasks = (open: readonly KeptTask[]) => eachTask(open, (task) => endTask(task))
 
-  const pauseTasks = (open: readonly KeptTask[], parent: SessionId) =>
+  const pauseTasks = (open: readonly KeptTask[], parent: SessionId, context: SessionContext) =>
     eachTask(
       open.filter((task) => task.pausedWith === undefined),
       async (task) => {
         if (task.device === undefined && registrationOf(task.child) === undefined && (await computer.session(task.child, registeredSession, toldAt(), 'pauseTasks'))?.isRunning !== true) return
         await computer.pauseTask(task.child, parent)
-        await endTask(task, parent)
+        await endTask(task, parent, context)
       },
     )
 
@@ -3212,8 +3230,10 @@ export function routeSessions({
           await computer.ran(session, project)
           if (pid !== undefined) await adoptStarted(session, pid, replaces)
           if (isHeadless !== true) await computer.keepSession(session, new Date(now()).toISOString())
-          await computer.moveSession(session, { pausedWith: null })
-          await computer.pauseTask(session, null)
+          if (computer.restsWith(session) === undefined) {
+            await computer.moveSession(session, { pausedWith: null })
+            await computer.pauseTask(session, null)
+          }
           await resumePausedTasks(session)
           if (agentType !== undefined && forkedFrom === undefined) await moveSingleInstance(session, agentType, cwd, pid)
         })().catch(report)
@@ -3393,10 +3413,8 @@ export function routeSessions({
       unreached = new Set(lost)
       for (const session of lost) if (takers.has(session)) void deliver(session).catch(report)
     },
-    works: async (session: SessionId): Promise<boolean> => {
-      const process = await processOf(session)
-      return process !== undefined && (process.status === 'starting' || process.status === 'running' || process.status === 'waiting' || process.hasBackgroundWork === true)
-    },
+    works,
+    pauseTasksOf: async (session: SessionId, by?: string) => void (await pauseTasks(await unstoppedTasksOf(session), session, by === undefined ? {} : { caller: by })),
     turnOf: (session: string): { readonly isOpen: boolean; readonly endedAt: number | undefined } | undefined => {
       const registration = registrationOf(session)
       if (registration === undefined) return undefined

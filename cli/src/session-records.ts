@@ -26,7 +26,8 @@ export type SessionRecord = {
   readonly openedAt?: string
   readonly listedAt?: string
   readonly restartOwedAt?: string
-  readonly releaseOnceIdle?: SessionEnd
+  /** `starter` is the session whose end keeps this release, which also waits for background work. */
+  readonly releaseOnceIdle?: SessionEnd & { readonly starter?: SessionId }
   readonly data?: SessionData
   readonly start?: SessionStartWire
   readonly chosen?: ChosenSettings
@@ -179,9 +180,9 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
     restartsOwed: (): readonly SessionId[] => [...records].flatMap(([session, record]) => (isHome(record) && awaitsRestart(record) ? [session] : [])),
     owesRestart: (session: SessionId): boolean => isHome(recordOf(session)) && awaitsRestart(recordOf(session)),
     dropRestart: (session: SessionId): void => void change(session, (record) => (record.restartOwedAt === undefined ? record : unowed(without(record, 'restartOwedAt')))),
-    releaseOf: (session: SessionId): SessionEnd | undefined => recordOf(session).releaseOnceIdle,
+    releaseOf: (session: SessionId): SessionRecord['releaseOnceIdle'] => recordOf(session).releaseOnceIdle,
     releasesOwed: (): readonly (readonly [SessionId, SessionEnd])[] => [...records].flatMap(([session, record]) => (isHome(record) && record.releaseOnceIdle !== undefined ? [[session, record.releaseOnceIdle] as const] : [])),
-    keepRelease: (session: SessionId, releaseOnceIdle: SessionEnd): void => void change(session, (record) => ({ ...record, releaseOnceIdle })),
+    keepRelease: (session: SessionId, releaseOnceIdle: NonNullable<SessionRecord['releaseOnceIdle']>): void => void change(session, (record) => ({ ...record, releaseOnceIdle })),
     dropRelease: (session: SessionId): void => void change(session, (record) => (record.releaseOnceIdle === undefined ? record : without(record, 'releaseOnceIdle'))),
     boardListenersOf: (session: SessionId): readonly BoardListener[] => recordOf(session).boardListeners ?? [],
     keepBoardListeners: (session: SessionId, boardListeners: readonly BoardListener[]): void => void change(session, (record) => ({ ...record, boardListeners })),
