@@ -9,7 +9,7 @@ import { claudeCodeHarness, sessionMetadataOf, settingsRow } from '@cmodjs/core/
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { capture } from '../src/process.js'
-import { cmod, cmodWith, environment, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, environment, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, temporaryHome, until, writeFiles } from './cmod.js'
 import { clients, closeClients, connected, coreSource, project, projectFolder, servedFiles, servedHome, transcript, woken } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -455,6 +455,46 @@ await new Promise(() => undefined)
   serving.child.kill()
 
   expect({ exitCode: listed.exitCode, isWithinASecond: elapsed < 1000 }).toEqual({ exitCode: 0, isWithinASecond: true })
+})
+
+type ReadRow = { readonly id: string; readonly title: string; readonly isRunning: boolean; readonly process?: { readonly pid: number; readonly status?: string } }
+
+const timed = async <Answer>(ask: () => Promise<Answer>): Promise<{ readonly answer: Answer; readonly isInTime: boolean }> => {
+  const startedAt = performance.now()
+  const answer = await ask()
+  return { answer, isInTime: performance.now() - startedAt < 1500 }
+}
+
+test('right after a start, a list and one session answer within 1.5 s beside an adapter that lists nothing yet, each running as cmod last saw it, and the adapter answer corrects them', async () => {
+  const home = await servedFiles(await temporaryHome(), { status: 'idle' })
+  const gone = spawned(['sleep', '60'])
+  await writeFiles(home, { '.claude/sessions/2.json': JSON.stringify({ pid: gone.pid, sessionId: 'ended', cwd: project(home), kind: 'interactive', entrypoint: 'cli' }) })
+  const read = (client: ReturnType<typeof connected>) => async () => {
+    const rows = await client.request<readonly ReadRow[]>('cmod/Sessions.sessions', [{ project: project(home) }])
+    return rows.map(({ id, title, isRunning, process: held }) => ({ id, title, isRunning, pid: held?.pid, status: held?.status })).toSorted((one, other) => one.id.localeCompare(other.id))
+  }
+  const first = await servedHome({}, home)
+  const before = await read(first.client)()
+  await first.stopped()
+  gone.kill()
+  await gone.exited
+  await capture(['mkfifo', join(home, 'list-held')])
+  startCmod(home, 'serve')
+  await until(() => existsSync(join(home, '.local/share/cmod/serve.sock')))
+  const client = connected(home, async () => null)
+
+  const list = await timed(read(client))
+  const one = await timed(() => client.request<ReadRow>('cmod/Sessions.session', ['older']))
+  const corrected = await serveChanges(home).listen('cmod/Sessions', { session: 'older', part: 'running' })
+  await writeFile(join(home, 'list-held'), '')
+  await rm(join(home, 'list-held'))
+  await corrected()
+  const after = await read(client)()
+
+  expect([before.map(({ id, isRunning }) => [id, isRunning]), list.isInTime, one.isInTime]).toEqual([[['ended', true], ['older', true]], true, true])
+  expect(list.answer).toEqual(before.map((row) => (row.id === 'older' ? { ...row, status: undefined } : { ...row, isRunning: false, pid: undefined, status: undefined })))
+  expect(one.answer).toMatchObject({ isRunning: true, title: before.find(({ id }) => id === 'older')?.title ?? '', process: { pid: process.pid } })
+  expect(after.find(({ id }) => id === 'older')).toMatchObject({ isRunning: true, status: 'ready' })
 })
 
 const scriptedProgram = (home: string, running: { readonly isHosted: boolean; readonly pid: number }) => `import { existsSync, writeFileSync } from 'node:fs'
