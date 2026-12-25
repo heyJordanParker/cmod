@@ -5507,6 +5507,24 @@ test('marking an item unread takes the answer back, also for an item that came b
   expect([marked, items.find((item) => item['thread'] === id)?.['isAnswered']]).toEqual([false, false])
 })
 
+test('a question answered in a direct message is answered, also after the Board is opened again, until a later tag in its thread', async () => {
+  const { board, clock, store } = await boardOn()
+  await board.openDirect(you, { agent: talker })
+  const asked = await board.post(talker, direct, '@[person] ship it? #question')
+  await clock.advance(1_000)
+  await board.post(you, direct, { text: 'one note first', answers: [] })
+  const noted = await answeredOf(board, asked.id)
+  await clock.advance(1_000)
+  await board.post(you, direct, { text: 'yes', answers: [asked.id] })
+  const answered = await answeredOf(board, asked.id)
+  const reopened = (await boardOn({ store, clock })).board
+  const again = await answeredOf(reopened, asked.id)
+  await clock.advance(1_000)
+  await reopened.reply(talker, asked.id, '@[person] one more thing')
+
+  expect([noted, answered, again, await answeredOf(reopened, asked.id)]).toEqual([false, true, true, false])
+})
+
 test('the end of a thread does not answer an item', async () => {
   const { board, clock } = await boardOn()
   const id = await reachedBy(board, clock, 'block')

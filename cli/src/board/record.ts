@@ -290,6 +290,7 @@ function settle(log: Log, own: Message, { at, seq, payload: { answers = [], mayA
   for (const id of answers) {
     const root = rootOf(log, id)
     if (root === undefined || root === own) continue
+    ;(root.acted ??= []).push(at)
     noteAsks(log, root, at)
     holdAsked(log, root)
     root.version = seq
