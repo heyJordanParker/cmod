@@ -212,7 +212,7 @@ test.concurrent('a question a session has stood at for a minute is asked once on
   stop()
 
   expect(threads).toHaveLength(1)
-  expect(thread.text).toBe(`Claude Code asks before Dent can go on  #question @[person]\n\nDent's work on #${claimed} stands still until you answer.\n\n\`\`\`\`\n${asked.text}\n\`\`\`\`\n\n**Replies**\n1. **"Yes, allow"**\n2. **"No, disable"**`)
+  expect(thread.text).toBe(`Claude Code asks before Dent can go on  #question @[person]\n\nDent's work on @${claimed} stands still until you answer.\n\n\`\`\`\`\n${asked.text}\n\`\`\`\`\n\n**Replies**\n1. **"Yes, allow"**\n2. **"No, disable"**`)
   expect(keys).toEqual([['t9', ['2', 'enter']]])
   expect(mail).toEqual([])
   expect(closed.replies).toHaveLength(1)
