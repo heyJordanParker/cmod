@@ -177,13 +177,21 @@ export type IndexWork = { readonly method: string; readonly calls: number; reado
 type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unknown>; close(): Promise<void> }
 
 function startIndexWorker(ran: (method: string, ms: number, toWorkerMs: number, backMs: number) => void, source: AsyncSource | undefined): IndexWorker {
-  const bridge = source === undefined ? undefined : bridgeTo(source)
-  const worker = new Worker(new URL('./history-worker.ts', import.meta.url).href, { env: SHARE_ENV, ...(bridge === undefined ? {} : { workerData: bridge.worker, transferList: [bridge.worker.port] }) } as never)
+  let started: { readonly worker: Worker; readonly bridge: ReturnType<typeof bridgeTo> | undefined } | undefined
+  const start = () => {
+    if (started !== undefined) return started.worker
+    const bridge = source === undefined ? undefined : bridgeTo(source)
+    const worker = new Worker(new URL('./history-worker.ts', import.meta.url).href, { env: SHARE_ENV, ...(bridge === undefined ? {} : { workerData: bridge.worker, transferList: [bridge.worker.port] }) } as never)
+    worker.onmessage = answered
+    worker.onerror = failed
+    started = { worker, bridge }
+    return worker
+  }
   type Waiting = { readonly method: string; readonly postedAt: number; readonly note: StepNote | undefined; resolve(value: unknown): void; reject(error: Error): void }
   const waiting = new Map<number, Waiting>()
   let last = 0
   let failure: Error | undefined
-  worker.onmessage = ({ data: { id, value, error, stale, ms, startedAt, endedAt } }: MessageEvent<IndexAnswer>) => {
+  const answered = ({ data: { id, value, error, stale, ms, startedAt, endedAt } }: MessageEvent<IndexAnswer>) => {
     const asked = waiting.get(id)
     waiting.delete(id)
     if (asked !== undefined) {
@@ -195,7 +203,7 @@ function startIndexWorker(ran: (method: string, ms: number, toWorkerMs: number, 
     else if (error === undefined) asked?.resolve(value)
     else asked?.reject(new Error(error))
   }
-  worker.onerror = (event) => {
+  const failed = (event: ErrorEvent) => {
     failure = new Error(`The conversation index stopped: ${event.message}`)
     for (const asked of waiting.values()) asked.reject(failure)
     waiting.clear()
@@ -206,14 +214,14 @@ function startIndexWorker(ran: (method: string, ms: number, toWorkerMs: number, 
       last += 1
       const postedAt = performance.timeOrigin + performance.now()
       waiting.set(last, { method, postedAt, note: stepNotes.getStore(), resolve, reject })
-      worker.postMessage({ id: last, method, args, postedAt } satisfies IndexCall)
+      start().postMessage({ id: last, method, args, postedAt } satisfies IndexCall)
     })
   const close = async () => {
     failure = new Error('The conversation index closed.')
     for (const asked of waiting.values()) asked.reject(failure)
     waiting.clear()
-    worker.terminate()
-    bridge?.close()
+    started?.worker.terminate()
+    started?.bridge?.close()
   }
   return { ask, close }
 }
