@@ -6,7 +6,7 @@ import type { Harness } from './launch.js'
 
 export type QuestionPlace = { readonly terminal: string; readonly harness: Pick<Harness, 'question'> }
 
-type Listed = Pick<HarnessRunning, 'pid' | 'native'>
+type Listed = Pick<HarnessRunning, 'pid' | 'native' | 'statusSince'>
 
 export function openQuestions(placeOf: (session: SessionId, listed?: Listed) => Promise<QuestionPlace | undefined>, report: (error: unknown) => void) {
   const open = new Map<SessionId, { readonly asked: HarnessQuestion; readonly since: string }>()
@@ -19,7 +19,7 @@ export function openQuestions(placeOf: (session: SessionId, listed?: Listed) => 
       return undefined
     }
     const held = open.get(session)
-    open.set(session, { asked, since: held?.asked.text === asked.text ? held.since : new Date().toISOString() })
+    open.set(session, { asked, since: held === undefined ? (listed?.statusSince ?? new Date().toISOString()) : held.asked.text === asked.text ? held.since : new Date().toISOString() })
     return { terminal: place.terminal, asked }
   }
 

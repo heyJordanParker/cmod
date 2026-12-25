@@ -24,7 +24,7 @@ import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import { isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
-import type { BoardClaim } from '@cmodjs/core/src/mod.js'
+import type { BoardClaim, BoardThread } from '@cmodjs/core/src/mod.js'
 import { boardModsOf, boardPeerOf } from './board/peers.js'
 import { commitsIn } from './commits.js'
 import { dropClaim, keepClaim } from './board/claims.js'
@@ -41,6 +41,7 @@ import { lockWaitMs, switchToWal } from './shards.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { keptWhenListFailed, runningOf, type Running } from './running.js'
 import { openQuestions } from './questions.js'
+import { askOnBoard } from './asked-on-board.js'
 import { installedPlugin, personOptions } from './commands/options.js'
 import { stepNotes, timedStep, workLine } from './worklog.js'
 import { sessionShells } from './board/schedules.js'
@@ -503,7 +504,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         const sessions = agentIdPattern.test(given) ? mail.computer.agentSessions(given) : [given]
         return (await Promise.all(sessions.map(async (session) => SessionId.is(session) && (await routing.works(session))))).includes(true)
       },
-      wake: ({ session, text, post, key, byPerson }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${routing.agentOf(SessionId.parse(session))}` }), ...(byPerson === undefined ? {} : { byPerson }) }),
+      wake: ({ session, text, post, key, byPerson }) => session === stuckPoster && post !== undefined ? askedOnBoard.replied(post) : routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${routing.agentOf(SessionId.parse(session))}` }), ...(byPerson === undefined ? {} : { byPerson }) }),
       holds: async (given) => {
         const session = routing.resolvedSession(SessionId.parse(given))
         return runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || ((await routing.ownerHolds(SessionId.parse(session))) ?? hasTranscript(SessionId.parse(session), ''))
@@ -750,6 +751,35 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     await agents.askFor(projectRootOf(intent.cwd), intent.profile)
     return withKnownAgent(intent, session)
   }
+  const claimsOf = async (session: SessionId, agent: string): Promise<readonly string[]> => {
+    const { tasks } = await (board.implementation['tasksList'] as (as: string, query: Readonly<Record<string, unknown>>) => Promise<{ readonly tasks: readonly { readonly id: string; readonly task?: unknown }[] }>)(session, { state: 'claimed' })
+    return tasks.filter((each) => isObject(each.task) && isObject(each.task['claim']) && each.task['claim']['actor'] === `person+${agent}`).map((each) => each.id)
+  }
+  const askedOnBoard = askOnBoard({
+    posts: () => mail.askedPosts(),
+    keep: (session, post) => mail.keepAskedPost(session, post),
+    standing: async (session) => {
+      await harnessesStarted
+      const each = newestRunning(session)
+      if (each === undefined || !isStopped(each)) return undefined
+      await questions.read(session, each)
+      return questions.of(session)
+    },
+    runs: (session) => runs(session),
+    nameOf: (session) => newestRunning(session)?.title ?? mail.computer.foundingSession(routing.agentOf(session))?.slice(0, 8) ?? session.slice(0, 8),
+    claimOf: async (session) => (await claimsOf(session, routing.agentOf(session)))[0],
+    read: async (post) => {
+      const { message, replies } = await (board.implementation['thread'] as (as: null, id: string) => Promise<BoardThread>)(null, post)
+      const said = replies.find((each) => each.id === post)
+      const isClosed = message.closed !== undefined || ['completed', 'failed', 'canceled'].includes(String(message.task?.['state']))
+      return { thread: message.id, question: message.text, ...(said?.by.profile === null ? { reply: said.text } : {}), isClosed }
+    },
+    ask: async (text) => ((await board.fileTask(stuckPoster, 'questions', { text, labels: {} })) as { readonly task: { readonly id: string } }).task.id,
+    reply: (thread, text) => (board.implementation['reply'] as (as: string, id: string, input: string) => Promise<unknown>)(stuckPoster, thread, text),
+    close: (thread, result) => (board.implementation['tasksComplete'] as (as: string, id: string, proof: undefined, result: string) => Promise<unknown>)(stuckPoster, thread, undefined, result),
+    answer: (session, answer) => routing.call(session, 'answer', answer),
+    report: (error) => report('asked no question on the Board', error, 'warning'),
+  })
   const routing = routeSessions({
     note: (text) => process.stderr.write(workLine(new Date(), text)),
     cursors: {
@@ -988,10 +1018,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         return started
       },
       open,
-      claimsOf: async (session, agent) => {
-        const { tasks } = await (board.implementation['tasksList'] as (as: string, query: Readonly<Record<string, unknown>>) => Promise<{ readonly tasks: readonly { readonly id: string; readonly task?: unknown }[] }>)(session, { state: 'claimed' })
-        return tasks.filter((each) => isObject(each.task) && isObject(each.task['claim']) && each.task['claim']['actor'] === `person+${agent}`).map((each) => each.id)
-      },
+      claimsOf,
       dropClaims: async (claims) => void (await Promise.all(claims.map((claimed) => dropClaim(claimed)))),
       release: async (session, end) => {
         if (!runningOfSession(session).some(ownedBy)) throw new Error(`Session ${session} runs in a process cmod did not open, so cmod does not release it. cmod sessions end ${session} ends it.`)
@@ -1072,6 +1099,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
           await rm(join(folder, session), { recursive: true, force: true })
         }
         await rm(join(cmod, 'goals', `${session}.txt`), { force: true })
+        await askedOnBoard.settle([])
         forgetSession(session)
         mail.forgetTasks(session)
         mail.forgetSession(session)
@@ -1629,6 +1657,9 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   releasing.unref()
   const readingQuestions = setInterval(() => void readOpenQuestions().catch((error: unknown) => report('missed a question a session asks', error, 'warning')), questionReadMs)
   readingQuestions.unref()
+  const askStopped = () => void harnessesStarted.then(() => askedOnBoard.settle(running.filter(isStopped).map((each) => each.session))).then(refreshRunning).catch((error: unknown) => report('asked no question on the Board', error, 'warning'))
+  setInterval(askStopped, questionAskMs).unref()
+  askStopped()
 
   return {
     ...routing,
@@ -1673,6 +1704,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
 
 const releaseCheckMs = 30_000
 const questionReadMs = 10_000
+const questionAskMs = 60_000
+const isStopped = ({ status }: { readonly status: string }) => status === 'waiting' || status === 'starting'
 
 const telemetryPruneMs = 60 * 60_000
 const forgetEndedFirstMs = 30_000
@@ -2111,6 +2144,9 @@ create index sessions_by_task_paused_with on sessions (taskPausedWith) where tas
 create index sessions_owed_by_parent on sessions (parent, wake) where taskStatus in ('answered', 'failed', 'stopped', 'ended') and wake is not null;
 pragma user_version = 41;`
 
+const mailAskedPosts = `alter table sessions add column askedPost text;
+pragma user_version = 42;`
+
 const mailRecords = `drop table launches;
 drop table choices;
 drop table started;
@@ -2218,7 +2254,7 @@ Capability: A person's post reaches an agent of its thread.
 User: whoever wrote the message.
 Done when: the message is in a conversation of that agent.`
 
-export function openMail(path: string, tasksFolder: string, records: SessionRecords): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'startedBy' | 'keepStartedBy' | 'keepStart' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'> & { postMails(post: string): readonly { readonly id: number; readonly session: string; readonly state: string; readonly at: string }[]; heldPosts(session: string, since: string): readonly string[]; hasMailWaiting(session: string, since: string): boolean } & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[]; agentsNewest(): readonly { readonly agent: string; readonly session: string; readonly at: number }[]; agentOfShort(short: string): string | undefined }; contextOfMail(id: number): MailContext | undefined; handedMails: CostSources['handedMails']; startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly started: ReadonlyMap<SessionId, Pick<SessionData, 'startedBy' | 'openedBy'>>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
+export function openMail(path: string, tasksFolder: string, records: SessionRecords): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'startedBy' | 'keepStartedBy' | 'keepStart' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'> & { postMails(post: string): readonly { readonly id: number; readonly session: string; readonly state: string; readonly at: string }[]; heldPosts(session: string, since: string): readonly string[]; hasMailWaiting(session: string, since: string): boolean } & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[]; agentsNewest(): readonly { readonly agent: string; readonly session: string; readonly at: number }[]; agentOfShort(short: string): string | undefined }; contextOfMail(id: number): MailContext | undefined; handedMails: CostSources['handedMails']; startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; askedPosts(): ReadonlyMap<SessionId, string>; keepAskedPost(session: SessionId, post: string | null): void; keptFor(sessions: readonly SessionId[]): { readonly parents: ReadonlyMap<SessionId, SessionId>; readonly started: ReadonlyMap<SessionId, Pick<SessionData, 'startedBy' | 'openedBy'>>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   let parsedRegistered: Registered[] | undefined
@@ -2284,6 +2320,7 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
   if (version() === 38) db.transaction(() => db.exec(mailTimed))()
   if (version() === 39) db.transaction(() => db.exec(mailPostIndex))()
   if (version() === 40) db.transaction(() => db.exec(mailReadIndexes))()
+  if (version() === 41) db.transaction(() => db.exec(mailAskedPosts))()
   const carryDefinition = (to: SessionId, from: SessionId) => void db.query('insert or ignore into defined_agents (session, agent) select ?1, agent from defined_agents where session = ?2').run(to, from)
   const agentOf = (session: SessionId, forkedFrom?: SessionId): string =>
     db.transaction(() => {
@@ -2566,6 +2603,9 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
         db.query('delete from sessions where isKept = 0 and (parent = ?1 or session = ?1)').run(session)
         db.query(`update sessions set ${taskColumns.map((column) => `${column} = ${column === 'round' ? '1' : column === 'acknowledged' ? '0' : 'null'}`).join(', ')} where parent = ?1 or session = ?1`).run(session)
       })(),
+    askedPosts: () => new Map(db.query<{ session: string; askedPost: string }, []>('select session, askedPost from sessions where askedPost is not null').all().map((row) => [SessionId.parse(row.session), row.askedPost])),
+    keepAskedPost: (session, post) =>
+      void db.query('insert into sessions (session, isTurnOpen, at, isKept, askedPost) values (?1, 0, ?2, 0, ?3) on conflict (session) do update set askedPost = excluded.askedPost').run(session, new Date().toISOString(), post),
     forgetSession: (session) =>
       db.transaction(() => {
         db.query('delete from sessions where session = ? and parent is null').run(session)
