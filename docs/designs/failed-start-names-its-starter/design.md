@@ -1,4 +1,4 @@
-# A session whose start failed still names who started it
+# cmod keeps who started a session in one place, written before the session starts
 
 ## Request
 
@@ -6,11 +6,15 @@ Jordan, on 25 December:
 
 > It needs to have MY f*cking sessions. Not YOUR fucking probes. It regresses for the 30th time too.
 
-The 23 copies of project agents in his sidebar name the agent that made them, so his list can leave them out.
+Every session an agent started names that agent, so his list leaves it out.
 
 > fix this asap.
 
 This part ships in the next release, before the rest of the work on who started a session.
+
+> Fix the cause. This is a hack.
+
+The fact gets one home. No reader falls back from one copy to the next.
 
 ## Related requests
 
@@ -18,18 +22,22 @@ This part ships in the next release, before the rest of the work on who started 
 
 ## Problem
 
-Jordan finds his own sessions in the sidebar. An agent forked project agents with `cmod sessions start --fork` on 24 December, while the Mac was full. 23 starts failed after the conversation was already copied. Each copy stood in his list as his own, titled "/compact" or "This session is being continued".
+Jordan finds his own sessions in the sidebar. On 24 December agents ran `cmod sessions start --fork` 23 times on a full Mac, and each start failed after 30 seconds. Each left a copy of a project agent in his list as his own, titled "/compact" or "This session is being continued".
 
 ### Cause
 
-- `startOn` in `cli/src/serve.ts` opens the session's record with the whole start, `data.parent` included. It writes `started.by` only after the harness answered that the session runs. A start that fails never gets there.
-- `sessionsData` in the same file answers `parent` from the conversation and from the `sessions` table of `mail.sqlite`, and `startedBy` from `started.by`. It never reads `data.parent`.
+cmod keeps who started a session in four places, and the list reads two that a failed start never reaches:
 
-The records of that evening show it. One holds `"parent"` with the id of the agent's session, `"title": "reply test m 24937"`, `"end": {"reason": "lost"}`, and no `started`. The list answers the same session with neither `parent` nor `startedBy`. anyhost read all 23 records and found the starter in each.
+- `data.parent` of the session's record in `cmod.sqlite`, written when the start is asked.
+- `started.by` of the same record, written by `startOn` in `cli/src/serve.ts` only after the program runs. The list reads it.
+- `parent` of the `sessions` table in `mail.sqlite`, written with the task, also after the start. The list reads it.
+- `parent` in the metadata row of the conversation, written by the plugin once the session runs. The list reads it.
+
+I read all 23 records. Each names its starter in `data.parent` and ended as `lost` 30 seconds after its start. None has `started`, a task, or a metadata row. Of the 3,846 records on the Mac, 318 name a starter in `data.parent` alone.
 
 ## Why
 
-Every app that shows sessions tells a person's from an agent's by this one fact.
+Every app tells a person's sessions from an agent's by this one fact.
 
 ## Goal
 
@@ -37,15 +45,15 @@ none
 
 ## Current state
 
-A failed fork stays in the list with nobody named.
+A start that fails, or that nobody waited for, stays in the list with nobody named.
 
 ## Solution
 
-cmod writes who started a session before it starts it, and the list answers the parent the record holds.
+The session's record holds who started it, from the moment the start is asked. Every reader takes it from there, and the other copies go.
 
 ## User's perspective
 
-The 23 copies, and every later failed start, are listed as the agent's. Nothing Jordan started changes.
+The 23 copies and every later failed start are listed as the agent's. No session Jordan started changes.
 
 ## UX
 
@@ -54,32 +62,41 @@ No `UX.md` changes.
 ## Architecture
 
 ```text
-startOn, cli/src/serve.ts
-  the record is opened: data, start
-+   and started.by, in the same write
-  harness.fork copies the conversation
-  the program starts
-- started.by is written
+cmod.sqlite, database sessions, one record for each session, on every device
+  started
+    by       who asked for the start
++   parent   the session it belongs to, or none
+    task, openedBy
 
-sessionsData, cli/src/serve.ts
-  parent = the conversation's, else the task's
-+          else data.parent of the session's record
+written by
++ claimLaunch, before the harness copies or starts anything
++ adoptStarted, for a claude an agent's shell started
++ sessions.update({ parent: null })
+- keepStartedBy, after the program runs
+
+read by
++ sessionsData, parentOf, resume, restart, and costs
+
+gone
+- data.parent of the record
+- parent in the conversation's metadata row, and recordLineage's copy of it
 ```
 
-- **The fault:** a fact known before the start was kept after it, so a failure in between lost it.
-- **The records already written** need no change, because the list reads their `data.parent`.
-- **A start under another id,** which `moveLaunch` carries over, keeps `started` with the record.
-- **Load:** one write fewer for each start. The list reads records the server already holds in memory.
+- **The fault:** a fact known before the start was kept by the parts that run after it, each in its own place.
+- **`parent` of the `sessions` table in `mail.sqlite` stays, as the task's.** It says which session waits for the task's answer. A task can pass to another session, and 86 sessions have a starter and a task owner that differ. No reader takes it as the session's parent any more.
+- **Old sessions:** the first `cmod serve` of this version writes `started.parent` once for each session that has none, from its task, else its metadata row, else `data.parent`. It keeps no reader for the old places.
+- **Another device** gets the record by the Store's own copying, so a moved session keeps its parent.
+- **Load:** one write fewer for each start, and no read of a metadata row for a parent.
 
-1. **One Precedent?** Yes, a Kubernetes object: its `ownerReferences` are written when it is created, never after it runs.
+1. **One Precedent?** Yes, a Kubernetes object. Its `ownerReferences` are written when it is created, in its own record.
 2. **Do the Modules' Precedents still hold?** Yes.
-3. **First principles:** who started a session is one fact, known when the start is asked for.
-4. **Does today's code support it?** Yes. The record is there before the copy.
-5. **One call for each action?** Yes, `sessions.list`.
+3. **First principles:** who started a session is one fact, known when the start is asked.
+4. **Does today's code support it?** Yes. The record exists before the copy, and it is copied to every device.
+5. **One call for each action?** Yes, `sessions.list` and `sessions.get`.
 
 ### Decision
 
-none
+none. It finishes one part of the approved plan that each fact of a session stands once.
 
 ## The cmod program, `cli`
 
@@ -198,7 +215,7 @@ As today.
 
 ### API
 
-No call changes. `sessions.list` and `cmod sessions list --json` answer `parent` for more sessions.
+No call changes. `sessions.list` and `cmod sessions list --json` answer `parent` and `startedBy` for more sessions.
 
 ### Depends on
 
@@ -207,29 +224,36 @@ No call changes. `sessions.list` and `cmod sessions list --json` answer `parent`
 ## Related work
 
 Decisions: none
-Designs: none
+Designs: [one-record](/Users/jordan/Developer/cmod/docs/designs/one-record/design.md), whose rule this follows: a fact of a session stands in its record.
 
 ## Overlaps
 
-anyhost keeps its own copy of `parent` for its list. cmod owns the fact, and anyhost reads it.
+anyhost keeps its own copy of `parent`. cmod owns the fact, and anyhost reads it.
 
 ## Plan
 
-1. The test below, red first.
-2. The write moves, and the list reads the record.
+1. The tests below, red first.
+2. The record takes `started.parent`, and every writer moves to it.
+3. The readers move, and the old copies go.
+4. The one-time write for old sessions.
 
 ## Verification
 
-`env -C cli bun test tests/sessions.test.ts`, or the file that holds the tests of `sessions start --fork`:
+In the test files of `cli` that hold `sessions start --fork` and the records:
 
-- a session forks another, and the harness copies the conversation and then fails to launch. `cmod sessions list --json` names the forking session as `parent` and `startedBy` of the copy.
-- a record as the 23 hold it, with `data.parent` and no `started`: the list names its `parent`.
+- the harness copies the conversation and then fails to launch: the list names the forking session as `parent` and `startedBy` of the copy.
+- a record with `data.parent` and no `started`: after `cmod serve` starts, the list names its parent, and a second start writes nothing.
+- a `claude` an agent's shell started: the list names the agent's session.
+- `sessions.update({ parent: null })`: the list names no parent, also after a restart of `cmod serve`.
+- a session whose task passed to another session: its `parent` stays its own.
 
 ## Done when
 
-- Both tests pass on GitHub.
-- With the release, `cmod sessions list --every-project --json` names a parent for each of the 23 copies.
+- The tests pass on GitHub.
+- On a copy of Jordan's data, no session whose record names a starter lists without one. Today 28 of the last three days do.
+- `git grep` finds no reader of a parent in a conversation's metadata row.
 
 ## Revisions
 
+- 2: one home for the fact. Revision 1 added a third place for the list to look in.
 - 1: the first.
