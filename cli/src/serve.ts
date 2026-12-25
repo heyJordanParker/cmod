@@ -855,8 +855,8 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     onMail: (mail) => mail.post === undefined || board.mailChanged(mail.post),
     onAnswering: (session, unsent) => board.answering(session, unsent),
     // A turn a resting session starts by itself, such as at its command's end, is no message to it.
-    onPrompt: (session, isSent) => {
-      if (isSent || records.releaseOf(session)?.starter === undefined) records.dropRelease(session)
+    onPrompt: (session, isAsked) => {
+      if (isAsked || records.releaseOf(session)?.starter === undefined) records.dropRelease(session)
     },
     onHandedToHook: (session) => void rewriteLost(storeFolder(process.env), session).catch((error: unknown) => report('did not start the next hook of a session no cmod plugin reaches', error)),
     onTurn: (session, change, isTurnOpen) => {

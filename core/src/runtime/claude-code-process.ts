@@ -4,7 +4,10 @@ import type { Job, ProcessStatus, SessionProcess } from '../session/session.js'
 
 export type ClaudeCodeStatus = 'busy' | 'shell' | 'idle' | 'waiting'
 
-export type ToldWire = Pick<SessionData, 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'> & { readonly status?: ClaudeCodeStatus; readonly hasBackgroundWork?: boolean; readonly jobs?: readonly Job[]; readonly permissionMode?: string }
+export type ToldWire = Pick<SessionData, 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'> & { readonly status?: ClaudeCodeStatus; readonly hasBackgroundWork?: boolean; readonly jobs?: readonly Job[]; readonly permissionMode?: string
+  /** How many times a person or another session has prompted the session since its cmod plugin started. */
+  readonly askedTimes?: number
+}
 
 export type Told = Omit<ToldWire, 'status'> & { readonly status?: ProcessStatus }
 

@@ -6,7 +6,7 @@ import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, hookTimesMethod, 
 import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
-import { Person } from '../session/context/turn/message/sender.js'
+import { Person, senderOf } from '../session/context/turn/message/sender.js'
 import { sessionAccount } from './account.js'
 import { createConversation, emptyConversation, historyOf, ownerOfSpawn, startedColor, startedMetadata, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
 import { Mail, Send, Session, UsageChange, type BeforeEvent, type DeliveryTimes, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
@@ -342,6 +342,7 @@ export function serveConversations({
     reportedJobs = reportedJobs.filter((job) => job.id !== id)
     tellStatus()
   }
+  let askedTimes = 0
   const tellStatus = () => {
     if (session === '') return
     const open = [...openCalls.values()].at(-1)
@@ -349,7 +350,7 @@ export function serveConversations({
     const jobs = jobsNow()
     const lag = { ...posts }
     Object.assign(posts, { waitedMs: 0, hopMs: 0, fetchMs: 0 })
-    local.client.notify(sessionActs.status, { session, sentAt: new Date().getTime(), lag, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: jobs.length > 0, jobs,...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }), ...(repositoryRoot === undefined ? {} : { repositoryRoot }) } satisfies ToldWire & { readonly session: string; readonly sentAt: number; readonly lag: typeof lag; readonly repositoryUrl?: string; readonly repositoryRoot?: string })
+    local.client.notify(sessionActs.status, { session, sentAt: new Date().getTime(), lag, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: jobs.length > 0, jobs,...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(askedTimes === 0 ? {} : { askedTimes }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }), ...(repositoryRoot === undefined ? {} : { repositoryRoot }) } satisfies ToldWire & { readonly session: string; readonly sentAt: number; readonly lag: typeof lag; readonly repositoryUrl?: string; readonly repositoryRoot?: string })
   }
   let repositoryUrl: string | undefined
   let repositoryRoot: string | undefined
@@ -1306,6 +1307,12 @@ export function serveConversations({
 
   router.add('prompt.submit', async (e, next) => {
     if (e.origin.kind === 'peer' && session !== '' && !(await mail.arrive(e.text))) return { drop: 'cmod already gave this session the message.' }
+    // Claude Code also prompts the session itself, such as at a command's end, and nobody asks for that turn.
+    const sender = senderOf(e.origin, false).type
+    if (sender === Person || sender === 'session') {
+      askedTimes += 1
+      tellStatus()
+    }
     return whileEntering(() => next(e))
   })
 
