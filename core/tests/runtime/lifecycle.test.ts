@@ -1287,7 +1287,7 @@ test('a view opened in setup reaches the cmod plugin with the first list of part
   await lifecycle.start(fake.claude, given({ ...pending, name: 'demo', isInstalled: true }))
   await fake.settle()
 
-  expect(told).toEqual([{ to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [{ id: 'hello', title: 'Hello', place: 'sidebar' }, { id: 'log', title: 'Log' }] }, requests: [{ open: 'hello' }], isStart: true } }, { to: 'cmod', method: 'cmod:startedProvided', input: {} }])
+  expect(told).toEqual([{ to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [{ id: 'hello', title: 'Hello', place: 'sidebar' }, { id: 'log', title: 'Log' }] }, requests: [{ open: 'hello' }], isStart: true } }, { to: 'cmod', method: 'cmod:startedProvided', input: { load: expect.any(String) } }])
 })
 
 function loggingFailures(fake: ReturnType<typeof fakeClaude>, answer: unknown): unknown[] {
