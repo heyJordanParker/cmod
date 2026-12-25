@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, realpath, rm, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { JsonValue } from '@cmodjs/core/src/records.js'
@@ -46,10 +46,11 @@ const withoutHerdrCore = (home: string) => ({ CLAUDE_CODE_SESSION_ID: 'starter',
 const tasksOf = async (home: string, session: string) => JSON.parse((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: session }, 'sessions', 'read', 'tasks', '--json')).stdout) as readonly { readonly id: string; readonly title: string }[]
 
 // A start answers before its program runs, so a test that reads what the fake program got waits until it is written.
+// A shell creates a file with `>` before it writes it, so a file with no text is not yet written.
 async function startedWith(home: string, env: Record<string, string>, ...args: string[]) {
   const changed = await serveChanges(home).listen('cmod/Sessions', { part: 'running' })
   const started = await cmodWith(home, env, ...args)
-  const hasRun = () => ['bg-id', 'hc-args', 'ran'].some((file) => existsSync(join(home, file)))
+  const hasRun = () => ['bg-id', 'hc-args', 'ran'].some((file) => existsSync(join(home, file)) && readFileSync(join(home, file), 'utf8') !== '')
   while (started.exitCode === 0 && !hasRun()) await changed()
   return started
 }
