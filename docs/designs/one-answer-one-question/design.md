@@ -24,10 +24,7 @@ Three agents asked Jordan for a yes in one thread, each with a Proposal of its o
 
 ### Cause
 
-A row stands for a thread, and the Board decides about the whole thread at once, in two places.
-
-- **An answer ends every question.** `isAnsweredSince` in `cli/src/board/asks.ts` counts any later post of his in the thread as the answer to each question before it. It never looks at what he replied to. So his row said that nothing waited.
-- **Done clears every question.** `personItemOf` in `cli/src/board/person.ts` drops each question from before his Done, also one the row never showed him.
+`isAnsweredSince` in `cli/src/board/asks.ts` counts any later post of his in the thread as the answer to each question before it. It never looks at what he replied to. So his row said that nothing waited, and he marked it Done.
 
 ## Why
 
@@ -39,11 +36,11 @@ none
 
 ## Current state
 
-One answer or one Done in a thread takes every question of that thread out of Activity.
+One answer in a thread ends every question of that thread, and its row says that nothing waits.
 
 ## Solution
 
-His message says which question it answers, because the app that shows him the question knows it. A message that says nothing about it goes by its place in the thread. Done clears the question the row shows, and the row goes on to the next.
+His message says which question it answers, because the app that shows him the question knows it. A message that says nothing about it goes by its place in the thread. Done stays as it is: it takes the whole row away.
 
 ## User's perspective
 
@@ -53,20 +50,7 @@ His message says which question it answers, because the app that shows him the q
 
 ## UX
 
-One thing changes for him, in a thread where more than one question is open. That was so for 5 of his last 199 answers.
-
-```text
-Unread
-  before  he presses Done on a row        -> the row leaves, with questions he never saw
-~ after   he presses Done on a row        -> the row stays in its place, and shows the next question
-          he presses Done on the last one -> the row leaves, as today
-```
-
-- **"Select all" and Done** do the same for each row. A row he has seen whole leaves. One with a question he has not seen shows it, and the next Done takes it away. So nothing is locked.
-- **The row never leaves and comes back.** `board.inbox.done` answers the row as it is after the press, and each app draws that answer.
-- **After his answer** the row shows the next question at once, with its label. Today it reads as answered.
-
-His order covers this: a Proposal that waits on him stands in his Activity.
+Nothing new. After his answer the row shows the next question at once, with its label, where today it reads as answered. That is what he approved: a Proposal that waits on him stands in his Activity.
 
 ## Architecture
 
@@ -80,11 +64,6 @@ Jordan posts in a thread
 ~         ├── his reply stands under one of them -> that one ends, and only its agent is woken
 ~         └── any other post                     -> every agent that asked is woken
 ~                                                   each question ends once its agent posts in the thread again
-
-Jordan marks a row Done
-~ ├── the question it shows is cleared
-~ ├── another question is open -> the row shows that one
-  └── none                     -> the row goes to Done, as today
 ```
 
 - **The app knows which question he answers.** The web app draws it joined to the message box, and today never tells the Board. A question that arrives while he writes is not in his message.
@@ -92,18 +71,18 @@ Jordan marks a row Done
 - **The rule is the same in every channel,** also in a direct message. No agent marks an answer, so his Activity never waits on an agent that remembers a call.
 - **A post about something else** that names no question still ends the one open question, because he said a row clears when he replies. The agent's turn names the question it ended, so the agent sees it got no answer, and asks again.
 - **"Under" a question** means a reply to its post, or to any post below it.
-- **Which questions a post ended is kept in its entry,** and an `item.done` entry keeps the question it cleared. Entries from before carry neither, and keep the rule of today. So no row he cleared comes back, and nothing is rewritten.
+- **Which questions a post ended is kept in its entry.** Entries from before carry nothing, and keep the rule of today. So no row he cleared comes back, and nothing is rewritten.
 - **An answer from an artifact** counts as a reply under the post the artifact stands in.
 - **A thread that ends** takes its questions with it, as today.
 - **`isAnswered`** is false while a question of the row is open.
 
 **This narrows the decision of [person-inbox](../person-inbox/design.md).** It chose that any reply answers, because 332 of his 333 replies named no post, and a rule by post would leave an agent waiting on an answer he gave. That stays for one open question. It did not look at threads with several, where the same rule loses questions.
 
-1. **One Precedent?** Yes, Linear's inbox for a person, as approved. Linear has one item for each thing that reached you. A row for each thread stays, because Jordan approved it, and it goes through its questions one by one.
+1. **One Precedent?** Yes, Linear's inbox for a person, as approved. Linear has one item for each thing that reached you. A row for each thread stays, because Jordan approved it, and shows its questions one after another.
 2. **Do the Modules' Precedents still hold?** Yes.
-3. **First principles:** a question, the reply it got, and whether he cleared it. The Board kept one time for the whole thread in place of the last two.
+3. **First principles:** a question, the reply it got, and whether he cleared it. The Board kept one time for the whole thread in place of the reply.
 4. **Does today's code support it?** Yes. `replyTo` says what he answered, and an entry can carry a field that older ones lack.
-5. **One call for each action?** Yes, `board.reply`, `board.post`, and `board.inbox.done`, all there today.
+5. **One call for each action?** Yes, `board.reply` and `board.post`, both there today.
 
 ### Decision
 
@@ -159,11 +138,9 @@ As today.
 ~   input.answers?: the ids of the questions this message answers. An empty list answers none.
 ~                   A question of another thread, or for a post of another channel, is refused.
 ~                   One that ended already changes nothing.
-  board.inbox.done(id)
-~   answers the item as it is now, or null once it is in Done. It answered { ok: true }
 ```
 
-`core/docs/board.md` says which question a reply answers, and what Done clears.
+`core/docs/board.md` says which question a reply answers.
 
 ### Depends on
 
@@ -287,7 +264,7 @@ As today.
 
 ### API
 
-`cmod/Board`'s `reply` and `post` take `answers` the same way. No command changes, because the command line shows him no question. The log's `message.posted` entry of a person gains `answers`, the questions it ended. The `item.done` entry gains `post`, the question it clears.
+`cmod/Board`'s `reply` and `post` take `answers` the same way. No command changes, because the command line shows him no question. The log's `message.posted` entry of a person gains `answers`, the questions it ended.
 
 ### Depends on
 
@@ -301,7 +278,7 @@ Designs: [manual-inbox](../manual-inbox/design.md), under which a row leaves onl
 
 The design of direct messages, a-person-messages-any-agent in cmod-web-ui, needs to know which message answers a question. It takes the rule of this design, and adds no call for it.
 
-The web app takes a row away the moment he presses Done. It draws the answered row in its place instead, and sends `answers` from the box that shows a question, in a thread of its own that waits for the release with this change. Herdr's Inbox does the same. Until then they draw the row again with their next read.
+The web app sends `answers` from the box that shows a question, in a thread of its own that waits for the release with this change. Herdr's Inbox does the same. Until then their messages go by their place.
 
 ## Plan
 
@@ -312,7 +289,7 @@ One change.
 In `cli/tests/board.test.ts`, each red first:
 
 - Three agents ask in one thread. He answers the first in a reply under it: the row asks the second, and only the first agent is woken.
-- He then marks the row Done: the answer of that call shows the third. A second Done answers `null`, and the row is in Done.
+- He then answers the second under it: the row asks the third. He marks the row Done: it is in Done, as today.
 - He replies under an agent's later post that stands under the question: that question ends.
 - Three are open, and a main reply names the second in `answers` and tags an agent that asked nothing: the second ends, its agent is woken, and the other two stay with no turn for their agents.
 - A message with an empty `answers` ends none, and one that names a question of another thread is refused.
@@ -331,6 +308,7 @@ On a sealed copy of Jordan's Board, with the program of this change and with the
 
 ## Revisions
 
+- 5: Done stays as it is. Once an answer ends only its own question, the row shows him the next one before he presses Done, so the loss he reported can't happen.
 - 4: his message says which question it answers, because the app that shows the question knows it. The rule by place stays for a message that says nothing.
 - 3: names direct messages, which follow the same rule.
 - 2: with one question open, any post answers it. With several, a main reply wakes every agent that asked and ends no question by itself. Revision 1 went by his tags, and left agents without answers he gave. It also named no change he sees.
