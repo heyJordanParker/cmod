@@ -198,12 +198,12 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     return null
   }
 
-  const isShell = (entry: Running) => entry.status === 'running' && entry.hasBackgroundWork
-  const statusOf = (entry: Running | undefined, told: ToldAt, session: string): Pick<SessionData, 'process' | 'waitingFor'> => {
+  const isShell = (entry: Shown) => entry.status === 'running' && entry.hasBackgroundWork
+  const statusOf = (entry: Shown | undefined, told: ToldAt, session: string): Pick<SessionData, 'process' | 'waitingFor'> => {
     if (entry === undefined) return {}
     const toldAt = told.get(session)
     const isToldNewer = toldAt !== undefined && toldAt > (Date.parse(entry.statusSince ?? '') || 0) && !isShell(entry)
-    if (isToldNewer) return { process: { pid: entry.pid, startedAt: entry.startedAt } }
+    if (isToldNewer || entry.status === undefined) return { process: { pid: entry.pid, startedAt: entry.startedAt } }
     return { process: { pid: entry.pid, startedAt: entry.startedAt, status: entry.status, ...(entry.statusSince === undefined ? {} : { statusSince: entry.statusSince }), hasBackgroundWork: entry.hasBackgroundWork }, ...(entry.waitingFor === undefined ? {} : { waitingFor: entry.waitingFor }) }
   }
 
@@ -249,14 +249,14 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
 
   const servedAt = new Date().toISOString()
   let launches: readonly Launch[] = []
-  const lives = (session: SessionId, pid: number, listed: readonly Running[]) => isAlive(pid) && !listed.some((each) => each.pid === pid && each.session !== session)
-  const isLive = (launch: Launch, listed: readonly Running[]) => (launch.pid === undefined ? launch.openedAt >= servedAt : lives(launch.session, launch.pid, listed))
+  const lives = (session: SessionId, pid: number, listed: readonly Shown[]) => isAlive(pid) && !listed.some((each) => each.pid === pid && each.session !== session)
+  const isLive = (launch: Launch, listed: readonly Shown[]) => (launch.pid === undefined ? launch.openedAt >= servedAt : lives(launch.session, launch.pid, listed))
   const liveLaunch = (session: SessionId) => {
     const found = records.launchOf(session)
     return found !== undefined && isLive(found, running) ? found : undefined
   }
-  const launchOf = (entry: Running) => launches.find((each) => each.pid === entry.pid)
-  const ownedBy = (entry: Running | undefined): boolean => entry !== undefined && launchOf(entry) !== undefined
+  const launchOf = (entry: Pick<Running, 'pid'>) => launches.find((each) => each.pid === entry.pid)
+  const ownedBy = (entry: Shown | undefined): boolean => entry !== undefined && launchOf(entry) !== undefined
 
   const claimLaunch = (session: SessionId, place: { readonly harness: string; readonly cwd: string }, started?: SessionData, asked?: SessionStartWire, origin?: SessionStarted): boolean => {
     const held = records.processOf(session)?.pid
@@ -299,13 +299,13 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     routing.changed({ session, part: 'running' })
   }
 
-  const withProcess = <Data extends Pick<SessionData, 'process'>>(data: Data, entry: Running | undefined): Data => {
+  const withProcess = <Data extends Pick<SessionData, 'process'>>(data: Data, entry: Shown | undefined): Data => {
     if (data.process === undefined || entry === undefined) return data
     const terminal = launchOf(entry)?.terminal ?? owners.runners.get(entry.pid)
     return { ...data, process: { ...data.process, id: ProcessId.of(data.process.pid, data.process.startedAt), runner: terminal === undefined ? { kind: 'detached' } : { kind: 'terminal', terminal }, isOwned: ownedBy(entry) } }
   }
 
-  const sessionsData = (sessions: readonly (IndexedSession | SessionData)[], here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, Running>, told: ToldAt): SessionData[] => {
+  const sessionsData = (sessions: readonly (IndexedSession | SessionData)[], here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, Shown>, told: ToldAt): SessionData[] => {
     const { started, marks } = mail.keptFor(sessions.map((session) => session.id))
     return withRoles(sessions).map((session) => {
       return withProcess(
@@ -646,18 +646,19 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const listings = new Map<string, Promise<readonly SessionData[]>>()
   const listSessions = async (scope: Readonly<Record<string, unknown>>, told: ToldAt): Promise<readonly SessionData[]> => {
     if (scope['device'] !== undefined && (await deviceNamedBy(scope)) === undefined) throw new RpcError(rpcCodes.notHeld, `This cmod serve runs on another device than ${String(scope['device'])}.`)
-    await Promise.all([settled(), parentsRecorded])
+    await Promise.all([settledForRead(), parentsRecorded])
+    const shown = await shownRunning()
     const [visits] = await Promise.all([readVisits(), readOwners()])
     const project = typeof scope['project'] === 'string' ? scope['project'] : undefined
-    const byId = new Map(running.map((each) => [each.session, each]))
+    const byId = new Map(shown.map((each) => [each.session, each]))
     const everyProject = scope['everyProject'] === true || project === undefined
     const since = typeof scope['since'] === 'string' ? scope['since'] : ''
     const metadata = metadataScopeOf(scope['metadata'])
-    const listed = await index.listSessions({ project: project ?? '', everyProject, since, held: [...told.keys()], harnessRunning: runningSessions(), parented: records.parented(), ...(typeof scope['running'] === 'boolean' ? { running: scope['running'] } : {}), ...(metadata === undefined ? {} : { metadata }) })
+    const listed = await index.listSessions({ project: project ?? '', everyProject, since, held: [...told.keys()], harnessRunning: shown.map((each) => each.session), parented: records.parented(), ...(typeof scope['running'] === 'boolean' ? { running: scope['running'] } : {}), ...(metadata === undefined ? {} : { metadata }) })
     const isInScope = (session: IndexedSession | SessionData) => (everyProject || session.cwd === project || session.cwd.startsWith(`${project}${sep}`)) && session.startedAt >= since && holdsMetadata(session.metadata, metadata ?? {})
     const unindexed = scope['running'] === false ? [] : [...byId.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
     // A start that has answered has no process while its conversation is copied, so its launch is all that lists it.
-    const starting = scope['running'] === false ? [] : records.launches().flatMap((each) => (each.pid === undefined && each.started !== undefined && isLive(each, running) && !byId.has(each.session) && !listed.some((session) => session.id === each.session) ? [{ ...each.started, activity: 'starting' }] : [])).filter(isInScope)
+    const starting = scope['running'] === false ? [] : records.launches().flatMap((each) => (each.pid === undefined && each.started !== undefined && isLive(each, shown) && !byId.has(each.session) && !listed.some((session) => session.id === each.session) ? [{ ...each.started, activity: 'starting' }] : [])).filter(isInScope)
     return sessionsData([...starting, ...unindexed, ...listed].map(withChoice), device, visits, byId, told)
   }
   const writeChoice = async (found: IndexedSession, { title, model, effort, agentType }: ChosenSettings, context: SessionContext): Promise<{ readonly note: string } | null> => {
@@ -936,15 +937,16 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         return listed
       },
       async session(session, registeredSession, told, by = 'session') {
-        await Promise.all([harnessesStarted, parentsRecorded])
-        await refreshForRead()
+        const isAsked = by === 'listSessions' || by === 'dataOf'
+        await Promise.all([isAsked ? freshForRead() : harnessesStarted.then(refreshForRead), parentsRecorded])
+        const shown = isAsked ? await shownRunning() : running
         const [visits] = await Promise.all([readVisits(), readOwners()])
         const held = registeredSession(session)
         const isRestarting = reopening.has(session) || records.owesRestart(session)
         const restarted = isRestarting ? records.startedOf(session) : undefined
-        const listed = new Map(running.map((each) => [each.session, each]))
+        const listed = new Map(shown.map((each) => [each.session, each]))
         const record = listed.get(session)
-        const request = { session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: runningSessions(), by }
+        const request = { session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: shown.map((each) => each.session), by }
         const launch = record === undefined ? liveLaunch(session) : undefined
         const indexed = await (by === 'routes' ? index.routedSession(session, record !== undefined).then((row) => row && { ...row, isRunning: request.harnessRunning.includes(session) || told.has(session) }) : record === undefined ? index.getSession(request) : index.findSession(request))
         const starting = record === undefined ? (launch?.started ?? restarted) : undefined
@@ -1289,6 +1291,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     return carried === undefined ? undefined : SessionId.parse(carried)
   }
   const summaryOf = (each: Running) => ({ status: JSON.stringify([each.status, each.waitingFor, questions.of(each.session)?.asked.text]), name: each.title })
+  const openedEntry = (each: Launch & { readonly pid: number }) => ({ session: each.session, native: { harness: HarnessId.parse(each.harness), id: NativeId.parse(each.session) }, pid: each.pid, startedAt: each.openedAt, hasBackgroundWork: false, cwd: each.cwd, isHosted: false })
   const startingStatusOf = ({ session, listedAt }: Launch) => {
     const held = listedAt === undefined ? questions.of(session) : undefined
     return held === undefined ? { status: 'starting' as const } : { status: 'waiting' as const, statusSince: held.since, waitingFor: { dialog: 'a question at its start' } }
@@ -1297,6 +1300,20 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const runningListeners = new Set<() => void>()
   let isBaseline = true
   const settled = () => Promise.all([harnessesStarted, hearing])
+  const settledForRead = waitAtMost(readWaitMs, async () => void (await settled()))
+  const freshForRead = waitAtMost(readWaitMs, async () => {
+    await settled()
+    await refreshRunning()
+  })
+  let isListed = false
+  let shownFromRecords: Set<SessionId> | undefined
+  const shownRunning = async (): Promise<readonly Shown[]> => {
+    if (isListed) return running
+    const recorded = [...records.launches(), ...records.unlaunched()].flatMap((each) => (each.pid === undefined || runs(each.session) || running.some((entry) => entry.pid === each.pid) ? [] : [{ ...each, pid: each.pid }]))
+    const alive = (await Promise.all(recorded.map(async (each) => ((await hasEnded(each.session, each.pid, each.openedAt)) ? [] : [openedEntry(each)])))).flat()
+    shownFromRecords = new Set([...(shownFromRecords ?? []), ...alive.map((each) => each.session)])
+    return [...running, ...alive]
+  }
   const readWaiters: (() => void)[] = []
   const readRunning = (next: readonly Running[], heard: readonly Running[]) => {
     const pidsBefore = new Set(running.map((each) => each.pid))
@@ -1309,7 +1326,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       return { ...each, pid: listed.pid, listedAt }
     })
     const live = launches.filter((each) => isLive(each, next))
-    const opened = [...live, ...records.unlaunched().filter((each) => isLive(each, next))].flatMap((each) => (each.pid === undefined || listedByHarness.has(each.session) || next.some((entry) => entry.pid === each.pid) ? [] : [{ session: each.session, native: { harness: HarnessId.parse(each.harness), id: NativeId.parse(each.session) }, pid: each.pid, startedAt: each.openedAt, ...startingStatusOf(each), hasBackgroundWork: false, cwd: each.cwd, isHosted: false }]))
+    const opened = [...live, ...records.unlaunched().filter((each) => isLive(each, next))].flatMap((each) => (each.pid === undefined || listedByHarness.has(each.session) || next.some((entry) => entry.pid === each.pid) ? [] : [{ ...openedEntry({ ...each, pid: each.pid }), ...startingStatusOf(each) }]))
     running = [...next.map((each) => {
       const own = live.find((launch) => launch.pid === each.pid && launch.session === each.session)
       return own === undefined ? each : { ...each, startedAt: own.openedAt }
@@ -1438,6 +1455,10 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     const startsToWait = next.filter((each) => each.status === 'waiting' && !running.some((before) => before.session === each.session && before.status === 'waiting' && before.statusSince === each.statusSince))
     await Promise.all(startsToWait.map((each) => questions.read(each.session, each)))
     readRunning(next, heard)
+    if (!isListed && !hasFailed) {
+      isListed = true
+      if (shownFromRecords !== undefined) for (const session of new Set([...shownFromRecords, ...runningSessions()])) routing.changed({ session, part: 'running' })
+    }
     if (!isBaseline) void restartOwed()
   })
   const retake = async (session: SessionId, held: SessionRecord) => {
@@ -2778,7 +2799,9 @@ function runsUnreached(session: string, action: string): Error {
   return new Error(`Session ${session} runs, but no cmod plugin in it reaches cmod serve, so it takes no ${action}, and cmod starts no copy of it. Run /reload-plugins in it.`)
 }
 
-function recordedSession(entry: Running): SessionData {
+type Shown = Omit<Running, 'status'> & Partial<Pick<Running, 'status'>>
+
+function recordedSession(entry: Shown): SessionData {
   return { id: entry.session, title: entry.title ?? '', project: entry.cwd, cwd: entry.cwd, model: '', ...metadataOf({}), harness: entry.native.harness, startedAt: entry.startedAt, lastAt: entry.startedAt, isRunning: true }
 }
 

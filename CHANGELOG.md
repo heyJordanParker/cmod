@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- Right after cmod starts, a list of sessions and one session no longer wait for the Claude Code adapter to say which sessions run. A session reads as running when cmod last saw it run and its process still runs, and a change follows once the adapter answers.
 - cmod no longer asks a busy Claude Code adapter for more work after it got no answer. Before, when a request about a session passed its 30 s, cmod asked the adapter for that session's state, which can read the whole conversation, so every other read waited longer behind it. Now the read fails with the first error.
 - A busy session asked to compact compacts right after the turn that runs, and then reads its waiting messages. Before, the messages entered first and the compaction ran after the last one. A new title, a reload, and a restart asked for during a turn now come first too.
 - A session whose program crashed starts again while cmod's conversation index recovers from a crash. Before, it could stay ended.

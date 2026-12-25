@@ -40,7 +40,11 @@ await provideHarness(claudeCodeHarness, {
     return fork(NativeId.parse(source), options ?? {})
   },
   end: ({ id }) => end(NativeId.parse(id)),
-  list: (...asked: Parameters<typeof list>) => (appendFileSync(join(process.env['HOME'] ?? '', 'list-calls'), 'x'), list(...asked)),
+  list: async (...asked: Parameters<typeof list>) => {
+    appendFileSync(join(process.env['HOME'] ?? '', 'list-calls'), 'x')
+    await heldBy('list-held')
+    return list(...asked)
+  },
   exportSession: (native, to, signal) => exportSession(NativeId.parse(native), to, undefined, signal),
   importSession: importIndexed,
   translate,
