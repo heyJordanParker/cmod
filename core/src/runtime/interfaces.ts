@@ -1288,14 +1288,14 @@ export function routeSessions({
   }
 
   type RunningElsewhere = { readonly session: SessionData; readonly ask: (method: string, args: readonly unknown[]) => Promise<unknown> }
-  const runningElsewhere = async (agent: string, unasked: (provider: ProviderIdentity, error: unknown) => void): Promise<readonly RunningElsewhere[]> => {
+  const runningElsewhere = async (named: string, unasked: (provider: ProviderIdentity, error: unknown) => void): Promise<readonly RunningElsewhere[]> => {
     const here = (await device()).id
     const found: RunningElsewhere[] = []
     for (const provider of await providers.list(sessionsInterface)) {
       if (provider.device?.id === undefined || provider.device.id === here) continue
       const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...provider })
       const listed = await ask('sessions', [{ everyProject: true, running: true }]).catch((error: unknown) => (unasked(provider, error), []))
-      for (const other of Array.isArray(listed) ? (listed as readonly SessionData[]) : []) if (other.agent === agent && other.isRunning) found.push({ session: other, ask })
+      for (const other of Array.isArray(listed) ? (listed as readonly SessionData[]) : []) if ((other.agent === named || other.id === named) && other.isRunning) found.push({ session: other, ask })
     }
     return found
   }
@@ -2801,7 +2801,11 @@ export function routeSessions({
     const sent = asksSend(written) ? await sendersAnswer(session, written, context) : written
     const isConnected = registrationOf(session) !== undefined
     const found = isConnected ? undefined : await computer.session(session, registeredSession, toldAt(), 'send')
-    if (!isConnected && found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+    if (!isConnected && found === undefined) {
+      const [elsewhere] = await runningElsewhere(session, (provider, error) => report(new Error(`cmod could not ask ${nameOf(provider)} whether session ${session} runs there, so it sends it nothing through there: ${messageOf(error)}`)))
+      if (elsewhere === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+      return elsewhere.ask('send', [session, input, context]) as Promise<SendReceipt & { readonly isHeld: boolean }>
+    }
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
     const stored = { session, ...sent, ...(key === undefined ? {} : { key }), ...caller, sentAt: new Date(now()).toISOString() }
     const id = await computer.queue(stored)

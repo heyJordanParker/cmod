@@ -160,6 +160,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   }).catch((error: unknown) => report('read the checkout roots of the sessions keyed before keys carried one', error))
 
   const parentsRecorded = records.recordParents(async () => new Map([...(await index.metadataParents()), ...mail.taskParents()])).catch((error: unknown) => report('record the parent of each older session', error))
+  void records.recordAgents(mail.agentsHeld()).catch((error: unknown) => report('record the agent of each older session', error))
 
   const unwrittenStart = (session: SessionId, found: IndexedSession | undefined): SessionData | undefined => (Object.keys(found?.metadata ?? {}).length === 0 ? records.startedOf(session) : undefined)
   const startedAs = ({ forkedFrom, metadata }: SessionData): StartedAs => ({ ...(forkedFrom === undefined ? {} : { forkedFrom }), metadata })
@@ -503,6 +504,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     const timer = setTimeout(run, ms).unref()
     return { cancel: () => clearTimeout(timer) }
   }
+  const agentNamed = (session: string): string => (SessionId.is(session) ? mail.computer.knownAgentOf(session) : undefined) ?? session
   const board = openBoard({
     store: storeFolder(process.env),
     database: store.create({ name: boardDatabase, isReplicated: true }),
@@ -518,7 +520,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         const session = instanceOf(given)
         return newestRunning(session)?.cwd ?? (await indexedSession(session, 'folderOf'))?.cwd
       },
-      agentOf: (session) => routing.agentOf(SessionId.parse(session)),
+      agentOf: agentNamed,
       knownAgentOf: (session) => (SessionId.is(session) ? mail.computer.knownAgentOf(session) : undefined),
       handleOf: (agent) => mail.computer.foundingSession(agent)?.slice(0, 8),
       agentRecords: (sinceMs) => mail.computer.agentRecordsSince(sinceMs),
@@ -540,7 +542,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         const sessions = agentIdPattern.test(given) ? mail.computer.agentSessions(given) : [given]
         return (await Promise.all(sessions.map(async (session) => SessionId.is(session) && (await routing.works(session))))).includes(true)
       },
-      wake: ({ session, text, post, key, byPerson }) => session === cmodAccount.account ? Promise.resolve() : routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${routing.agentOf(SessionId.parse(session))}` }), ...(byPerson === undefined ? {} : { byPerson }) }),
+      wake: ({ session, text, post, key, byPerson }) => session === cmodAccount.account ? Promise.resolve() : routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${agentNamed(session)}` }), ...(byPerson === undefined ? {} : { byPerson }) }),
       holds: async (given) => {
         const session = routing.resolvedSession(SessionId.parse(given))
         return runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || ((await routing.ownerHolds(SessionId.parse(session))) ?? (await holdsConversation(SessionId.parse(session))))
@@ -1173,7 +1175,9 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       ranOn: (session) => records.ranOn(session),
       ran: async (session, root) => {
         const here = device.device
-        if (here !== undefined) records.ran(session, here, root)
+        if (here === undefined) return
+        records.ran(session, here, root)
+        records.keepAgent(session, mail.computer.agentOf(session))
       },
       ...mail.computer,
     },
@@ -2332,7 +2336,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-export function openMail(path: string, tasksFolder: string, records: SessionRecords, onFirstPrompt: (session: SessionId) => void = () => undefined): { firstPrompt(session: SessionId): FirstPrompt | undefined; keepFirstPrompt(session: SessionId, text: string | undefined, isPersons: boolean): void; takeFirstPrompt(session: SessionId): void; readonly computer: Pick<SessionComputer, 'queue' | 'queuedAs' | 'amend' | 'startedBy' | 'keepStart' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'> & { postMails(post: string): readonly { readonly id: number; readonly session: string; readonly state: string; readonly at: string }[]; heldPosts(session: string, since: string): readonly string[]; hasMailWaiting(session: string, since: string): boolean } & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[]; agentsNewest(): readonly { readonly agent: string; readonly session: string; readonly at: number }[]; agentOfShort(short: string): string | undefined }; contextOfMail(id: number): MailContext | undefined; handedMails: CostSources['handedMails']; startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }; taskParents(): readonly (readonly [SessionId, SessionId])[]; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; keptFor(sessions: readonly SessionId[]): { readonly started: ReadonlyMap<SessionId, Pick<SessionData, 'parent' | 'startedBy' | 'openedBy'>>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
+export function openMail(path: string, tasksFolder: string, records: SessionRecords, onFirstPrompt: (session: SessionId) => void = () => undefined): { firstPrompt(session: SessionId): FirstPrompt | undefined; keepFirstPrompt(session: SessionId, text: string | undefined, isPersons: boolean): void; takeFirstPrompt(session: SessionId): void; readonly computer: Pick<SessionComputer, 'queue' | 'queuedAs' | 'amend' | 'startedBy' | 'keepStart' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'> & { postMails(post: string): readonly { readonly id: number; readonly session: string; readonly state: string; readonly at: string }[]; heldPosts(session: string, since: string): readonly string[]; hasMailWaiting(session: string, since: string): boolean } & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[]; agentsNewest(): readonly { readonly agent: string; readonly session: string; readonly at: number }[]; agentOfShort(short: string): string | undefined }; contextOfMail(id: number): MailContext | undefined; handedMails: CostSources['handedMails']; startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }; agentsHeld(): readonly (readonly [SessionId, string])[]; taskParents(): readonly (readonly [SessionId, SessionId])[]; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; keptFor(sessions: readonly SessionId[]): { readonly started: ReadonlyMap<SessionId, Pick<SessionData, 'parent' | 'startedBy' | 'openedBy'>>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   let parsedRegistered: Registered[] | undefined
@@ -2401,10 +2405,21 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
   if (version() === 41) db.transaction(() => db.exec(mailAskedPosts))()
   if (version() === 42) db.transaction(() => db.exec(mailNoAskedPosts))()
   const carryDefinition = (to: SessionId, from: SessionId) => void db.query('insert or ignore into defined_agents (session, agent) select ?1, agent from defined_agents where session = ?2').run(to, from)
-  const agentOf = (session: SessionId, forkedFrom?: SessionId): string =>
+  const rowOf = (session: SessionId): string | undefined => db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(session)?.agent
+  const recorded = (session: SessionId, agent: string): string => {
+    records.keepAgent(session, agent)
+    return agent
+  }
+  const agentOf = (session: SessionId, forkedFrom?: SessionId): string => {
+    const told = records.agentElsewhere(session)
+    if (told === undefined) return recorded(session, rowOrNewAgent(session, forkedFrom))
+    if (rowOf(session) !== told) adoptAgent(session, told)
+    return told
+  }
+  const rowOrNewAgent = (session: SessionId, forkedFrom: SessionId | undefined): string =>
     db.transaction(() => {
-      const known = db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(session)
-      if (known !== null) return known.agent
+      const known = rowOf(session)
+      if (known !== undefined) return known
       const source = forkedFrom === undefined ? null : agentOf(forkedFrom)
       if (forkedFrom !== undefined) carryDefinition(session, forkedFrom)
       const agent = mintAgentId()
@@ -2414,12 +2429,12 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
       return agent
     })()
   const joinAgent = (session: SessionId, previous: SessionId): string =>
-    db.transaction(() => {
+    recorded(session, db.transaction(() => {
       const agent = agentOf(previous)
       carryDefinition(session, previous)
       db.query('insert into agent_sessions (session, agent, at) values (?1, ?2, ?3) on conflict (session) do update set agent = ?2, at = ?3').run(session, agent, new Date().toISOString())
       return agent
-    })()
+    })())
   const nameAgent = (session: SessionId, name: string): string =>
     db.transaction(() => {
       const agent = agentIdOfName(name)
@@ -2428,12 +2443,14 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
       db.query('insert into agent_sessions (session, agent, at) values (?1, ?2, ?3) on conflict (session) do update set agent = ?2, at = ?3 where agent != ?2 and isBranch = 0 and agent not in (select id from agents where forkedFrom is not null)').run(session, agent, at)
       return agentOf(session)
     })()
-  const adoptAgent = (session: SessionId, agent: string): void =>
+  const adoptAgent = (session: SessionId, agent: string): void => {
     db.transaction(() => {
       const at = new Date().toISOString()
       db.query('insert into agents (id, createdAt) values (?, ?) on conflict (id) do nothing').run(agent, at)
       db.query('insert into agent_sessions (session, agent, at) values (?1, ?2, ?3) on conflict (session) do update set agent = ?2, at = ?3').run(session, agent, at)
     })()
+    recorded(session, agent)
+  }
   const joinBranch = (session: SessionId, parent: SessionId): string =>
     db.transaction(() => {
       const agent = agentOf(parent)
@@ -2441,7 +2458,7 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
       return agent
     })()
   const isBranch = (session: SessionId): boolean => db.query<{ isBranch: number }, [string]>('select isBranch from agent_sessions where session = ?').get(session)?.isBranch === 1
-  const knownAgentOf = (session: SessionId): string | undefined => db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(session)?.agent
+  const knownAgentOf = (session: SessionId): string | undefined => records.agentElsewhere(session) ?? rowOf(session)
   const agentRecordsSince = (sinceMs: number): readonly (readonly [string, string, number])[] =>
     db
       .query<{ session: string; agent: string; at: string }, [string]>('select session, agent, at from agent_sessions where at >= ? order by at asc, rowid asc limit 5000')
@@ -2694,6 +2711,7 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
       const row = db.query<{ pinned: number; resting: number }, [string]>('select pinned, resting from agents where id = (select agent from agent_sessions where session = ?)').get(session)
       return { pinned: row?.pinned === 1, resting: row?.resting === 1 }
     },
+    agentsHeld: () => db.query<{ session: string; agent: string }, []>('select session, agent from agent_sessions').all().map((row) => [SessionId.parse(row.session), row.agent] as const),
     taskParents: () => db.query<{ session: string; parent: string }, []>('select session, parent from sessions where parent is not null and device is null').all().map((row) => [SessionId.parse(row.session), SessionId.parse(row.parent)] as const),
     keptFor: (sessions) => {
       const ids = JSON.stringify(sessions)
