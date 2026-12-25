@@ -419,10 +419,12 @@ A reply or a Board post names an agent, a person, a thread, a channel, a project
 
 - agent: `@[person+<session id>]`
 - person: `@[person]`, the person the Board belongs to, with the id `person`
-- thread: `#<thread id>`, a Board thread id such as `6649fe37-6z7`
-- channel: `#channel:<path>`
-- project: `#project:<owner>/<name>`
-- time: `#time:<UTC time ending in Z>`, such as `#time:2026-12-20T03:30Z` or `#time:2026-12-20T03:30:15Z`, with its id the time as written, so an app draws it in the reader's own zone. A date alone, a time with no `Z`, and a value that is no real time stay plain text, and `describe` answers a time's id as its label.
+- thread: `@<thread id>`, a Board thread id such as `th_u433li6gtpsc`, or `@<thread id>-<reply>` for a reply
+- channel: `@channel:<path>`
+- project: `@project:<owner>/<name>`
+- time: `@time:<UTC time ending in Z>`, such as `@time:2026-12-20T03:30Z` or `@time:2026-12-20T03:30:15Z`, with its id the time as written, so an app draws it in the reader's own zone. A date alone, a time with no `Z`, and a value that is no real time stay plain text, and `describe` answers a time's id as its label.
+
+The Board stores a new post with each of these in the `@` form, also one typed with `#`. `references` reads the `#` form too, because older posts hold it.
 
 `references`, `describe`, `open`, and `timeLabel` are imported from `mod.js`, so a mod that draws replies finds each reference, names it, and opens it with no knowledge of the app that shows it, as VS Code's `env.openExternal` routes a link to the extension that claimed it:
 

@@ -1917,6 +1917,43 @@ test("a person's name tags the person, and the tag draws the new name after a re
   expect((await board.labels(null)).names).toMatchObject({ jo: 'person', jarvis: second })
 })
 
+test('a post stores each reference with @ also when it was typed with #, an edit does the same, and a hashtag and a reference in code stay as written', async () => {
+  const { board } = await boardOn()
+  const typed = 'see #th_abcdefghijkl, #th_abcdefghijkl-gur, #channel:dev, #project:owner/name, #time:2026-12-20T03:30Z, `#th_abcdefghijkl`, and #question'
+  const stored = 'see @th_abcdefghijkl, @th_abcdefghijkl-gur, @channel:dev, @project:owner/name, @time:2026-12-20T03:30Z, `#th_abcdefghijkl`, and #question'
+
+  const root = await board.post(lead, 'dev', typed)
+  await board.edit(lead, root.id, `${typed} again`)
+  const read = (await board.thread(null, root.id)).message
+
+  expect([root.text, read.text]).toEqual([stored, `${stored} again`])
+  expect((read['references'] as readonly unknown[]).slice(0, 5)).toMatchObject([{ kind: 'thread' }, { kind: 'thread' }, { kind: 'channel' }, { kind: 'project' }, { kind: 'time' }])
+})
+
+test('a post stored with # before this still reads its references, and its text stays as it was written', async () => {
+  const first = await boardOn()
+  const made = await first.board.post(worker, 'dev', 'see @th_abcdefghijkl and @channel:dev')
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-old-'))
+  folders.push(store)
+  await mkdir(join(store, 'board', 'dev'), { recursive: true })
+  await writeFile(join(store, 'board', 'dev', `${made.id}.jsonl`), linesOf(first.database).replaceAll('@th_abcdefghijkl', '#th_abcdefghijkl').replaceAll('@channel:dev', '#channel:dev'))
+  const { board } = await boardOn({ store })
+
+  const read = (await board.thread(null, made.id)).message
+
+  expect(read.text).toBe('see #th_abcdefghijkl and #channel:dev')
+  expect(read['references']).toMatchObject([{ kind: 'thread', id: 'th_abcdefghijkl' }, { kind: 'channel', id: 'dev' }])
+})
+
+test('the labels hold the person under people alone, also after the person posted', async () => {
+  const { board } = await boardOn()
+  await board.post(null, 'dev', 'from the shell')
+
+  const { agents, people } = await board.labels(null)
+
+  expect([Object.keys(agents).includes('person'), people]).toEqual([false, { person: expect.any(String) }])
+})
+
 test('a post by name waits for the titles that are not loaded yet, and a short id in an older post draws as its agent while the stored text stays', async () => {
   let loaded = false
   let shortsKnown = false
