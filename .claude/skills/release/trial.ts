@@ -136,7 +136,8 @@ try {
   const best = (measured: Measure[][]) => (measured[0] ?? []).map(({ name }) => measured.flat().filter((each) => each.name === name).reduce(faster))
   const before = best(runs.last)
   const after = best(runs.new)
-  const failed = after.filter(({ name, ms, error }) => error !== undefined || (ms > 1_000 && ms > 2 * (before.find((each) => each.name === name)?.ms ?? 0)))
+  const limitOf = (name: string) => (name === 'start' ? 2 * (before.find((each) => each.name === name)?.ms ?? 0) : name === 'sessions list' ? 5_000 : 1_000)
+  const failed = after.filter(({ name, ms, error }) => error !== undefined || ms > limitOf(name))
   const shown = ({ ms, error }: Measure) => (error === undefined ? `${ms} ms` : `failed after ${ms} ms: ${error}`)
   for (const each of after) {
     const was = before.find(({ name }) => name === each.name)
