@@ -173,11 +173,11 @@ test.concurrent('a cmod serve older than the newest cmod installed exits 0 and t
   const home = await temporaryHome()
   await writeFiles(home, { '.local/share/cmod/programs/cmod': cmodExecutable, [`.local/share/cmod/bin/cmod/${Number(version.split('.')[0]) + 1}.0.0/cmod`]: cmodExecutable })
 
-  const { exitCode, stdout } = await cmod(home, 'serve')
+  const { exitCode, stdout, stderr } = await cmod(home, 'serve')
 
   expect(exitCode).toBe(0)
   expect(stdout).toStartWith('unix:')
-  expect(existsSync(join(home, '.local/share/cmod/serve.sock'))).toBe(false)
+  expect(existsSync(join(home, '.local/share/cmod/serve.sock')), stderr).toBe(false)
 })
 
 test.concurrent('cmod serve exits and takes its socket away when its parent process dies, so a crashed test run or holder leaves no cmod serve behind', async () => {
