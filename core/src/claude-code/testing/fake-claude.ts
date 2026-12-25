@@ -112,7 +112,7 @@ function fakeHarness({ claude, calls, fakes }: Pick<FakeClaude, 'claude' | 'call
   }
 }
 
-export function fakeClaude(plugin: { readonly name: string; readonly root: string }, served: { readonly board?: Implementation; readonly clock?: ServeClock } = {}): FakeClaude {
+export function fakeClaude(plugin: { readonly name: string; readonly root: string }, served: { readonly board?: Implementation; readonly mods?: Implementation; readonly clock?: ServeClock } = {}): FakeClaude {
   const calls: TestCall[] = []
   const fakes: Fakes = { process: {}, fs: {}, http: {}, settings: {}, config: {}, command: {}, ui: {}, session: {}, prompt: {}, model: {}, agent: {}, clock: {}, cmod: {}, tool: {}, device: {}, serve: {}, harness: {} }
   const emptyDisk = fakeFiles({})

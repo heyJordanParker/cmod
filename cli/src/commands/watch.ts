@@ -6,7 +6,7 @@ import { relativePath } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { listeningOf, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { linkedFolders, loadRefusal } from '../harness-client.js'
+import { loadRefusal, modList } from '../harness-client.js'
 import { readJson, writeAtomically } from '../files.js'
 import { observe, type Observed, type Observer } from '../observer.js'
 import { readPlugin } from '../plugin.js'
@@ -222,7 +222,7 @@ export async function run(argv: string[]): Promise<number> {
   let watched: string | undefined
 
   const follow = async () => {
-    const folders = await linkedFolders()
+    const folders = (await modList('')).flatMap((row) => (row.isLinked && row.folder !== undefined ? [row.folder] : []))
     for (const [folder, observer] of observers) {
       if (folders.includes(folder)) continue
       observer.close()

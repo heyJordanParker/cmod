@@ -4,7 +4,7 @@ import type { Fakes, TestCall } from '@cmodjs/core/testing.js'
 import { permissions } from '../src/jobs/permissions.js'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
-import { artifacts, BelowPrompt, board, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type PaneInit } from '../src/mod.js'
+import { artifacts, BelowPrompt, board, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type ModRow, type PaneInit } from '../src/mod.js'
 import type { ModSession } from '../src/harness.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type TestOptions } from '../src/testing.js'
@@ -210,6 +210,36 @@ test("mods.isLoaded answers true for a mod the test fakes and false for any othe
 
   expect(await alone.api['outline']?.()).toBe('provider is not here')
   expect(await withProvider.api['outline']?.()).toEqual(['greet'])
+})
+
+test('mods.list reads every mod for the folder of its session, and mods.onChange hears one change', async () => {
+  const asked: unknown[] = []
+  const heard: (readonly string[])[] = []
+  let version = '0.1.0'
+  let isHeard: () => void = () => undefined
+  const changed = new Promise<void>((resolve) => void (isHeard = resolve))
+  const listing = defineMod({
+    name: 'demo',
+    setup: () => {
+      mods.onChange(async () => {
+        heard.push((await mods.list({ folder: '/work' })).map((row) => row.version))
+        isHeard()
+      })
+      return { versions: async () => (await mods.list()).map((row) => row.version) }
+    },
+  })
+  const list = (folder: unknown) => (asked.push(folder), [{ name: 'demo@market', version } as ModRow])
+  const tested = testMod(listing, { projectRoot: '/repo', providers: [{ name: 'cmod/Mods', mod: 'cmod', program: 'cmod', methods: { list } }] })
+  await tested.start()
+  await tested.settle()
+
+  expect(await tested.api['versions']?.()).toEqual(['0.1.0'])
+  version = '0.2.0'
+  tested.providers[0].tell('Change', { folder: '/repo' })
+  await changed
+
+  expect(heard).toEqual([['0.2.0']])
+  expect(asked).toEqual(['/repo', '/work'])
 })
 
 test('type runs a slash command and returns its reply', async () => {

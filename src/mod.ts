@@ -1,6 +1,6 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
-import { agents, defineMod, device, fs, longestMs, messageOf, process, Prompt, provide, providers, roles, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, defineMod, device, fs, longestMs, messageOf, mods, process, Prompt, provide, providers, roles, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
 import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/held.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
@@ -414,6 +414,7 @@ export const cmodPlugin = defineMod({
     parts?.onDeclare(() => {
       void shown.refreshSettings()
     })
+    mods.onChange(() => void shown.refreshSettings())
     const reloaded = (state: typeof loadedState) => {
       loadedState = state
       loading = keepLoaded().then(() => widgets.recheck(new Set(unloaded)))

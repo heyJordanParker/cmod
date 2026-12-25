@@ -310,10 +310,11 @@ export function fakeServe(
     files,
     filesEvery = () => ({ cancel: () => undefined }),
     board,
+    mods = { list: () => [] },
     report = (error) => {
       throw error
     },
-  }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly filesEvery?: ModSession['clock']['every']; readonly board?: Implementation; readonly report?: (error: unknown) => void },
+  }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly filesEvery?: ModSession['clock']['every']; readonly board?: Implementation; readonly mods?: Implementation; readonly report?: (error: unknown) => void },
 ): FakeServe {
   const registered = new Map<string, Registered>()
   const servedFiles = files === undefined ? undefined : serveFiles({ fs: files, yaml: bunYaml, warn: () => undefined })
@@ -362,6 +363,7 @@ export function fakeServe(
     ...(terminals === undefined ? {} : { terminals }),
     ...(servedFiles === undefined ? {} : { files: servedFiles }),
     ...(board === undefined ? {} : { board }),
+    mods: { implementation: mods, changed: async () => undefined },
     agents: serveAgents({
       async catalog(project, profile) {
         const find = servedFiles?.['find'] as ((patterns: string[]) => Promise<CatalogFile[]>) | undefined

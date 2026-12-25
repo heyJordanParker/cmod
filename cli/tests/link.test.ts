@@ -283,7 +283,7 @@ test('cmod update and cmod list name a linked install by its checkout, not the c
 
   expect(updated.exitCode).toBe(0)
   expect(updated.stdout).toBe(`– demo@Developer-linked is linked from ${checkout}, so saving its files updates it.\n`)
-  expect(JSON.parse(listed.stdout)).toEqual([
+  expect(JSON.parse(listed.stdout)).toMatchObject([
     { name: 'cmod@cmod', version: '0.1.0', state: '/cmod is missing: run claude plugin update cmod@cmod', unsatisfied: [] },
     { name: 'demo@Developer-linked', version: '0.1.0', state: `linked from ${checkout}, enabled`, unsatisfied: [], folder: checkout },
   ])
@@ -316,7 +316,7 @@ test('cmod list --json names the folder each plugin runs from, and for each mod 
   const listed = await cmod(home, 'list', '--json')
 
   expect(listed.exitCode).toBe(0)
-  expect(JSON.parse(listed.stdout)).toEqual([
+  expect(JSON.parse(listed.stdout)).toMatchObject([
     { name: 'cmod@cmod', version: '0.1.0', state: '/cmod is missing: run claude plugin update cmod@cmod', unsatisfied: [] },
     { name: 'other@market', version: '0.1.0', state: `not set up: run cmod setup ${published}`, unsatisfied: [], folder: published, dataFolder: join(store, 'data/other') },
     { name: 'demo@Developer-linked', version: '0.1.0', state: `linked from ${checkout}, not set up: run cmod setup ${checkout}`, unsatisfied: [], folder: checkout, dataFolder: join(store, 'data/demo') },

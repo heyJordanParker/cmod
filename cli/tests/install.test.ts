@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
 import { indexVersion } from '../src/history.js'
 import { shardVersion } from '../src/shards.js'
-import { cmod, cmodWith, deleteTemporaryHomes, servedAdapter, environment, servedChanges, spawned, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, serveChanges, servedAdapter, environment, servedChanges, spawned, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -764,7 +764,7 @@ test('cmod list shows a plugin built into Claude Code as built in, and cmod upda
   const updated = await cmod(home, 'update')
 
   expect(listed.stdout).toContain('cc-plugin-privacy@builtin           built into Claude Code, disabled\ncc-plugin-verbs@builtin             built into Claude Code\n')
-  expect(JSON.parse(json.stdout)).toContainEqual({ name: 'cc-plugin-verbs@builtin', version: '', state: 'built into Claude Code', unsatisfied: [] })
+  expect(JSON.parse(json.stdout)).toContainEqual(expect.objectContaining({ name: 'cc-plugin-verbs@builtin', version: '', state: 'built into Claude Code', unsatisfied: [] }))
   expect(updated.exitCode).toBe(0)
   expect(updated.stdout).toContain('✔ Updated plain@market through Claude Code\n')
   expect(updated.stdout).not.toContain('@builtin')
@@ -783,7 +783,7 @@ test('cmod list says why Claude Code turned a mod off, and --json names each dep
   const json = await cmod(home, 'list', '--json')
 
   expect(listed.stdout).toContain(`demo@market  0.1.0    Claude Code turned it off: ${unmet}\n`)
-  expect(JSON.parse(json.stdout)).toContainEqual({ name: 'demo@market', version: '0.1.0', state: `Claude Code turned it off: ${unmet}`, unsatisfied: ['cmod@market'], folder: join(home, 'market/demo') })
+  expect(JSON.parse(json.stdout)).toContainEqual(expect.objectContaining({ name: 'demo@market', version: '0.1.0', state: `Claude Code turned it off: ${unmet}`, unsatisfied: ['cmod@market'], folder: join(home, 'market/demo') }))
 })
 
 test('cmod list shows the cmod plugin ready when the cmod program is its version or newer, with no record', async () => {
@@ -802,12 +802,14 @@ test('cmod list shows the cmod plugin ready when the cmod program is its version
   expect(current.stdout).toBe(`NAME       ${'VERSION'.padEnd(width)}  STATE\ncmod@cmod  ${cmodVersion.padEnd(width)}  ready\n`)
 
   await writeFiles(join(home, 'plugins/cmod'), cmodPluginAt('0.0.1'))
+  await serveChanges(home).tell('cmod/Store', 'changed', ['plugins'])
 
   const ahead = await cmod(home, 'list')
 
   expect(ahead.stdout).toBe(`NAME       VERSION  STATE\ncmod@cmod  0.0.1    ready\n`)
 
   await writeFiles(join(home, 'plugins/cmod'), cmodPluginAt('99.0.0'))
+  await serveChanges(home).tell('cmod/Store', 'changed', ['plugins'])
 
   const behind = await cmod(home, 'list')
 
@@ -824,8 +826,6 @@ async function pinnableHome(): Promise<{ home: string; env: Record<string, strin
     'cache/demo/1.2.0/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.2.0', repository: 'https://github.com/owner/demo' }),
     'cache/pinned/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0', repository: 'https://github.com/owner/demo' }),
     'claude-uninstalled': 'demo@cmod-releases\n',
-    // cmod serve has already updated this pair of copies once, so it does not run cmod update beside the command a test runs.
-    '.local/share/cmod/plugins-off.json': `${JSON.stringify({ reason: JSON.stringify([[], [['demo', ['1.0.0', '1.2.0']]]]), off: [] })}\n`,
     'bin/claude': claudeAnswering([
       ...cmodPluginListed,
       { id: 'demo@market', version: '1.2.0', scope: 'user', enabled: true, installPath: copy },

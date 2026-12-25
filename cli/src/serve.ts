@@ -12,7 +12,7 @@ import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, MessageId, 
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
 import { definitionOf, serveAgents } from '@cmodjs/core/src/runtime/serve-agents.js'
 import type { AgentDefinition } from '@cmodjs/core/src/agent.js'
-import { agentsInterface, boardInterface, archiveInterface, databaseInterface, workspaceInterface, telemetryInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type MailState, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { agentsInterface, boardInterface, archiveInterface, databaseInterface, workspaceInterface, telemetryInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type MailState, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, modsInterface, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { deviceKeyOf } from './board/ids.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
@@ -29,7 +29,8 @@ import { boardModsOf, boardPeerOf } from './board/peers.js'
 import { commitsIn } from './commits.js'
 import { dropClaim, keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
-import type { InstalledPlugin } from './harness-client.js'
+import { noHarness, type InstalledPlugin } from './harness-client.js'
+import { serveModList } from './mods.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
 import { registeredAdapters } from './adapters.js'
 import { herdrTerminals, killTerminal, outputOfTerminal, watchTerminals, exitOfTerminal, removeTerminal, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids, coreTerminalsOfPids, sessionLabel } from './herdr.js'
@@ -749,6 +750,16 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     await agents.askFor(projectRootOf(intent.cwd), intent.profile)
     return withKnownAgent(intent, session)
   }
+  const mods = serveModList({
+    harness: async () => {
+      const [harness] = await localHarnesses()
+      if (harness === undefined) throw new Error(noHarness)
+      return harness
+    },
+    running: () => running,
+    onChange: (folder) => routing.interfaces.emit(modsInterface, 'Change', { folder }),
+    report: (error) => report('did not list the mods again', error, 'warning'),
+  })
   const routing = routeSessions({
     note: (text) => process.stderr.write(workLine(new Date(), text)),
     cursors: {
@@ -801,6 +812,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     log: serveLogAdd(storeFolder(process.env)),
     workspace: serveWorkspace(workspace),
     agents: agents.implementation,
+    mods: { implementation: { list: (folder) => mods.list(folder) }, changed: (part) => mods.changed(part) },
     telemetry: serveTelemetry(telemetry, {
       here: async () => device.device ?? { id: noDevice, name: '' },
       rolesOf: async (session) => (await placedRoles(session))?.roles?.map((role) => role.name) ?? [],
@@ -1429,7 +1441,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     pluginsCheck = (async () => {
       do {
         isPluginsCheckDue = false
-        if (await keepPluginsCurrent(updated, async () => (await (await localHarnesses())[0]?.plugins().catch((error: unknown) => (isNotHeld(error) ? [] : Promise.reject(error)))) ?? [])) routing.interfaces.emit(storeInterface, 'Change', { part: 'pluginsOff' } satisfies StoreChange)
+        if (await keepPluginsCurrent(updated, () => mods.plugins().catch((error: unknown) => (isNotHeld(error) || messageOf(error) === noHarness ? [] : Promise.reject(error))))) {
+          await mods.changed('pluginsOff')
+          routing.interfaces.emit(storeInterface, 'Change', { part: 'pluginsOff' } satisfies StoreChange)
+        }
       } while (pluginsCheckIsDue())
     })()
       .catch((error: unknown) => report('did not check which mods need a newer cmod', error, 'warning'))

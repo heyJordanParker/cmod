@@ -18,6 +18,7 @@ import type { Resource, ResourceInit } from './ui/resources.js'
 import type { Kind, Style, StyleInit } from './ui/styles.js'
 import type { Matcher } from './utils/matcher.js'
 import type { Subscription } from './utils/subscription.js'
+import type { ModRow } from './plugins.js'
 
 export type { Subscription }
 
@@ -417,7 +418,11 @@ export type Imports = {
   readonly http: { fetch(url: string, options?: HttpOptions): Promise<HttpResponse> }
   readonly device: { read(): Promise<Device>; list(): Promise<readonly DeviceListing[]>; add(target: SshTarget): Promise<Device>; remove(device: Device): Promise<void> }
   readonly clipboard: { write(text: string): Promise<void> }
-  readonly mods: { isLoaded(name: string): Promise<boolean> }
+  readonly mods: {
+    isLoaded(name: string): Promise<boolean>
+    list(options?: { folder?: string }): Promise<readonly ModRow[]>
+    onChange(listener: () => unknown): Subscription
+  }
   readonly telemetry: {
     query(filter: TelemetryFilter, options?: { on?: 'every' }): Promise<TelemetryPage>
     sum(filter: CostFilter, options: { by: readonly CostKey[]; on?: 'every' }): Promise<CostPage>
@@ -674,6 +679,8 @@ export const clipboard: Imports['clipboard'] = {
 
 export const mods: Imports['mods'] = {
   isLoaded: (name) => bound().mods.isLoaded(name),
+  list: (options) => bound().mods.list(options),
+  onChange: (listener) => bound().mods.onChange(listener),
 }
 
 export const provide: Imports['provide'] = (name, methods) => bound().provide(name, methods)
@@ -757,6 +764,7 @@ export function defineMod<State extends StateGroups = Record<never, never>, Name
 }
 
 export type { Matcher } from './utils/matcher.js'
+export type { ModRow } from './plugins.js'
 export type { Combo, Hotkey, HotkeyInit, Key } from './hotkeys.js'
 export type { AppViewInit, DrawnViewInit } from './ui/panes.js'
 export type { Resource, ResourceContents, ResourceInit, ResourceRead } from './ui/resources.js'

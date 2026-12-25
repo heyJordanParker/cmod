@@ -38,7 +38,7 @@ import { createToaster, type Failure, type ShownToast, type Toaster } from './to
 import { createRedraw, restMs, type Pace, type Redraw } from './redraw.js'
 import { toolCalls } from './tool-calls.js'
 import { createHotkeys } from './hotkeys.js'
-import { agentsInterface, boardInterface, createProviders, devicesInterface, filesInterface, sessionsInterface, telemetryInterface, type Registering, type SequencedChange } from './interfaces.js'
+import { agentsInterface, boardInterface, createProviders, devicesInterface, filesInterface, modsInterface, sessionsInterface, telemetryInterface, type Registering, type SequencedChange } from './interfaces.js'
 import { drawnParts, type DrawnParts, type Parts } from './parts.js'
 import { createWatches, type FilesWatcher } from './watches.js'
 import { createUi, openLink, partMethods, stalePress, styledAt, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
@@ -1044,6 +1044,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     return below
   })
   const servedTelemetry = () => provided.serveProvider(telemetryInterface) as InterfaceProvider<typeof telemetryInterface>
+  const servedMods = () => provided.serveProvider(modsInterface) as InterfaceProvider<typeof modsInterface>
   const imports: Imports = {
     sessions: client.sessions,
     commands: {
@@ -1154,6 +1155,11 @@ async function createMod<State extends object, Declared extends Options>(definit
     board: createModBoard({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
     mods: {
       isLoaded: async (name) => (await claude.cmod.call({ to: cmodPluginName, method: loadedMethod, input: { name } })) === true,
+      list: async (options) => servedMods().list(options?.folder ?? (await claude.session.root())),
+      onChange: (listener) => servedMods().onChange(() => {
+        bind(imports)
+        return listener()
+      }),
     },
     provide: (name, methods) => provided.provide(name, methods),
     providers: (name) => provided.providers(name) as never,

@@ -1,6 +1,6 @@
 import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { hotkeyCommand, storeFolder } from '@cmodjs/core/src/records.js'
-import type { BoundKey, Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
+import type { BoundKey, ModRow, Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
 import { readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isAdapterInstalled } from './adapters.js'
@@ -10,6 +10,8 @@ import { cmodArgv, isAlive } from './process.js'
 import { reachServe, waitForServe, withScript } from './script.js'
 
 export class NoHarness extends Error {}
+
+export const noHarness = `No harness is set up here. Install its cmod adapter with the harness's own plugin command.`
 
 export type HarnessClient = InterfaceProvider<'cmod/Harness'>
 
@@ -39,14 +41,18 @@ async function startedServe(name: string): Promise<void> {
 
 // A command asks cmod serve, which holds each adapter, as docker asks dockerd and dockerd asks its runtime. With
 // several adapters, `harness` names the one to ask, by the harness it answers for.
-export async function withHarness<Answer>(name: string, use: (harness: HarnessClient) => Promise<Answer>, harness?: string): Promise<Answer> {
+export function withHarness<Answer>(name: string, use: (harness: HarnessClient) => Promise<Answer>, harness?: string): Promise<Answer> {
+  return asking((asked) => askedOnce(name, (adapter) => (asked(), use(adapter)), harness))
+}
+
+async function asking<Answer>(ask: (asked: () => void) => Promise<Answer>): Promise<Answer> {
   for (let attempt = 1; ; attempt += 1) {
-    const asked = { isAsking: false }
+    const state = { isAsking: false }
     try {
-      return await askedOnce(name, (adapter) => ((asked.isAsking = true), use(adapter)), harness)
+      return await ask(() => void (state.isAsking = true))
     } catch (error) {
       // A cmod serve that restarts, as it does when the cmod plugin updates, drops a connection before the command asks anything, so it asks the next serve.
-      if (asked.isAsking || attempt >= serveRestarts) throw error
+      if (state.isAsking || attempt >= serveRestarts) throw error
     }
   }
 }
@@ -62,11 +68,23 @@ async function askedOnce<Answer>(name: string, use: (harness: HarnessClient) => 
       if (found !== undefined) return use(found.adapter)
       // An adapter installed here is still starting, and waiting brings it. With none installed, no wait does.
       if (!isAdapterInstalled() || performance.now() >= until) {
-        if (named.length === 0) throw new NoHarness(`No harness is set up here. Install its cmod adapter with the harness's own plugin command.`)
+        if (named.length === 0) throw new NoHarness(noHarness)
         throw new Error(`No adapter on this computer runs the harness ${harness}. It runs ${named.map((each) => each.harness).join(', ')}.`)
       }
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
+  })
+}
+
+export function modList(folder: string): Promise<readonly ModRow[]> {
+  return asking(async (asked) => {
+    await startedServe('cmod list')
+    return withScript('cmod list', folder, async (script) => {
+      const [mods] = await script.providers('cmod/Mods')
+      if (mods === undefined) throw new Error('cmod serve lists no mods, because it runs an older cmod. cmod update cmod updates it.')
+      asked()
+      return mods.list(folder)
+    })
   })
 }
 

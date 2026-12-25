@@ -8,7 +8,7 @@ import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessQuestion, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
-import type { Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
+import type { BoundKey, Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
 import type { Attributes, Request as ModelRequest } from '@cmodjs/core/src/telemetry.js'
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { readJson, writeAtomically } from './files.js'
@@ -36,6 +36,7 @@ export type Harness = {
   readExports(exports: readonly string[], part: string, options: Readonly<Record<string, unknown>>): Promise<unknown>
   plugins(folder?: { readonly path: string }): Promise<readonly Plugin[]>
   changePlugin(change: PluginChange): Promise<Plugin | null>
+  hotkeys(): Promise<readonly BoundKey[]>
 }
 
 export const exportFormat = 'cmod-export'
@@ -106,6 +107,7 @@ export function harnessThrough(call: (method: string, args: readonly unknown[], 
     readExports: (exports, part, options) => call('readExports', [exports, part, options]),
     plugins: (folder) => call('plugins', folder === undefined ? [] : [folder]) as Promise<readonly Plugin[]>,
     changePlugin: (change) => call('changePlugin', [change]) as Promise<Plugin | null>,
+    hotkeys: () => call('hotkeys', []) as Promise<readonly BoundKey[]>,
   }
 }
 

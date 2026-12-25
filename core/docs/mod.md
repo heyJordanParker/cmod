@@ -760,13 +760,30 @@ A commit costs every turn on its task since that session's commit before it. Com
 
 `onChange` runs its listener for each session whose requests changed, so an app that shows a sum asks for it again then, and never on a timer.
 
-## mods: the other mods that run
+## mods: the other mods
 
 ```ts
 mods.isLoaded(name: string): Promise<boolean>
+mods.list(options?: { folder?: string }): Promise<readonly ModRow[]>
+mods.onChange(listener: () => unknown): Subscription
 ```
 
-Answers whether a mod runs in this Claude Code process, so a mod calls another mod it does not list only when the person has it ([dependencies.md](dependencies.md#call-a-mod-only-when-it-runs-mods-isloaded)).
+`isLoaded` answers whether a mod runs in this Claude Code process, so a mod calls another mod it does not list only when the person has it ([dependencies.md](dependencies.md#call-a-mod-only-when-it-runs-mods-isloaded)).
+
+`list` answers every mod and plugin on the computer as `cmod list --json` prints them, as VS Code's `extensions.all` does. `folder` picks the project whose plugins it lists, and is this session's project when you leave it out. It answers at once with the list that stands, and `onChange` runs its listener once a new list stands.
+
+```ts
+for (const row of await mods.list()) if (row.buildError !== null) mod.toast.error(`${row.name} does not build: ${row.buildError}`)
+```
+
+- `name`: the plugin's id, such as `demo@market`, or the mod's name once it is removed.
+- `version` and `state`: the version, and the state in one line.
+- `isEnabled`, `isLinked`, `isRemoved`: whether it loads, whether it runs from a checkout, and whether it was removed with its uninstall step still to run.
+- `hotkeys`: each `{ name, title, combo, default }`, `combo` null while unbound.
+- `webApps`: each `{ program, url, reason }`, `reason` saying why `url` is null.
+- `changedAt`: when a linked checkout last changed, or null.
+- `buildError`, `needsCmod`, `uninstallError`: why a linked mod does not build, why it is off until `cmod update cmod` runs, and why its uninstall step failed, each null when nothing went wrong.
+- `folder`, `dataFolder`, `projectPath`, `services`, `stopped`, `unsatisfied`: as `cmod list --help` says.
 
 ## provide and providers: the mods that answer an interface
 

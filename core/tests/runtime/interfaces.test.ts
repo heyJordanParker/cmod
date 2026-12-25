@@ -7431,7 +7431,7 @@ test("cmod serve tells every listener of cmod/Store the part a writer stored, an
   await writer.client.request(methodName(storeInterface, 'changed'), ['plugins'])
 
   expect(await heard).toEqual({ part: 'plugins' })
-  await expect(writer.client.request(methodName(storeInterface, 'changed'), ['records'])).rejects.toThrow('cmod/Store.changed takes the part a writer stored: plugins, widgets, buildFailures, preferences, links, pluginsOff.')
+  await expect(writer.client.request(methodName(storeInterface, 'changed'), ['records'])).rejects.toThrow('cmod/Store.changed takes the part a writer stored: plugins, widgets, buildFailures, preferences, links, pluginsOff, mods.')
 })
 
 test("cmod serve tells a listener of cmod/Programs the program whose instance file changed, and lists itself as the provider", async () => {
