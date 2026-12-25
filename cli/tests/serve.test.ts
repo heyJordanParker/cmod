@@ -1119,6 +1119,16 @@ test("a mail file of the version before gets indexes, and keeps its mail, so a t
   ])
 })
 
+test('a short session id finds its agent also when mail.sqlite holds a session named by that short id alone', async () => {
+  const home = await temporaryHome()
+  const store = openStore(join(home, 'cmod.sqlite'))
+  const mail = openMail(join(home, 'mail.sqlite'), join(home, 'tasks'), sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined)).computer
+  mail.agentOf(SessionId.parse('abcdef12'))
+  const agent = mail.agentOf(SessionId.parse('abcdef12-2222-4333-8444-555555555555'))
+
+  expect(mail.agentOfShort('abcdef12')).toBe(agent)
+})
+
 test('the tasks that owe an answer are one row for each parent, which waits while one of its answers is undelivered, and else names when its last one was delivered', async () => {
   const home = await temporaryHome()
   const store = openStore(join(home, 'cmod.sqlite'))

@@ -36,6 +36,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A tool call no longer waits for cmod's hook after it. A session that lost its cmod plugin still takes its messages while it works, through a watch on one file. Under `claude -p` it takes them at the end of its turn.
 - cmod asks a mod before a tool call, or anything else it can change, only when one of its matchers fits. A mod that listens for `Bash` calls no longer adds a wait to every other tool call.
 - A mod's `ask` that no mod listens to no longer waits for cmod after the first one. A mod has to be built again on this release to get it.
+- A tag such as `@[person+<short id>]` reaches that session's agent, where it reached nobody and nothing said so. A tag in brackets that names nobody now fails, and names the tag.
 
 ## [35.4.0] - 2026-12-25
 

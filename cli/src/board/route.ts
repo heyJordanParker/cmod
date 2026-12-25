@@ -221,7 +221,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     return directory
   }
   let titlesLoaded: Promise<void> | undefined
-  const hasName = /(?<![\w@./-])@[a-z0-9]/i
+  const hasName = /(?<![\w@./-])@\[?[a-z0-9]/i
   const titlesReady = (): Promise<void> => {
     titlesLoaded ??= (sessions.loadTitles?.((sessions.agentsNewest?.() ?? []).map((known) => known.agent)) ?? Promise.resolve()).then(() => {
       held = undefined

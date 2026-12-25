@@ -708,16 +708,17 @@ test.concurrent('cmod board schedule edit changes the text and the repeat of a s
 test.concurrent('a mention reaches the session it names when the inbox holds a reader whose id no session has', async () => {
   const home = await servedFiles(await temporaryHome())
   await writeFiles(home, { '.local/share/cmod/inbox/person+d7522ce2 copium.jsonl': '{"type":"item.arrived","thread":"th_old","message":null,"reasons":["task"],"task":"assigned","at":"2026-12-17T10:26:09.555Z"}\n' })
+  const named = 'a1b2c3d4-0000-4000-8000-000000000001'
   const { stop } = await servedHome({}, home)
 
-  const posted = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'older' }, 'board', 'post', 'dev', 'Nine builds are past due, @[person+ended], and a @mention beside it.', '--json')
+  const posted = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'older' }, 'board', 'post', 'dev', `Nine builds are past due, @[person+${named}], and a @mention beside it.`, '--json')
   const id = (JSON.parse(posted.stdout) as { readonly id: string }).id
   stop()
   const store = openStore(join(home, '.local/share/cmod/cmod.sqlite'))
   const lines = store.open('board').all({ prefix: 'r/' }).map((document) => document.body)
   store.close()
 
-  expect(lines).toContainEqual(expect.objectContaining({ actor: 'person+ended', message: id, reasons: ['mention'] }))
+  expect(lines).toContainEqual(expect.objectContaining({ actor: `person+${named}`, message: id, reasons: ['mention'] }))
 })
 
 test.concurrent('mail to an ended headless session waits and wakes nothing, while mail to an ended session with a terminal still wakes it', async () => {
