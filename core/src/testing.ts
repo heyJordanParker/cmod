@@ -647,10 +647,17 @@ export function testMod<State extends object, Declared extends Options = Options
     if (event === 'cmod.call' && (input as EventInput<'cmod.call'>).to === name && fake.isInOwnToolCall()) return { deny: didNotAnswer(name) } as EventAnswer<N>
     const answer = await cmodPlugin.dispatch(event, input as EventInput<N>, (passed) => (isOwnRaise ? (claudeCodeRuns(event, passed, below) as Promise<EventAnswer<N>>) : fromCmodPlugin(event, input, () => lifecycle.route(event, passed, async (e) => (await claudeCodeRuns(event, e, below)) as EventAnswer<N>, signal))), signal)
     await fake.settle()
+    if (event === 'session.compact') await appendBoundary(input as EventInput<'session.compact'>, answer as EventAnswer<'session.compact'>)
     if (event === 'ui.render') checkKeys(answer as RenderElement, name, (input as EventInput<'ui.render'>).component)
     const called = input as EventInput<'cmod.call'> & { readonly caller?: string }
     if (event === 'cmod.call' && called.to === name && called.caller !== name && isObject(answer) && Object.hasOwn(answer, 'value')) return crossedPlugins((answer as { readonly value: unknown }).value) as EventAnswer<N>
     return answer
+  }
+
+  const appendBoundary = async ({ trigger, agentId }: EventInput<'session.compact'>, { skip }: EventAnswer<'session.compact'>) => {
+    if (trigger === 'precompute' || skip !== undefined) return
+    await route('session.append', { message: { type: 'system', name: 'compact_boundary', content: [] }, uuid: crypto.randomUUID(), door: 'notice', origin: { kind: 'engine' }, ...(agentId === undefined ? {} : { agentId }) }, undefined)
+    await fake.settle()
   }
 
   const crossedPlugins = (value: unknown): EventAnswer<'cmod.call'> => (uncloneableIn(value, 'the answer') === undefined ? { value: structuredClone(value) } : { deny: didNotAnswer(name) })

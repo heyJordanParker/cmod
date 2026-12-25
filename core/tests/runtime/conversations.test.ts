@@ -5,7 +5,7 @@ import { installRetryMs } from '../../src/runtime/dependencies.js'
 import { deviceWaitMs } from '../../src/runtime/deadline.js'
 import { inDispatch } from '../../src/testing/dispatch.js'
 import type { Args, Caught, Frozen } from 'claude-code'
-import { defineMod, notInstalled, sessions, type Mod, type ModDefinition, type Subscription } from '../../src/mod.js'
+import { defineMod, notInstalled, sessions, type Mod, type ModDefinition, type Subscription, type Turn } from '../../src/mod.js'
 import type { CurrentSession } from '../../src/session/session.js'
 import { claudeCodeHarness, coreVersion, sessionMetadataOf, sessionMetadataText } from '../../src/records.js'
 import { MailId, ProcessId, SessionId } from '../../src/ids.js'
@@ -1587,7 +1587,9 @@ test("one compaction of a task moves its context once, and one of the session mo
   await router.dispatch('agent.spawn', { description: 'Find the pane', subagentType: 'Explore', tool_use_id: 'toolu_1' } as never, async () => ({ agentId: 'task-1', model: 'claude-haiku' }))
 
   await router.dispatch('session.compact', { trigger: 'auto', agentId: 'task-1' } as never, async () => ({}) as never)
+  await router.dispatch('session.append', { message: { type: 'system', name: 'compact_boundary', content: [] }, uuid: 'boundary-1', door: 'notice', origin: { kind: 'engine' }, agentId: 'task-1' } as never, async (e) => e as never)
   await router.dispatch('session.compact', { trigger: 'auto' } as never, async () => ({}) as never)
+  await router.dispatch('session.append', { message: { type: 'system', name: 'compact_boundary', content: [] }, uuid: 'boundary-2', door: 'notice', origin: { kind: 'engine' } } as never, async (e) => e as never)
   await router.dispatch('session.compact', { trigger: 'manual' } as never, async () => ({ skip: 'A hook kept the conversation' }))
   await router.dispatch('session.compact', { trigger: 'precompute' } as never, async () => ({}) as never)
   await router.dispatch('classic.SessionStart', { session_id: 'mine', source: 'compact' } as never, passed)
@@ -1610,6 +1612,7 @@ test("a compaction a mod's summary answers, where no model runs, still moves the
   const compacted = await router.dispatch('session.compact', { trigger: 'manual', messages: [] } as never, async () => {
     throw new Error('Claude Code compacted although a mod answered with its summary')
   })
+  await router.dispatch('session.append', { message: { type: 'system', name: 'compact_boundary', content: [] }, uuid: 'boundary-1', door: 'notice', origin: { kind: 'engine' } } as never, async (e) => e as never)
   await fake.settle()
 
   expect(compacted).toEqual({ messages: [{ role: 'user', text: 'The tree pane is drawn in src/tree.tsx.', toolUses: [] }] } as never)
@@ -4324,4 +4327,63 @@ test("a stop of a subagent's turn names the subagent to the harness", async () =
   await plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'abort', input: null, task: 'agent-1' }, caller: 'demo' })
 
   expect(asked).toEqual([{ task: 'agent-1' }])
+})
+
+const compacting = async () => {
+  const ended: number[] = []
+  const tested = testMod(defineMod({ name: 'cmod', setup: () => void sessions.current.onContextEnd(({ number }) => void ended.push(number)) }))
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  const summary = { role: 'user' as const, text: 'The summary.', toolUses: [] }
+  let compactions = 0
+  const compact = async (agentId?: string, answered: object = { messages: [summary] }) => {
+    await claudeCodeOf(tested).fire('session.compact', { trigger: 'auto', messages: [], ...(agentId === undefined ? {} : { agentId }) } as never, answered as never)
+    await tested.settle()
+    if (!('skip' in answered)) await prompt(`Summary ${(compactions += 1)}`, agentId)
+  }
+  const prompts = async (turns: readonly Turn[]) => turns.map((turn) => turn.prompt.text)
+  const prompt = async (text: string, agentId?: string) => {
+    const appended = { message: { type: 'user', content: [{ type: 'text', text }] }, uuid: text.replaceAll(' ', '-'), door: 'prompt', origin: { kind: 'human' }, ...(agentId === undefined ? {} : { agentId }) }
+    await claudeCodeOf(tested).fire('session.append', appended as never, appended as never)
+    await tested.settle()
+  }
+  return { tested, ended, compact, prompt, prompts }
+}
+
+test('a running session that compacts twice is two contexts further, holds the turns since the last one, and each end of a context is heard once', async () => {
+  const { ended, compact, prompt, prompts } = await compacting()
+
+  await prompt('Plan it')
+  await compact()
+  await prompt('Build it')
+  await compact()
+  await prompt('Ship it')
+  const context = await sessions.current.context()
+
+  expect(context.number).toBe(3)
+  expect(await prompts(await context.turns())).toEqual(['Ship it'])
+  expect(ended).toEqual([1, 2])
+})
+
+test("a subagent that compacts twice moves its own context twice and the session's not at all", async () => {
+  const { tested, compact, prompt } = await compacting()
+  await prompt('Plan it')
+  await claudeCodeOf(tested).fire('agent.spawn', { description: 'Read the logs', subagentType: 'Explore', prompt: 'Read the logs.', tool_use_id: 'toolu_1' } as never, { agentId: 'a1' } as never)
+  await prompt('Read the logs.', 'a1')
+
+  await compact('a1')
+  await compact('a1')
+  const [task] = await sessions.current.subagents()
+
+  expect((await task!.owner.context()).number).toBe(3)
+  expect((await sessions.current.context()).number).toBe(1)
+})
+
+test('a refused compaction moves no context', async () => {
+  const { ended, compact, prompt } = await compacting()
+
+  await prompt('Plan it')
+  await compact(undefined, { skip: 'Keep the findings' })
+
+  expect((await sessions.current.context()).number).toBe(1)
+  expect(ended).toEqual([])
 })
