@@ -40,11 +40,11 @@ none
 
 ## Current state
 
-`mods.pendingSteps` names the open steps to any mod, and `mods.finishSteps` opens the first one, in cmod's Sidebar only.
+`mods.pendingSteps` names the steps a mod still has to finish. `mods.finishSteps` asks the first one again, in cmod's Sidebar only, and answers the view it stands in. No release has either yet.
 
 ## Solution
 
-The cmod plugin passes on what a mod asks, and hands the step's drawing to the mod that draws the screens. The mods with steps change nothing and need no new build, because they still talk to the cmod plugin.
+The cmod plugin holds which mods ask a step right now. Any mod reads that, hears each change of it, and draws the step from its owner's drawing. `finishSteps` only makes a mod ask again, and the step then shows as any other. The mods with steps change nothing and need no new build, because they still talk to the cmod plugin.
 
 ## User's perspective
 
@@ -62,14 +62,17 @@ No `UX.md` changes. Where the step stands and what surrounds it belong to cmod-c
 a mod with a step          the cmod plugin             the mod that draws the screens
 installer, Settings button
   | opens, changes, closes
-  +----------------------->  + passes it on  -------->  mods.onAsk
-                             + mods.drawStep  <--------  asks for the drawing
+  +----------------------->  + holds what is open <--- mods.openSteps
+                             + tells a change ------->  mods.onAsk
+                             + mods.drawStep <--------  asks for the drawing
   <---- draw, press -------  as today
 ```
 
 - **Installed mods work as they are.** Each bundles its own copy of the library, and what it sends and answers stays the same.
-- **A press answers with what it changed.** Claude Code skips a call back into a mod while that mod's own call runs, as a run on 2.1.358 showed. So the cmod plugin never calls the screen from inside the screen's own press. The answer of the press carries the change, and the library raises `onAsk` from it.
-- **Until cmod's screens go**, cmod draws the step and opens Settings as today, and tells listeners too. The screen reads `cmod:screens` once, as it already plans to, and does nothing while that says cmod draws.
+- **What is open has one source,** the cmod plugin's list of the mods that ask now. A screen that starts after a step opened, or after a reload, subscribes with `onAsk` and then reads `openSteps`, as a client of Kubernetes watches and lists. A mod that is loaded again asks its step again, as today, so the list is whole after a reload.
+- **There is one way to show a step.** A step a mod asks at its start, one from "Continue" or "Finish", and one from `finishSteps` all enter that list, and the screen draws each with `drawStep`. `finishSteps` answers no view any more. cmod's own Settings, its one caller, never used that answer.
+- **A press answers with what it changed.** Claude Code skips a call back into a mod while that mod's own call runs, as a run on 2.1.358 showed. So the cmod plugin never calls the screen from inside the screen's own press. The answer of the press carries the change, and the library raises `onAsk` from it. `finishSteps` and `closeStep` do the same.
+- **Until cmod's screens go**, cmod draws the step and opens Settings as today, and tells listeners too. The screen reads `cmod:screens` once, as it already plans to, and does nothing while that says cmod draws. cmod's Sidebar reads the same list.
 - **With nobody listening** and no screens of cmod, the mod's "Finish setting up" notice stays, and its Continue asks again.
 - **Load:** one call to each listener when a step opens, changes, or closes, or a mod asks for Settings. No draw of a step goes through `cmod serve`.
 
@@ -132,7 +135,9 @@ Every other call stays.
     list(options?: { folder?: string }): Promise<readonly ModRow[]>
     onChange(listener: () => unknown): Subscription
     pendingSteps(name: string): Promise<readonly string[]>
-    finishSteps(name: string): Promise<{ view: string } | null>
+-   finishSteps(name: string): Promise<{ view: string } | null>
++   finishSteps(name: string): Promise<void>
++   openSteps(): Promise<readonly string[]>
 +   onAsk(listener: (asked: ModAsk) => unknown): Subscription
 +   drawStep(name: string, props: ViewProps<undefined>): Promise<JSX.Element>
 +   closeStep(name: string): Promise<void>
@@ -144,6 +149,8 @@ type ModAsk =
   | { readonly mod: string; readonly asks: 'step'; readonly is: 'opened' | 'changed' | 'closed' }
 ```
 
+- `openSteps` names each mod whose step is open now.
+- `finishSteps` makes that mod ask its first unfinished step, for "Finish setup" in Settings. With none left, nothing opens.
 - `onAsk` hears each request of any mod in this session. After `opened` or `changed`, the screen draws the step again.
 - `drawStep` answers the open step of that mod, for the screen to place in a view of its own. Its buttons and fields run in the mod that owns the step. With no step open it answers the line the library shows today, "<mod> needs nothing from you now."
 - `closeStep` says the person closed the view, which counts as "Not now", as closing the tab does today.
@@ -176,7 +183,7 @@ VS Code's workbench, until its screens go.
 
 ### API
 
-No call a person or another project types changes. The three calls above reach it inside the session.
+No call a person or another project types changes. The calls above reach it inside the session.
 
 ### Depends on
 
@@ -194,9 +201,9 @@ The place of a step and of Settings belongs to the mod that draws the screens. T
 ## Plan
 
 1. The tests below, red first.
-2. `onAsk`, `drawStep`, and `closeStep` in the library, and the cmod plugin's side of them.
+2. `openSteps`, `onAsk`, `drawStep`, and `closeStep` in the library, and `finishSteps` without its view, and the cmod plugin's side of them.
 3. A probe mod that draws the screens, in a real session with a build of cmod that draws nothing.
-4. After the release, cmod-claude-code uses the three calls in its Settings.
+4. After the release, cmod-claude-code uses these calls in its Settings.
 
 ## Verification
 
@@ -204,11 +211,13 @@ Each red first, in `core/tests` and the plugin's `tests/mod.test.ts`:
 
 - A mod with one step opens it at its start. Another mod hears `opened`, draws it with `drawStep`, presses Next while `isDone` answers false, and draws "Finish <title> first." It presses again once `isDone` answers true, and hears `closed`.
 - The same with a mod built on the library of 35.4.0.
+- A mod that starts after the step opened reads its owner in `openSteps`, and draws it. After every mod is loaded again, it reads the same.
+- `finishSteps` after "Not now" puts the mod back in `openSteps`, and its caller hears `opened`.
 - `closeStep` counts as "Not now", and the "Needs one more step" notice comes.
 - The Settings button of an "Installed" notice gives `{ asks: 'settings' }` with that mod's name.
 - With cmod's screens on, a step opens in cmod's Sidebar as today.
 
-In a real session, with a build of cmod that draws nothing and a probe mod that draws the screens: the step of a test mod is finished by its buttons and a typed field, and the Settings button reaches the probe.
+In a real session, with a build of cmod that draws nothing and a probe mod that draws the screens: the step of a test mod is finished by its buttons and a typed field, also when the probe starts last and after `/reload-plugins`, and the Settings button reaches the probe.
 
 ## Done when
 
@@ -217,4 +226,5 @@ In a real session, with a build of cmod that draws nothing and a probe mod that 
 
 ## Revisions
 
+- 2: a screen reads what is open from one list, and `finishSteps` makes a mod ask and shows nothing itself. Revision 1 named neither.
 - 1: the first.
