@@ -7,8 +7,9 @@ import { HarnessId, nativeOf, SessionId } from '@cmodjs/core/src/ids.js'
 import { releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { SessionEnd } from '@cmodjs/core/src/session/session.js'
-import { markLost, releaseIdle, restartLost, rewriteLost, unreachedGraceMs, watchUnreached, type ReleaseWatch, type RestartWatch } from '../src/serve.js'
-import type { Launch } from '../src/session-records.js'
+import { markLost, releaseIdle, restartLost, rewriteLost, unreachedGraceMs, watchUnreached, openMail, type ReleaseWatch, type RestartWatch } from '../src/serve.js'
+import { openStore } from '../src/database.js'
+import { sessionRecords, sessionsDatabase, type Launch } from '../src/session-records.js'
 import type { Running } from '../src/running.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { bunClock } from '@cmodjs/core/src/runtime/bun.js'
@@ -227,6 +228,102 @@ test.concurrent("cmod sessions release records the end reason release with the c
 
   expect(before).toEqual({ endReason: null, endedBy: null, exitCode: null, exitSignal: null })
   expect(after).toEqual({ endReason: 'release', endedBy: 'sessions', exitCode: null, exitSignal: null })
+})
+
+async function startedSessions() {
+  const { home } = await ownedHome()
+  const socket = join(home, '.local/share/cmod/serve.sock')
+  const asked: string[] = []
+  const ends = new Map<string, () => void>()
+  const askedToEnd = (session: string) => new Promise<void>((resolve) => (asked.includes(session) ? resolve() : ends.set(session, resolve)))
+  const plugins: ReturnType<typeof connectRpc>[] = []
+  const pluginOf = async (session: string) => {
+    const plugin = connectRpc({
+      call: async (path, init) => {
+        const answer = await fetch(`http://localhost${path}`, { method: init.method, ...(init.body === undefined ? {} : { body: init.body, headers: { 'content-type': 'application/json' } }), unix: socket } as RequestInit)
+        return { status: answer.status, text: await answer.text() }
+      },
+      handle: async (_method, params) => {
+        if ((params as { readonly action?: string }).action !== 'end') return null
+        asked.push(session)
+        ends.get(session)?.()
+        return null
+      },
+      clock: stoppedClock,
+    })
+    plugins.push(plugin)
+    await plugin.request('$/registerSession', { session, project: home, cwd: join(home, 'work') })
+    return plugin
+  }
+  const store = openStore(join(home, 'test.sqlite'))
+  const mail = openMail(join(home, '.local/share/cmod/mail.sqlite'), join(home, 'tasks'), sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined)).computer
+  const starts = (parent: string, child: string) => mail.keepTask({ child: SessionId.parse(child), parent: SessionId.parse(parent), title: child, openedAt: new Date().toISOString() })
+  // Resolves once the check holds, looking again at each change to whether the session runs.
+  const until = async (session: string, holds: () => Promise<boolean>) => {
+    const changes = await serveChanges(home).listen('cmod/Sessions', { session, part: 'running' })
+    const check = async (): Promise<void> => {
+      if (await holds()) return
+      await changes()
+      return check()
+    }
+    return check()
+  }
+  const stopped = (session: string) => until(session, async () => !existsSync(join(home, `.local/share/cmod/harness-fake/${session}.json`)))
+  const end = (session: string) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: session }, 'sessions', 'end', session)
+  const pausedWith = async (session: string) => (await mail.tasks({ child: SessionId.parse(session) }))[0]?.pausedWith
+  return { home, mail, asked, askedToEnd, until, pluginOf, starts, stopped, end, pausedWith, close: () => Promise.all(plugins.map((plugin) => plugin.close())) }
+}
+
+test.concurrent('a session started by one that ends works on through its turn and its background command, and then ends with the reason release, as the ones it started do after it', async () => {
+  const { home, asked, askedToEnd, pluginOf, starts, stopped, end, pausedWith, close } = await startedSessions()
+  await pluginOf('planner')
+  const owned = await pluginOf('owned')
+  await pluginOf('deeper')
+  await owned.request('$/status', { session: 'owned', status: 'busy' })
+  await starts('planner', 'owned')
+  await starts('owned', 'deeper')
+
+  await end('planner')
+  const inTurn = [existsSync(ownedFile(home)), [...asked]]
+  await fakeSession(home, 'owned', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
+  await owned.request('$/status', { session: 'owned', status: 'idle', hasBackgroundWork: true })
+  await cmod(home, 'sessions', 'list', '--running', '--json')
+  const inBackground = existsSync(ownedFile(home))
+  await owned.request('$/status', { session: 'owned', status: 'idle', hasBackgroundWork: false })
+  await stopped('owned')
+  await askedToEnd('deeper')
+  await close()
+
+  expect({ inTurn, inBackground }).toEqual({ inTurn: [true, ['planner']], inBackground: true })
+  expect(endOf(home, 'owned')).toEqual({ endReason: 'release', endedBy: 'sessions', exitCode: null, exitSignal: null })
+  expect([await pausedWith('owned'), await pausedWith('deeper')]).toEqual([SessionId.parse('planner'), SessionId.parse('owned')])
+})
+
+test.concurrent('a session started by one that ends never stops when its starter comes back while it still works', async () => {
+  const { home, mail, until, pluginOf, starts, stopped, end, close } = await startedSessions()
+  await fakeSession(home, 'other', { status: 'running', startedAt: new Date(Date.now() - 5_000).toISOString() })
+  await pluginOf('planner')
+  await pluginOf('lead')
+  const owned = await pluginOf('owned')
+  const other = await pluginOf('other')
+  await owned.request('$/status', { session: 'owned', status: 'busy' })
+  await other.request('$/status', { session: 'other', status: 'busy' })
+  await starts('planner', 'owned')
+  await starts('lead', 'other')
+  await end('planner')
+  await end('lead')
+
+  const resumed = until('owned', async () => (await mail.keptSessions(SessionId.parse('owned')))[0]?.pausedWith === undefined)
+  await pluginOf('planner')
+  await resumed
+  await fakeSession(home, 'owned', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
+  await owned.request('$/status', { session: 'owned', status: 'idle' })
+  await fakeSession(home, 'other', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
+  await other.request('$/status', { session: 'other', status: 'idle' })
+  await stopped('other')
+  await close()
+
+  expect({ owned: existsSync(ownedFile(home)), end: endOf(home, 'owned') }).toEqual({ owned: true, end: { endReason: null, endedBy: null, exitCode: null, exitSignal: null } })
 })
 
 test.concurrent('cmod sessions release stops every copy of a session Claude Code runs in two processes with SIGTERM, never only the first', async () => {

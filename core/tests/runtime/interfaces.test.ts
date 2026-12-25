@@ -66,6 +66,8 @@ const noSessions: Computer = {
   restart: (session) => Promise.reject(new Error(`No session ${session} on this computer.`)),
   open: () => Promise.reject(new Error('no session')),
   release: () => Promise.reject(new Error('no session')),
+  restWithStarter: () => Promise.reject(new Error('no session')),
+  restsWith: () => undefined,
   keepMarks: () => Promise.reject(new Error('no session')),
   choose: () => Promise.reject(new Error('no session')),
   repository: async () => null,
@@ -3822,6 +3824,48 @@ test('ending a parent ends the sessions of its answered tasks on this computer a
   await app.close()
   await planner.plugin.close()
   await local.plugin.close()
+  await remote.plugin.close()
+  await devices.close()
+})
+
+test('ending a parent leaves each task that works to a release, on this computer and on a linked device, and pauses it, and one that registers again while it is owed stays paused', async () => {
+  const rests: unknown[] = []
+  const resting = new Map<string, SessionId>()
+  const rest = async (session: SessionId, end: { readonly reason: string }, starter: SessionId) => {
+    rests.push([session, end.reason, starter])
+    resting.set(session, starter)
+  }
+  const listed = async () => ({ process: { pid: 1, startedAt: '2026-11-20T10:00:00.000Z' } })
+  const devices = linkedDevices(
+    { ...noSessions, restWithStarter: rest, status: listed, session: (id: string) => (id === 'remote' ? { ...sessionNamed('remote', true), device: devboxDevice } : undefined), start: startsEach('remote') } as never,
+    { ...noSessions, restWithStarter: rest, status: listed, restsWith: (session: SessionId) => resting.get(session), session: (id: string) => (['planner', 'local'].includes(id) ? sessionNamed(id, true) : undefined), start: startsEach('local') } as never,
+  )
+  const planner = heldBy(devices.mac.fetch, 'planner')
+  await planner.hold(true)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const local = heldBy(devices.mac.fetch, 'local')
+  const remote = heldBy(devices.devbox.fetch, 'remote')
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Build', 'planner'))
+  await local.hold(true)
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  await remote.hold(true)
+  await local.plugin.request('$/status', { session: 'local', status: 'busy' })
+  await remote.plugin.request('$/status', { session: 'remote', status: 'busy' })
+
+  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+  const again = heldBy(devices.mac.fetch, 'local')
+  await again.hold(true)
+  await again.plugin.request('$/status', { session: 'local', status: 'busy' })
+
+  expect([local.acted, remote.acted]).toEqual([[], []])
+  expect(rests).toEqual([['local', 'release', 'planner'], ['remote', 'release', 'planner']])
+  expect((await devices.mac.computer.tasks({ parent: SessionId.parse('planner') })).map((task) => `${task.child} ${task.pausedWith}`)).toEqual(['local planner', 'remote planner'])
+  expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  await again.plugin.close()
   await remote.plugin.close()
   await devices.close()
 })
