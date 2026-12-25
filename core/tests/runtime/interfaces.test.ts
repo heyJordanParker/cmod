@@ -6321,6 +6321,35 @@ test("cmod serve notes each act it refuses because the session's record says it 
   serve.close()
 })
 
+const openOfMoved = async (holder: ((id: string) => Promise<unknown>) | undefined) => {
+  const opens = opening()
+  const { serve, connect, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ranOn: () => ({ id: DeviceId.parse('33333333-3333-3333-3333-333333333333'), name: 'macbook' }), session: (id) => sessionNamed(id, false), open: opens.open('mac') } })
+  const program = holder === undefined ? undefined : connect('anyhost', { mod: 'anyhost', program: 'sessions' })
+  program?.served.provide('cmod/Sessions', { session: holder ?? (() => null) })
+  await program?.client.request('$/providers', { interface: 'cmod/Sessions' })
+  const { app } = appOn(fetch)
+  const answer = await app.request(methodName(sessionsInterface, 'open'), ['moved']).then(() => 'opened', (error: unknown) => (error as Error).message)
+  await app.close()
+  await program?.client.close()
+  serve.close()
+  return { answer, opened: opens.opened }
+}
+
+const ownedOn = (device: string) => async (id: string) => ({ ...sessionNamed(id, false), device: { id: device, name: device } })
+
+test('a session whose record names another computer opens here once the program that moves sessions says this computer holds it', async () => {
+  const moved = await openOfMoved(ownedOn('mac-id'))
+
+  expect(moved).toEqual({ answer: 'opened', opened: [['mac', 'moved', undefined]] })
+})
+
+test('a session whose record names another computer stays refused while the program that moves sessions says another one holds it, cannot say, or does not run', async () => {
+  const answers = await Promise.all([ownedOn('macbook'), () => Promise.reject(new Error('anyhost has not reached R2 since it woke.')), undefined].map(openOfMoved))
+
+  const refused = { answer: 'Session moved runs on macbook, so this computer takes no open for it.', opened: [] }
+  expect(answers).toEqual([refused, refused, refused])
+})
+
 test("mail to an ended session whose files are on this computer resumes it here, and never reaches another program on this computer that also lists it", async () => {
   const resumed: unknown[] = []
   const sentThere: unknown[] = []

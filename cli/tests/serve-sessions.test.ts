@@ -5,12 +5,13 @@ import { copyFile, mkdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
 import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
-import { SessionId } from '@cmodjs/core/src/ids.js'
+import { DeviceId, SessionId } from '@cmodjs/core/src/ids.js'
 import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { cmodBinary } from './cmod-binary.js'
-import { cmod, cmodWith, startCmodWith, environment, spawned, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
+import { cmod, cmodWith, startCmod, startCmodWith, environment, spawned, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
+import { coreSource } from './interfaces-kit.js'
 import { clients, programPids, programServedHome, runningProgram, project, servedFiles, servedHome, closeClients } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -355,4 +356,40 @@ test("cmod serve answers cmod board inbox of 5 copies starting at once, each dec
   expect(read).toMatchObject({ unread: 1 })
   expect(printed.map(({ stdout }) => (JSON.parse(stdout) as { unread: number }).unread)).toEqual([1, 2, 3, 4, 5])
   expect(printed.map(({ stderr }) => stderr)).toEqual(['', '', '', '', ''])
+})
+
+test('a session moved here opens once the program that moves sessions says this computer holds it, and the start writes this computer into its record', async () => {
+  const { home, endPrograms } = await programServedHome()
+  const here = (JSON.parse((await cmod(home, 'device', '--json')).stdout) as { readonly id: string }).id
+  await writeFiles(home, {
+    'holder.ts': `import { connect } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+provide('cmod/Sessions', { session: (id) => ({ id, device: { id: '${here}', name: 'studio' } }) })
+`,
+    'bin/holder': `#!/bin/sh\nexec "${process.execPath}" "$HOME/holder.ts"\n`,
+  })
+  const { client, act, stopped } = await servedHome({}, home)
+  const holder = startCmod(home, 'program', 'anyhost', '--no-wait', '--', 'holder')
+  await holder.firstLine()
+  const macbook = { id: DeviceId.parse('33333333-3333-3333-3333-333333333333'), name: 'macbook' }
+  const database = openStore(':memory:').create({ name: sessionsDatabase, isReplicated: true })
+  const there = sessionRecords(database, macbook)
+  const moved = SessionId.parse('ended')
+  const replicate = () => client.request('cmod/Database.bulkDocs', [sessionsDatabase, database.bulkGet([{ id: moved, revision: database.get(moved)!.revision }])])
+  there.claimLaunch(moved, { harness: 'claude-code', cwd: project(home) }, () => false)
+  there.launched(moved, { pid: 1 })
+  there.ran(moved, macbook, project(home))
+  there.stopAsked(moved, { reason: 'end' })
+  there.endLaunch(moved)
+  await replicate()
+
+  await act('open', moved)
+  const record = await client.request<{ readonly body: { readonly device?: { readonly id: string } } }>('cmod/Database.get', [sessionsDatabase, moved])
+  holder.child.kill()
+  await holder.done
+  await stopped()
+  await endPrograms()
+
+  expect(record.body.device?.id).toBe(here)
 })

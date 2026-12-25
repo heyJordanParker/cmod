@@ -1349,7 +1349,8 @@ export function routeSessions({
     if (action === 'update' && isObject(input) && ['pinned', 'resting', 'repositoryUrl', 'parent', 'profile', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
     if (action === 'open' || action === 'release') {
       const runner = await runnerElsewhere(session)
-      if (runner !== undefined) throw await refusedOn(session, action, runner, context, `so this computer takes no ${action} for it`)
+      // A session that moved here is named on the computer it left until it starts here.
+      if (runner !== undefined && (action === 'release' || (await ownerHolds(session)) !== true)) throw await refusedOn(session, action, runner, context, `so this computer takes no ${action} for it`)
       if (action === 'release') return computer.release(session, endOf('release', callerOf(context)))
       return restoreSession(session, context, true)
     }
@@ -2058,7 +2059,7 @@ export function routeSessions({
         const found = await findSession((method, args) => providers.call({ interface: sessionsInterface, method, args, ...other }), session)
         if (found !== undefined) return found.device === undefined ? 'unknown' : found.device.id === (await device()).id
       } catch (error) {
-        report(new Error(`cmod could not ask ${other.mod} which computer holds session ${session}, so its Board schedules wait: ${messageOf(error)}`))
+        report(new Error(`cmod could not ask ${other.mod} which computer holds session ${session}: ${messageOf(error)}`))
         return 'unknown'
       }
     }
