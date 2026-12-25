@@ -1,9 +1,10 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, watch, writeFileSync } from 'node:fs'
-import { mkdir, rename } from 'node:fs/promises'
+import { mkdir, open, rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
+import { capture } from '../src/process.js'
 import { openMail } from '../src/serve.js'
 import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
@@ -51,6 +52,39 @@ test.concurrent('a running cmod serve exits 0 once cmod/Store tells that the plu
 
   expect(exitCode).toBe(0)
   expect(stderr).toMatch(/cmod serve: \S+ exits, because this computer holds cmod 0\.1\.0\n/)
+})
+
+test.concurrent('a cmod serve that exits while its harness still lists the plugins answers the change that waits for the list and exits clean, so a slow harness leaves no socket behind', async () => {
+  const { home, client, stop, exited } = await servedHome()
+  await client.request('cmod/Mods.list', [home])
+  await capture(['mkfifo', join(home, 'plugins-held')])
+  const held = open(join(home, 'plugins-held'), 'w')
+  const changed = client.request('cmod/Store.changed', ['plugins'])
+  const pipe = await held
+
+  stop()
+
+  expect(await changed).toBe(null)
+  const { exitCode, stderr } = await exited
+  expect([exitCode, existsSync(join(home, '.local/share/cmod/serve.sock'))]).toEqual([0, false])
+  expect(withoutExitLine(stderr)).toBe('')
+  await pipe.close()
+})
+
+test.concurrent("a cmod serve that exits ends a program holder's wait for its program to provide, so the holder asks the next cmod serve and this one exits clean", async () => {
+  const { home, client, stop, exited } = await servedHome()
+  const waiting = client.request('$/provider', { mod: 'demo', program: 'demo-server' }).then(
+    () => 'provided',
+    (error: unknown) => (error as Error).message,
+  )
+  await client.request('cmod/Mods.list', [home])
+
+  stop()
+
+  expect(await waiting).toBe('cmod serve is exiting. Ask again.')
+  const { exitCode, stderr } = await exited
+  expect([exitCode, existsSync(join(home, '.local/share/cmod/serve.sock'))]).toEqual([0, false])
+  expect(withoutExitLine(stderr)).toBe('')
 })
 
 test.concurrent("cmod serve keeps a program's database on this device: a write is read back, a stale write is refused, and listeners hear each change", async () => {

@@ -1189,12 +1189,21 @@ export function routeSessions({
     return held.filter((each) => Sequence.countOf(each.sequence) > since)
   }
 
+  const exit = new AbortController()
+  const unlessExiting = (listed: Promise<void> | undefined) =>
+    new Promise<null>((resolve, reject) => {
+      const answer = () => resolve(null)
+      if (listed === undefined || exit.signal.aborted) answer()
+      else exit.signal.addEventListener('abort', answer, { once: true })
+      void listed?.then(answer, reject).finally(() => exit.signal.removeEventListener('abort', answer))
+    })
+
   const store: Implementation = {
     changed: (part: unknown) => {
       if (!(storeParts as readonly unknown[]).includes(part)) throw new RpcError(rpcCodes.invalidParams, `${storeInterface}.changed takes the part a writer stored: ${storeParts.join(', ')}.`)
       const listed = mods?.changed(part as StorePart)
       interfaces.emit(storeInterface, 'Change', { part: part as StorePart } satisfies StoreChange)
-      return listed?.then(() => null) ?? null
+      return unlessExiting(listed)
     },
   }
 
@@ -1203,8 +1212,7 @@ export function routeSessions({
       if (typeof mod !== 'string' || typeof program !== 'string') throw new RpcError(rpcCodes.invalidParams, `${programsInterface}.changed takes the mod and the program whose instance file changed.`)
       interfaces.emit(programsInterface, 'Change', { mod, program } satisfies ProgramsChange)
       await providers.programChanged(mod, program)
-      await mods?.changed('mods')
-      return null
+      return unlessExiting(mods?.changed('mods'))
     },
   }
 
@@ -3433,7 +3441,7 @@ export function routeSessions({
     return called === undefined ? signed : { ...called, args: signed }
   }
 
-  const providers = routeProviders({ now, isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => ownHandler(connection), device, report, after, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
+  const providers = routeProviders({ now, exiting: exit.signal, isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => ownHandler(connection), device, report, after, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
 
   const routes = rpcRoutes({
     handle: (connection) => {
@@ -3462,7 +3470,14 @@ export function routeSessions({
   })
 
   return {
-    routes: { ...routes, route: (request) => (request.path.startsWith(forwardPath) ? forwarded(request) : routes.route(request)) },
+    routes: {
+      ...routes,
+      route: (request) => (request.path.startsWith(forwardPath) ? forwarded(request) : routes.route(request)),
+      drain() {
+        exit.abort(new RpcError(rpcCodes.closed, 'cmod serve is exiting. Ask again.'))
+        return routes.drain()
+      },
+    },
     interfaces,
     providers,
     registeredSession,
@@ -3718,9 +3733,11 @@ export function routeProviders({
   programs,
   after,
   now,
+  exiting,
   changed: toldChanged,
 }: {
   readonly now: () => number
+  readonly exiting: AbortSignal
   readonly after: ModSession['clock']['after']
   readonly isOwn: (name: string) => boolean
   readonly listsSelf: (name: string) => boolean
@@ -4203,7 +4220,8 @@ export function routeProviders({
     }
   }
 
-  const provider = async (params: unknown, signal: AbortSignal): Promise<ProviderIdentity> => {
+  const provider = async (params: unknown, asked: AbortSignal): Promise<ProviderIdentity> => {
+    const signal = AbortSignal.any([asked, exiting])
     if (!isObject(params) || (params['interface'] !== undefined && typeof params['interface'] !== 'string') || typeof params['mod'] !== 'string' || typeof params['program'] !== 'string') throw new RpcError(rpcCodes.invalidParams, `${providerActs.provider} takes { interface, mod, program }, or { mod, program } for any interface.`)
     const elsewhere = isObject(params['device']) && DeviceId.is(params['device']['id']) && params['device']['id'] !== (await device()).id ? { id: params['device']['id'], name: String(params['device']['name'] ?? params['device']['id']) } : undefined
     if (elsewhere !== undefined) {
