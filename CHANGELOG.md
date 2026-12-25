@@ -22,6 +22,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- cmod serve no longer stops for seconds each time a Board write from another of your computers arrives late. It read the whole Board again, about once a minute on a busy Board.
 - A question you answered in a direct message now shows as answered in your inbox. Before, it stayed unanswered.
 - An agent you start by messaging its type, such as "explorer" from "Message an agent", takes the type's name. It was named after its folder, such as "app-3f".
 - A search of sessions that finds nothing now says so, and names the project it looked in and `--every-project`. Before, it printed nothing.
