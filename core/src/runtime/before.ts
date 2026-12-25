@@ -81,7 +81,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: ModS
   const summaries = new Set<string>()
   let compactedHead: Promise<string | undefined> | undefined
   const isSummary = async (text: string) =>
-    summaries.has(text) || (await (compactedHead ??= claude.session.messages().then((all) => (all[0]?.role === 'user' ? all[0].text : undefined), (error: unknown) => (claude.ui.warn('summary:read', `cmod: a compaction summary may show as a prompt, because Claude Code did not list the conversation: ${messageOf(error)}`), undefined)))) === text
+    summaries.has(text) || ((await place()).context > 1 && (await (compactedHead ??= claude.session.messages().then((all) => (all[0]?.role === 'user' ? all[0].text : undefined), (error: unknown) => (claude.ui.warn('summary:read', `cmod: a compaction summary may show as a prompt, because Claude Code did not list the conversation: ${messageOf(error)}`), undefined)))) === text)
   const now = () => new Date().toISOString()
   const asked = async (event: BeforeEvent, change: SessionChange, decide: Decide) => (await decide(event, change)) ?? {}
   const message = (where: Place, unplaced: Unplaced, task: SubagentId | undefined, isInTurn = true, agentType?: string): SessionChange => ({ type: Message, message: placedMessage(where, unplaced, task, isInTurn, agentType ?? (task === undefined ? where.agentType : where.tasks[task]?.agentType)) })
