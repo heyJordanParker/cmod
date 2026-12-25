@@ -52,17 +52,17 @@ export function connectServe({
   onError,
   onLost,
   keepsConnecting = false,
-  fetch = onLost === undefined ? acceptedFetch : bunFetch,
+  waitsForServe = true,
 }: {
   readonly handle: RpcHandler
   readonly onConnect?: (client: RpcClient) => unknown
   readonly onError?: (error: unknown) => void
   readonly onLost?: () => void
   readonly keepsConnecting?: boolean
-  readonly fetch?: typeof acceptedFetch
+  readonly waitsForServe?: boolean
 }): RpcClient {
   return connectRpc({
-    call: addressCall(fetch, `unix:${serveSocketPath(storeFolder(process.env))}`),
+    call: addressCall(waitsForServe && onLost === undefined ? acceptedFetch : bunFetch, `unix:${serveSocketPath(storeFolder(process.env))}`),
     pollWaitMs: longestPollMs,
     handle,
     ...(onConnect === undefined ? {} : { onConnect }),
@@ -70,6 +70,7 @@ export function connectServe({
     ...(onLost === undefined ? {} : { onLost }),
     clock: bunClock(keepsConnecting),
     keepsConnecting,
+    resends: waitsForServe,
   })
 }
 
@@ -99,7 +100,7 @@ export function connectParent({ handle }: { readonly handle: RpcHandler }): RpcC
 }
 
 export async function tellServe(method: string, args: readonly unknown[], signal?: AbortSignal): Promise<void> {
-  const serve = connectServe({ fetch: bunFetch, handle: (asked) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `This connection only tells cmod serve, so it answers no ${asked}.`)) })
+  const serve = connectServe({ waitsForServe: false, handle: (asked) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `This connection only tells cmod serve, so it answers no ${asked}.`)) })
   try {
     await serve.request(method, args, signal)
   } catch (error) {

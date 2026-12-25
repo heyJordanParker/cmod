@@ -512,6 +512,7 @@ export function connectRpc({
   retryMs = 1000,
   random = Math.random,
   keepsConnecting = false,
+  resends = true,
   pollWaitMs,
 }: {
   readonly call: HttpCall
@@ -527,6 +528,7 @@ export function connectRpc({
   readonly retryMs?: number
   readonly random?: () => number
   readonly keepsConnecting?: boolean
+  readonly resends?: boolean
 }): RpcClient {
   type Link = { readonly id: string; readonly peer: Peer; lastAsked: RpcId | undefined; readonly undelivered: Set<RpcId>; part: string }
   let current: Link | undefined
@@ -718,7 +720,7 @@ export function connectRpc({
       try {
         return await answer
       } catch (error) {
-        if (sent === undefined || !link.undelivered.has(sent) || !isConnectionGone(error)) throw error
+        if (!resends || sent === undefined || !link.undelivered.has(sent) || !isConnectionGone(error)) throw error
         return client.request<Result>(method, params, signal)
       }
     },
