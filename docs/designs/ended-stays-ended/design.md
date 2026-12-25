@@ -12,7 +12,7 @@ none about an ended session's messages. Two rules of Jordan's bound it: a post o
 
 An agent ends a session it no longer needs. `cmod` answers that it ended, and the session starts again by itself. Dent ended one at 20:28Z on 12-23. It started again 44 seconds later, and five more times until 01:09Z. The next day two test sessions of cmod's own orchestrator came back the same way, and `cmod sessions delete` then refused them, because they ran.
 
-On Jordan's Mac, `mail.sqlite` holds 2,585 sessions that were ended. At least 23 of them took a message after their end that was sent before it. The true count is higher, because a session that starts again in a terminal loses the record of its end.
+On Jordan's Mac, `mail.sqlite` holds 1,949 sessions that somebody ended. At least 10 of them took a message after their end that was sent before it. The true count is higher, because a session that starts again in a terminal loses the record of its end. Another 13 had ended themselves, and starting those was right.
 
 Each one is a Claude Code process that does nothing, on a Mac that has too many.
 
@@ -70,7 +70,7 @@ cmod serve
         └── yes, a Board post or a person's → starts the session, as today
 ```
 
-- **An end somebody asked for** is a kept end whose `reason` is `end` and which has a `by`. A session that ends itself, such as an idle branch of an agent, has no `by`, and 636 of the 2,585 ends are such. Those still take what waits. So do sessions that ended by a restart, a release, a crash, or a shutdown.
+- **An end somebody asked for** is a kept end whose `reason` is `end` and which has a `by`. A session that ends itself, such as an idle branch of an agent, has no `by`, and 636 ends on that Mac are such. Those still take what waits. So do sessions that ended by a restart, a release, a crash, or a shutdown.
 - **The place** is `deliver` in `core/src/runtime/interfaces.ts`, right before it starts a session. Every way there passes it: the end itself, a retry, a new `cmod serve`, and a message that comes later.
 - **The time of the end** is the one `keptSessions` holds. A session's next start clears it, so a later end is compared by itself.
 - **A message the session was just taking** is settled first by `askHeld`, as today. Found in the conversation, it is finished and nobody is told anything.
@@ -224,4 +224,5 @@ In that run the session has no process after 15 minutes, `cmod sessions delete` 
 
 ## Revisions
 
+- 2: counts only the sessions somebody ended.
 - 1: the first.
