@@ -15,7 +15,7 @@ import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
 import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerRestMs, listenerOf, longestMs, type Deadline } from './deadline.js'
-import { cmodPluginName, isInstalling, isNoMethod, passable, whileCmodInstalls } from './dependencies.js'
+import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, passable, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods, sessionMark } from './sessions.js'
 import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields, withStatus as withStatusFields } from './session-copies.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
@@ -208,7 +208,7 @@ export type ListenOptions = { readonly timeoutMs?: number; readonly onFailure?: 
 
 export type Provider = { readonly mod: string; readonly program: string; readonly address: string; readonly provides: readonly string[] }
 
-export const interfaceMethods = { providers: 'cmod:providers', provider: 'cmod:provider', provided: 'cmod:provided', listen: 'cmod:listenProvided', started: 'cmod:startedProvided', unlisten: 'cmod:unlistenProvided', tell: 'cmod:tellProvided', ask: 'cmod:askProvided', heard: 'cmod:heard' } as const
+export const interfaceMethods = { providers: 'cmod:providers', provider: 'cmod:provider', provided: 'cmod:provided', listen: 'cmod:listenProvided', started: 'cmod:startedProvided', unlisten: 'cmod:unlistenProvided', tell: 'cmod:tellProvided', ask: 'cmod:askProvided', listened: 'cmod:listenedProvided', heard: 'cmod:heard' } as const
 
 export const providerActs = { provide: '$/provide', unprovide: '$/unprovide', providers: '$/providers', provider: '$/provider', call: '$/call', link: '$/link' } as const
 
@@ -4271,7 +4271,9 @@ export type ProvidedHeard = { readonly id: string; readonly payload: unknown; re
 
 export type ProvidedAskOptions = { readonly first?: boolean }
 
-export type ProvidedTell = { readonly interface: string; readonly event: string; readonly payload: unknown; readonly first?: boolean }
+export type ProvidedEvent = { readonly interface: string; readonly event: string }
+
+export type ProvidedTell = ProvidedEvent & { readonly payload: unknown; readonly first?: boolean; readonly takesUnheard?: true }
 
 type Asked = Pick<Listening, 'event' | 'timeoutMs' | 'onFailure'> & { readonly listener?: string; ask(signal: AbortSignal): Promise<unknown> }
 
@@ -4312,6 +4314,7 @@ type SessionCodeListeners = {
   listen(caller: string, listening: ProvidedListen): null
   unlisten(caller: string, id: string): null
   tell(provider: string, told: ProvidedTell): null
+  hears(provider: string, asked: ProvidedEvent): boolean
   ask(provider: string, asked: ProvidedTell): Promise<unknown[]>
 }
 
@@ -4332,6 +4335,7 @@ function sessionCodeListeners(hear: (caller: string, heard: ProvidedHeard, signa
       for (const { caller, listening } of heldFor(provider, told, 'on')) void hear(caller, { id: listening.id, payload: told.payload }, unaborted).catch(report)
       return null
     },
+    hears: (provider, { interface: named, event }) => [...held.values()].some(({ listening }) => listening.mod === provider && listening.interface === named && listening.event === event && listening.kind === 'before'),
     ask: (provider, asked) => askInTurn(heldFor(provider, asked, 'before').map(({ caller, listening }) => ({ ...listening, listener: caller, ask: (signal: AbortSignal) => hear(caller, { id: listening.id, payload: asked.payload }, signal) })), after, report, asked.first === true),
   }
 }
@@ -4378,6 +4382,8 @@ export function createProviders({ name, call, changed, after, report, held, sess
     const given = (await revived(args, sessionOf)) as readonly unknown[]
     return passable(`${named}.${method}`, marshalled((await held(`its ${named} provider's ${method}`, () => runs(...given))) ?? null), '')
   }
+  const unheard = new Set<string>()
+  const listenedSince = new Map<string, number>()
   const replyingTo = new Map<string, AbortController>()
   const replying = async (replyTo: string, run: (signal: AbortSignal) => Promise<unknown>) => {
     const cancel = new AbortController()
@@ -4395,6 +4401,13 @@ export function createProviders({ name, call, changed, after, report, held, sess
       if (asked.replyTo === undefined || caller !== cmodPluginName) return run(signal)
       void replying(asked.replyTo, run)
       return Promise.resolve({ isReplying: true })
+    }
+    if (method === interfaceMethods.listened && caller === cmodPluginName) {
+      const { interface: named, event } = asked as unknown as ProvidedEvent
+      const key = `${named}\n${event}`
+      listenedSince.set(key, (listenedSince.get(key) ?? 0) + 1)
+      unheard.delete(key)
+      return Promise.resolve(null)
     }
     if (method === interfaceMethods.heard && caller === cmodPluginName) return answering(async (within) => (await held(`a listener of ${asked.id.split('#')[0] ?? ''}`, () => heard.get(asked.id)?.(asked.payload as never, within))) ?? null)
     return method === interfaceMethods.provided && asked.program === undefined ? answering(() => run(asked)) : undefined
@@ -4446,13 +4459,21 @@ export function createProviders({ name, call, changed, after, report, held, sess
       checkInterfaceName(named)
       provided.set(named, methods)
       const ready = Promise.resolve(changed())
-      const send = (method: string, event: string, payload: unknown, options?: ProvidedAskOptions) => toCmod(method, { interface: named, event, payload, ...(options?.first === true ? { first: true } : {}) } satisfies ProvidedTell)
+      const send = (method: string, event: string, payload: unknown, options?: ProvidedAskOptions & { readonly takesUnheard?: true }) => toCmod(method, { interface: named, event, payload, ...(options?.first === true ? { first: true } : {}), ...(options?.takesUnheard === true ? { takesUnheard: true } : {}) } satisfies ProvidedTell)
       return {
         remove() {
           if (provided.get(named) === methods && provided.delete(named)) void changed()
         },
         tell: (event, payload) => void send(interfaceMethods.tell, event, payload).catch(report),
-        ask: (event, payload, options) => send(interfaceMethods.ask, event, payload, options) as Promise<unknown[]>,
+        async ask(event, payload, options) {
+          const key = `${named}\n${event}`
+          if (unheard.has(key)) return []
+          const since = listenedSince.get(key)
+          const answered = await send(interfaceMethods.ask, event, payload, { ...options, takesUnheard: true })
+          if (!isObject(answered) || answered['isUnheard'] !== true) return answered as unknown[]
+          if (listenedSince.get(key) === since) unheard.add(key)
+          return []
+        },
         ready,
       }
     },
@@ -4484,6 +4505,7 @@ export function serveProviders({
   listeners,
   provider,
   tell,
+  listened = async () => null,
   sessionCode,
   device,
   session,
@@ -4496,6 +4518,7 @@ export function serveProviders({
   readonly listeners: InterfaceListeners
   readonly provider?: ProviderIdentity
   readonly tell: (caller: string, heard: ProvidedHeard, signal: AbortSignal) => Promise<unknown>
+  readonly listened?: (mod: string, event: ProvidedEvent) => Promise<unknown>
   readonly sessionCode: (name: string) => readonly string[]
   readonly device?: () => Promise<Pick<Device, 'id' | 'name'>>
   readonly session?: () => string | undefined
@@ -4530,11 +4553,19 @@ export function serveProviders({
   }
   const sessionListeners = sessionCodeListeners(tell, after, report)
   const kept = new Map<string, KeptListen>()
+  const tellListened = ({ mod, interface: named, event }: ProvidedListen) =>
+    listened(mod, { interface: named, event }).then(
+      () => null,
+      (error: unknown) => {
+        if (!isNotInstalled(mod, error) && !isNoMethod(mod, interfaceMethods.listened, error)) reported(error)
+        return null
+      },
+    )
   const listenFor = (caller: string | undefined, listening: ProvidedListen) => {
     const answer = listening.program === undefined ? sessionListeners.listen(String(caller), listening) : listen(caller, listening)
     kept.set(`${caller}\n${listening.id}`, { caller: String(caller), listen: listening })
     changed()
-    return answer
+    return listening.program === undefined && listening.kind === 'before' ? tellListened(listening) : answer
   }
   const stopListening = (caller: string | undefined, id: string) => {
     sessionListeners.unlisten(String(caller), id)
@@ -4571,7 +4602,10 @@ export function serveProviders({
       if (method === interfaceMethods.started) return listeners.started(serve, String(caller), typeof asked['error'] === 'string' ? asked['error'] : undefined).then(() => null)
       if (method === interfaceMethods.unlisten) return Promise.resolve(stopListening(caller, String(asked['id'])))
       if (method === interfaceMethods.tell) return Promise.resolve(sessionListeners.tell(String(caller), input as ProvidedTell))
-      if (method === interfaceMethods.ask) return sessionListeners.ask(String(caller), input as ProvidedTell)
+      if (method === interfaceMethods.ask) {
+        const told = input as ProvidedTell
+        return told.takesUnheard === true && !sessionListeners.hears(String(caller), told) ? Promise.resolve({ isUnheard: true }) : sessionListeners.ask(String(caller), told)
+      }
       const call = asked as Partial<ProvidedCall>
       if (method !== interfaceMethods.provided || call.program === undefined || call.mod === undefined) return undefined
       if (call.interface === programsInterface && call.method !== 'changed' && caller !== undefined && caller !== cmodPluginName && Array.isArray(call.args) && call.args[0] !== caller) return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} reaches only its own programs, so it cannot reach ${String(call.args[0])}'s.`))

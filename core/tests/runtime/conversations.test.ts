@@ -1,4 +1,4 @@
-import { noMethod } from '../../src/runtime/dependencies.js'
+import { didNotAnswer, noMethod } from '../../src/runtime/dependencies.js'
 import { expect, spyOn, test } from 'bun:test'
 import { engineOf } from '../../src/runtime/engine.js'
 import { installRetryMs } from '../../src/runtime/dependencies.js'
@@ -33,6 +33,9 @@ import { messageOf } from '../../src/utils/text.js'
 import { manualClock } from './manual-clock.js'
 
 declare function setTimeout(run: () => void, ms: number): unknown
+declare const process: { getBuiltinModule(name: 'node:async_hooks'): { readonly AsyncLocalStorage: new <Store>() => { getStore(): Store | undefined; run<Result>(store: Store, run: () => Result): Result } } }
+
+const { AsyncLocalStorage } = process.getBuiltinModule('node:async_hooks')
 
 const delivery = '<cross-session-message from="uds:/tmp/cc-socks/62955.sock" from-name="project-58">\n<cmod-relay>{"kind":"act","id":"other:1","from":"other","caller":"demo","action":"send","input":{"type":"prompt","text":"Rerun the deploy","as":"person"}}</cmod-relay>\n</cross-session-message>\n\nThis came from another Claude session.'
 
@@ -190,6 +193,43 @@ test('a mod is asked when any of its listeners fits, and one with no matcher hea
   )
 
   expect(asked).toEqual([['both', 'every'], ['both', 'every'], ['every']])
+})
+
+test('the cmod plugin tells a mod of each before listener on its session code, so the mod asks cmod about that event again', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const told: unknown[] = []
+  tested.fakes.cmod.call = async (input) => {
+    const { to, method, input: asked } = input as { readonly to: string; readonly method: string; readonly input: { readonly interface: string; readonly event: string } }
+    if (method === interfaceMethods.listened) told.push([to, asked.interface, asked.event])
+    return null
+  }
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  const listen = (id: string, kind: 'before' | 'on') => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: interfaceMethods.listen, input: { id, interface: 'demo/Rules', kind, event: 'Check', mod: 'rulebook' }, caller: 'boss' } as never)
+
+  await listen('demo/Rules#1', 'on')
+  await listen('demo/Rules#2', 'before')
+  await tested.settle()
+
+  expect(told).toEqual([['rulebook', 'demo/Rules', 'Check']])
+})
+
+test("a mod hears of a listener another mod adds while it answers that mod's call, which Claude Code would skip as re-entry if cmod told it from there", async () => {
+  const caller = new AsyncLocalStorage<string>()
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const told: string[] = []
+  tested.fakes.cmod.call = async (input) => {
+    const { to, method } = input as { readonly to: string; readonly method: string }
+    if (method !== interfaceMethods.listened) return null
+    if (caller.getStore() === to) throw new Error(didNotAnswer(to))
+    told.push(to)
+    return null
+  }
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+
+  await caller.run('rulebook', () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: interfaceMethods.listen, input: { id: 'demo/Rules#1', interface: 'demo/Rules', kind: 'before', event: 'Check', mod: 'rulebook' }, caller: 'boss' } as never))
+  await tested.settle()
+
+  expect(told).toEqual(['rulebook'])
 })
 
 test("the cmod plugin counts each mod it asks before a prompt and the time the mod took to answer, which cmod sessions read hooks prints", async () => {
