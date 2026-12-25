@@ -1,6 +1,6 @@
 import { messagePages } from './messages.js'
 import { hookTimes, recordAsk } from './hook-times.js'
-import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
+import { agentOf, AgentId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import type { EventInput, EventAnswer } from '../harness.js'
 import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, hookTimesMethod, isObject, mailLineOf, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type JsonValue, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
@@ -994,10 +994,6 @@ export function serveConversations({
   const recordCompaction: RoutedHook<'session.compact'> = async (e, next) => {
     const compacted = await next(e)
     if (e.trigger !== 'precompute' && compacted.skip !== undefined) compaction.refused = compacted.skip
-    if (e.trigger === 'precompute' || compacted.skip !== undefined || session === '') return compacted
-    const at = new Date().toISOString()
-    const boundary: Row = { id: MessageId.parse(`compact:${e.agentId ?? session}:${at}`), at, type: 'system', name: 'compact_boundary', isMeta: false, isSummary: false, content: [] }
-    void take(boundary, agentOf(e.agentId)).catch((error: unknown) => report('compact', 'Missed a compaction', error))
     return compacted
   }
   router.add('session.compact', recordCompaction, (e, _error, next) => recordCompaction(e, next))
