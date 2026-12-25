@@ -47,10 +47,10 @@ export type InboxChange = 'arrived' | 'read' | 'unread' | 'done' | 'snoozed' | '
 
 type Reader = {
   readonly actor: string
-  readonly lines: ReaderEntry[]
+  readonly lines: Extract<ReaderEntry, { readonly type: 'item.arrived' }>[]
   readonly channels: Map<string, string>
   readonly muted: Map<string, string>
-  pause: { readonly until: string; readonly from: number } | null
+  pause: { readonly until: string } | null
   catchUp: { current: string | null; seen: string[] }
   readonly threads: Map<string, { readonly by: string; readonly at: string }>
   readonly items: Map<string, Item>
@@ -92,7 +92,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
   }
 
   const fold = (reader: Reader, entry: ReaderEntry) => {
-    reader.lines.push(entry)
+    if (reader.pause !== null && entry.type === 'item.arrived') reader.lines.push(entry)
     reader.order += 1
     const item = 'thread' in entry && entry.type !== 'thread.followed' && entry.type !== 'thread.unfollowed' ? reader.items.get(entry.thread) : undefined
     switch (entry.type) {
@@ -115,7 +115,8 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
         reader.catchUp = { current: null, seen: [] }
         return
       case 'inbox.paused':
-        reader.pause = entry.until === null ? null : { until: entry.until, from: reader.pause?.from ?? reader.lines.length }
+        reader.pause = entry.until === null ? null : { until: entry.until }
+        if (entry.until === null) reader.lines.length = 0
         return
       case 'thread.followed':
         forgetTaking(reader.actor, entry.thread)
@@ -570,14 +571,17 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
           stream.append('r', ((await readLines(join(folder, file))) as ReaderEntry[]).map((entry) => ({ ...entry, actor })))
         }
       }
-      const held = stream.read<ReaderEntry & { readonly actor: string }>('r/')
-      loaded(held)
+      let hasBegun = false
+      for (const each of stream.each<ReaderEntry & { readonly actor: string }>('r/')) {
+        loaded([each])
+        hasBegun ||= each.entry.type === 'reading.began' && stream.isOwn(each.id)
+      }
       if (readerOf(person).manual === undefined) {
         const line: ReaderEntry = { type: 'inbox.manual', at: iso() }
         fold(readerOf(person), line)
         stream.append('r', [{ ...line, actor: person }])
       }
-      if (!held.some(({ id, entry }) => entry.type === 'reading.began' && stream.isOwn(id))) begin()
+      if (!hasBegun) begin()
       for (const log of logs()) for (const message of log.messages.values()) if (message.re === null) refresh(message.id, false)
     },
 
@@ -764,9 +768,8 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
 
     async endPause(actor: string): Promise<readonly { readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly text: string }[]> {
       const reader = readerOf(actor)
-      const since = reader.pause?.from
-      if (since === undefined) return []
-      const arrived = reader.lines.slice(since).flatMap((line) => (line.type === 'item.arrived' ? [line] : []))
+      if (reader.pause === null) return []
+      const arrived = [...reader.lines]
       await append(reader, [{ type: 'inbox.paused', until: null, at: iso() }])
       return arrived.flatMap((line) => {
         const found = located(line.message ?? line.thread)

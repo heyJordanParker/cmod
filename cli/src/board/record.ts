@@ -137,7 +137,8 @@ export type Log = {
   readonly channels: Map<string, ChannelState>
   readonly messages: Map<string, Message>
   readonly threads: Map<string, string[]>
-  readonly entries: BoardEntry[]
+  readonly threadSequences: Map<string, number[]>
+  readonly edits: Map<string, readonly { readonly text: string; readonly at: string; readonly actor: string }[]>
   readonly adopted: Map<string, number>
   readonly labelChanges: Map<string, BoardLabelChange[]>
   readonly aliases: Map<string, string>
@@ -148,10 +149,16 @@ export type Log = {
   seq: number
 }
 
-export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts: new Map(), channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), person: null, ...(canon === undefined ? {} : { canon }), seq: 0 })
+export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts: new Map(), channels: new Map(), messages: new Map(), threads: new Map(), threadSequences: new Map(), edits: new Map(), adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), person: null, ...(canon === undefined ? {} : { canon }), seq: 0 })
+
+// threadOfEntry is the thread an entry belongs to. An entry of a channel belongs to no thread, and changes the posts of every thread in it.
+export const threadOfEntry = (entry: BoardEntry): string | undefined => (!isThreadEntry(entry) ? undefined : entry.type === 'message.posted' ? (entry.payload.re ?? entry.payload.id) : entry.payload.thread)
 
 export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
-  log.entries.push(raw)
+  const thread = threadOfEntry(raw) ?? ''
+  const sequences = log.threadSequences.get(thread)
+  if (sequences === undefined) log.threadSequences.set(thread, [raw.seq])
+  else sequences.push(raw.seq)
   log.seq = Math.max(log.seq, raw.seq)
   noteLabelChanges(log, raw)
   const entry = log.canon === undefined ? raw : mappedActors(raw, log.canon)
@@ -299,6 +306,7 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
       message.attachments = []
       return message
     case 'message.edited':
+      log.edits.set(message.id, [...(log.edits.get(message.id) ?? [{ text: message.text, at: message.createdAt, actor: message.by.actor }]), { text: entry.payload.text, at: entry.at, actor: entry.payload.by.actor }])
       message.text = entry.payload.text
       message.editedAt = entry.at
       return message

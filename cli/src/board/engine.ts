@@ -8,10 +8,10 @@ import { listLineFiles, readLines } from './files.js'
 import { createPictures, madeOf, type BoardRepository, type PictureDocument } from './pictures.js'
 import { ifMissing } from '../files.js'
 import type { Database } from '../database.js'
-import { createStream, type Streamed } from './stream.js'
+import { createStream, timeOfKey, type Streamed } from './stream.js'
 import { artifactText } from '@cmodjs/core/src/artifacts.js'
 import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newArtifactId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
-import { emptyLog, foldEntry, isThreadEntry, rootOf, threadOf, type ArtifactState, type ArtifactType, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
+import { emptyLog, foldEntry, isThreadEntry, rootOf, threadOf, threadOfEntry, type ArtifactState, type ArtifactType, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { hashtagChanges } from './asks.js'
 import { causesOf, isAnswer, isClosed, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
@@ -57,8 +57,6 @@ const pageSize = 200
 
 type Polled = { readonly at: string; readonly seq: number; readonly key: string; readonly view: () => ReturnType<typeof eventView> }
 
-// threadOfEntry is the thread an entry belongs to. An entry of a channel belongs to no thread, and changes the posts of every thread in it.
-const threadOfEntry = (entry: BoardEntry): string | undefined => (!isThreadEntry(entry) ? undefined : entry.type === 'message.posted' ? (entry.payload.re ?? entry.payload.id) : entry.payload.thread)
 const noteMax = 1000
 const leaseDefault = 900
 const leaseRange = [30, 3600] as const
@@ -288,11 +286,14 @@ export function createLocalBoard(options: BoardOptions) {
     const canon = options.canon
     const known = new Map<string, string>()
     const log = emptyLog(canon === undefined ? undefined : (actor) => known.get(actor) ?? (known.set(actor, canon(actor)).get(actor) as string))
-    const all = stream.read<BoardEntry>('e/')
-    for (const { sequence, entry } of all) foldEntry(log, { ...entry, seq: sequence })
-    notePosts(all)
+    let newest = ''
+    for (const each of stream.each<BoardEntry>('e/')) {
+      foldEntry(log, { ...each.entry, seq: each.sequence })
+      notePosts([each])
+      newest = each.id
+    }
     place.log = canon === undefined ? log : { ...log, canon }
-    lastKey = all.at(-1)?.id ?? ''
+    lastKey = newest
     stream.observe([lastKey])
   }
 
@@ -869,7 +870,7 @@ export function createLocalBoard(options: BoardOptions) {
       const { log } = heldFor(id)
       const message = messageIn(log, id)
       if (message.deleted) return []
-      return log.entries.flatMap((entry) => ((entry.type === 'message.posted' || entry.type === 'message.edited') && entry.payload.id === message.id ? [{ text: entry.payload.text, at: entry.at, author: authorOf(canonOf(entry.payload.by.actor)) }] : []))
+      return (log.edits.get(message.id) ?? [{ text: message.text, at: message.createdAt, actor: message.by.actor }]).map(({ text, at, actor }) => ({ text, at, author: authorOf(canonOf(actor)) }))
     },
 
     async move(as: string | null, id: string, channel: string): Promise<BoardMessage> {
@@ -1048,26 +1049,22 @@ export function createLocalBoard(options: BoardOptions) {
       const fromOf = (key: string, place: Held) => (last !== undefined ? 0 : typeof afterGiven === 'string' ? (start[key] ?? 0) : place.log.seq)
       if (last === undefined && [...held].every(([key, place]) => fromOf(key, place) >= place.log.seq)) return { events: [], cursor: cursorText(position) }
       const wanted = typeof last === 'number' ? Math.max(last, 1) : pageSize
-      const read = (key: string, place: Held, candidates: readonly number[]): Polled[] => {
-        const { entries } = place.log
-        const threads = new Set<string>()
-        for (const index of candidates) {
-          const thread = threadOfEntry(entries[index] as BoardEntry)
-          if (thread !== undefined) threads.add(thread)
-        }
-        const isCandidate = new Set(candidates)
+      const read = (key: string, place: Held, candidates: readonly Streamed<BoardEntry>[]): Polled[] => {
+        const isCandidate = new Set(candidates.map(({ sequence }) => sequence))
+        const threads = new Set(candidates.flatMap(({ entry }) => threadOfEntry(entry) ?? []))
+        const newest = candidates.reduce((id, each) => (each.id > id ? each.id : id), '')
+        const sequences = candidates.length === 0 ? [] : ['', ...threads].flatMap((thread) => place.log.threadSequences.get(thread) ?? [])
         const polled: Polled[] = []
         const scratch = emptyLog()
-        for (let index = 0; index <= (candidates.at(-1) ?? -1); index += 1) {
-          const entry = entries[index] as BoardEntry
-          const thread = threadOfEntry(entry)
-          if (thread !== undefined && !threads.has(thread)) continue
+        for (const each of stream.get<BoardEntry>(sequences)) {
+          if (each.id > newest) break
+          const entry = { ...each.entry, seq: each.sequence }
           const entryId = isThreadEntry(entry) ? entry.payload.id : undefined
           const before = entryId === undefined ? undefined : scratch.messages.get(entryId)
           const beforeRoot = before === undefined ? undefined : rootOf(scratch, before.id)
           const matchedBefore = before !== undefined && beforeRoot !== undefined && matches(before, beforeRoot, filters, filterCaller, authorOf)
           foldEntry(scratch, entry)
-          if (!isCandidate.has(index)) continue
+          if (!isCandidate.has(each.sequence)) continue
           const changed = entryId === undefined ? undefined : scratch.messages.get(entryId)
           const root = changed === undefined ? undefined : rootOf(scratch, changed.id)
           const visible = !narrows || matchedBefore || (changed !== undefined && root !== undefined && matches(changed, root, filters, filterCaller, authorOf))
@@ -1077,20 +1074,25 @@ export function createLocalBoard(options: BoardOptions) {
         }
         return polled
       }
+      const isShown = ({ entry }: Streamed<BoardEntry>) => isAll || entry.type !== 'task.renewed'
       const isEarlier = (left: Polled, right: Polled) => (left.at < right.at ? -1 : left.at > right.at ? 1 : left.seq - right.seq)
       if (typeof last === 'number') {
         const polled: Polled[] = []
         for (const [key, place] of held) {
-          const { entries } = place.log
-          const kept: number[] = []
-          for (let index = 0; index < entries.length; index += 1) if (isAll || (entries[index] as BoardEntry).type !== 'task.renewed') kept.push(index)
-          for (let size = Math.max(wanted * 4, 16); ; size *= 4) {
-            const tail = kept.slice(-size)
+          for (let size = wanted + 16; ; size *= 4) {
+            const tail: Streamed<BoardEntry>[] = []
+            let older: Streamed<BoardEntry> | undefined
+            for (const each of stream.each<BoardEntry>('e/', { descending: true })) {
+              if (!isShown(each)) continue
+              if (tail.length === size) {
+                older = each
+                break
+              }
+              tail.push(each)
+            }
             const found = read(key, place, tail).sort(isEarlier)
             const cutoff = found.length < wanted ? undefined : found.at(-wanted)
-            const isWhole = tail.length === kept.length
-            const newest = kept.length === tail.length ? undefined : kept.slice(0, kept.length - tail.length).reduce((latest, index) => ((entries[index] as BoardEntry).at > latest ? (entries[index] as BoardEntry).at : latest), '')
-            if (isWhole || (cutoff !== undefined && newest !== undefined && newest < cutoff.at)) {
+            if (older === undefined || (cutoff !== undefined && timeOfKey(older.id) < Date.parse(cutoff.at))) {
               polled.push(...found)
               break
             }
@@ -1101,16 +1103,10 @@ export function createLocalBoard(options: BoardOptions) {
       for (let size = pageSize; ; size *= 4) {
         const lists: { readonly key: string; readonly found: Polled[]; readonly more: boolean }[] = []
         for (const [key, place] of held) {
-          const from = fromOf(key, place)
-          const { entries } = place.log
-          const after: number[] = []
-          for (let index = 0; index < entries.length; index += 1) {
-            const entry = entries[index] as BoardEntry
-            if (entry.seq > from && (isAll || entry.type !== 'task.renewed')) after.push(index)
-          }
-          const more = after.length > size
-          const cutoff = more ? Float64Array.from(after, (index) => (entries[index] as BoardEntry).seq).sort()[size - 1] : Number.POSITIVE_INFINITY
-          const taken = more ? after.filter((index) => (entries[index] as BoardEntry).seq <= (cutoff as number)) : after
+          const rows = stream.read<BoardEntry>('e/', fromOf(key, place), size + 1)
+          const more = rows.length > size
+          const beyond = more ? Math.max(...rows.map((each) => each.sequence)) : Number.POSITIVE_INFINITY
+          const taken = rows.filter((each) => each.sequence < beyond && isShown(each))
           lists.push({ key, found: read(key, place, taken).sort((left, right) => left.seq - right.seq), more })
         }
         const fronts = lists.map((list) => ({ ...list, used: 0 }))

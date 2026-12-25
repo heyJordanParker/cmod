@@ -131,6 +131,19 @@ test('changes with a prefix lists only the documents whose ids start with it, in
   expect(board.changes({ prefix: 'e/' }).map(({ sequence, document }) => [sequence, document.id])).toEqual([[1, 'e/1'], [3, 'e/2']])
 })
 
+test('allDocs yields each document once in the order of its id, or newest first up to a limit, and leaves out a deleted one', () => {
+  const board = newStore().create({ name: 'board', isReplicated: true })
+  const ids = Array.from({ length: 1_200 }, (_, each) => `e/${String(each).padStart(4, '0')}`)
+  board.putAll([{ id: 'r/1', body: 'other', base: null }, ...[...ids].reverse().map((id) => ({ id, body: id, base: null }))])
+  const deleted = board.get('e/0600')
+  board.put({ id: 'e/0600', body: {}, base: deleted?.revision ?? null, isDeleted: true })
+  const kept = ids.filter((id) => id !== 'e/0600')
+
+  expect([...board.allDocs({ prefix: 'e/' })].map(({ document }) => document.id)).toEqual(kept)
+  expect([...board.allDocs({ prefix: 'e/', descending: true, limit: 700 })].map(({ document }) => document.id)).toEqual(kept.toReversed().slice(0, 700))
+  expect([...board.allDocs({ prefix: 'r/' })].map(({ sequence, document }) => [sequence, document.id])).toEqual([[1, 'r/1']])
+})
+
 test("changes with style all_docs lists every leaf revision of each document, so a third device copies the losing one too, as CouchDB's replicator reads it", () => {
   const [mac, devbox, studio] = [newStore().create({ name: 'board', isReplicated: true }), newStore().create({ name: 'board', isReplicated: true }), newStore().create({ name: 'board', isReplicated: true })]
   mac.put({ id: 'thread-1', body: { text: 'Ship it' }, base: null })

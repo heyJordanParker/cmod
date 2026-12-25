@@ -12,6 +12,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A mod in a session calls `cmod:screens` to read that cmod draws its screens, where you put each widget, and the tabs that session's Sidebar has open.
 - A question that stops a session for a minute is asked on the Board, in the channel `questions`. A reply that is one of its choices, by its words or its number, answers it, and any other reply declines it and reaches the session as your message. A Claude Code session needs cmod-claude-code 0.7.0.
 
+### Changed
+
+- `cmod serve` holds each Board post once, so it takes less memory, and `cmod board tail --last` answers faster.
+
 ### Fixed
 
 - `cmod sessions release` answers at once and releases each session on its own, so an idle session no longer waits behind a busy one that owes its release, and neither does a move to a new model.
