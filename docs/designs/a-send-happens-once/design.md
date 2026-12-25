@@ -71,8 +71,9 @@ session(id) of one that did not start
 
 - **A failed start leaves nothing to keep but its words.** The second start is a whole start of its own: its prompt, agent, model, and folder replace the first ones in the record. The first message is one row, so it holds what the session was given.
 - **A second start with other words is refused while the first one runs,** as Stripe refuses a key that comes back with other parameters. The refusal names the session and says that its first message is another one, so the app can send the new words as a message. Another agent or model is no refusal: the answer names what the session runs with, as today.
+- **One step ends a start.** Whatever writes the end of a start into the session's record fails the first message with the same reason, so the two never disagree. When `cmod serve` starts, it looks at each start it left open. One whose program is gone ends in that same step.
 - **The key is the session's own.** Two senders that pick the same id for two sessions send two messages.
-- **The queue never delivers the first message,** because the program already has it. A restart of `cmod serve` between the two leaves it as given, and the record of the start says how it ended.
+- **The queue never delivers the first message,** because the program already has it. It is `sent` until the session's first turn opens or its start ends.
 - **A session with no cmod plugin** opens its first turn too, and the index hears of it.
 - **Another computer:** both calls go to the server that holds the session, as today, and the id goes along.
 
@@ -102,6 +103,7 @@ none
   - A mod author can read, search, and follow every session.
   - A mod author can start a session, wait for one, and end one.
 + - A mod author can send a message or start a session again after a lost answer, and it happens once.
++ - A mod author can read the first prompt of a session that did not start, with the reason.
   - A mod author can keep a list of sessions current.
   - A mod author can keep something moving for as long as a person can see it.
   - A mod author can reach the agent behind a session, whichever session it runs in now.
@@ -149,7 +151,6 @@ As today.
 
 ### Capabilities
 
-No line changes. An app shows this one.
 
 ```diff
   - A person can install, update, and remove a plugin.
@@ -209,6 +210,7 @@ No line changes. An app shows this one.
   - An agent can script sessions in TypeScript.
   - An agent on another computer of the person can read and drive the sessions here.
   - An app can keep a copy of a session, and bring it back.
++ - An app can read the first prompt of a session that did not start, with the reason.
   - An app can keep its own facts on a session.
   - A person can post, reply, react, and send files.
   - A person can delete a post, and read each earlier version of one.
@@ -290,6 +292,7 @@ In `core/tests/runtime/interfaces.test.ts` and `cli/tests/serve-sessions.test.ts
 - One message sent twice with one id: one message, one turn, and the same answer twice. Also with `cmod serve` killed between the two.
 - The same id to two sessions: two messages.
 - A start with an id and a prompt whose program exits at once: `get` answers the session with its end and the reason, and its first message is failed and holds the prompt.
+- `cmod serve` killed after a start, and the program gone before it is back: `mail()` reads the first message as failed, with the reason and the prompt, and `get` gives the same reason.
 - The same start again: one session, which gets the prompt once.
 - The same id again after the failure, with another prompt and another model: the program gets the new prompt and the new model, and the first message reads the new prompt.
 - The same id again while the session runs, with another prompt: it rejects, no second program starts, and the first message is unchanged. With the same prompt it answers the session.
@@ -304,4 +307,5 @@ In `core/tests/runtime/interfaces.test.ts` and `cli/tests/serve-sessions.test.ts
 ## Revisions
 
 - 1: the first.
+- 3: a start that fails while `cmod serve` is down fails its first message too, and the first prompt of a failed start is a listed Capability.
 - 2: a second start says what runs. Revision 1 gave the session its old words, and lost the ones a person had changed.
