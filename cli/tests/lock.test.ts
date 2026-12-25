@@ -1,6 +1,7 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
+import { loadavg } from 'node:os'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { readRecord } from '@cmodjs/core/src/records.js'
@@ -240,7 +241,7 @@ test.concurrent('Ctrl+C while cmod waits for a lock ends it at once', async () =
   holder.kill()
 
   expect(result.exitCode).toBe(130)
-  expect(waitedMs).toBeLessThan(1000)
+  expect(waitedMs, `the load average of this computer was ${loadavg().join(' ')}`).toBeLessThan(1000)
   expect(result.stdout).toContain('Cancelled setting up demo on SIGINT, before its install step started.')
   expect(result.stdout).not.toContain('Cancelled on')
   for (const path of [join(store, 'data/demo'), join(store, 'records/demo.json'), join(store, 'uninstall/demo')]) {

@@ -67,7 +67,8 @@ test('two previews at once, one from an empty home folder, each draw their own p
   const home = await temporaryHome()
   await writeFiles(home, { 'page.html': '<div style="height:20vw"></div><div style="position:absolute;top:0;left:0;width:100px;height:20px;background:rgb(255,0,0)"></div><script>console.error("logged");throw new Error("thrown")</script>' })
   const preview = async (from: string, ...flags: string[]) => {
-    const { stdout } = await cmodWith(home, { HOME: from }, 'artifacts', 'preview', join(home, 'page.html'), '--json', ...flags)
+    const { stdout, stderr } = await cmodWith(home, { HOME: from }, 'artifacts', 'preview', join(home, 'page.html'), '--json', ...flags)
+    if (!stdout.startsWith('{')) throw new Error(`cmod artifacts preview printed no JSON: ${stderr}${stdout}`)
     const { picture, height, errors } = JSON.parse(stdout) as { picture: string; height: number; errors: string[] }
     const png = await readFile(picture)
     const at = topRow(png)
