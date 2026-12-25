@@ -22,6 +22,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- cmod serve no longer stops for seconds each time a Board write from another of your computers arrives late. It read the whole Board again, about once a minute on a busy Board.
 - A search of sessions that finds nothing now says so, and names the project it looked in and `--every-project`. Before, it printed nothing.
 - A reopened conversation keeps the first prompt you sent. Before, it disappeared once the mods had loaded, when your prompts were sent by a script or a program.
 

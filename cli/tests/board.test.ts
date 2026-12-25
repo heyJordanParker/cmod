@@ -1,4 +1,4 @@
-import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1490,6 +1490,24 @@ test('replies two devices write to one thread while apart reach both, in the sam
   expect(await repliesOf(mac.board, root.id)).toEqual(['devbox first', 'mac second'])
   expect(await repliesOf(devbox.board, root.id)).toEqual(['devbox first', 'mac second'])
   expect(new Set((await mac.board.thread(you, root.id)).replies.map((reply) => reply.id)).size).toBe(2)
+})
+
+test("an entry that arrives late from another device is folded into its thread, and the Board is not read whole again", async () => {
+  const { mac, devbox, clock, sync } = await linkedDevices()
+  const root = await mac.board.post(lead, 'dev', 'checkout times out')
+  sync()
+
+  await devbox.board.reply(worker, root.id, 'devbox first')
+  await devbox.board.label(worker, root.id, { set: { status: 'open' } })
+  await clock.advance(1000)
+  await mac.board.reply(lead, root.id, 'mac second')
+  await mac.board.label(lead, root.id, { set: { status: 'fixed' } })
+  const read = spyOn(mac.database, 'allDocs')
+  sync()
+
+  expect(await repliesOf(mac.board, root.id)).toEqual(['devbox first', 'mac second'])
+  expect((await mac.board.thread(null, root.id)).message.labels).toMatchObject({ status: 'fixed' })
+  expect(read.mock.calls.flatMap(([asked]) => ('prefix' in asked && asked.prefix === 'e/' ? [asked] : []))).toEqual([])
 })
 
 test("two devices that claim one task while apart agree on one claim, and the other claim's proof is refused", async () => {
