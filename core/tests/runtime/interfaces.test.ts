@@ -670,6 +670,28 @@ test('a load that listens to nothing drops the earlier one once it started, here
   expect(atServe.filter(([method]) => method === unlistenMethod)).toHaveLength(1)
 })
 
+test('a replaced load that reports its start late drops nothing the new load listens to', async () => {
+  const { served, listen, kept } = loadingMods()
+  await listen('modes', 'demo/Rules#1', 'first')
+  await listen('modes', 'demo/Rules#2', 'second')
+
+  await served.answer(interfaceMethods.started, { load: 'first' }, 'modes')
+
+  expect(kept()).toEqual(['modes demo/Rules#2'])
+})
+
+test('a replaced load that listens late adds nothing and drops nothing', async () => {
+  const { served, listen, asked, kept } = loadingMods()
+  await listen('modes', 'demo/Rules#1', 'first')
+  await listen('modes', 'demo/Rules#2', 'second')
+
+  await listen('modes', 'demo/Rules#3', 'first')
+  await served.answer(interfaceMethods.started, { load: 'second' }, 'modes')
+
+  expect(kept()).toEqual(['modes demo/Rules#2'])
+  expect(await asked()).toEqual(['modes demo/Rules#2'])
+})
+
 test('a mod built on an older library sends no load, so the listeners it adds stay', async () => {
   const { served, listen, asked } = loadingMods()
   await listen('modes', 'demo/Rules#1')

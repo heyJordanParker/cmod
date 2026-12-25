@@ -4603,10 +4603,16 @@ export function serveProviders({
   }
   // A listener is the code of one load of its mod, as VS Code drops what an extension host registered when that host ends.
   const loads = new Map<string, string>()
-  const loaded = (caller: string | undefined, load: unknown) => {
-    if (typeof load !== 'string' || loads.get(String(caller)) === load) return
+  const replacedLoads = new Set<string>()
+  const isCurrentLoad = (caller: string | undefined, load: unknown): boolean => {
+    if (typeof load !== 'string') return true
+    if (replacedLoads.has(load)) return false
+    const newest = loads.get(String(caller))
+    if (newest === load) return true
+    if (newest !== undefined) replacedLoads.add(newest)
     loads.set(String(caller), load)
     for (const each of kept.values()) if (each.caller === caller && each.listen.load !== load) stopListening(caller, each.listen.id)
+    return true
   }
   const ask = (name: string, event: string, payload: unknown, options?: ProvidedAskOptions) => askListeners(server, name, event, payload, after, report, options?.first === true)
   const listed = async (named: string): Promise<ProviderList> => {
@@ -4635,12 +4641,11 @@ export function serveProviders({
       if (method === interfaceMethods.provider) return waitForProvider(asked)
       if (method === interfaceMethods.listen) {
         return new Promise((resolve) => {
-          loaded(caller, asked['load'])
-          resolve(listenFor(caller, input as ProvidedListen))
+          resolve(isCurrentLoad(caller, asked['load']) ? listenFor(caller, input as ProvidedListen) : null)
         })
       }
       if (method === interfaceMethods.started) {
-        loaded(caller, asked['load'])
+        if (!isCurrentLoad(caller, asked['load'])) return Promise.resolve(null)
         return listeners.started(serve, String(caller), typeof asked['error'] === 'string' ? asked['error'] : undefined).then(() => null)
       }
       if (method === interfaceMethods.unlisten) return Promise.resolve(stopListening(caller, String(asked['id'])))
