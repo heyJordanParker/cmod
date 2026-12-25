@@ -1,4 +1,5 @@
 import { isTag, postsIn, questionsOf, type Question } from './asks.js'
+import { directMembers } from './direct.js'
 import { person } from './identity.js'
 import type { Log, Message } from './record.js'
 
@@ -43,7 +44,7 @@ export function personItemOf(log: Log, root: Message, acts: PersonActs): PersonI
   const lastAct = latest(settledAt, before(root.acted?.findLast((at) => at <= acts.manualAt)))
   const isFollowed = (at: string) => acts.follows.some((follow) => at > follow.from && (follow.until === null || at <= follow.until))
   const tags = posts.filter((post) => post.tagged !== undefined && isTag(post) && isHeard(post.tagged)).map((post) => ({ post, why: 'tag' as const, at: post.tagged as string }))
-  const replies = acts.follows.length === 0 ? [] : posts.slice(1).filter((post) => !post.deleted && post.by.actor !== person && isFollowed(post.createdAt) && !tags.some((tag) => tag.post === post)).map((post) => ({ post, why: 'follow' as const, at: post.createdAt }))
+  const replies = acts.follows.length === 0 || directMembers(root.channel) !== undefined ? [] : posts.slice(1).filter((post) => !post.deleted && post.by.actor !== person && isFollowed(post.createdAt) && !tags.some((tag) => tag.post === post)).map((post) => ({ post, why: 'follow' as const, at: post.createdAt }))
   // A block on the person reaches them at its post, also once it is over, unless it was over before the moment.
   const blocks = (root.asks ?? []).flatMap((ask) => {
     const post = log.messages.get(ask.post)

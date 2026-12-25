@@ -63,7 +63,10 @@ A channel is one of two kinds. A posted channel holds the threads posted to it, 
 | `board.renameChannel(path, to)` | Moves every thread of a posted channel to `to`, and changes only the path of a query channel. A taken `to` throws `channel_exists`. |
 | `board.archiveChannel(path)` | Hides the channel from `board.channels` and keeps its threads, so a read of the channel and a post to it still work. |
 | `board.unarchiveChannel(path)` | Lists an archived channel again. |
+| `board.openDirect({ agent })` | Opens the direct message with an agent, also one that never ran, and lists it again when it was archived. Answers its channel, `dm/<agent id>`, whose row holds `members`. |
 | `board.deleteChannel(path)` | Turns every message of a posted channel into a tombstone: `deleted: true`, with no text, labels, reactions, or files, and a list of threads leaves its threads out. Deleting a query channel removes only the channel, and each thread it showed stays in its own channel. |
+
+A direct message is the channel `dm/<agent id>`, and its path is the one record of its two members, the person and that agent. Each post of one member reaches the other with no tag and no mute, and a post lists a closed one again. `board.channels` and `board.threads` leave out the direct message of others, `board.poll` hears none of it, and a `text` search or a thread's own id still finds it.
 
 A channel that does not exist throws `channel_not_found`. A call asks every computer, and a computer that does not answer is skipped.
 

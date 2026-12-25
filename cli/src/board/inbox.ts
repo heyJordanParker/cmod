@@ -3,6 +3,7 @@ import type { BoardInboxItem, BoardInboxPage } from '@cmodjs/core/src/mod.js'
 import { listLineFiles, readLines } from './files.js'
 import { isTag, questionsOf } from './asks.js'
 import { isAnswer } from './blockers.js'
+import { directMembers } from './direct.js'
 import { personItemOf, type PersonItem } from './person.js'
 import { deviceOfKey, numberOfKey, type Stream, type Streamed } from './stream.js'
 import { isActor, person } from './identity.js'
@@ -433,6 +434,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
   const takesPart = (actor: string, thread: string): boolean => {
     const reader = readerOf(actor)
     if (reader.threads.has(thread)) return true
+    if (directMembers(located(thread)?.root.channel ?? '')?.includes(reader.actor) === true) return true
     const handle = authorOf(reader.actor).handle.toLowerCase()
     return postsOf(thread).some((message) => canon(message.by.actor) === reader.actor || message.mentions.some((named) => named === handle || (named.startsWith(person) && canon(named) === reader.actor)))
   }
@@ -484,6 +486,9 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
           }
         })
       const mentioned = new Set([...mentionsOf(payload.text)].flatMap((named) => (named.startsWith(person) ? [canon(named)] : handled(named))).filter(isActor))
+      // A member of a direct message hears every post of the other, as if tagged, and no mute or cleared inbox ends that.
+      const members = directMembers(root.channel)
+      if (members?.includes(writer) === true) for (const other of members) mentioned.add(other)
       const thread = [root, ...threadOf(log, root).replies]
       const waiting = new Set(writer === person ? questionsOf(log, root).map((question) => question.post) : [])
       const answered = new Set([...(payload.schedule === undefined ? thread.filter((asked) => !waiting.has(asked.id) && isAnswer(log, asked, { id: payload.id, root: root.id, actor: payload.by.actor, replyTo: payload.replyTo }, canon, handled)).map((asked) => canon(asked.by.actor)) : []), ...(log.messages.get(payload.id)?.answered ?? []).map(canon)])
