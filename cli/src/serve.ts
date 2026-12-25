@@ -1605,8 +1605,8 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       if (session === null) continue
       const placed = await placedRoles(session)
       const settings = placed?.roleSettings?.['cmod']
-      const keep = isObject(settings) && isObject(settings['telemetry']) ? settings['telemetry']['keep'] : undefined
-      if (typeof keep === 'string') telemetry.prune(session, Date.now() - parseDuration(keep))
+      const keeps = isObject(settings) && isObject(settings['telemetry']) ? [settings['telemetry']['keep']].flat().filter((keep) => typeof keep === 'string') : []
+      if (keeps.length > 0) telemetry.prune(session, Date.now() - Math.max(...keeps.map(parseDuration)))
     }
   }
   const otlp = serveOtlp(telemetry, otlpFd === undefined ? { port: telemetryPort() } : { fd: otlpFd, path: join(storeFolder(process.env), `otlp.sock.${process.pid}`) }, { recorded: (sessions) => { void translated().catch((error: unknown) => report('read the model requests in telemetry', error)); return pruneTelemetry(sessions).catch((error: unknown) => report('pruned telemetry', error)) }, report: (error) => report('listened for OpenTelemetry', error) })

@@ -31,7 +31,7 @@ async function started(options: Parameters<typeof testMod>[1]) {
 const role = (description: string, lines: readonly string[], body: string) => ['---', `description: ${description}`, ...lines, '---', body, ''].join('\n')
 
 const orchestratorFile = role('Owns triage', ['color: blue', 'permissions:', '  deny: ["Bash(git push --force:*)"]'], 'You orchestrate.')
-const orchestratorRole = { name: 'orchestrator', description: 'Owns triage', color: 'blue', instructions: 'You orchestrate.', permissions: { deny: ['Bash(git push --force:*)'], ask: [] }, settings: {} }
+const orchestratorRole = { name: 'orchestrator', description: 'Owns triage', color: 'blue', instructions: 'You orchestrate.', permissions: { deny: ['Bash(git push --force:*)'], ask: [] }, model: null, effort: null, tools: null, settings: {} }
 
 test('agents.list() answers a one-file agent and a folder agent, each with its roles, its own keys as settings, and its instructions', async () => {
   const folder = '/work/app/.agents/agents/app-orchestrator'
@@ -48,7 +48,7 @@ test('agents.list() answers a one-file agent and a folder agent, each with its r
 
   const listed = await agents.list()
   expect(listed.map(({ instructions: _instructions, ...agent }) => agent)).toEqual([
-    { name: 'app-orchestrator', description: 'The app orchestrator', roles: [orchestratorRole], model: { name: 'opus' }, effort: { name: 'high' }, color: null, tools: null, project: null, isDefault: false, settings: { memory: 'project' }, definedBy: { type: 'agentFolder', folder: { path: folder } } },
+    { name: 'app-orchestrator', description: 'The app orchestrator', roles: [orchestratorRole], model: { name: 'opus' }, effort: { name: 'high' }, color: { name: 'blue' }, tools: null, project: null, isDefault: false, settings: { memory: 'project' }, definedBy: { type: 'agentFolder', folder: { path: folder } } },
     { name: 'cto', description: 'Researches first', roles: [], model: null, effort: null, color: { name: 'red' }, tools: [{ name: 'Read', pattern: null }, { name: 'Bash', pattern: 'git *' }], project: null, isDefault: false, settings: { readonly: true }, definedBy: { type: 'agentFile', file: { path: '/test/home/.agents/agents/cto.md' } } },
   ])
   expect(await Promise.all(listed.map((agent) => agent.instructions.read()))).toEqual(['Ship the app.\n\nThe app is a shop.\n\nRelease on Friday.', 'You are the CTO.'])

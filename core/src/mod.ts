@@ -1,7 +1,7 @@
 import type { AgentSettings, CmodDependencies, CmodInterfaces, ConfigRow as ClaudeConfigRow, FsStatOptions, HookStream, HttpInit, HttpResponse, ModelCompleteOptions, ModelCompleteRequest, ModelCompleteResult, ModelTextBlock, ProcessRunInit, ProcessRunResult, ProcessSpawnChunk, ProcessSpawnRequest, ProcessSpawnResult, Settings } from './harness.js'
 import type { AskOptions } from './ui/types.js'
 export type {} from './claude-code/types.js'
-import type { Agent, AgentDefinition, File, Hook, Listed, Project, SkillDefinition } from './agent.js'
+import type { Agent, AgentDefinition, Effort, File, Hook, Listed, Project, SkillDefinition, Tool } from './agent.js'
 import { checkHotkeys, type Hotkey, type HotkeyInit, type Hotkeys } from './hotkeys.js'
 import { checkSteps, type Step } from './installer.js'
 import { checkOptions, type Option, type Options, type OptionValues } from './options.js'
@@ -11,7 +11,7 @@ import type { FoundReference } from './references.js'
 import type { Device } from './session/context/turn/device.js'
 import type { SessionId } from './ids.js'
 import { Mod as modSender } from './session/context/turn/message/sender.js'
-import type { BeforeMethod, CommandRun, CommandRunAnswer, Job as SessionJob, JsonValue, OnMethod, ProcessRunner, ProcessStatus, ReleasePolicy, SessionEnd, Sessions } from './session/session.js'
+import type { BeforeMethod, CommandRun, CommandRunAnswer, Job as SessionJob, JsonValue, Model, OnMethod, ProcessRunner, ProcessStatus, ReleasePolicy, SessionEnd, Sessions } from './session/session.js'
 import type { Widget, WidgetInit } from './ui/areas.js'
 import type { Page, PageInit, Pane, PaneInit, View, ViewInit, ViewProps } from './ui/panes.js'
 import type { Resource, ResourceInit } from './ui/resources.js'
@@ -112,7 +112,7 @@ export type ToolInfo = { readonly name: string; readonly description: string; re
 
 export type RolePermissions = { readonly deny: readonly string[]; readonly ask: readonly string[] }
 
-export type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly settings: AgentSettings }
+export type Role = { readonly name: string; readonly description: string; readonly color: string; readonly instructions: string; readonly permissions: RolePermissions; readonly model: Model | null; readonly effort: Effort | null; readonly tools: readonly Tool[] | null; readonly settings: AgentSettings }
 
 export type SshTarget = { readonly host: string; readonly user?: string; readonly port?: number }
 

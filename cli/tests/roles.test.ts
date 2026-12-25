@@ -42,6 +42,22 @@ test('cmod roles lists the roles and agents of every project and of the folder i
   expect([roles.map((role) => role.name), agents.map((agent) => [agent.name, agent.roles.map((role) => role.name)])]).toEqual([['default', 'engineer', 'reviewer'], [['builder', ['engineer']]]])
 })
 
+test("cmod roles --json prints an agent with both roles' values, and names a value of the wrong type with its file", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    '.agents/roles/writer.md': '---\ndescription: Writes\ntags: [docs]\nhistory: 12\n---\n',
+    '.agents/roles/reviewer.md': '---\ndescription: Reviews\ntags: [review]\n---\n',
+    '.agents/agents/lead.md': '---\ndescription: Leads\nroles: [writer, reviewer]\n---\n',
+    'mods/recall/package.json': JSON.stringify({ name: 'recall', cmod: { agentSettings: { history: { type: 'string', enum: ['linear', 'branched'] } } } }),
+    '.local/share/cmod/records/recall.json': JSON.stringify({ name: 'recall', root: join(home, 'mods/recall') }),
+  })
+
+  await startCmod(home, 'serve').firstLine()
+  const { agents, errors } = JSON.parse((await cmod(home, 'roles', '--cwd', home, '--json')).stdout) as { agents: { settings: unknown }[]; errors: string[] }
+
+  expect([agents.map((agent) => agent.settings), errors]).toEqual([[{ tags: ['docs', 'review'], history: 12 }], [`${join(home, '.agents/roles/writer.md')} sets history to 12, and recall takes one of linear, branched.`]])
+})
+
 test('cmod roles lists a one-file agent beside an agent folder', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { ...roleFiles, '.agents/agents/cto.md': '---\nname: cto\ndescription: Researches first\n---\nYou are the CTO.\n' })
@@ -59,7 +75,7 @@ test("a launch hands the harness its agent, the composed instructions, its roles
 
   const intent = withAgent({ kind: 'start', native: NativeId.parse('n1'), cwd: join(home, 'app'), agentType: 'builder' }, SessionId.parse('n1'))
 
-  expect([intent.instructions, intent.permissions, intent.model, intent.agent]).toEqual(['You write code.\n\nBuild from the brief.', { deny: ['Bash(git push --force:*)'], ask: [] }, 'sonnet', { name: 'builder', description: 'Builds', color: null, tools: null, settings: {} }])
+  expect([intent.instructions, intent.permissions, intent.model, intent.agent]).toEqual(['You write code.\n\nBuild from the brief.', { deny: ['Bash(git push --force:*)'], ask: [] }, 'sonnet', { name: 'builder', description: 'Builds', color: { name: 'green' }, tools: null, settings: { backup: { keep: ['30d', '7d'] } } }])
 })
 
 test("a session's record carries its agent type's roles and their settings, and a session with no agent type the default role", async () => {
@@ -70,7 +86,7 @@ test("a session's record carries its agent type's roles and their settings, and 
 
   const [builder, plain] = withRoles([{ id: SessionId.parse('b'), agentType: 'builder', project: app, cwd: app }, { id: SessionId.parse('p'), project: app, cwd: app }])
 
-  expect([builder?.roles?.map((role) => role.name), builder?.roleSettings, plain?.roles?.map((role) => role.name), plain?.roleSettings]).toEqual([['engineer'], { anyhost: { backup: { keep: '7d' } } }, ['default'], { anyhost: { backup: { keep: '30d' } } }])
+  expect([builder?.roles?.map((role) => role.name), builder?.roleSettings, plain?.roles?.map((role) => role.name), plain?.roleSettings]).toEqual([['engineer'], { anyhost: { backup: { keep: ['30d', '7d'] } } }, ['default'], { anyhost: { backup: { keep: '30d' } } }])
 })
 
 test("a session whose recorded project is another repository lists the roles of the agent in the folder it runs in", async () => {

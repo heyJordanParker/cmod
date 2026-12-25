@@ -1,9 +1,10 @@
 # Agents and Roles (cmod)
 
-Precedent: Ansible roles. A playbook lists its roles and Ansible applies them in order; a role
-holds shared work and variables; later values override earlier ones, and a playbook's own win.
-Deviation: a role is one file, not a folder, because it holds only rules and shared
-instructions.
+Precedent: NixOS modules. A system imports several modules, each option has a type, the type
+says how their definitions join, and the system's own definition can override them.
+Deviations: a role is one file, because it holds only rules and shared instructions. Two
+roles that set one value differently give the later one, where NixOS stops. The agent's own
+line overrides with no keyword.
 
 ## User problem
 
@@ -76,8 +77,8 @@ export type AgentType = {
 - Compose each session's instructions: every role's body in the listed order, then the agent's
   `INSTRUCTIONS.md`, at start and after each compaction, delivered by the harness.
 - Answer each session's agent and roles to any system, mod, script or prompt.
-- Answer one system's settings for a session: `default`, then each role in order, then the
-  agent, the last value winning.
+- Answer one system's settings for a session: `default`, then each role in order, joined by
+  each field's type, then the agent's own lines.
 - Draw each session's roles as labels in every client and on its Board posts.
 
 ## API
