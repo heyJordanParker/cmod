@@ -90,7 +90,6 @@ Do you want to proceed?
 2. No
 
 Answer with cmod sessions answer 83c100ac <number>, or with your own words, which decline it.
-Answer when it follows from the task or from what the person told you. Otherwise ask the person first.
 ```
 
 2. It runs `cmod sessions answer 83c100ac 2`, or `cmod sessions answer 83c100ac "Write the path out instead."` The builder goes on.
@@ -123,11 +122,11 @@ a person's message reaches no session for an hour
 - **The command prints the question it answered,** with the choice, so the agent sees what it said yes or no to.
 - **Words decline the question,** and reach the builder as a message from the agent that wrote them, as `cmod sessions send` signs one.
 - **On another computer:** the message and `answer` already cross to the device that runs the session.
-- **Who may allow what** is not cmod's, by decision 0002. The roles say that a permission waits for a person. So an orchestrator declines one, or asks Jordan and then says yes.
+- **Who may allow what** is not cmod's, by decision 0002, so the message says how to answer and never who may. The roles say that a permission waits for a person. So an orchestrator declines one, or asks Jordan and then says yes.
 - **The message waits on nothing new:** it leaves with the change to `waiting`, as today. The sweep that ran each minute goes.
 - **The Log's failure** names the message, its writer, and its reader. `cmod sessions read mail` shows it as undelivered, as today.
 
-1. **One Precedent?** Yes, T3 Code's delegated tasks. A blocked task wakes its parent, which reads the question, answers it when the answer follows from the task or the user's instructions, and asks the user otherwise.
+1. **One Precedent?** Yes, T3 Code's delegated tasks. A blocked task wakes its parent, which reads the question and answers it with one call. T3 Code's message also says when the parent may answer. cmod leaves that line out, because the roles hold it.
 2. **Do the Modules' Precedents still hold?** Yes. The Board stays Slack, where people write the posts. A session stays a systemd unit.
 3. **First principles:** the open question, held once in the session's record, and who started the session, held once too.
 4. **Does today's code support it?** Yes. The message, the choices, and `answer` are there, and the rest is deleted.
@@ -348,4 +347,5 @@ After the release, the channel `questions` is gone.
 
 ## Revisions
 
+- 2: the message no longer says who may answer, which revision 1 wrote into cmod against decision 0002.
 - 1: replaces the design that put the question in the thread of the work, which Jordan refused.
