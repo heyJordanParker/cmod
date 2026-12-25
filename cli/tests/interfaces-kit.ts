@@ -64,7 +64,7 @@ export const platformServer = () => interfaceServer({ implementations: { 'demo/P
 declare module 'claude-code' {
   interface CmodInterfaces {
     'demo/Echo': { methods: { echo(text: string): string; change(text: string): void }; events: { Change: { readonly text: string } } }
-    'demo/DeviceList': { methods: { forget(id: string): void } }
+    'demo/DeviceList': { methods: { forget(id: string): void; remember(): void } }
     'demo/Rules': { methods: { check(tool: string): unknown[] }; events: { Check: { readonly tool: string } } }
   }
 }
@@ -207,6 +207,10 @@ provide('demo/DeviceList', {
     listed = listed.filter((device) => device.id !== id)
     devices.tell('Change', { device: id })
     await providers('demo/Echo')
+  },
+  remember: async () => {
+    listed = JSON.parse(await Bun.file(\`\${process.env.HOME}/devices.json\`).text())
+    devices.tell('Change', {})
   },
 })
 `
