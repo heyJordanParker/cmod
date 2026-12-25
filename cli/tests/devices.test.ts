@@ -293,8 +293,8 @@ provide('cmod/Harness', {
 `
 
 async function hotkeysBesideAnotherDevicesAdapter(macAdapters: string, files: Readonly<Record<string, string>> = {}) {
-  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', (home) => ({ 'slow.ts': adapterProgram(home), 'bin/slow-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/slow.ts"\n`, ...files }), { CMOD_TEST_ADAPTERS: '' })
-  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', () => ({ 'demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0' }) }), { CMOD_TEST_ADAPTERS: macAdapters })
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', (home) => ({ 'slow.ts': adapterProgram(home), 'bin/slow-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/slow.ts"\n`, ...files }), { adapters: '' })
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', () => ({ 'demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0' }) }), { adapters: macAdapters })
   await startProgram(devbox.home, 'slow-provider')
   await listsDevices(mac, devbox)
   return cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'hotkeys', 'list', './demo')

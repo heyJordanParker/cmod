@@ -1,6 +1,6 @@
 import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { hotkeyCommand, storeFolder } from '@cmodjs/core/src/records.js'
-import { MissingMachineId, readDevice } from '@cmodjs/core/src/runtime/device.js'
+import { readDevice } from '@cmodjs/core/src/runtime/device.js'
 import type { BoundKey, ModRow, Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
 import { readdir, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -61,13 +61,9 @@ async function asking<Answer>(ask: (asked: () => void) => Promise<Answer>): Prom
 async function askedOnce<Answer>(name: string, use: (harness: HarnessClient) => Promise<Answer>, harness: string | undefined): Promise<Answer> {
   await startedServe(name)
   const until = performance.now() + adapterStartMs
-  const own = await ownDevice()
   return withScript(name, process.cwd(), async (script) => {
     for (;;) {
-      const adapters = (await script.providers('cmod/Harness')).filter((adapter) => {
-        const device = adapter.device as { readonly id: string } | undefined
-        return device === undefined || device.id === own
-      })
+      const adapters = await ofThisComputer(await script.providers('cmod/Harness'))
       const named = await Promise.all(adapters.map(async (adapter) => ({ adapter, harness: (await adapter.capabilities()).harness })))
       const found = harness === undefined ? named[0] : named.find((each) => each.harness === harness)
       if (found !== undefined) return use(found.adapter)
@@ -81,13 +77,11 @@ async function askedOnce<Answer>(name: string, use: (harness: HarnessClient) => 
   })
 }
 
-async function ownDevice(): Promise<string | undefined> {
-  try {
-    return (await readDevice({ process: { run: (command) => capture([...command]) }, fs: { read: (path) => readFile(path, 'utf8') } }, storeFolder(process.env))).id
-  } catch (error) {
-    if (error instanceof MissingMachineId) return undefined
-    throw error
-  }
+async function ofThisComputer(adapters: readonly HarnessClient[]): Promise<readonly HarnessClient[]> {
+  const devices = adapters.map((adapter) => (adapter as { readonly device?: { readonly id: string } }).device?.id)
+  if (devices.every((device) => device === undefined)) return adapters
+  const own = await readDevice({ process: { run: (command) => capture([...command]) }, fs: { read: (path) => readFile(path, 'utf8') } }, storeFolder(process.env))
+  return adapters.filter((_adapter, at) => devices[at] === undefined || devices[at] === own.id)
 }
 
 export function modList(folder: string): Promise<readonly ModRow[]> {
