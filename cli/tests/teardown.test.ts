@@ -121,6 +121,14 @@ test('reading a record while a teardown deletes it and a setup writes it again r
   const store = join(home, '.local/share/cmod')
   const record = recordPath(store, 'demo')
   const text = await readFile(record, 'utf8')
+  const outcomes = new Set<string>()
+  const read = async () => {
+    outcomes.add(await readRecord(readText, store, 'demo').then((found) => found?.name ?? 'nothing', messageOf))
+  }
+  await rm(record)
+  await read()
+  await Bun.write(record, text)
+  await read()
   let isRewriting = true as boolean
   const rewriting = (async () => {
     while (isRewriting) {
@@ -130,10 +138,7 @@ test('reading a record while a teardown deletes it and a setup writes it again r
     }
   })()
 
-  const outcomes = new Set<string>()
-  for (let read = 0; read < 2000; read++) {
-    outcomes.add(await readRecord(readText, store, 'demo').then((found) => found?.name ?? 'nothing', messageOf))
-  }
+  for (let tried = 0; tried < 2000; tried++) await read()
   isRewriting = false
   await rewriting
 
