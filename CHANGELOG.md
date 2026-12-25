@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- cmod no longer asks a busy Claude Code adapter for more work after it got no answer. Before, when a request about a session passed its 30 s, cmod asked the adapter for that session's state, which can read the whole conversation, so every other read waited longer behind it. Now the read fails with the first error.
 - A busy session asked to compact compacts right after the turn that runs, and then reads its waiting messages. Before, the messages entered first and the compaction ran after the last one. A new title, a reload, and a restart asked for during a turn now come first too.
 - Ending a session no longer kills the work of the sessions it started. Each finishes its turn and its background commands, and then rests until the ended one comes back.
 - A person who answers one of several questions in a thread still sees the others in their inbox. A reply under a question ends that one, `board.reply` and `board.post` take `answers`, the questions a message answers, and with one question open any post ends it, as before. A message that says neither wakes every agent that asked, and each question ends once its agent posts again.

@@ -20,6 +20,8 @@ async function answerOf<Answer>(harness: Harness, ask: () => Promise<Answer>, if
   }
 }
 
+const isAnswered = (error: unknown): boolean => error instanceof RpcError && error.code !== rpcCodes.closed && error.code !== rpcCodes.cancelled
+
 const holds = (harness: Harness, native: string): Promise<boolean> =>
   answerOf(
     harness,
@@ -27,8 +29,8 @@ const holds = (harness: Harness, native: string): Promise<boolean> =>
       harness.messages(native, []).then(
         () => true,
         async (error: unknown) => {
-          if ((await harness.state(native)) === null) return false
-          throw error
+          if (isNotHeld(error) || !isAnswered(error) || (await harness.state(native)) !== null) throw error
+          return false
         },
       ),
     false,
@@ -68,6 +70,7 @@ export function harnessSource(harnesses: () => Promise<readonly Harness[]>, isCo
     async changes(native, after) {
       const harness = await holder(native)
       const page = await harness.changes(native, { after }).catch(async (error: unknown) => {
+        if (!isAnswered(error)) throw error
         const [held] = await Promise.allSettled([holds(harness, native)])
         if (held.status === 'rejected' || held.value) throw error
         holding.delete(native)
