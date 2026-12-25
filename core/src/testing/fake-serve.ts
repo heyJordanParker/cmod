@@ -77,7 +77,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'keepStart' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'queuedAs' | 'amend' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'keepStart' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -101,9 +101,10 @@ export function memoryMail(): Mailbox {
   const isQueued = (mail: Mail) => mail.deliveredAt === undefined && mail.failure === undefined
   const isJoinable = (mail: Mail) => isQueued(mail) && (mail.state === undefined || mail.state === 'queued')
   const tasks = new Map<SessionId, KeptTask>()
+  const queuedAs = (key: string) => kept.find((each) => each.key === key)?.id
   const queue = (mail: Parameters<SessionComputer['queue']>[0]) => {
-    const known = mail.key === undefined ? undefined : kept.find((each) => each.key === mail.key)
-    return known?.id ?? MailId.parse(kept.push({ ...withContext(mail), to: mail.session, via: [], state: 'queued', id: MailId.parse(kept.length + 1) }))
+    const known = mail.key === undefined ? undefined : queuedAs(mail.key)
+    return known ?? MailId.parse(kept.push({ ...withContext(mail), to: mail.session, via: [], state: 'queued', id: MailId.parse(kept.length + 1) }))
   }
   const carried = (wake: MailId) => [...tasks.values()].filter((task) => task.wake === wake).toSorted((first, second) => first.at.localeCompare(second.at))
   const rendered = (wake: MailId) => {
@@ -162,6 +163,7 @@ export function memoryMail(): Mailbox {
     keepBoardListeners: (branch, listeners) => void boardListeners.set(branch, listeners),
     agentSessions: (agent) => agentSessions.filter((each) => each.agent === agent && each.isBranch !== true).map((each) => each.session),
     queue: async (mail) => queue(mail),
+    queuedAs: async (key) => queuedAs(key),
     amend: async (id, fields) => change(id, fields),
     stated: async (id, { at, state, ...rest }) => change(id, { ...rest, ...(kept[id - 1]?.askedAt === undefined ? {} : { askedAt: kept[id - 1]!.askedAt }), ...(state === undefined ? {} : { state }), ...(at === undefined || state === undefined ? {} : { stateAt: at }), ...(state === 'held' && kept[id - 1]?.handedAt === undefined && at !== undefined ? { handedAt: at } : {}) }),
     keepStart: async () => {},
@@ -435,6 +437,7 @@ export function fakeServe(
       start: (...args) => answer('start')(...args),
       ended: (...args) => answer('ended')(...args),
       queue: (...args) => answer('queue')(...args),
+      queuedAs: (...args) => answer('queuedAs')(...args),
       amend: (...args) => answer('amend')(...args),
       queued: (...args) => answer('queued')(...args),
       queuedSessions: (...args) => answer('queuedSessions')(...args),

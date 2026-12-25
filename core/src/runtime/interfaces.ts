@@ -797,6 +797,7 @@ export type SessionComputer = {
   ranOn(session: SessionId): SessionDevice | undefined
   ran(session: SessionId, root: string): Promise<void>
   queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via' | 'context'> & { readonly context?: MailContext }): Promise<MailId>
+  queuedAs(key: string): Promise<MailId | undefined>
   amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string; readonly type?: Mail['type'] }): Promise<void>
   queued(session: SessionId): Promise<readonly Mail[]>
   queuedSessions(): Promise<readonly SessionId[]>
@@ -2765,6 +2766,14 @@ export function routeSessions({
   }
 
   const send = async (session: SessionId, input: unknown, context: SessionContext): Promise<SendReceipt & { readonly isHeld: boolean }> => {
+    const given = isObject(input) ? input['id'] : undefined
+    if (given !== undefined && (typeof given !== 'string' || given === '')) throw new RpcError(rpcCodes.invalidParams, 'send takes id as the text the same message is sent again under.')
+    const key = given === undefined ? undefined : `id:${session}:${given}`
+    const earlier = key === undefined ? undefined : await computer.queuedAs(key)
+    if (earlier !== undefined) {
+      const isConnected = registrationOf(session) !== undefined
+      return { id: earlier, state: 'queued', isConnected, isHeld: isConnected }
+    }
     const mail = sentMail(input)
     const written = mail.from !== undefined && computer.isBranch(mail.from) ? await asItsAgent({ ...mail, from: mail.from }) : mail
     const sent = asksSend(written) ? await sendersAnswer(session, written, context) : written
@@ -2772,7 +2781,7 @@ export function routeSessions({
     const found = isConnected ? undefined : await computer.session(session, registeredSession, toldAt(), 'send')
     if (!isConnected && found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
-    const stored = { session, ...sent, ...caller, sentAt: new Date(now()).toISOString() }
+    const stored = { session, ...sent, ...(key === undefined ? {} : { key }), ...caller, sentAt: new Date(now()).toISOString() }
     const id = await computer.queue(stored)
     if (sent.type === Prompt) {
       onPrompt(session)

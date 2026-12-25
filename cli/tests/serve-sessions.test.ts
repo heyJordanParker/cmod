@@ -32,6 +32,23 @@ test('cmod serve runs a woken session straight in its herdr-core terminal, so no
   expect(args).not.toContain('sessions')
 })
 
+test('a message sent again with its id after cmod serve was killed is one message, and answers as the first did', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const message = { type: 'note', text: 'Ship it.', id: 'draft-1' }
+  const first = await servedHome({}, home)
+  const sent = await first.act('send', 'ended', message)
+  first.stop('SIGKILL')
+  await first.exited
+  const second = await servedHome({}, home)
+
+  const again = await second.act('send', 'ended', message)
+  const mail = await second.client.request('cmod/Sessions.read', ['ended', 'mail'])
+  second.stop()
+
+  expect(again).toEqual(sent)
+  expect(mail).toHaveLength(1)
+})
+
 test('cmod serve starts a session again by itself after its program crashed, and leaves one the person quit asleep', async () => {
   const { home, end, endPrograms } = await programServedHome()
   const { act, stop } = await servedHome({}, home)

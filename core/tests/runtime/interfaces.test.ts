@@ -4405,7 +4405,48 @@ test('a send to a session a cmod plugin holds stores the mail, answers queued, a
   serve.close()
 })
 
-test("a prompt from a held session to another goes through the sender's cmod plugin as Claude Code's own message between sessions, unlabelled, and stays handed until the receiver takes it, while a note still reaches the receiver's own cmod plugin", async () => {
+test('a message sent again with one id is one message and one turn, also while the first send still runs, and each send answers as the first did', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold()
+  const { app, send } = appOn(fetch)
+  const message = { type: 'prompt', text: 'Ship it.', as: 'person', id: 'draft-1' }
+
+  const [first, meanwhile] = await Promise.all([send('worker', message), send('worker', message)])
+  await watched.deliveredTimes(1)
+  const again = await send('worker', message)
+
+  const queued = { id: 1, state: 'queued', isConnected: true, isHeld: true }
+  expect([first, meanwhile, again]).toEqual([queued, queued, queued])
+  expect(worker.acted).toEqual([['send', { type: 'prompt', text: 'Ship it.', as: 'person' }]])
+  expect((await computer.mail(SessionId.parse('worker'), {})).map((mail) => mail.id)).toEqual([MailId.parse(1)])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('the same id to two sessions sends two messages', async () => {
+  const watched = watchedMail()
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  const builder = heldBy(fetch, 'builder')
+  await worker.hold()
+  await builder.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Ship it.', as: 'person', id: 'draft-1' })
+  await send('builder', { type: 'prompt', text: 'Ship it.', as: 'person', id: 'draft-1' })
+  await watched.deliveredTimes(2)
+
+  expect([worker.acted.length, builder.acted.length]).toEqual([1, 1])
+  await app.close()
+  await worker.plugin.close()
+  await builder.plugin.close()
+  serve.close()
+})
+
+test("a prompt from a held session to another goes through the sender's cmod plugin as Claude Code's own message between sessions, unlabelled, and stays handed until the receiver takes it, whilea note still reaches the receiver's own cmod plugin", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
   const worker = heldBy(fetch, 'worker')

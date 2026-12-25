@@ -163,6 +163,7 @@ export type SessionSend = {
   readonly text: string
   readonly as?: typeof Person | typeof Session
   readonly task?: string
+  readonly id?: string
 }
 
 export type MailContext = { readonly tasks: readonly string[] }
