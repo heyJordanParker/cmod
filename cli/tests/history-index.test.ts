@@ -1,11 +1,11 @@
 import { Database } from 'bun:sqlite'
-import { afterAll, afterEach, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { appendFileSync, statSync } from 'node:fs'
 import { appendFile, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
-import { getSession, indexSessions, listSessions, openHistory, readReplies, readSession, readTasks, type History } from '../src/history.js'
+import { getSession, indexSessions, listSessions, openHistory, readReplies, readSession, readTasks, searchMessages, type History } from '../src/history.js'
 import { weekOf } from '../src/shards.js'
 import { deleteTemporaryHomes, serveChanges, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
 import { adapterSource, at, cmod, conversation, ids, indexed, json, lines, projectFolder, s1, s2, stopServes, storedIds, withHistory, withIndex, writeHistory, writeLockOn } from './history-kit.js'
@@ -639,6 +639,31 @@ test("the index's write-ahead log stays bounded while a session keeps adding mes
       } finally {
         for (const reader of readers) reader.terminate()
       }
+    },
+    { isInMemory: false },
+  )
+})
+
+test("a search of one project reads each week's ranked matches once, however many better matches of another project stand before its own", async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const other = join(home, 'work/site')
+  const said = (uuid: string, cwd: string, content: string) => ({ type: 'user', uuid, timestamp: at(1), cwd, origin: { kind: 'human' }, message: { role: 'user', content } })
+  await writeFiles(home, {
+    [`${projectFolder(project)}/s1.jsonl`]: lines([said('u1', project, 'the pane stands beside a long list of many other words'), said('u2', project, 'pane pane')]),
+    [`${projectFolder(other)}/s9.jsonl`]: lines(Array.from({ length: 2000 }, (_, index) => said(`w${index}`, other, 'pane pane pane'))),
+  })
+  await indexed(home)
+
+  await withHistory(
+    home,
+    (history) => {
+      const queried = spyOn(Database.prototype, 'query')
+      const found = searchMessages(history, 'pane', { project, everyProject: false, since: undefined })
+      const rankedReads = queried.mock.calls.filter(([sql]) => sql.includes('f.score, m.at from')).length
+      queried.mockRestore()
+
+      expect({ found: ids(found), rankedReads }).toEqual({ found: ['u2', 'u1'], rankedReads: 1 })
     },
     { isInMemory: false },
   )
