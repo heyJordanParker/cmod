@@ -2305,6 +2305,49 @@ test('the Log keeps the failures of every session, and skips a session file that
   expect(tested.shown.debug).toContain(`cmod: the Log skips a file: ${store}/data/cmod/log/other-session.json is not a list of mod failures. cmod serve sets it aside at its next start.`)
 })
 
+test('a session with no Settings on screen never lists the Log folder', async () => {
+  const { tested } = testSettings()
+  const list = tested.fakes.fs.list
+  const folders: unknown[] = []
+  tested.fakes.fs.list = async (path) => (folders.push(path), (await list?.(path)) ?? [])
+
+  await tested.start()
+  await tested.settle()
+
+  expect(folders).not.toContain(`${store}/data/cmod/log`)
+})
+
+test('Settings say nothing of the failures until the Log is read, and then show them', async () => {
+  const other = [{ mod: 'other', id: 'timer', message: 'The every 1000 ms timer failed', details: 'other 1.0.0', at: '2026-10-25T08:00:00.000Z' }]
+  const { tested, shown } = testSettings({ [`${store}/data/cmod/log/other-session.json`]: JSON.stringify(other) })
+  const list = tested.fakes.fs.list
+  let ask = () => {}
+  let answer = () => {}
+  const asked = new Promise<void>((resolve) => void (ask = resolve))
+  const answered = new Promise<void>((resolve) => void (answer = resolve))
+  tested.fakes.fs.list = async (path) => {
+    if (path === `${store}/data/cmod/log`) {
+      ask()
+      await answered
+    }
+    return (await list?.(path)) ?? []
+  }
+  await tested.start()
+
+  const opened = tested.type('/mods cmod')
+  await asked
+  await tested.shown.pane.press('mod:cmod')
+  const unread = await shown()
+  answer()
+  await opened
+  await tested.settle()
+  const read = await shown()
+
+  expect(unread).toContain('Widgets')
+  expect(unread).not.toContain('No mod has failed.')
+  expect(read).toContain('The every 1000 ms timer failed')
+})
+
 test('the Log skips a file another process is writing that moment with no debug line, since its next read finds it whole', async () => {
   const { tested, shown } = testSettings({ [`${store}/data/cmod/log/other-session.json`]: '[\n  {' })
   const list = tested.fakes.fs.list
