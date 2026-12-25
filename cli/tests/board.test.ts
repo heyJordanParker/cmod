@@ -4024,6 +4024,33 @@ test('the threads with a post the reader has not read are the ones they posted i
   expect([before, await listed()]).toEqual([[posted.id, tagged.id, followed.id].sort(), []])
 })
 
+test('an empty unread inbox names each thread of yours that waits at triage', async () => {
+  const home = await temporaryHome()
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  const as = (session: string) => async (...args: string[]) => (await cmodWith(home, { CLAUDE_CODE_SESSION_ID: session }, 'board', ...args)).stdout
+  const file = async (session: string, title: string, stage: string, ...more: string[]) => (JSON.parse(await as(session)('tasks', 'create', 'work', title, '--label', `stage=${stage}`, ...more, '--json')) as { task: { id: string } }).task.id
+  const unread = () => as(worker)('inbox', '--unread')
+
+  const others = await file(lead, 'the lead files its own', 'triage', '--for', lead)
+  await file(lead, 'the lead files one for nobody', 'triage')
+  await file(worker, 'the worker files one for later', 'backlog', '--for', worker)
+  await file(worker, 'the worker files one that waits', 'triage', '--for', worker, '--blocked-by', others)
+  const before = await unread()
+  const assigned = await file(worker, 'the worker files one for itself', 'triage', '--for', worker)
+  const one = await unread()
+  const unassigned = await file(worker, 'the worker files one for nobody', 'triage')
+  const two = await unread()
+  const page = JSON.parse(await as(worker)('inbox', '--unread', '--json')) as Record<string, unknown>
+  serving.child.kill()
+  await serving.child.exited
+
+  expect(before).toBe('nothing reached you\n')
+  expect(one).toBe(`nothing reached you\n1 thread of yours waits at triage:\n#${assigned}  ready     work  the worker files one for itself\n`)
+  expect(two).toBe(`nothing reached you\n2 threads of yours wait at triage:\n#${assigned}  ready     work  the worker files one for itself\n#${unassigned}  ready     work  the worker files one for nobody\n`)
+  expect(Object.keys(page).sort()).toEqual(['items', 'mentions', 'older', 'questions', 'unread'])
+})
+
 test("cmod board read prints each reply under the post it answers, three levels deep, and reads what it printed", async () => {
   const home = await temporaryHome()
   await writeFiles(home, { [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${worker}.jsonl`]: '' })

@@ -77,7 +77,7 @@ Tasks:
   tasks assign <id> [<profile>|--pool]
 
 Inbox:
-  inbox                             what reached you, newest first [--unread|--read|--snoozed|--cleared|--saved] [--label k[=v|w]|!k|k!=v]... [--before <page>] [--limit n]
+  inbox                             what reached you, newest first, and with --unread and nothing, your threads that wait at triage [--unread|--read|--snoozed|--cleared|--saved] [--label k[=v|w]|!k|k!=v]... [--before <page>] [--limit n]
   inbox mark <id> [--unread]        read a thread and clear its item, or read one reply alone; --unread
                                     puts that post and every later one back
   inbox mark --all                  read every unread item at once
@@ -659,19 +659,20 @@ export async function run(argv: string[]): Promise<number> {
   }
 }
 
+const taskRow = (message: BoardMessage) => {
+  const task = message.task as Record<string, unknown>
+  const held = heldFor(task)
+  return `#${message.id}  ${String(task['state']).padEnd(9)} ${message.channel}  ${firstLine(message, 60)}${held === undefined ? '' : ` · ${held}`}`
+}
+
 async function tasks(board: Served, as: ActingAccount | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
   const [verb, first, ...more] = rest
-  const listed = (message: BoardMessage) => {
-    const task = message.task as Record<string, unknown>
-    const held = heldFor(task)
-    return `#${message.id}  ${String(task['state']).padEnd(9)} ${message.channel}  ${firstLine(message, 60)}${held === undefined ? '' : ` · ${held}`}`
-  }
   switch (verb) {
     case undefined:
     case 'list': {
       const channel = verb === 'list' ? first : undefined
       const page = await board.tasksList(as, { ...given, ...(channel === undefined ? {} : { channel }), ...(values.state === undefined ? {} : { state: values.state }), ...(values.label === undefined ? {} : { label: values.label }), ...(values.for === undefined ? {} : { for: values.for }), ...(values['blocked-by'] === undefined ? {} : { blockedBy: values['blocked-by'].map(blockerNamed) }), ...(values.after === undefined ? {} : { cursor: values.after }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
-      out(page, values.json ? '' : page.tasks.map(listed).join('\n') || 'no tasks')
+      out(page, values.json ? '' : page.tasks.map(taskRow).join('\n') || 'no tasks')
       return 0
     }
     case 'create': {
@@ -783,7 +784,9 @@ async function inbox(board: Served, as: ActingAccount | null, values: Values, re
   switch (verb) {
     case undefined: {
       const page = await board.inboxItems(as, { ...given, ...(values.unread ? { unread: true } : {}), ...(values.read ? { read: true } : {}), ...(values.snoozed ? { snoozed: true } : {}), ...(values.cleared ? { cleared: true } : {}), ...(values.saved ? { saved: true } : {}), ...(values.label === undefined ? {} : { label: values.label }), ...(values.before === undefined ? {} : { before: values.before }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
-      out(page, values.json ? '' : [...page.items.map(inboxText), ...(page.older === null ? [] : [`older: cmod board inbox --before ${page.older}`])].join('\n') || 'nothing reached you')
+      const waiting = values.unread && !values.json && page.items.length === 0 ? (await board.tasksList(as, { ...given, mine: true, state: 'ready', label: ['stage=triage'] })).tasks : []
+      const triage = waiting.length === 0 ? [] : [`${waiting.length === 1 ? '1 thread of yours waits' : `${waiting.length} threads of yours wait`} at triage:`, ...waiting.map(taskRow)]
+      out(page, values.json ? '' : [...page.items.map(inboxText), ...(page.older === null ? [] : [`older: cmod board inbox --before ${page.older}`])].join('\n') || ['nothing reached you', ...triage].join('\n'))
       return 0
     }
     case 'mark':
