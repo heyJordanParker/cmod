@@ -2563,9 +2563,9 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
             : 'pausedWith' in scope
               ? db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where taskPausedWith = ? order by openedAt`).all(scope.pausedWith)
               : 'isOpen' in scope
-              ? db.query<TaskRow, [string | null]>(`select ${taskSelect} from sessions where taskStatus in ('running', 'waiting') and (?1 is null or parent = ?1)`).all(scope.of ?? null)
+              ? db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where taskStatus in ('running', 'waiting') and parent = ?`).all(scope.of)
               : 'isOwed' in scope
-                ? db.query<TaskRow, [string | null]>(`select ${taskSelect}, wakeDeliveredAt from (select sessions.rowid as owing, iif(count(queue.deliveredAt) = count(*), max(queue.deliveredAt), null) as wakeDeliveredAt from sessions join queue on queue.id = sessions.wake where parent is not null and wake is not null and taskStatus in ('answered', 'failed', 'stopped', 'ended') and (?1 is null or parent = ?1) and queue.failure is null group by parent) join sessions on sessions.rowid = owing`).all(scope.of ?? null)
+                ? db.query<TaskRow, [string]>(`select ${taskSelect}, wakeDeliveredAt from (select sessions.rowid as owing, iif(count(queue.deliveredAt) = count(*), max(queue.deliveredAt), null) as wakeDeliveredAt from sessions join queue on queue.id = sessions.wake where parent is not null and wake is not null and taskStatus in ('answered', 'failed', 'stopped', 'ended') and parent = ? and queue.failure is null group by parent) join sessions on sessions.rowid = owing`).all(scope.of)
                 : db.query<TaskRow, []>(`select ${taskSelect} from sessions where parent is not null and device is not null and taskStatus != 'ended'`).all()
         ).map(keptTaskOf),
       queued: async (session) => db.query<MailRow, [string]>('select * from queue where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
