@@ -41,6 +41,8 @@ create index replies_by_task on replies (session, task, at);
 `
 
 const schema = `${repliesTable}create table sessions (id text primary key, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', color text, agent_type text, effort text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, metadata text, goal text, cursor text, revision text, seq integer not null default 0, built integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text, repository_root text);
+create index sessions_by_project on sessions (project);
+create index sessions_by_repository on sessions (repository);
 create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
 create table about (device text not null);
 create table turns (session text not null, task text not null, prompt text not null, context integer not null, opened_at text not null, closed_at text, device text, built integer not null default 0, primary key (session, prompt));
@@ -57,9 +59,9 @@ const numberedIndex = /^history-\d+\.sqlite(-wal|-shm)?$/
 
 const textRank = 'bm25(3.0, 2.0, 1.0, 1.5)'
 
-const rankedWindow = 400
-
 const fallbackHits = 3
+
+const unfilteredWindow = 400
 
 const analysisRows = 400
 
@@ -1057,7 +1059,7 @@ function recordFilter(history: History, record: RecordScope): Filter {
   const tasks = record.task === undefined || record.isAgent === true ? undefined : taskTree(history.catalog, record.session ?? noSession, record.task)
   const parts: Filter[] = [
     record.session === undefined ? undefined : { sql: `and ${named('session', '$session')}`, params: { $session: record.session } },
-    record.isAgent === true ? { sql: `and ${named('task', '$task')}`, params: { $task: record.task ?? '' } } : tasks === undefined ? undefined : { sql: 'and t.name in (select value from json_each($tasks))', params: { $tasks: JSON.stringify(tasks) } },
+    record.isAgent === true ? { sql: `and ${named('task', '$task')}`, params: { $task: record.task ?? '' } } : tasks === undefined ? undefined : { sql: 'and m.task in (select id from names where name in (select value from json_each($tasks)))', params: { $tasks: JSON.stringify(tasks) } },
     record.turn === undefined ? undefined : { sql: `and ${named('turn', '$turn')}`, params: { $turn: record.turn } },
     record.context === undefined ? undefined : { sql: `and m.context = $context and ${named('task', '$contextTask')}`, params: { $context: record.context, $contextTask: record.task ?? '' } },
   ].filter((part) => part !== undefined)
@@ -1121,9 +1123,9 @@ export function searchMessages(history: History, text: string, scope: SearchScop
     Object.keys(scope.metadata ?? {}).length === 0 ? undefined : sessionsHolding(catalog, scope.metadata ?? {}),
   ].filter((each) => each !== undefined)
   const allowed = sessionSets.reduce<string[] | undefined>((kept, each) => (kept === undefined ? each : kept.filter((id) => each.includes(id))), undefined)
-  const inSessions: Filter = allowed === undefined ? { sql: '', params: {} } : { sql: 'and s.name in (select value from json_each($allowed))', params: { $allowed: JSON.stringify(allowed) } }
+  const inSessions: Filter = allowed === undefined ? { sql: '', params: {} } : { sql: 'and m.session in (select id from names where name in (select value from json_each($allowed)))', params: { $allowed: JSON.stringify(allowed) } }
   const sinceMs = scope.since === undefined || scope.since === '' ? 0 : Date.parse(scope.since)
-  const filters = `${inSessions.sql} ${record.sql} and m.at >= $since`
+  const filters = [inSessions.sql, record.sql, sinceMs > 0 ? 'and m.at >= $since' : ''].join(' ').trim()
   const params = { ...inSessions.params, ...record.params, $since: sinceMs }
   const matching = <Row>(shard: Database, sql: string, match: string, more: Params = {}) => {
     try {
@@ -1133,29 +1135,28 @@ export function searchMessages(history: History, text: string, scope: SearchScop
       throw error
     }
   }
-  const from = (window: string) => `(select rowid, rank as score from message_text where message_text match $match and rank match '${textRank}' order by rank limit ${window}) f join messages m on m.row = f.rowid ${placeNames}`
+  const matches = `from message_text f cross join messages m on m.row = f.rowid where message_text match $match and f.rank match '${textRank}'`
   const weeks = (session === undefined ? history.shards.weeks() : sessionWeeks(catalog, session)).filter((week) => weekEndMs(week) > sinceMs)
   const shards = weeks.flatMap((week) => {
     const shard = history.shards.existing(week)
     return shard === undefined ? [] : [{ week, shard }]
   })
   const { any } = query
-  const counted = (match: string) => shards.reduce((sum, { shard }) => sum + (matching<{ found: number }>(shard, `select count(*) as found from (select 1 from ${from('-1')} where 1 ${filters} limit ${fallbackHits})`, match)[0]?.found ?? 0), 0)
+  const counted = (match: string) => shards.reduce((sum, { shard }) => sum + (matching<{ found: number }>(shard, `select count(*) as found from (select 1 ${matches} ${filters} limit ${fallbackHits})`, match)[0]?.found ?? 0), 0)
   const match = any !== undefined && counted(query.all) < fallbackHits ? any : query.all
   const before = scope.before
-  const cursor = before === undefined ? undefined : shards.flatMap(({ week, shard }) => matching<Ranked>(shard, `select ${placeColumns}, f.score, m.at from ${from('-1')} where s.name = $cursorSession and m.id = $cursorId limit 1`, match, { $cursorSession: before.session, $cursorId: before.id }).map((found) => ({ ...found, week })))[0]
+  const cursor = before === undefined ? undefined : shards.flatMap(({ week, shard }) => matching<Ranked>(shard, `select f.rank as score, m.at, m.row ${matches} and ${named('session', '$cursorSession')} and m.id = $cursorId limit 1`, match, { $cursorSession: before.session, $cursorId: before.id }).map((found) => ({ ...found, week })))[0]
   if (before !== undefined && cursor === undefined) throw new Error(`No message ${before.id} of session ${before.session} matches ${JSON.stringify(text)}.`)
   const limit = scope.limit ?? searchLimit
   const found = shards.flatMap(({ week, shard }) => {
     const tie = cursor === undefined ? '' : week < cursor.week ? '1' : week > cursor.week ? '0' : 'm.row < $row'
-    const after = cursor === undefined ? '' : `and (f.score > $score or (f.score = $score and (m.at < $at or (m.at = $at and ${tie}))))`
+    const after = cursor === undefined ? '' : `and (f.rank > $score or (f.rank = $score and (m.at < $at or (m.at = $at and ${tie}))))`
     const more = { $limit: limit, ...(cursor === undefined ? {} : { $score: cursor.score, $at: cursor.at, $row: cursor.row }) }
-    const total = matching<{ found: number }>(shard, 'select count(*) as found from message_text where message_text match $match', match)[0]?.found ?? 0
-    const ranked = (window: number): Ranked[] => {
-      const places = matching<Omit<Ranked, 'week'>>(shard, `select ${placeColumns}, f.score, m.at from ${from(String(window))} where 1 ${filters} ${after} order by f.score, m.at desc, m.row desc limit $limit`, match, more)
-      return places.length >= limit || window >= total ? places.map((place) => ({ ...place, week })) : ranked(window * 4)
-    }
-    return ranked(Math.max(rankedWindow, limit * 8))
+    const ranked =
+      filters === '' && after === ''
+        ? `select rowid as row, rank as score from message_text where message_text match $match and rank match '${textRank}' order by rank limit ${Math.max(unfilteredWindow, limit * 8)}`
+        : `select f.rowid as row, f.rank as score ${matches} ${filters} ${after} order by f.rank, m.at desc, m.row desc limit $limit`
+    return matching<Omit<Ranked, 'week'>>(shard, `select ${placeColumns}, f.score, m.at from (${ranked}) f join messages m on m.row = f.row ${placeNames} order by f.score, m.at desc, m.row desc limit $limit`, match, more).map((place) => ({ ...place, week }))
   })
   const best = found.toSorted((first, second) => first.score - second.score || second.at - first.at || second.week.localeCompare(first.week) || second.row - first.row).slice(0, limit)
   return messagesAt(history, best)
