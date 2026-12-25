@@ -298,7 +298,8 @@ async function hold(mod: string, file: string, log: string, executable: string, 
   const left = (await readJson(file)) as ProgramInstance | undefined
   if (left !== undefined) {
     await stopCopy(left.pid, left.started)
-    await forget(file, change, tells)
+    await rm(file, { force: true })
+    void tells(change)
   }
   await trimLog(log)
   const taken = ports === undefined ? undefined : await holderOf(ports.target)
@@ -467,11 +468,6 @@ async function heldSockets(mod: string, program: string, path: string): Promise<
 async function writeProgramLog(mod: string, program: string, entry: LogEntry): Promise<void> {
   const logFile = join(logFolder(storeFolder(process.env)), `program-${mod}-${program}.json`)
   await writeAtomically(logFile, `${JSON.stringify(countedLog(logEntriesOf(await readText(logFile)), entry), null, 2)}\n`)
-}
-
-async function forget(file: string, change: ProgramsChange, tell: (change: ProgramsChange) => Promise<void>): Promise<void> {
-  await rm(file, { force: true })
-  await tell(change)
 }
 
 async function tellPrograms({ mod, program }: ProgramsChange, signal: AbortSignal): Promise<void> {
