@@ -270,6 +270,79 @@ test("cmod sessions release stops the process of a session that runs in a herdr-
   expect([removed.signalCode, stuck.signalCode, plain.signalCode]).toEqual(['SIGTERM', 'SIGTERM', 'SIGTERM'])
 })
 
+async function releasableHome(copies: Readonly<Record<string, ReturnType<typeof spawned>>>) {
+  const home = await temporaryHome()
+  const openedAt = new Date(Date.now() - 10_000).toISOString()
+  await writeFiles(home, {
+    'work/.keep': '',
+    '.local/share/cmod/processes.json': JSON.stringify(Object.fromEntries(Object.keys(copies).map((session) => [session, { openedAt }]))),
+    ...Object.fromEntries(await Promise.all(Object.entries(copies).map(async ([session, copy], index) => [`.claude/sessions/${index + 1}.json`, JSON.stringify({ pid: copy.pid, sessionId: session, cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now() - 5_000, statusUpdatedAt: Date.now() })]))),
+  })
+  await startCmod(home, 'serve').waitForOutput('unix:')
+  await cmod(home, 'sessions', 'list', '--running', '--json')
+  return home
+}
+
+async function promptOf(home: string, session: string, draft: () => Promise<{ readonly isHeld: boolean }>) {
+  const socket = join(home, '.local/share/cmod/serve.sock')
+  const plugin = connectRpc({
+    call: async (path, init) => {
+      const answer = await fetch(`http://localhost${path}`, { method: init.method, ...(init.body === undefined ? {} : { body: init.body, headers: { 'content-type': 'application/json' } }), unix: socket } as RequestInit)
+      return { status: answer.status, text: await answer.text() }
+    },
+    handle: draft,
+    clock: stoppedClock,
+  })
+  await plugin.request('$/registerSession', { session, project: home, cwd: join(home, 'work') })
+  return plugin
+}
+
+test('cmod sessions release ends an idle session while another one owed its release still has to say whether it holds unsent text', async () => {
+  const [slow, idle] = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
+  const home = await releasableHome({ slow, idle })
+  const asked = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<{ isHeld: boolean }>()
+  const plugin = await promptOf(home, 'slow', () => {
+    asked.resolve()
+    return answer.promise
+  })
+
+  const releasing = cmod(home, 'sessions', 'release', 'slow')
+  await asked.promise
+  await cmod(home, 'sessions', 'release', 'idle')
+  await idle.exited
+  const stillRuns = slow.signalCode === null && slow.exitCode === null
+  answer.resolve({ isHeld: false })
+  await releasing
+  await slow.exited
+  await plugin.close()
+
+  expect({ stillRuns, idle: idle.signalCode, slow: slow.signalCode }).toEqual({ stillRuns: true, idle: 'SIGTERM', slow: 'SIGTERM' })
+})
+
+test('cmod sessions release keeps a session with unsent text open, and ends it once the text is sent', async () => {
+  const [typed, idle] = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
+  const home = await releasableHome({ typed, idle })
+  const asked = Promise.withResolvers<void>()
+  let isHeld = true
+  const plugin = await promptOf(home, 'typed', async () => {
+    asked.resolve()
+    return { isHeld }
+  })
+
+  await cmod(home, 'sessions', 'release', 'typed')
+  await asked.promise
+  await cmod(home, 'sessions', 'release', 'idle')
+  await idle.exited
+  const stillRuns = typed.signalCode === null && typed.exitCode === null
+  isHeld = false
+  await cmod(home, 'sessions', 'release', 'typed')
+  await typed.exited
+  await plugin.close()
+
+  expect({ stillRuns, typed: typed.signalCode }).toEqual({ stillRuns: true, typed: 'SIGTERM' })
+})
+
 test('cmod sessions wait --condition ended returns as soon as a release stopped the process, though no file Claude Code keeps changed', async () => {
   const home = await temporaryHome()
   const copy = spawned(['sleep', '60'])
