@@ -1003,7 +1003,8 @@ export function routeSessions({
   readonly onStuck?: (mail: Mail) => Promise<void>
   readonly onTurn?: (session: SessionId, change: 'ended' | 'status', isTurnOpen?: boolean) => void
   readonly onAnswering?: (session: SessionId, unsent: readonly string[]) => void
-  readonly onPrompt?: (session: SessionId) => void
+  /** Says a turn of the session starts, and whether a message sent to it starts that turn. */
+  readonly onPrompt?: (session: SessionId, isSent: boolean) => void
   readonly onFilesWatched?: () => void | Promise<void>
   readonly onHandedToHook?: (session: SessionId) => void
   readonly cursors?: CursorStore
@@ -2576,6 +2577,8 @@ export function routeSessions({
         }
         if (route.to === 'wait' || (route.to === 'wake' && route.ended.isHeadless)) break
         if (route.to === 'wake' && done.length > 0) break
+        // A paused task's answer waits for the session that was ended to come back by itself.
+        if (route.to === 'wake' && mail.task !== undefined && (await computer.tasks({ child: mail.task }))[0]?.pausedWith === session) continue
         if (route.to === 'wake' && mail.nextAt !== undefined && Date.parse(mail.nextAt) > now()) {
           inFlight.add(order)
           continue
@@ -2803,7 +2806,7 @@ export function routeSessions({
     const stored = { session, ...sent, ...(key === undefined ? {} : { key }), ...caller, sentAt: new Date(now()).toISOString() }
     const id = await computer.queue(stored)
     if (sent.type === Prompt) {
-      onPrompt(session)
+      onPrompt(session, true)
       await startRound(session)
     }
     heardMail({ ...withContext(stored), to: session, id, via: [] })
@@ -3296,7 +3299,7 @@ export function routeSessions({
         const isMoved = told.status !== registration.told.status || JSON.stringify(told.waitingFor) !== JSON.stringify(registration.told.waitingFor)
         registrations.set(connection, { ...registration, told, toldAt: isMoved ? now() : registration.toldAt })
         if (told.status !== undefined && told.status !== 'ready' && registration.told.status !== told.status && (registration.told.status === undefined || registration.told.status === 'ready')) prompted.delete(registration.session)
-        if (registration.told.status === 'ready' && told.status !== undefined && told.status !== 'ready') onPrompt(registration.session)
+        if (registration.told.status === 'ready' && told.status !== undefined && told.status !== 'ready') onPrompt(registration.session, false)
         statusHeardAt.set(registration.session, heardAt)
         if (told.status !== undefined && told.status !== registration.told.status) await computer.moveSession(registration.session, { isTurnOpen: told.status !== 'ready' })
         if (isMoved && told.status === 'waiting') await computer.readQuestion(registration.session)
