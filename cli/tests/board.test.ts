@@ -2463,6 +2463,100 @@ test('a snooze ends at its time with an item.woke event naming the thread and th
   expect((await board.inboxItems(worker, { snoozed: true })).items).toEqual([])
 })
 
+const hours = (count: number) => count * 3_600_000
+
+async function snoozedQuestion(clock: ReturnType<typeof fakeClock>, sessions: Partial<BoardSessions> = {}) {
+  const opened = await boardOn({ clock, sessions })
+  const asked = await opened.board.post(worker, 'dev', 'Ship it @[person] #question')
+  await opened.board.inboxSnooze(worker, asked.id, new Date(clock.now() + hours(3)).toISOString())
+  return { ...opened, asked }
+}
+
+const turnsOf = (wakes: readonly Wake[], thread: string) => wakes.map((wake) => [wake.session, wake.text.includes('"type":"item.woke"') ? 'snooze' : 'post', wake.text.includes(thread)])
+
+test('an agent that asked gets one turn naming the thread at the time it snoozed it, also when its session ended, and the thread gets no post', async () => {
+  const clock = fakeClock()
+  const { board, wakes, asked } = await snoozedQuestion(clock, { runs: async () => false })
+
+  await clock.advance(hours(3) - 1000)
+  const early = wakes.length
+  await clock.advance(2000)
+  await clock.advance(hours(3))
+
+  const listed = (await board.inboxItems(worker)).items.map((item) => [item['thread'], item['reasons'], item['unread']])
+  expect([early, turnsOf(wakes, asked.id), listed, await repliesOf(board, asked.id)]).toEqual([0, [[worker, 'snooze', true]], [[asked.id, [], 0]], []])
+})
+
+test("the person's answer before that time wakes the agent, and nothing does at that time", async () => {
+  const clock = fakeClock()
+  const { board, wakes, asked } = await snoozedQuestion(clock, { runs: async () => false })
+
+  await board.reply(null, asked.id, 'yes')
+  await clock.advance(hours(4))
+
+  expect(turnsOf(wakes, asked.id)).toEqual([[worker, 'post', true]])
+})
+
+test("a reply that resumes no ended session and a reaction of the person leave the agent's snooze", async () => {
+  const clock = fakeClock()
+  const { board, wakes, asked } = await snoozedQuestion(clock, { runs: async () => false })
+
+  await board.reply(lead, asked.id, 'a note')
+  await board.react(null, asked.id, 'thumbs_up')
+  await clock.advance(hours(4))
+
+  expect(turnsOf(wakes, asked.id)).toEqual([[worker, 'snooze', true]])
+})
+
+test("a reaction of the person leaves a running agent's snooze", async () => {
+  const clock = fakeClock()
+  const { board, wakes, asked } = await snoozedQuestion(clock, { runs: async () => true })
+
+  await board.react(null, asked.id, 'thumbs_up')
+  await clock.advance(hours(4))
+
+  expect(turnsOf(wakes, asked.id)).toEqual([[worker, 'snooze', true]])
+})
+
+test('a paused agent gets the turn of its snooze when the pause ends', async () => {
+  const clock = fakeClock()
+  const { board, wakes, asked } = await snoozedQuestion(clock)
+  await board.inboxPause(worker, new Date(clock.now() + hours(6)).toISOString())
+
+  await clock.advance(hours(5))
+  const held = wakes.length
+  await clock.advance(hours(2))
+
+  expect([held, turnsOf(wakes, asked.id)]).toEqual([0, [[worker, 'snooze', true]]])
+})
+
+test('a snooze that came due while cmod serve was down wakes the agent once, at its next start', async () => {
+  const first = await snoozedQuestion(fakeClock())
+  await first.served.close()
+  const later = fakeClock(first.clock.now() + hours(4))
+
+  const second = await boardOn({ store: first.store, clock: later })
+  await later.advance(0)
+  await second.served.close()
+  const third = await boardOn({ store: first.store, clock: later })
+  await later.advance(0)
+
+  expect([turnsOf(second.wakes, first.asked.id), third.wakes]).toEqual([[[worker, 'snooze', true]], []])
+})
+
+test('only the computer that took the snooze wakes the agent, also after another one restarts with a copy of it', async () => {
+  const { mac, devbox, clock, sync } = await linkedDevices()
+  const asked = await mac.board.post(worker, 'dev', 'Ship it @[person] #question')
+  await mac.board.inboxSnooze(worker, asked.id, new Date(clock.now() + hours(3)).toISOString())
+  sync()
+  await devbox.served.close()
+  const restarted = await boardOn({ clock, device: devboxDevice, store: devbox.store })
+
+  await clock.advance(hours(4))
+
+  expect([turnsOf(mac.wakes, asked.id), restarted.wakes]).toEqual([[[worker, 'snooze', true]], []])
+})
+
 test('catch up shows the unread threads one at a time, oldest first, marks each read when the reader moves on, keeps one unread when told, and ends with none', async () => {
   const { board } = await boardOn()
   const first = await board.post(lead, 'dev', `@[person+${worker}] first`)

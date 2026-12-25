@@ -287,7 +287,9 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
     const telling = { authorOf, cursorOf: (entry: BoardEntry) => cursorText({ [engine.deviceKey]: entry.seq }), agentOf: sessions.agentOf ?? ((session: string) => session), titleOf: engine.titleOf, textOf: engine.textOf }
-    for (const wake of wakesOf(log, entries, arrivals, (session) => running.has(session), telling)) await send(wake)
+    const wakes = wakesOf(log, entries, arrivals, (session) => running.has(session), telling)
+    for (const wake of wakes) await send(wake)
+    for (const { actor, snoozed } of arrivals) if (snoozed !== undefined && Date.parse(snoozed.until) > now() && !wakes.some((wake) => wake.session === sessionOfActor(actor))) await inbox.snooze(actor, snoozed.thread, snoozed.until)
     for (const entry of entries.filter(isThreadEntry)) if (entry.type === 'message.edited') await correct(log, entry, telling)
     options.database.putLocal(queuedSeq, Math.max(queuedUpTo(), ...entries.map((entry) => entry.seq)))
   }
@@ -361,6 +363,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     if (inbox.pauseOf(actor) !== until) return
     const session = sessionOfActor(actor)
     const arrived = await inbox.endPause(actor)
+    for (const due of inbox.snoozes()) if (due.actor === actor && Date.parse(due.until) <= now()) await wakeSnooze(actor, due.thread, due.until)
     if (session === undefined || arrived.length === 0) return
     const isRunning = (await (sessions.runs?.(session) ?? false)) === true
     if (!isRunning && !arrived.some(({ reasons }) => reasons.some((reason) => reason === 'mention' || reason === 'review' || reason === 'task'))) return
@@ -368,9 +371,13 @@ export function openBoard(options: BoardOptions): ServedBoard {
     await inbox.read(actor, arrived.flatMap(({ message }) => message ?? []))
   }
   const wakeSnooze = async (actor: string, thread: string, until: string) => {
+    const session = sessionOfActor(actor)
+    if (session !== undefined && inbox.isPaused(actor)) return
     if (!(await inbox.wake(actor, thread, until))) return
-    options.told?.(aliases.out({ cursor: cursorText({}), type: 'item.woke', createdAt: new Date(now()).toISOString(), payload: { thread, reader: actor }, actor: boardActor }))
+    const event = aliases.out({ cursor: cursorText({}), type: 'item.woke' as const, createdAt: new Date(now()).toISOString(), payload: { thread, reader: actor }, actor: boardActor })
+    options.told?.(event)
     wakeWaiters()
+    if (session !== undefined) await send({ session, text: `<board-event>${JSON.stringify(event)}</board-event>`, key: `snooze/${until}/${thread}` })
   }
   const holdSnooze = (actor: string, thread: string, until: string) => after(Math.max(0, Date.parse(until) - now()), () => wakeSnooze(actor, thread, until).catch(report))
   const holdPause = (actor: string, until: string) => after(Math.max(0, Date.parse(until) - now()), () => settlePause(actor, until).catch(report))

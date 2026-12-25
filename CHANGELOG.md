@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - An app can send a message again after a lost answer, and it happens once. A `send` that carries the same `id` to the same session answers as the first one did and sends nothing.
 - An app can start a session again after a lost answer. The same `id` with the same prompt answers the session that started, and with another prompt it is refused, so changed words are not lost.
 - A session that did not start stays readable and says why. Its first prompt stays in its mail. The same `id` starts it again with the new prompt, agent, model, and folder.
+- An agent can have the Board wake it about a thread at a time it picks, with `cmod board inbox snooze <thread> --until 3h`, on any thread. At that time it gets a turn that names the thread, also when its session ended, so it can come back to a question you left open. Nothing is written in the thread, and your inbox stays as it was.
 
 ### Fixed
 
