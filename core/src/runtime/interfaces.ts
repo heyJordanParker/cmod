@@ -49,8 +49,8 @@ export const harnessInterface = 'cmod/Harness'
 
 export const harnessSessionInterface = 'cmod/HarnessSession'
 
-// The calls of an adapter that run a program of its harness, which can take minutes. Every other call of a harness ends after callDeadline.
-const longHarnessCalls: ReadonlySet<string> = new Set(['changePlugin', 'link', 'unlink', 'validate', 'test', 'types', 'fork'])
+// The calls of an adapter that run a program of its harness or copy a session's files, which can take minutes. Every other call of a harness ends after callDeadline.
+const longHarnessCalls: ReadonlySet<string> = new Set(['changePlugin', 'link', 'unlink', 'validate', 'test', 'types', 'fork', 'exportSession', 'importSession'])
 
 // How long a call to a provider may take, for the caller and for cmod serve alike, so a call that serve lets run for minutes is not cut at 30 s by its caller.
 const providerDeadline = (named: string, method: string): Deadline => (named === harnessInterface && longHarnessCalls.has(method) ? { ms: longestMs } : callDeadline)

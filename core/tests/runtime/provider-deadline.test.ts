@@ -39,3 +39,17 @@ test('a call to an adapter that runs a program of its harness waits as long as c
 
   expect([listed, await link]).toEqual([`${harnessInterface}.plugins passed its 30 s deadline`, 'linked'])
 })
+
+test('an export and an import of a session wait as long as cmod serve lets them, because they copy every file of the session', async () => {
+  const { provided, answers, pass } = scripted()
+  const [adapter] = (await provided.providers(harnessInterface)) as [Record<string, (...args: unknown[]) => Promise<unknown>>]
+
+  const exported = adapter['exportSession']?.('s1', { path: '/work/s1.jsonl' }).then(() => 'exported', (error: Error) => error.message)
+  const imported = adapter['importSession']?.({ paths: ['/work/s1.jsonl'] }).then(() => 'imported', (error: Error) => error.message)
+  const plugins = adapter['plugins']?.().then(() => 'listed', (error: Error) => error.message)
+  pass(30_000)
+  const listed = await plugins
+  for (const answer of answers) answer()
+
+  expect([listed, await exported, await imported]).toEqual([`${harnessInterface}.plugins passed its 30 s deadline`, 'exported', 'imported'])
+})
