@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util'
 import { NativeId } from '@cmodjs/core/src/ids.js'
 import { readRecord, storeFolder, type InstallRecord } from '@cmodjs/core/src/records.js'
 import { home, readText, tilde } from '../files.js'
+import { shareAdapters } from '../adapters.js'
 import { configRoot, endServe, syncRules, withHarness } from '../harness-client.js'
 import { installPackages, readPlugin, sourceOf, type Plugin } from '../plugin.js'
 import { run as runCommand, runAttached } from '../process.js'
@@ -72,12 +73,14 @@ export async function run(argv: string[]): Promise<number> {
   const ownEnvironment = { ...process.env }
   const ownHome = home()
   const ownConfigRoot = await configRoot()
+  const ownStore = storeFolder(process.env)
   let isOwnHome = true
   const built: { readonly mod: string; readonly program: string }[] = []
   const setUp: string[] = []
   try {
     await useHome(temporary ?? (kept as string))
     isOwnHome = realpathSync(process.env['HOME'] ?? '') === realpathSync(ownHome)
+    if (!isOwnHome) await shareAdapters(ownStore, storeFolder(process.env))
     const tried: Tried[] = []
     for (const source of sources) {
       const clone = source.type === 'github' ? await mkdtemp(join(tmpdir(), 'cmod-try-')) : undefined

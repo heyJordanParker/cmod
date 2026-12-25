@@ -11,12 +11,14 @@ import { leadingJson } from '@cmodjs/core/src/utils/text.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { backgroundAgents, claudeCode, pluginDirArguments } from './claude.js'
-import { count, folderOf, indexPaths, openHistory, projectsFolder, readContexts, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, taskOf, text, transcriptPaths, transcriptText } from '../../src/history.js'
+import { openHistory, indexSessions, readContexts, readGoal, readMessages, readTasks, readTurns, readUsage } from '../../src/history.js'
+import { count, folderOf, projectsFolder, sessionTranscripts, taskOf, text, transcriptPaths, transcriptText } from './transcripts.js'
+import { changes, messages, sessions, state } from './reads.js'
 import { exportFormat, exportVersion } from '../../src/launch.js'
 import { observe, quietAfterMs, quietScanMs } from '../../src/observer.js'
 import { writeAtomically } from '../../src/files.js'
 import { capture, isAlive, sessionEnvironment } from '../../src/process.js'
-import { configRoot } from '../../src/settings.js'
+import { configRoot } from './settings.js'
 import { relocate, type Roots as Relocated } from './relocate.js'
 import { followTranscript, moveSummarized } from './summarized.js'
 
@@ -355,24 +357,22 @@ export function readExports(exports: readonly string[], part: string, options: R
 }
 
 function readImported(session: SessionId, part: string, options: Readonly<Record<string, unknown>>): unknown {
-  const [main] = sessionTranscripts(session, '')
-  if (main === undefined) throw new Error(`No Claude Code transcript is named ${session}.jsonl under ${join(configRoot(), 'projects')}.`)
-  const project = cwdOf(main.path)
-  const history = openHistory({ isInMemory: true })
+  const reads = mkdtempSync(join(tmpdir(), 'cmod-reads-'))
+  const history = openHistory({ isInMemory: true, source: { sessions, changes: (native, after) => changes(native, { after }, reads), messages } })
   try {
-    indexPaths(history, sessionTranscripts(session, project).map((transcript) => transcript.path))
-    refreshSession(history, session, project)
-    const request = { session, project, ...taskOf(options) }
+    indexSessions(history, [session])
+    const request = { session, project: '', ...taskOf(options) }
     if (part === 'messages') return readMessages(history, { ...request, ...text('turn', options), ...text('after', options), ...count('last', options), ...text('around', options), ...count('surrounding', options) })
     if (part === 'turns') return readTurns(history, { ...request, ...count('context', options), ...count('last', options) })
     if (part === 'contexts') return readContexts(history, request)
     if (part === 'tasks') return readTasks(history, { ...request, ...(options['all'] === true ? { isNested: true } : {}) })
     if (part === 'goal') return readGoal(history, request)
-    if (part === 'usage') return readUsage(request)
-    if (part === 'state') return readState(history, { session, project })
+    if (part === 'usage') return readUsage(history, request)
+    if (part === 'state') return state(session)
     throw new Error(`An export holds no part ${part}. Read messages, turns, contexts, tasks, goal, usage, or state.`)
   } finally {
     history.close()
+    rmSync(reads, { recursive: true, force: true })
   }
 }
 

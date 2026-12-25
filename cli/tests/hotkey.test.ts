@@ -5,7 +5,7 @@ import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { readRecord } from '@cmodjs/core/src/records.js'
 import { readText } from '../src/files.js'
-import { isAccountsOwn } from '../src/settings.js'
+import { isAccountsOwn } from './claude-code/settings.js'
 import { cmod, cmodWith, deleteTemporaryHomes, hashOf, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering } from './fake-programs.js'
 

@@ -1,14 +1,11 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { appendFileSync, existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { HarnessId, NativeId } from '@cmodjs/core/src/ids.js'
-import { folderOf, followSessions, openHistory } from '../src/history.js'
 import { list } from './claude-code/adapter.js'
-import { runningOf, type Running } from '../src/running.js'
 import { cmodExecutable, cmodWith as cmodWithHere, deleteTemporaryHomes, environment, servedChanges, spawned, spawningTestLimitMs, startCmod, procStartOf, temporaryHome, writeFiles } from './cmod.js'
-import { at, cmod, cmodWith, conversation, defaultRelease, firstTurn, ids, indexed, json, lines, mainMessages, outside, projectFolder, s1, served, serves, stopServes, storedIds, storedRows, writeHistory } from './history-kit.js'
+import { at, cmod, cmodWith, conversation, defaultRelease, firstTurn, ids, indexed, json, lines, mainMessages, outside, projectFolder, served, serves, stopServes, storedIds, storedRows, writeHistory } from './history-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -122,23 +119,6 @@ test('read --exports takes only the parts an export holds, and --exports belongs
   expect(await cmod(home, 'sessions', 'read', 'mail', 's1', '--exports', join(home, 'copied'))).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: cmod sessions read takes --exports only with messages, turns, contexts, subagents, tasks, goal, usage, state, not mail.\n' })
 })
 
-test("read --transcripts reads a copied Claude Code folder's conversation through an index of its own, so cmod's index never lists it", async () => {
-  const home = await temporaryHome()
-  const copied = join(home, 'copied')
-  const project = join(home, 'work/app')
-  await writeFiles(copied, {
-    [`projects/${project.replace(/[^A-Za-z0-9]/g, '-')}/s1.jsonl`]: lines(conversation(project)),
-    [`projects/${project.replace(/[^A-Za-z0-9]/g, '-')}/s1/subagents/agent-a7.jsonl`]: lines([{ type: 'user', uuid: 'x1', timestamp: at(2), message: { role: 'user', content: 'find the pane file' } }]),
-  })
-
-  expect(await json(home, 'read', 'messages', 's1', '--project', project, '--transcripts', copied)).toEqual(mainMessages(project))
-  expect(ids(await json(home, 'read', 'messages', 's1', '--project', project, '--transcripts', copied, '--task', 'a7'))).toEqual(['x1'])
-  expect(await json(home, 'read', 'turns', 's1', '--transcripts', copied, '--last', '1')).toEqual([{ prompt: mainMessages(project)[4], context: 1, openedAt: at(6) }])
-  expect(await json(home, 'list', '--every-project')).toEqual([])
-  expect(await cmod(home, 'sessions', 'list', '--transcripts', copied)).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: cmod sessions takes --transcripts only with read <part> <session>.\n' })
-  expect(await cmod(home, 'sessions', 'read', 'messages', 's1', '--transcripts', join(home, 'work'))).toEqual({ exitCode: 1, stdout: '', stderr: `cmod sessions: ${join(home, 'work')} holds no projects folder, so it is not a Claude Code folder.\n` })
-})
-
 test("each mod's note in a hook row is indexed as a Note from that mod", async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
@@ -237,7 +217,7 @@ test('--subagent reads what --task reads, on messages, turns, contexts, and usag
 test("--task reads the agent a task runs like a conversation: its turns, context, goal, and usage", async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
-  await appendFile(join(home, `${projectFolder(project)}/s1/subagents/agent-a7.jsonl`), lines([{ type: 'assistant', uuid: 'x2', timestamp: at(3), message: { role: 'assistant', model: 'claude-haiku-5', content: [{ type: 'text', text: 'It is src/panes/tree.tsx.' }], usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 80, output_tokens: 10 } } }]))
+  await appendFile(join(home, `${projectFolder(project)}/s1/subagents/agent-a7.jsonl`), lines([{ type: 'assistant', uuid: 'x2', timestamp: at(3), message: { id: 'msg_x2', role: 'assistant', model: 'claude-haiku-5', content: [{ type: 'text', text: 'It is src/panes/tree.tsx.' }], usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 80, output_tokens: 10 } } }]))
   const prompt = { id: 'x1', type: 'prompt', at: at(2), session: 's1', context: 1, task: 'a7', agentType: 'explorer', turn: 'x1', text: 'find the pane file', from: { type: 'task' }, images: [] }
 
   expect(await json(home, 'read', 'turns', 's1', '--project', project, '--task', 'a7')).toEqual([{ prompt, context: 1, openedAt: at(2), closedAt: at(5) }])
@@ -250,7 +230,7 @@ test("--task reads the agent a task runs like a conversation: its turns, context
 test("--subagent naming the background session a task started reads that session's usage, as the id cmod sessions read subagents prints", async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
-  await writeFiles(home, { [`${projectFolder(project)}/c1.jsonl`]: lines([{ type: 'assistant', uuid: 'y1', timestamp: at(3), message: { role: 'assistant', model: 'claude-haiku-5', content: [{ type: 'text', text: 'done' }], usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 80, output_tokens: 10 } } }]) })
+  await writeFiles(home, { [`${projectFolder(project)}/c1.jsonl`]: lines([{ type: 'assistant', uuid: 'y1', timestamp: at(3), message: { id: 'msg_y1', role: 'assistant', model: 'claude-haiku-5', content: [{ type: 'text', text: 'done' }], usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 80, output_tokens: 10 } } }]) })
 
   expect(await json(home, 'read', 'usage', 's1', '--project', project, '--subagent', 'c1')).toEqual({ model: 'claude-haiku-5', contextWindow: { tokenCount: 1000 } })
 })
@@ -429,49 +409,6 @@ test('follow --running prints a session resumed after it only from the rows the 
   ])
 })
 
-test('follow reads a session again only when told to, as cmod serve tells it each time the messages change', async () => {
-  const home = await temporaryHome()
-  const { project } = await writeHistory(home)
-  const configRoot = process.env['CLAUDE_CONFIG_DIR']
-  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
-  const heard: unknown[] = []
-  try {
-    const follower = followSessions(openHistory({ isInMemory: true }), { sessions: [s1], isEveryRunning: false, running: () => [] }, project, (_session, change) => void heard.push(change))
-
-    appendFileSync(join(folderOf(project), 's1.jsonl'), lines([{ type: 'user', uuid: 'n1', timestamp: at(41), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Add a search pane' } }]))
-    const beforeTold = heard.length
-    follower.step('s1')
-
-    expect(beforeTold).toBe(0)
-    expect(heard).toContainEqual({ type: 'message', message: expect.objectContaining({ id: 'n1', text: 'Add a search pane' }) })
-  } finally {
-    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
-    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
-  }
-})
-
-test('follow --running prints every row a session added since it started when it was not running as follow started, even one that started in the same millisecond', async () => {
-  const home = await temporaryHome()
-  const { project } = await writeHistory(home)
-  const configRoot = process.env['CLAUDE_CONFIG_DIR']
-  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
-  const heard: string[] = []
-  try {
-    let running: Running[] = []
-    const follower = followSessions(openHistory({ isInMemory: true }), { sessions: [], isEveryRunning: true, running: () => running }, project, (session, change) => void heard.push(`${session} ${change.type}`))
-    const startedAt = Date.now() - 1000
-    running = runningOf([{ native: { harness: HarnessId.parse('claude-code'), id: NativeId.parse('s1') }, pid: process.pid, startedAt: new Date(startedAt).toISOString(), status: 'running', hasBackgroundWork: false, cwd: project, isHosted: false }])
-    appendFileSync(join(folderOf(project), 's1.jsonl'), lines([{ type: 'user', uuid: 'n1', timestamp: new Date(startedAt + 500).toISOString(), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Add a search pane' } }]))
-
-    follower.look()
-
-    expect(heard).toEqual(['s1 turnEnd', 's1 turnStart', 's1 message'])
-  } finally {
-    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
-    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
-  }
-})
-
 test('cmod serve indexes a transcript written while it runs, so list and search show it once cmod serve tells its Change, which carries the session, and a deleted one leaves them', async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
@@ -532,15 +469,14 @@ test('a session read a page at a time reads as it does whole, and a page after a
   expect((await read({ limit: 100, after: second.at(-1)?.id })).map((message) => message.id).slice(-3)).toEqual(['u251', 'u252', 'u253'])
 })
 
-test('list and search over every project read the index alone, so they answer while the projects folder cannot be listed', async () => {
+test('list over every project reads the index alone, so it answers while the projects folder cannot be listed', async () => {
   const home = await temporaryHome()
   await writeHistory(home)
-  await cmod(home, 'sessions', 'index')
+  await indexed(home)
   const projects = join(home, '.claude/projects')
   await chmod(projects, 0o311)
   try {
     expect(ids(await json(home, 'list', '--every-project'))).toEqual(['s9', 's1', 's0'])
-    expect(ids(await json(home, 'search', 'rename', '--every-project'))).toEqual(['w1', 'u1'])
   } finally {
     await chmod(projects, 0o755)
   }
@@ -681,11 +617,13 @@ test('several processes that open the conversation index at once, while its file
   const { project } = await writeHistory(home)
   await writeFiles(home, { '.local/share/cmod/history.sqlite': '' })
 
-  const read = await Promise.all(Array.from({ length: 6 }, () => startCmod(home, 'sessions', 'read', 'state', 's1', '--project', project, '--json').done))
+  await served(home, ['sessions'])
+  const read = await Promise.all(Array.from({ length: 6 }, () => startCmod(home, 'sessions', 'index').done))
+  const state = await cmod(home, 'sessions', 'read', 'state', 's1', '--project', project, '--json')
 
   expect(read.map(({ exitCode, stderr }) => ({ exitCode, stderr }))).toEqual(read.map(() => ({ exitCode: 0, stderr: '' })))
-  expect(new Set(read.map(({ stdout }) => stdout)).size).toBe(1)
-  expect(JSON.parse(read[0]?.stdout ?? '')).toMatchObject({ session: 's1', context: 1, turn: { prompt: { id: 'p1' } } })
+  expect(state.stderr).toBe('')
+  expect(JSON.parse(state.stdout)).toMatchObject({ session: 's1', context: 1, turn: { prompt: { id: 'p1' } } })
 })
 
 test('search returns the best messages up to --limit, and --before pages through a forked copy without repeats or gaps', async () => {
@@ -756,7 +694,7 @@ test('the numbered index files of an older cmod are deleted, and the index is hi
   db.close()
 
   expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
-  expect(version).toBe(32)
+  expect(version).toBe(33)
 })
 
 test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
@@ -772,12 +710,12 @@ test('an index of an older version is rebuilt in place, and one of a newer versi
   const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
   const newer = new Database(path)
   newer.exec('pragma busy_timeout = 10000')
-  newer.exec('pragma user_version = 33')
+  newer.exec('pragma user_version = 34')
   newer.close()
   const refused = await cmod(home, 'sessions', 'index')
 
   expect(ids(rebuilt)).toEqual(['u1', 'o1'])
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 33, and this cmod reads version 32. Run cmod update cmod.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 34, and this cmod reads version 33. Run cmod update cmod.\n'])
 })
 
 test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {
@@ -822,7 +760,7 @@ test('a task transcript rewritten under the index is read again alone, and the m
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
   await json(home, 'read', 'messages', 's1', '--project', project, '--task', 'a7')
-  const mainRows = () => storedRows(join(home, '.local/share'), 's1')
+  const mainRows = () => storedRows(join(home, '.local/share'), 's1').map(({ row, ...kept }) => kept)
   const before = mainRows()
   await writeFiles(home, { [`${projectFolder(project)}/s1/subagents/agent-a7.jsonl`]: lines([{ type: 'user', uuid: 'x9', timestamp: at(3), message: { role: 'user', content: 'look again' } }]) })
 

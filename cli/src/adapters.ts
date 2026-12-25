@@ -1,14 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { copyFile, mkdir, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { claudeCodeHarness, parseRecord, recordsFolder, storeFolder } from '@cmodjs/core/src/records.js'
-import { programsFolder } from './program.js'
+import { parseRecord, recordPath, recordsFolder, storeFolder } from '@cmodjs/core/src/records.js'
 
 export type RegisteredAdapter = { readonly harness: string; readonly mod: string; readonly program: string }
 
-// Whether cmod serve starts an adapter on this computer: a registered one, else cmod's own claude-code adapter when its program is there.
+// Whether cmod serve starts an adapter on this computer: one a mod's record registers.
 export function isAdapterInstalled(): boolean {
-  if (registeredAdapters(storeFolder(process.env), () => undefined).length > 0) return true
-  return existsSync(join(programsFolder(), `cmod-${claudeCodeHarness}`)) || Bun.which(`cmod-${claudeCodeHarness}`) !== null
+  return registeredAdapters(storeFolder(process.env), () => undefined).length > 0
 }
 
 export function registeredAdapters(store: string, report: (path: string, error: unknown) => void): RegisteredAdapter[] {
@@ -27,4 +26,20 @@ export function registeredAdapters(store: string, report: (path: string, error: 
         return []
       }
     })
+}
+
+// What names an adapter that is older than this cmod reads, and the command that updates it.
+export function adapterUpdate(harness: string): string {
+  const mod = registeredAdapters(storeFolder(process.env), () => undefined).find((adapter) => adapter.harness === harness)?.mod
+  return mod === undefined ? `Install the ${harness} adapter again` : `Run cmod update ${mod}`
+}
+
+// A trial home runs the adapters of the home cmod try started from, as `docker context` reaches the engine it names: each adapter's record and its program, in the new store.
+export async function shareAdapters(from: string, to: string): Promise<void> {
+  for (const { mod, program } of registeredAdapters(from, () => undefined)) {
+    await mkdir(recordsFolder(to), { recursive: true })
+    await mkdir(join(to, 'programs'), { recursive: true })
+    await copyFile(recordPath(from, mod), recordPath(to, mod))
+    await symlink(join(from, 'programs', program), join(to, 'programs', program)).catch((error: unknown) => (error instanceof Error && 'code' in error && error.code === 'EEXIST' ? undefined : Promise.reject(error)))
+  }
 }

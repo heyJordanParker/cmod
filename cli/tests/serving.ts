@@ -60,9 +60,9 @@ export async function servedHome(status: object = {}, served?: string) {
   const folder = projectFolder(home)
   const heardAll: unknown[] = []
   let hear: (heard: unknown) => void = () => undefined
-  await cmod(home, 'sessions', 'index')
   const serving = startCmod(home, 'serve')
   await serving.waitForOutput('unix:')
+  await cmod(home, 'sessions', 'index')
   const socket = join(home, '.local/share/cmod/serve.sock')
   const client = connectRpc({
     call: addressCall(bunFetch, `unix:${socket}`),

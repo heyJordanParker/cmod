@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } fr
 import { appendFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
-import { claudeCodeHarness, dataFolder, parseDuration, devicePath, recordsFolder, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, settingsRow, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, dataFolder, parseDuration, devicePath, recordsFolder, eventsPath, holdsMetadata, isObject, runningSettings, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, isUnder, isWatchedUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
@@ -50,7 +50,9 @@ import { capture, cmodArgv, environmentOf, isAlive, isTypedInto, parentPids, spa
 import { tearDownEndedDevelopmentMods } from './development-mods.js'
 import { hasExited, programsFolder, stopCopy } from './program.js'
 import { heldCmodVersion, startTime } from './store.js'
-import { count, foldersIn, hasTranscript, readUsage, sessionRootOf, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
+import { harnessSource } from './harness-source.js'
+import type { AsyncSource } from './source.js'
+import { count, sessionRootOf, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
 import { cachedRepository, checkoutRootOf, isGuarded, lookupRepository, repositoryOf, type Repository } from './repository.js'
 import { serveWorkspace } from './workspace/serve.js'
 import { openWorkspace, workspaceDatabase, type Answered } from './workspace/workspace.js'
@@ -91,7 +93,7 @@ export async function readHere(report: (doing: string, error: unknown) => void):
   }
 }
 
-export function serveSessions({ device, index, adapters, harnesses, report: reportOpen, otlpFd }: { readonly device: Pick<SessionData, 'device'>; readonly otlpFd: number | undefined; readonly index: HistoryIndex; readonly adapters: readonly Adapter[]; readonly harnesses: readonly string[] | undefined; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
+export function serveSessions({ device, index, useIndexSource, report: reportOpen, otlpFd }: { readonly device: Pick<SessionData, 'device'>; readonly otlpFd: number | undefined; readonly index: HistoryIndex; readonly useIndexSource: (source: AsyncSource) => void; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
   let isClosed = false
   const report = (doing: string, error: unknown, level?: LogLevel) => (isClosed ? undefined : reportOpen(doing, error, level))
   const visitsPath = join(storeFolder(process.env), 'visited.json')
@@ -166,9 +168,9 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     await refreshRunning()
     if (runs(session)) throw runsUnreached(session, 'send')
     await index.indexSessions([session])
-    const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'resume' })
+    const found = await index.getSession({ session, held: [], harnessRunning: runningSessions(), by: 'resume' })
     const owner = mail.parentOf(session)
-    const harness = found?.harness ?? claudeCodeHarness
+    const harness = found?.harness ?? defaultHarness()
     const cwd = records.rootOf(session) || (found === undefined ? '' : sessionRootOf(found)) || project || process.cwd()
     const checkouts = await checkoutsOf(found)
     const started = unwrittenStart(session, found)
@@ -176,23 +178,15 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     return { session }
   }
 
-  const update = async (session: SessionId, project: string, input: unknown, caller: unknown) => {
+  const update = async (session: SessionId, input: unknown, caller: unknown) => {
     const changes = updateOf(input)
     const live = runningSettings.filter((setting) => changes[setting] !== undefined)
     if (live.length > 0) throw new Error(`${session} is not running, so its ${live.join(' and ')} changes when it runs again. Resume it, then update it.`)
     if (changes.metadata !== undefined && typeof caller !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.update takes the calling mod as context.caller, the name of the metadata entry it sets.`)
-    const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'update' })
-    if (found?.transcriptPath === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-    const path = found.transcriptPath
-    const rows: Record<string, unknown>[] = []
-    if (changes.title !== undefined) rows.push({ type: 'custom-title', customTitle: changes.title, sessionId: session })
-    if (changes.metadata !== undefined) {
-      const kept: SessionMetadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), ...(found.forkedFrom === undefined ? {} : { forkedFrom: found.forkedFrom }), isHeadless: found.isHeadless, metadata: withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }) }
-      const last = (await readFile(path, 'utf8')).trimEnd().split('\n').findLast((line) => line.includes('"uuid"'))
-      const parentUuid = last === undefined ? null : ((JSON.parse(last) as { readonly uuid?: string }).uuid ?? null)
-      rows.push({ parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(kept), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' })
-    }
-    await appendFile(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
+    const found = await index.getSession({ session, held: [], harnessRunning: runningSessions(), by: 'update' })
+    if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+    const kept: SessionMetadata | undefined = changes.metadata === undefined ? undefined : { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), ...(found.forkedFrom === undefined ? {} : { forkedFrom: found.forkedFrom }), isHeadless: found.isHeadless, metadata: withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }) }
+    await (await harnessNamed(localHarnesses, found.harness)).update(session, { ...(changes.title === undefined ? {} : { title: changes.title }), ...(kept === undefined ? {} : { metadata: kept }) })
     if (changes.metadata === undefined) indexing.mark(session)
     else {
       await index.indexSessions([session])
@@ -303,11 +297,11 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     })
   }
 
-  const diedAt = async (session: SessionId, project: string, registeredSession: RegisteredSessionOf): Promise<string | undefined> => {
+  const diedAt = async (session: SessionId, registeredSession: RegisteredSessionOf): Promise<string | undefined> => {
     const record = newestRunning(session)
     if (record !== undefined) return record.startedAt
     if (registeredSession(session) !== undefined) return undefined
-    return (await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'diedAt' }))?.lastAt
+    return (await index.getSession({ session, held: [], harnessRunning: runningSessions(), by: 'diedAt' }))?.lastAt
   }
 
   const withDeadTasks = (tasks: readonly TaskData[], died: string | undefined): TaskData[] =>
@@ -317,7 +311,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = { ...task.options, ...Object.fromEntries(Object.entries(task as Readonly<Record<string, unknown>>).flatMap(([key, value]) => (startKeys.has(key) || value === undefined || typeof value === 'object' ? [] : [[key, String(value)]]))) }
-    const harness = task.harness ?? claudeCodeHarness
+    const harness = task.harness ?? defaultHarness()
     const session = id ?? sessionOfNative({ harness: HarnessId.parse(harness), id: NativeId.parse(randomUUID()) })
     const openedAt = new Date().toISOString()
     const forkedFrom = task.forkedFrom ?? task.fork?.source
@@ -353,7 +347,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     const terminals = end.message === undefined ? [] : await Promise.all(copies.filter((each) => !each.isHosted).map((each) => terminalOf(each.pid)))
     const isHarnessEnding = copies.length === 0 || copies.some((each) => each.isHosted)
     const data = isHarnessEnding ? await routing.read(session) : undefined
-    const { isEnded } = data === undefined ? { isEnded: false } : await (await harnessNamed(localHarnesses, copies[0]?.native.harness ?? claudeCodeHarness)).end(data)
+    const { isEnded } = data === undefined ? { isEnded: false } : await (await harnessNamed(localHarnesses, data.harness)).end(data)
     let signal: NodeJS.Signals | undefined
     for (const copy of copies.filter((each) => !each.isHosted)) {
       if (!(await stopTerminal(copy.pid, end.reason === 'release' || end.reason === 'idle'))) signal = (await stopCopy(copy.pid, await startTime(copy.pid))) ?? signal
@@ -421,7 +415,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     if (title !== '') titles.set(session, title)
     board.titled(session)
   }
-  const indexedSession = (session: string, by: string) => index.getSession({ session: SessionId.parse(session), project: '', held: [], harnessRunning: runningSessions(), by })
+  const holdsConversation = async (session: SessionId): Promise<boolean> => (await index.getSession({ session, held: [], harnessRunning: [], by: 'holds' })) !== undefined
+  const indexedSession = (session: string, by: string) => index.getSession({ session: SessionId.parse(session), held: [], harnessRunning: runningSessions(), by })
   const titleRead = new Set<string>()
   const titleAnswered = new Set<string>()
   const titleWanted = new Set<string>()
@@ -508,7 +503,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       wake: ({ session, text, post, key, byPerson }) => session === stuckPoster ? Promise.resolve() : routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${routing.agentOf(SessionId.parse(session))}` }), ...(byPerson === undefined ? {} : { byPerson }) }),
       holds: async (given) => {
         const session = routing.resolvedSession(SessionId.parse(given))
-        return runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || ((await routing.ownerHolds(SessionId.parse(session))) ?? hasTranscript(SessionId.parse(session), ''))
+        return runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || ((await routing.ownerHolds(SessionId.parse(session))) ?? (await holdsConversation(SessionId.parse(session))))
       },
       forbids: async (session, last) => ((await mail.computer.queued(SessionId.parse(instanceOf(session)))).some((each) => each.text.includes(`"id":${JSON.stringify(last)}`)) ? 'its last send still waits for the session' : null),
     },
@@ -621,9 +616,9 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     const unindexed = scope['running'] === false ? [] : [...records.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
     return sessionsData([...unindexed, ...listed].map(withChoice), device, visits, records, told)
   }
-  const writeChoice = async (session: SessionId, transcriptPath: string, { title, model, effort, agentType }: ChosenSettings, context: SessionContext): Promise<{ readonly note: string } | null> => {
-    const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(model === undefined && effort === undefined && agentType === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), ...(agentType === undefined ? {} : { agentType }), sessionId: session }])]
-    await appendFile(transcriptPath, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
+  const writeChoice = async (found: IndexedSession, { title, model, effort, agentType }: ChosenSettings, context: SessionContext): Promise<{ readonly note: string } | null> => {
+    const session = found.id
+    await (await harnessNamed(localHarnesses, found.harness)).update(session, { ...(title === undefined ? {} : { title }), ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), ...(agentType === undefined ? {} : { agentType }) })
     await index.indexSessions([session])
     if (title !== undefined) {
       routing.changed({ session, part: 'title' })
@@ -640,15 +635,15 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   for (const [session, { agentType }] of records.chosen()) if (agentType !== undefined && records.agentTypeOf(session) === undefined) records.chooseAgentType(session, agentType)
   const settleChoices = async () => {
     for (const [session, settings] of records.chosen()) {
-      const found = await index.getSession({ session, project: '', held: [], harnessRunning: runningSessions(), by: 'choose' })
-      if (found?.transcriptPath === undefined) continue
+      const found = await index.getSession({ session, held: [], harnessRunning: runningSessions(), by: 'choose' })
+      if (found === undefined) continue
       records.forgetChosen(session)
-      await writeChoice(session, found.transcriptPath, settings, {})
+      await writeChoice(found, settings, {})
     }
   }
   const placedRoles = async (session: string) => {
     const id = SessionId.parse(session)
-    const found = await index.getSession({ session: id, project: '', held: [], harnessRunning: runningSessions(), by: 'telemetry' })
+    const found = await index.getSession({ session: id, held: [], harnessRunning: runningSessions(), by: 'telemetry' })
     if (found === undefined) return undefined
     const { agentType } = chosenFor(id, found)
     return withRoles([{ id, ...(agentType === undefined ? {} : { agentType }), project: found.project, cwd: found.cwd }])[0]
@@ -675,8 +670,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     if (prompt !== undefined) records.dropRelease(session)
     if (!runs(session)) {
       await index.indexSessions([session])
-      const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'open' })
-      if (found === undefined || !hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+      const found = await index.getSession({ session, held: [], harnessRunning: runningSessions(), by: 'open' })
+      if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
       const owner = mail.parentOf(session)
       const cwd = records.rootOf(session) || sessionRootOf(found) || project || process.cwd()
       const checkouts = await checkoutsOf(found)
@@ -725,12 +720,11 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     const labels = entry === undefined ? undefined : await labelsOfPid(entry.pid)
     if (labels === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} runs in a herdr-core terminal on this computer.`)
     const oldTerminal = await terminalOfPid(entry?.pid)
-    const project = projectOf(session, context, registeredSession)
     const data = await routing.read(session)
     carriedLabels.set(session, labels)
     try {
       await stopped(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined))
-      if (hasTranscript(session, project)) await open(session, context, registeredSession)
+      if ((await holdsConversation(session))) await open(session, context, registeredSession)
       else await startAgain(session, entry?.cwd, data?.title)
       const newTerminal = await terminalOfPid(newestRunning(session)?.pid)
       if (oldTerminal !== undefined && newTerminal !== undefined && newTerminal !== oldTerminal && !hasOldPane(session)) await killTerminal(oldTerminal)
@@ -856,21 +850,20 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       },
       translated: () => translated(),
       costs: {
-        openings: (session, since) => index.readOpenings({ session: SessionId.parse(session), project: '', since }),
+        openings: (session, since) => index.readOpenings({ session: SessionId.parse(session), since }),
         tasksOfMail: (id) => mail.contextOfMail(id)?.tasks,
         handedMails: (session) => mail.handedMails(session),
         startOf: (session) => mail.startOf(session),
         placeOf: async (session) => {
           const id = SessionId.parse(session)
           const agent = mail.computer.knownAgentOf(id)
-          const found = await index.getSession({ session: id, project: '', held: [], harnessRunning: runningSessions(), by: 'telemetry' })
+          const found = await index.getSession({ session: id, held: [], harnessRunning: runningSessions(), by: 'telemetry' })
           return { ...(agent === undefined ? {} : { agent }), ...(found === undefined ? {} : { project: basename(found.repository ?? found.project) }) }
         },
         commits: (since) => commitsIn(telemetry, since).map((commit) => ({ ...commit, turn: telemetry.turnBefore(commit.session, commit.at) })),
         replies: async (within) => index.readReplies({ ...within, device: device.device?.id ?? noDevice }),
         readEverySession: async () => {
           await index.indexSessions()
-          await index.backfillReplies()
         },
       },
     }),
@@ -882,10 +875,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       },
       fetch: bunFetch,
       clock: bunClock(true),
-      hasExited: async (mod, program, session) => {
-        const adapter = mod === cmodPluginName && adapters.some((each) => each.program === program)
-        return adapter ? supervised.get(program)?.isRunning() !== true : hasExited(mod, program, session)
-      },
+      hasExited: (mod, program, session) => hasExited(mod, program, session),
     },
     computer: {
       sessions(...[scope, , told]: Parameters<SessionComputer['sessions']>) {
@@ -947,9 +937,9 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
           record: recordScopeOf(options['record']),
         })
       },
-      async export(session, { to, after, isAll }, context, signal) {
+      async export(session, { to, after, isAll }, _context, signal) {
         const running = newestRunning(session)
-        const found = running === undefined ? await index.getSession({ session, project: typeof context['project'] === 'string' ? context['project'] : '', held: [], harnessRunning: runningSessions(), by: 'export' }) : undefined
+        const found = running === undefined ? await index.getSession({ session, held: [], harnessRunning: runningSessions(), by: 'export' }) : undefined
         const harness = running?.native.harness ?? found?.harness
         if (harness === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         const at = new Date().toISOString()
@@ -960,7 +950,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         const harness = await harnessOfExports(from.paths)
         const { native } = await harness.importSession({ paths: from.paths, ...(from.cwd === undefined ? {} : { cwd: from.cwd }), ...(from.id === undefined ? {} : { native: from.id }), ...(from.title === undefined ? {} : { title: from.title }) })
         const session = sessionOfNative({ harness: HarnessId.parse((await harness.capabilities()).harness), id: NativeId.parse(native) })
-        await index.indexSessions([session])
+        // A sweep lists the adapters again, so a read of this id a moment ago that found nobody holding it no longer hides the session.
+        await index.indexSessions()
         return { session }
       },
       async read(session, part, options, registeredSession) {
@@ -969,27 +960,27 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
           if (!Array.isArray(exports) || exports.length === 0 || !exports.every((path) => typeof path === 'string')) throw new RpcError(rpcCodes.invalidParams, 'read takes exports as the export files to read, a list of paths.')
           return (await harnessOfExports(exports)).readExports(exports, part, options)
         }
-        const project = typeof options['project'] === 'string' ? options['project'] : (registeredSession(session)?.project ?? '')
         const task = taskOf(options)
-        if (!hasTranscript(session, project)) {
+        if (!(await holdsConversation(session))) {
           if (registeredSession(session) === undefined && !runs(session)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
           return emptyPart(part)
         }
-        if (part === 'messages') return index.readMessages({ session, project, ...task, ...text('turn', options), ...text('after', options), ...count('limit', options), ...count('last', options), ...text('around', options), ...count('surrounding', options) })
-        if (part === 'turns') return index.readTurns({ session, project, ...task, ...count('context', options), ...count('last', options) })
-        if (part === 'contexts') return index.readContexts({ session, project, ...task })
-        if (part === 'tasks') return withDeadTasks(await index.readTasks({ session, project, ...task, ...(options['all'] === true ? { isNested: true } : {}) }), await diedAt(session, project, registeredSession))
-        if (part === 'goal') return index.readGoal({ session, project, ...task })
-        if (part === 'usage') return readUsage({ session, project, ...task })
-        if (part === 'state') return index.readState({ session, project })
+        if (part === 'messages') return index.readMessages({ session, ...task, ...text('turn', options), ...text('after', options), ...count('limit', options), ...count('last', options), ...text('around', options), ...count('surrounding', options) })
+        if (part === 'turns') return index.readTurns({ session, ...task, ...count('context', options), ...count('last', options) })
+        if (part === 'contexts') return index.readContexts({ session, ...task })
+        if (part === 'tasks') return withDeadTasks(await index.readTasks({ session, ...task, ...(options['all'] === true ? { isNested: true } : {}) }), await diedAt(session, registeredSession))
+        if (part === 'goal') return index.readGoal({ session, ...task })
+        if (part === 'usage') return index.readUsage({ session, ...task })
+        if (part === 'state') {
+          const found = await index.getSession({ session, held: [], harnessRunning: [], by: 'state' })
+          return found === undefined ? null : (await harnessNamed(localHarnesses, found.harness)).state(session)
+        }
         throw new RpcError(rpcCodes.invalidParams, `A session has no part ${part}. Read messages, turns, contexts, tasks, goal, usage, state, or mail.`)
       },
       async unheld(session, action, input, context, registeredSession) {
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
         if (named !== undefined) return startOn(named, { ...(input as SessionStartWire & { readonly startedBy?: SessionId }), ...profileFor(session) }, (input as SessionStartWire).cwd ?? projectOf(session, context, registeredSession), session)
         if (action === 'end' && (await stopped(session, sessionEnd('end', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined, isObject(input) && typeof input['message'] === 'string' && input['message'] !== '' ? input['message'] : undefined)))) return { ends: 'now' }
-        const harness = newestRunning(session)?.native.harness
-        if (action === 'reload' && harness !== undefined && harness !== claudeCodeHarness) throw new Error(`The ${harness} harness cannot reload a running session.`)
         if (runs(session) && action === 'restart') {
           await restart(session, context, registeredSession)
           return { runs: 'now' }
@@ -1000,8 +991,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         if (action === 'end' && (await ranHere())) return null
         const starting = records.launchOf(session)
         if ((action === 'reload' || action === 'restart') && starting?.terminal !== undefined && starting.listedAt === undefined) throw new Error(`Session ${session} still starts in the herdr-core terminal ${starting.terminal}, so it takes no ${action} yet. Answer what its screen asks there with hc attach ${starting.terminal}. Its screen shows:\n\n${await outputOfTerminal(starting.terminal)}`)
-        if (!hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-        if (action === 'usage') return readUsage({ session, project, ...taskOf(context) })
+        if (!(await holdsConversation(session))) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        if (action === 'usage') return index.readUsage({ session, ...taskOf(context) })
         if (action === 'surfaces') return []
         if (action === 'end') return null
         if (action === 'reload' || action === 'restart') return { runs: 'atWake' }
@@ -1009,11 +1000,11 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
           process.stderr.write(workLine(new Date(), `resume of session ${session} for mail from ${await resumedBy(this, context)}`))
           return resume(session, project, input)
         }
-        if (action === 'update') return update(session, project, input, context['caller'])
+        if (action === 'update') return update(session, input, context['caller'])
         throw new Error(`session ${session} has ended, so it takes no ${action}. Message it to resume it.`)
       },
       async visit(session, at, registeredSession) {
-        if (registeredSession(session) === undefined && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        if (registeredSession(session) === undefined && !(await holdsConversation(session))) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         await writeVisits((visits) => {
           visits[session] = at
         })
@@ -1021,7 +1012,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       stop: stopped,
       restart,
       start: async (task) => {
-        if (task.id !== undefined && (runs(task.id) || hasTranscript(task.id, ''))) return { id: task.id, title: task.title ?? '', openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
+        if (task.id !== undefined && (runs(task.id) || (await holdsConversation(task.id)))) return { id: task.id, title: task.title ?? '', openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
         const started = await startOn(device.device ?? { name: 'this computer' }, task, task.cwd, task.parent, task.id)
         if (typeof task.agent === 'string' && (task.claims?.length ?? 0) > 0) mail.computer.adoptAgent(SessionId.parse(started.id), task.agent)
         for (const claimed of task.claims ?? []) {
@@ -1070,14 +1061,14 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         void discover(session).catch((error: unknown) => report('read the checkout root of a session update keyed', error))
       },
       async keepMarks(session, marks) {
-        if (!runs(session) && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        if (!runs(session) && !(await holdsConversation(session))) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         mail.keepMarks(session, marks)
       },
       async choose(session, settings, context, registeredSession) {
-        const found = await index.getSession({ session, project: projectOf(session, context, registeredSession), held: [], harnessRunning: runningSessions(), by: 'choose' })
-        if (found?.transcriptPath === undefined && registeredSession(session) === undefined && newestRunning(session) === undefined && liveLaunch(session) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        const found = await index.getSession({ session, held: [], harnessRunning: runningSessions(), by: 'choose' })
+        if (found === undefined && registeredSession(session) === undefined && newestRunning(session) === undefined && liveLaunch(session) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         if (settings.agentType !== undefined) records.chooseAgentType(session, settings.agentType)
-        if (found?.transcriptPath !== undefined) return writeChoice(session, found.transcriptPath, settings, context)
+        if (found !== undefined) return writeChoice(found, settings, context)
         records.choose(session, settings)
         if (settings.title !== undefined) {
           routing.changed({ session, part: 'title' })
@@ -1103,15 +1094,11 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         return carried === undefined || (await isTypedInto(parent)) ? undefined : carried
       },
       ended,
-      async remove(session, context, registeredSession) {
+      async remove(session) {
         if (runs(session)) throw new Error(`session ${session} runs, so it stays. End it first.`)
-        if (!hasTranscript(session, projectOf(session, context, registeredSession))) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-        const cmod = dataFolder(storeFolder(process.env), 'cmod')
-        for (const folder of foldersIn({ project: '', everyProject: true }).filter((each) => existsSync(join(each, `${session}.jsonl`)))) {
-          await rm(join(folder, `${session}.jsonl`), { force: true })
-          await rm(join(folder, session), { recursive: true, force: true })
-        }
-        await rm(join(cmod, 'goals', `${session}.txt`), { force: true })
+        const found = await index.getSession({ session, held: [], harnessRunning: runningSessions(), by: 'remove' })
+        if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        await (await harnessNamed(localHarnesses, found.harness)).delete(session)
         await askedOnBoard.settle([])
         forgetSession(session)
         mail.forgetTasks(session)
@@ -1134,12 +1121,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   store.onChange((database, { sequence }) => routing.interfaces.emit(databaseInterface, 'Change', { database, sequence }))
 
   const harnessOf = (provider: ProviderIdentity): Harness => harnessThrough((method, args, signal) => routing.providers.call({ interface: harnessInterface, method, args, ...provider }, signal))
-  const isOwnAdapter = (provider: ProviderIdentity) => provider.mod === cmodPluginName && adapters.some((each) => each.program === provider.program)
   const harnessNames = new Map<string, string>()
   const naming = new Set<string>()
   const unnamed = new Set<string>()
   const nameOf = (provider: ProviderIdentity): string | undefined => {
-    if (isOwnAdapter(provider)) return adapterHarness(provider.program ?? '')
     const key = JSON.stringify([provider.mod, provider.program, provider.session ?? null])
     const known = harnessNames.get(key)
     if (known !== undefined || naming.has(key)) return known
@@ -1153,7 +1138,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
           void hearHarnesses()
         },
         (error: unknown) => {
-          if (!unnamed.has(key) && !isConnectionGone(error)) report(`could not ask ${provider.mod} which harness it runs, so cmod's own adapters serve every harness meanwhile`, error, 'warning')
+          if (!unnamed.has(key) && !isConnectionGone(error)) report(`could not ask ${provider.mod} which harness it runs, so its sessions wait for it`, error, 'warning')
           unnamed.add(key)
         },
       )
@@ -1163,11 +1148,10 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       })
     return undefined
   }
-  const harnessProviders = async (): Promise<{ readonly providers: ProviderIdentity[]; readonly replaced: ReadonlySet<string>; readonly names: ReadonlySet<string> }> => {
+  const harnessProviders = async (): Promise<{ readonly providers: ProviderIdentity[]; readonly names: ReadonlySet<string> }> => {
     const listed = (await routing.providers.list(harnessInterface, device.device?.id ?? noDevice)).map((provider) => ({ provider, name: nameOf(provider) }))
     const named = listed.flatMap(({ provider, name }) => (name === undefined ? [] : [{ provider, name }]))
-    const replaced = new Set(named.filter(({ provider }) => !isOwnAdapter(provider)).map(({ name }) => name))
-    return { providers: named.filter(({ provider, name }) => !(isOwnAdapter(provider) && replaced.has(name))).map(({ provider }) => provider), replaced, names: new Set(named.map(({ name }) => name)) }
+    return { providers: named.map(({ provider }) => provider), names: new Set(named.map(({ name }) => name)) }
   }
   let harnessesHeard = Promise.withResolvers<void>()
   const announceHarnesses = () => {
@@ -1201,34 +1185,29 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   let areAdaptersStarted = false
   const readRegistered = () => registeredAdapters(storeFolder(process.env), (path, error) => report(`starts no adapter of ${path}, because it does not read`, error))
   let registered = readRegistered()
-  const modAdapters = (): Adapter[] => {
-    if (harnesses === undefined && registered.length > 0) return registered.map(({ mod, program }) => ({ program, argv: [...cmodArgv(), 'program', mod, '--', join(programsFolder(), program), 'serve'] }))
-    return (harnesses ?? [claudeCodeHarness]).flatMap((name) => {
-      const mod = `cmod-${name}`
-      const program = [join(programsFolder(), mod)].find((path) => existsSync(path)) ?? Bun.which(mod)
-      return program === null ? [] : [{ program: mod, argv: [...cmodArgv(), 'program', mod, '--', program, 'serve'] }]
-    })
+  const modAdapters = (): Adapter[] => registered.map(({ mod, program }) => ({ program, argv: [...cmodArgv(), 'program', mod, '--', join(programsFolder(), program), 'serve'] }))
+  const served = () => registered.map(({ harness }) => harness)
+  const defaultHarness = (): string => {
+    const [only, ...others] = served()
+    if (only === undefined || others.length > 0) throw new Error(`Name the harness: cmod serve runs ${served().join(', ') || 'none'}.`)
+    return only
   }
-  const served = () => (harnesses === undefined && registered.length > 0 ? registered.map(({ harness }) => harness) : [...adapters.map((adapter) => adapterHarness(adapter.program)), ...modAdapters().map(({ program }) => program.slice('cmod-'.length))])
+  useIndexSource(harnessSource(localHarnesses, async () => {
+    const { names } = await harnessProviders()
+    return areAdaptersStarted && served().every((name) => names.has(name))
+  }))
   const stopPrograms = () => {
     isClosed = true
     for (const each of supervised.values()) each.close()
   }
-  const superviseAdapters = (replaced: ReadonlySet<string>) => {
+  const superviseAdapters = () => {
     if (!areAdaptersStarted || isClosed) return
     const wanted = modAdapters()
     for (const adapter of wanted) if (!supervised.has(adapter.program)) supervised.set(adapter.program, keepRunning(adapter, (error) => report(`restarts the ${adapter.program} program`, error)))
     for (const [program, running] of supervised) {
-      if ([...wanted, ...adapters].some((adapter) => adapter.program === program)) continue
+      if (wanted.some((adapter) => adapter.program === program)) continue
       running.close()
       supervised.delete(program)
-    }
-    for (const adapter of adapters) {
-      const running = supervised.get(adapter.program)
-      if (replaced.has(adapterHarness(adapter.program))) {
-        running?.close()
-        supervised.delete(adapter.program)
-      } else if (running === undefined) supervised.set(adapter.program, keepRunning(adapter, (error) => report(`restarts its ${adapter.program} program`, error)))
     }
   }
   const harnessOfExports = async (paths: readonly string[]): Promise<Harness> => {
@@ -1361,7 +1340,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     for (const session of records.restartsOwed()) {
       if (runningOfSession(session).some((each) => isAlive(each.pid))) records.dropRestart(session)
       else {
-        const started = hasTranscript(session, '') ? undefined : records.startedOf(session)
+        const started = (await holdsConversation(session)) ? undefined : records.startedOf(session)
         await (started === undefined ? routing.restoreSession(session) : startAgain(session, started.cwd, started.title, { metadata: started.metadata, harness: started.harness })).catch((error: unknown) => {
           records.dropRestart(session)
           report(`did not start session ${session} again after its program ended`, error)
@@ -1421,11 +1400,11 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const indexing = indexTranscripts({ index, afterPass: settleChoices, report: (error) => report('kept the conversation index as it was', error) })
   const harnessChanged = (payload: unknown) => {
     if (!isObject(payload) || !HarnessId.is(payload['harness']) || !NativeId.is(payload['native'])) return
-    const { harness, native, part, paths } = payload as HarnessChange
+    const { harness, native, part } = payload as HarnessChange
     const session = sessionOfNative({ harness, id: native })
     if (part !== 'messages') return refreshSoon()
     routing.changed({ session, part: 'messages' })
-    indexing.mark(session, paths)
+    indexing.mark(session)
   }
   let heard: readonly Subscription[] = []
   let started = () => undefined as void
@@ -1437,8 +1416,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const hearHarnesses = () =>
     (hearing = hearing
       .then(async () => {
-        const { providers: local, replaced: replacedHarnesses } = await harnessProviders()
-        superviseAdapters(replacedHarnesses)
+        const { providers: local } = await harnessProviders()
+        superviseAdapters()
         announceHarnesses()
         const replaced = heard
         heard = await Promise.all(local.map((provider) => routing.providers.hear(listeningOf(harnessInterface, 'on', 'Change', [], undefined), provider, harnessChanged)))
@@ -1688,7 +1667,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     },
     startAdapters: () => {
       areAdaptersStarted = true
-      superviseAdapters(new Set())
+      superviseAdapters()
       announceHarnesses()
     },
     stopPrograms,
@@ -1866,8 +1845,8 @@ const indexLatestMs = 5_000
 const indexSweepMs = 300_000
 const developmentSweepMs = 60_000
 
-function indexTranscripts({ index, report, afterPass }: { readonly index: HistoryIndex; readonly report: (error: unknown) => void; readonly afterPass: () => Promise<void> }): { mark(session: SessionId, paths?: readonly string[]): void; sweep(): void; close(): void } {
-  const changed = new Map<SessionId, Set<string> | undefined>()
+function indexTranscripts({ index, report, afterPass }: { readonly index: HistoryIndex; readonly report: (error: unknown) => void; readonly afterPass: () => Promise<void> }): { mark(session: SessionId): void; sweep(): void; close(): void } {
+  const changed = new Set<SessionId>()
   let isSweep = true
   let isClosed = false
   let quiet: Timer | undefined
@@ -1877,13 +1856,12 @@ function indexTranscripts({ index, report, afterPass }: { readonly index: Histor
     clearTimeout(quiet)
     clearTimeout(latest)
     quiet = latest = undefined
-    const sessions = isSweep ? undefined : [...changed.keys()]
-    const files = Object.fromEntries([...changed].flatMap(([session, paths]) => (paths === undefined ? [] : [[session, [...paths]]])))
+    const sessions = isSweep ? undefined : [...changed]
     isSweep = false
     changed.clear()
     passes = passes.then(async () => {
       if (isClosed) return
-      await index.indexSessions(sessions, files)
+      await index.indexSessions(sessions)
       await afterPass()
     }).then(undefined, (error: unknown) => (isClosed ? undefined : report(error)))
   }
@@ -1894,9 +1872,8 @@ function indexTranscripts({ index, report, afterPass }: { readonly index: Histor
   const sweeps = setInterval(sweep, indexSweepMs)
   return {
     sweep,
-    mark: (session, paths) => {
-      const known = changed.has(session) ? changed.get(session) : new Set<string>()
-      changed.set(session, paths === undefined || known === undefined ? undefined : new Set([...known, ...paths]))
+    mark: (session) => {
+      changed.add(session)
       clearTimeout(quiet)
       quiet = setTimeout(pass, indexQuietMs)
       latest ??= setTimeout(pass, indexLatestMs)
@@ -1917,10 +1894,6 @@ const adapterWaitMs = 10_000
 const readWaitMs = 1000
 
 type Supervised = { isRunning(): boolean; close(): void }
-
-function adapterHarness(program: string): string {
-  return program.slice('harness-'.length)
-}
 
 export function keepRunning({ program, argv }: Adapter, report: (error: unknown) => void): Supervised {
   let isClosed = false
@@ -2248,9 +2221,9 @@ function resumedChoice(chosen: ChosenSettings | undefined): { readonly model?: s
 
 function resumedOn(found: IndexedSession): { readonly model?: string; readonly effort?: string; readonly agentType?: string; readonly options?: Readonly<Record<string, string>> } {
   const { effort, agentType: launchedAs, compactAt, permissionMode } = found.settings ?? {}
-  const agentType = found.chosen?.agentType ?? found.agentType ?? (typeof launchedAs === 'string' ? launchedAs : undefined)
-  const model = found.chosen?.model ?? found.model
-  const chosenEffort = found.chosen?.effort ?? (typeof effort === 'string' ? effort : undefined)
+  const agentType = found.agentType ?? (typeof launchedAs === 'string' ? launchedAs : undefined)
+  const model = found.model
+  const chosenEffort = found.effort ?? (typeof effort === 'string' ? effort : undefined)
   const options = { ...(typeof compactAt === 'number' ? { compactAt: String(compactAt) } : {}), ...(typeof permissionMode === 'string' ? { permissionMode } : {}) }
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }

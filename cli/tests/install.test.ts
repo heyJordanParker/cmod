@@ -174,6 +174,9 @@ test('cmod install says nothing about a cmod plugin that is already installed, a
   expect(await claudeCalls(home)).toContain('plugin enable cmod@cmod --json\n')
 })
 
+// The adapter every test home registers is a mod too, so cmod list prints its row, and its name sets the width of the columns.
+const rowsOf = (listed: string) => listed.trimEnd().split('\n').map((line) => line.split(/ {2,}/)).filter(([name]) => name !== 'cmod-claude-code')
+
 test('install <name>@<marketplace> installs that plugin through Claude Code, prints one line per step, and list shows it ready', async () => {
   const home = await marketplaceHome({ 'demo': modFiles('demo') })
 
@@ -188,7 +191,7 @@ test('install <name>@<marketplace> installs that plugin through Claude Code, pri
   await servedAdapter(home)
   const listed = await cmod(home, 'list')
 
-  expect(listed.stdout).toBe('NAME         VERSION  STATE\ncmod@cmod    0.1.0    enabled\ndemo@market  0.1.0    ready\n')
+  expect(rowsOf(listed.stdout)).toEqual([['NAME', 'VERSION', 'STATE'], ['cmod@cmod', '0.1.0', 'enabled'], ['demo@market', '0.1.0', 'ready']])
 })
 
 test('install <path> of a marketplace with several mods names them, and installs the one named after the path', async () => {
@@ -228,7 +231,7 @@ test('cmod install of a plugin with no cmod steps runs only claude plugin instal
   expect(result.exitCode).toBe(0)
   expect(result.stdout).toContain('✔ Installed plain@market into Claude Code\n')
   expect(await claudeChanges(home)).toBe('plugin marketplace list --json\nplugin install plain@market --json\n')
-  expect(existsSync(join(storeOf(home), 'records'))).toBe(false)
+  expect(await readdir(join(storeOf(home), 'records'))).toEqual(['cmod-claude-code.json'])
 })
 
 test('cmod install of a plain plugin from owner/repo adds the marketplace and installs it, nothing more', async () => {
@@ -239,7 +242,7 @@ test('cmod install of a plain plugin from owner/repo adds the marketplace and in
   expect(result.exitCode).toBe(0)
   expect(result.stdout).toContain('✔ Installed plain@market into Claude Code\n')
   expect(await claudeChanges(home)).toBe('plugin marketplace add owner/market\nplugin marketplace list --json\nplugin install plain@market --json\n')
-  expect(existsSync(join(storeOf(home), 'records'))).toBe(false)
+  expect(await readdir(join(storeOf(home), 'records'))).toEqual(['cmod-claude-code.json'])
 })
 
 async function folderMarketHome(): Promise<{ home: string; market: string }> {
@@ -292,7 +295,7 @@ test('cmod install <name> of a plain plugin Claude Code already holds installs i
 
   expect(result.exitCode).toBe(0)
   expect(await claudeChanges(home)).toBe('plugin install plain@market --json\n')
-  expect(existsSync(join(storeOf(home), 'records'))).toBe(false)
+  expect(await readdir(join(storeOf(home), 'records'))).toEqual(['cmod-claude-code.json'])
 })
 
 test('cmod remove of a plain plugin uninstalls it through Claude Code', async () => {
@@ -306,7 +309,7 @@ test('cmod remove of a plain plugin uninstalls it through Claude Code', async ()
   expect(result.exitCode).toBe(0)
   expect(result.stdout).toContain('✔ Uninstalled plain@market from Claude Code\n')
   expect(await claudeChanges(home)).toBe('plugin uninstall plain@market --json\n')
-  expect(existsSync(join(storeOf(home), 'records'))).toBe(false)
+  expect(await readdir(join(storeOf(home), 'records'))).toEqual(['cmod-claude-code.json'])
 })
 
 test("cmod remove of one copy of a mod sets up the copy Claude Code still has, so the mod keeps its data and its uninstall step never runs", async () => {
@@ -743,10 +746,8 @@ test('cmod list shows a plugin with no cmod steps as Claude Code holds it', asyn
   const listed = await cmod(home, 'list')
 
   expect(listed.exitCode).toBe(0)
-  expect(listed.stdout).toBe(
-    'NAME          VERSION  STATE\ncmod@cmod     0.1.0    enabled\ndemo@market   0.1.0    enabled\nplain@market  2.0.0    disabled: hooks/hooks.json is not valid\n',
-  )
-  expect(existsSync(join(storeOf(home), 'records'))).toBe(false)
+  expect(rowsOf(listed.stdout)).toEqual([['NAME', 'VERSION', 'STATE'], ['cmod@cmod', '0.1.0', 'enabled'], ['demo@market', '0.1.0', 'enabled'], ['plain@market', '2.0.0', 'disabled: hooks/hooks.json is not valid']])
+  expect(await readdir(join(storeOf(home), 'records'))).toEqual(['cmod-claude-code.json'])
 })
 
 test('cmod list shows a plugin built into Claude Code as built in, and cmod update leaves it to Claude Code\'s own updates', async () => {
@@ -782,7 +783,7 @@ test('cmod list says why Claude Code turned a mod off, and --json names each dep
   const listed = await cmod(home, 'list')
   const json = await cmod(home, 'list', '--json')
 
-  expect(listed.stdout).toContain(`demo@market  0.1.0    Claude Code turned it off: ${unmet}\n`)
+  expect(rowsOf(listed.stdout)).toContainEqual(['demo@market', '0.1.0', `Claude Code turned it off: ${unmet}`])
   expect(JSON.parse(json.stdout)).toContainEqual(expect.objectContaining({ name: 'demo@market', version: '0.1.0', state: `Claude Code turned it off: ${unmet}`, unsatisfied: ['cmod@market'], folder: join(home, 'market/demo') }))
 })
 
@@ -798,23 +799,22 @@ test('cmod list shows the cmod plugin ready when the cmod program is its version
   await servedAdapter(home)
   const current = await cmod(home, 'list')
 
-  const width = Math.max('VERSION'.length, cmodVersion.length)
-  expect(current.stdout).toBe(`NAME       ${'VERSION'.padEnd(width)}  STATE\ncmod@cmod  ${cmodVersion.padEnd(width)}  ready\n`)
+  expect(rowsOf(current.stdout)).toEqual([['NAME', 'VERSION', 'STATE'], ['cmod@cmod', cmodVersion, 'ready']])
 
   await writeFiles(join(home, 'plugins/cmod'), cmodPluginAt('0.0.1'))
   await serveChanges(home).tell('cmod/Store', 'changed', ['plugins'])
 
   const ahead = await cmod(home, 'list')
 
-  expect(ahead.stdout).toBe(`NAME       VERSION  STATE\ncmod@cmod  0.0.1    ready\n`)
+  expect(rowsOf(ahead.stdout)).toEqual([['NAME', 'VERSION', 'STATE'], ['cmod@cmod', '0.0.1', 'ready']])
 
   await writeFiles(join(home, 'plugins/cmod'), cmodPluginAt('99.0.0'))
   await serveChanges(home).tell('cmod/Store', 'changed', ['plugins'])
 
   const behind = await cmod(home, 'list')
 
-  expect(behind.stdout).toBe(`NAME       VERSION  STATE\ncmod@cmod  99.0.0   the cmod program is ${cmodVersion}: start a Claude Code session to fetch 99.0.0\n`)
-  expect(existsSync(join(storeOf(home), 'records'))).toBe(false)
+  expect(rowsOf(behind.stdout)).toEqual([['NAME', 'VERSION', 'STATE'], ['cmod@cmod', '99.0.0', `the cmod program is ${cmodVersion}: start a Claude Code session to fetch 99.0.0`]])
+  expect(await readdir(join(storeOf(home), 'records'))).toEqual(['cmod-claude-code.json'])
 })
 
 async function pinnableHome(): Promise<{ home: string; env: Record<string, string>; releases: string }> {
@@ -894,6 +894,16 @@ test('cmod update <mod> uninstalls the pinned release, removes the cmod-releases
   expect(reached).toBe(steps.length)
   expect(existsSync(releases)).toBe(false)
   expect(existsSync(join(home, '.local/share/cmod/links.json'))).toBe(false)
+})
+
+test('two cmod update <mod> started together both end on the mod\'s own copy, as when cmod serve updates it beside a person\'s command', async () => {
+  const { home, env, releases } = await pinnableHome()
+  expect((await cmodWith(home, env, 'install', 'demo@1.0.0')).exitCode).toBe(0)
+
+  const updated = await Promise.all([cmodWith(home, env, 'update', 'demo'), cmodWith(home, env, 'update', 'demo')])
+
+  expect(updated.map(({ exitCode, stderr }) => [exitCode, stderr])).toEqual([[0, ''], [0, '']])
+  expect(existsSync(releases)).toBe(false)
 })
 
 test('cmod install <mod>@<version> of a version with no tag fails naming the versions the repository does tag, and installs nothing', async () => {

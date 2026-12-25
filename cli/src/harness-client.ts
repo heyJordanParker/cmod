@@ -21,7 +21,7 @@ const serveRestarts = 3
 const serveEndMs = 8000
 
 // A command that finds no cmod serve starts one that outlives it, as docker starts dockerd, and returns once serve listens.
-async function startedServe(name: string): Promise<void> {
+export async function startedServe(name: string): Promise<void> {
   if ((await waitForServe(100, () => undefined, 0)) === undefined) return
   // Every program a cmod serve runs inherits CMOD_SERVE, its process and its store. Such a program that finds no answer there asks a serve that is up and does not answer, so a second serve would only end up beside it.
   const [pid = '', ...place] = (process.env['CMOD_SERVE'] ?? '').split(':')

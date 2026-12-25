@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cmod, deleteTemporaryHomes, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
-import { excludeRules } from '../src/settings.js'
+import { excludeRules } from './claude-code/settings.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)

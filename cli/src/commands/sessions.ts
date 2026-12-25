@@ -1,4 +1,4 @@
-import { withHarness } from '../harness-client.js'
+import { startedServe, withHarness } from '../harness-client.js'
 import { listRows } from '../mods.js'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -16,21 +16,22 @@ import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-cal
 import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from '@cmodjs/core/src/session/conversation.js'
 import type { CommandInfo } from '@cmodjs/core/src/mod.js'
-import type { ProcessStatus, SendReceipt, SessionProcess, Usage, WaitCondition } from '@cmodjs/core/src/session/session.js'
+import type { PlacedChange, ProcessStatus, SendReceipt, SessionProcess, Usage, WaitCondition } from '@cmodjs/core/src/session/session.js'
 import { isObject, updateOf, withMetadataEntry } from '@cmodjs/core/src/records.js'
 import { callDeadline, deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
-import { harnessInterface, listeningOf, methodName, sessionActs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, isNotHeld, listeningOf, methodName, sessionActs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { agentIdPattern, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
+import { agentIdPattern, NativeId, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { messagePages } from '@cmodjs/core/src/runtime/messages.js'
-import { followSessions, foldersIn, searchQuery, hasTranscript, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
+import { openIndex, searchQuery } from '../history.js'
+import { harnessSource } from '../harness-source.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../metadata.js'
-import { harnessFieldsOf, prepareDevelopment, runningOn } from '../launch.js'
+import { harnessFieldsOf, prepareDevelopment, runningOn, type Harness } from '../launch.js'
 import { removeDevelopment } from '../program.js'
-import { runningOf, type Running } from '../running.js'
+import { isIn, runningOf, type Running } from '../running.js'
 import { attach, sayWaiting, serveRetryMs } from '../attach.js'
 import { currentSession, whenParentEnds } from '../process.js'
 import { startingHere } from '../lookup.js'
@@ -53,7 +54,6 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read surfaces [<session>] [--json]
        cmod sessions read commands [<session>] [--json]
        cmod sessions read hooks [<session>] [--json]
-       cmod sessions read <part> <session> --transcripts <folder> [--json]
        cmod sessions read <part> <session> --exports <file>... [the read flags] [--json]
        cmod sessions export <session> --output <file> [--since <cursor>] [--all] [--json]
        cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
@@ -145,11 +145,6 @@ usage of the agent a subagent runs. On read and search, --task is the old name o
 conversation on this computer resumes from. read mail prints the mail sent to
 the session and sent by it, oldest first, each delivered or still queued, and
 --last keeps that many from the end.
-
-read --transcripts reads the conversation from the transcripts in
-<folder>/projects, a Claude Code folder such as one copied from another
-computer, through an index of its own that lives only while the command runs,
-so cmod's own index of this computer's conversations never lists it.
 
 export writes what a resume of the session reads to --output, as docker export
 does, through the harness that runs the session, and prints the cursor of what
@@ -357,7 +352,6 @@ const options = {
   around: { type: 'string' },
   surrounding: { type: 'string', short: 'C' },
   json: { type: 'boolean', default: false },
-  transcripts: { type: 'string' },
   exports: { type: 'string', multiple: true },
   output: { type: 'string' },
   note: { type: 'boolean', default: false },
@@ -401,10 +395,9 @@ export async function run(given: string[]): Promise<number> {
   const values = command === 'start' || parsed.subagent === undefined ? parsed : { ...parsed, task: parsed.subagent }
   const project = values.project ?? process.cwd()
   const print = (value: unknown, lines: () => string) => process.stdout.write(values.json ? `${JSON.stringify(value)}\n` : lines())
-  if (values.transcripts !== undefined) return readTranscripts(command, rest, values, project, print)
   if (values.exports !== undefined && command !== 'read') throw new Error('cmod sessions takes --exports only with read <part> <session>.')
   if (command === 'follow' && (rest.length > 0 || values['running'] === true)) return withScript('sessions', project, (script) => followHere(script, rest, values, project))
-  if (command === 'follow' || command === 'index' || (command === 'read' && rest[0] === 'state' && values.exports === undefined)) return readHere(command, rest, project, print)
+  if (command === 'follow' || command === 'index') return readHere(command, rest, project)
   if (command === 'take' && rest.length === 0) return takeForHook()
   if (command === 'attach') await waitForServe(serveRetryMs, sayWaiting)
   return withScript('sessions', project, (script) => onServe(script, command, rest, values, fields, print, passed))
@@ -549,8 +542,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
       print(usage, () => `${usage.model}  ${usage.contextWindow.tokenCount ?? 0} tokens\n`)
       return 0
     }
-    if (part === 'state' && exports !== undefined) {
-      const state = await readOf<unknown>('state', { session })
+    if (part === 'state') {
+      const state = exports === undefined ? await (script.serve(sessionsInterface) as SessionsServed).read(session, 'state', {}) : await readOf<unknown>('state', { session })
       print(state, () => `${JSON.stringify(state)}\n`)
       return 0
     }
@@ -615,7 +608,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const startForked = (task: Readonly<Record<string, unknown>>) => (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, fork: { source, ...(typeof values['at'] === 'string' ? { at: values['at'] } : {}) } })
     const forkHere = async () => {
       const reached = await ask<SessionData | undefined>(conversationMethods.session, { session: source })
-      if (reached === undefined || !hasTranscript(source, reached.project)) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions start --fork on the computer that holds it. cmod sessions list names each session's device.`)
+      if (reached === undefined) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions start --fork on the computer that holds it. cmod sessions list names each session's device.`)
       const started = (await startForked({ ...forkedOnDevice, harness: reached.harness, cwd: reached.project, ...(own === undefined ? {} : { parent: own }) })) as unknown as SessionData
       return { id: started.id, title: started.title, forkedFrom: source, ...(started.model === '' ? {} : { model: started.model }), openedBy: '', openedAt: started.startedAt, isBackground: true }
     }
@@ -628,7 +621,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (rest.length > 1) throw new Error('cmod sessions restart takes one session.')
     const session = await named('restart')
     const reached = await ask<SessionData | undefined>(conversationMethods.session, { session })
-    if (reached === undefined || !hasTranscript(session, reached.project)) throw new Error(`cmod sessions restart --plugin-dir loads folders of this computer, and session ${session} has no conversation here, so run it on the computer that holds the session. cmod sessions list names each session's device.`)
+    if (reached === undefined) throw new Error(`cmod sessions restart --plugin-dir loads folders of this computer, and session ${session} has no conversation here, so run it on the computer that holds the session. cmod sessions list names each session's device.`)
     await act(session, 'end', null)
     await (await script.sessions.get(session)).wait({})
     await prepareDevelopment(session, pluginDirs)
@@ -790,44 +783,6 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|subagents|usage|state|mail|metadata|surfaces|commands> [<session>], send <session> <text>, start <prompt>, update [<session>], call-tool <session> <tool> <json>, visit <session>, harnesses, stop, end, wait, compact, reload, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
 }
 
-function readTranscripts(command: string, rest: readonly string[], values: Values, project: string, print: (value: unknown, lines: () => string) => void): number {
-  const [part, ...named] = command === 'read' ? rest : []
-  const folder = String(values['transcripts'])
-  if (command !== 'read' || named.length !== 1) throw new Error('cmod sessions takes --transcripts only with read <part> <session>.')
-  if (!existsSync(join(folder, 'projects'))) throw new Error(`${folder} holds no projects folder, so it is not a Claude Code folder.`)
-  process.env['CLAUDE_CONFIG_DIR'] = resolve(folder)
-  const session = SessionId.parse(named[0])
-  const history = openHistory({ isInMemory: true })
-  try {
-    refreshSession(history, session, project)
-    const task = typeof values['task'] === 'string' ? { task: SubagentId.parse(values['task']) } : {}
-    const lasts = values['last'] === undefined ? {} : { last: countOf('--last', String(values['last'])) }
-    if (part === 'messages') {
-      const messages = readMessages(history, { session, project, ...task, ...(typeof values['turn'] === 'string' ? { turn: values['turn'] } : {}), ...(typeof values['after'] === 'string' ? { after: values['after'] } : {}), ...lasts })
-      print(messages, () => messages.map((message) => messageLine(message, false)).join(''))
-    } else if (part === 'turns') {
-      const turns = readTurns(history, { session, project, ...task, ...(values['context'] === undefined ? {} : { context: countOf('--context', String(values['context'])) }), ...lasts })
-      print(turns, () => turns.map((turn) => `${localTime(turn.openedAt)}  ${turn.closedAt === undefined ? 'open  ' : localTime(turn.closedAt)}  ${firstLine(turn.prompt.text)}\n`).join(''))
-    } else if (part === 'contexts') {
-      const contexts = readContexts(history, { session, project, ...task })
-      print(contexts, () => contexts.map((context) => `${context.number}  ${localTime(context.openedAt, true)}${context.closedAt === undefined ? '' : `  to ${localTime(context.closedAt, true)}`}\n`).join(''))
-    } else if (part === 'subagents' || part === 'tasks') {
-      const subagents = readTasks(history, { session, project, ...task, ...(values['nested'] === true ? { isNested: true } : {}) })
-      print(subagents, () => subagents.map(subagentLine).join(''))
-    } else if (part === 'goal') {
-      const goal = readGoal(history, { session, project, ...task })
-      print(goal, () => `${goal.text}\n`)
-    } else if (part === 'usage') {
-      const usage = readUsage({ session, project, ...task })
-      print(usage, () => `${usage.model}  ${usage.contextWindow.tokenCount ?? 0} tokens\n`)
-    } else if (part === 'state') process.stdout.write(`${JSON.stringify(readState(history, { session, project }))}\n`)
-    else throw new Error(`cmod sessions read takes messages, turns, contexts, subagents, usage, or state, not ${part ?? 'nothing'}.`)
-    return 0
-  } finally {
-    history.close()
-  }
-}
-
 function followServe(sessions: readonly (string | undefined)[], parts: readonly SessionsChange['part'][], told: (change: SessionsChange | undefined) => void): ReturnType<typeof hearServe> {
   return hearServe(
     sessions.map((session) => listeningOf(sessionsInterface, 'on', 'Change', session === undefined ? [] : [session], { part: parts })),
@@ -836,62 +791,113 @@ function followServe(sessions: readonly (string | undefined)[], parts: readonly 
   )
 }
 
-async function readHere(command: string, rest: readonly string[], project: string, print: (value: unknown, lines: () => string) => void): Promise<number> {
-  const history = openHistory()
-  try {
-    if (command === 'read') {
-      const given = rest[1] ?? currentSession(process.env)
-      if (rest.length > 2 || given === undefined || given === '') throw new Error('cmod sessions read state takes a session id outside Claude Code. cmod sessions list lists them.')
-      const session = await startingHere(given)
-      if (!hasTranscript(session, project)) throw new Error(`cmod sessions read state reads what a conversation on this computer resumes from, and session ${session} has no transcript on this computer. cmod sessions read turns ${session} reads it on any device.`)
-      print(readState(history, { session, project }), () => `${JSON.stringify(readState(history, { session, project }))}\n`)
-      return 0
+async function readHere(command: string, rest: readonly string[], project: string): Promise<number> {
+  if (command === 'index' && rest.length === 0) {
+    const lock = await takeLock(storePath('history-index.lock'), AbortSignal.abort())
+    if (lock === undefined) return 0
+    try {
+      await startedServe('sessions')
+      await withScript('sessions', project, async (script) => {
+        const index = openIndex({ source: harnessSource(async () => (await script.providers(harnessInterface)) as unknown as readonly Harness[], async () => true) })
+        try {
+          await index.indexSessions()
+        } finally {
+          await index.close()
+        }
+        return 0
+      })
+    } finally {
+      await lock[Symbol.asyncDispose]()
     }
-    if (command === 'index' && rest.length === 0) {
-      const lock = await takeLock(storePath('history-index.lock'), AbortSignal.abort())
-      if (lock === undefined) return 0
-      try {
-        const scope: Pick<Scope, 'project' | 'everyProject'> = { project, everyProject: true }
-        readFolders(history, foldersIn(scope), true)
-      } finally {
-        await lock[Symbol.asyncDispose]()
-      }
-      return 0
-    }
-    throw new Error(`cmod sessions follow takes a session or --running.\n\n${help}`)
-  } finally {
-    history.close()
+    return 0
   }
+  throw new Error(`cmod sessions follow takes a session or --running.\n\n${help}`)
 }
 
+// A session that started after follow began prints from the first row at or after `since`, with the changes that row made.
+type Followed = { cursor: string | null; isCaughtUp: boolean; isInProject: boolean; since: number | undefined; isStarted: boolean; work: Promise<void> }
+
 async function followHere(script: Script, rest: readonly string[], values: Values, project: string): Promise<number> {
-  const history = openHistory()
-  try {
-    const isEveryRunning = values['running'] === true
-    const sessions = await Promise.all(rest.map((each) => startingHere(each)))
-    let running: readonly Running[] = []
-    const harnesses = () => script.providers(harnessInterface)
-    const refresh = async () => void (running = runningOf((await Promise.all((await harnesses()).map(runningOn))).flat()))
-    await refresh()
-    const follower = followSessions(history, { sessions, isEveryRunning, running: () => running }, project, (session, change, isInProject) => process.stdout.write(values['json'] === true ? `${JSON.stringify({ session, isInProject, change })}\n` : changeLine(session, change)))
-    const serve = followServe(isEveryRunning ? [undefined] : sessions, isEveryRunning ? ['messages', 'running'] : ['messages'], (told) => {
-      if (told === undefined || told.part === 'running') void refresh().then(() => follower.look())
-      follower.step(told?.session)
-    })
-    let stopParentCheck = () => undefined as void
-    const stopped = new Promise((resolve) => {
-      process.once('SIGINT', resolve)
-      process.once('SIGTERM', resolve)
-      stopParentCheck = whenParentEnds(() => resolve(undefined))
-    })
-    process.stderr.write(`Following ${[...sessions, ...(isEveryRunning ? ['every running session of the project'] : [])].join(', ')}. Stop with Ctrl+C.\n`)
-    await stopped
-    stopParentCheck()
-    await serve.close()
-    return 0
-  } finally {
-    history.close()
+  const isEveryRunning = values['running'] === true
+  const sessions = await Promise.all(rest.map((each) => startingHere(each)))
+  let running: readonly Running[] = []
+  const harnesses = async () => (await script.providers(harnessInterface)) as unknown as readonly Harness[]
+  const refresh = async () => void (running = runningOf((await Promise.all((await harnesses()).map(runningOn))).flat()))
+  await refresh()
+  const own = currentSession(process.env)
+  const followed = new Map<string, Followed>()
+  const pageOf = async (session: SessionId, after: string | null) => {
+    for (const harness of await harnesses()) {
+      try {
+        return await harness.changes(NativeId.parse(session), { after })
+      } catch (error) {
+        if (!isNotHeld(error)) throw error
+      }
+    }
+    return undefined
   }
+  // A session that started after follow began shows only the rows that began with it: each message at or after its start, with the changes that lead up to it.
+  const shown = (each: Followed, changes: readonly PlacedChange[]): readonly PlacedChange[] => {
+    if (each.since === undefined) return changes
+    const kept: PlacedChange[] = []
+    let leading: PlacedChange[] = []
+    for (const placed of changes) {
+      if (placed.change.type !== Message) leading.push(placed)
+      else {
+        if (Date.parse(placed.change.message.at) >= each.since) kept.push(...leading, placed)
+        leading = []
+      }
+    }
+    if (kept.length > 0) each.isStarted = true
+    return each.isStarted ? [...kept, ...leading] : kept
+  }
+  const read = async (session: SessionId, each: Followed) => {
+    for (;;) {
+      const page = await pageOf(session, each.cursor)
+      if (page === undefined) return
+      each.cursor = page.cursor
+      const cwd = page.session.cwd ?? ''
+      each.isInProject = cwd === project || cwd.startsWith(`${project}/`)
+      if (each.isCaughtUp) for (const { change } of shown(each, page.changes)) process.stdout.write(values['json'] === true ? `${JSON.stringify({ session, isInProject: each.isInProject, change })}\n` : changeLine(session, change))
+      if (page.isLast) break
+    }
+    each.isCaughtUp = true
+  }
+  const add = (session: SessionId, isCaughtUp: boolean, since?: number) => {
+    if (followed.has(session) || session === own) return
+    const each: Followed = { cursor: null, isCaughtUp, isInProject: false, since, isStarted: since === undefined, work: Promise.resolve() }
+    followed.set(session, each)
+    step(session)
+  }
+  const step = (session: SessionId | undefined) => {
+    for (const [name, each] of followed) {
+      if (session !== undefined && session !== name) continue
+      each.work = each.work.then(() => read(SessionId.parse(name), each)).then(undefined, (error: unknown) => void process.stderr.write(`cmod sessions follow: ${messageOf(error)}\n`))
+    }
+  }
+  const began = Date.now()
+  const atStart = new Set(isEveryRunning ? running.filter((each) => isIn(each, project)).map((each) => each.session) : [])
+  for (const session of sessions) add(session, false)
+  const look = () => {
+    if (isEveryRunning) for (const each of running.filter((one) => isIn(one, project))) add(each.session, !atStart.has(each.session), atStart.has(each.session) ? undefined : Date.parse(each.startedAt) || began)
+  }
+  look()
+  await Promise.all([...followed.values()].map((each) => each.work))
+  const serve = followServe(isEveryRunning ? [undefined] : sessions, isEveryRunning ? ['messages', 'running'] : ['messages'], (told) => {
+    if (told === undefined || told.part === 'running') void refresh().then(look)
+    step(told?.session === undefined ? undefined : SessionId.parse(told.session))
+  })
+  let stopParentCheck = () => undefined as void
+  const stopped = new Promise((resolve) => {
+    process.once('SIGINT', resolve)
+    process.once('SIGTERM', resolve)
+    stopParentCheck = whenParentEnds(() => resolve(undefined))
+  })
+  process.stderr.write(`Following ${[...sessions, ...(isEveryRunning ? ['every running session of the project'] : [])].join(', ')}. Stop with Ctrl+C.\n`)
+  await stopped
+  stopParentCheck()
+  await serve.close()
+  return 0
 }
 
 function pluginDirsOf(values: Values): string[] | undefined {

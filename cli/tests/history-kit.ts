@@ -2,7 +2,9 @@ import { expect } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { SessionId } from '@cmodjs/core/src/ids.js'
-import { openHistory, type History } from '../src/history.js'
+import { openHistory, openIndex, type History, type HistoryIndex } from '../src/history.js'
+import { NotHeld, type AsyncSource, type Source } from '../src/source.js'
+import { changes, messages, sessions } from './claude-code/reads.js'
 import { openShards } from '../src/shards.js'
 import { cmodWith as cmodWithHere, startCmod, writeFiles } from './cmod.js'
 
@@ -97,7 +99,12 @@ export function writeLockOn(home: string): History {
   }
 }
 
-export const indexed = (home: string) => cmod(home, 'sessions', 'index')
+// cmod serve answers a list only once its own sweep is done, so a test that changes the files after it ran starts from a quiet serve.
+export const indexed = async (home: string) => {
+  const result = await cmod(home, 'sessions', 'index')
+  await cmod(home, 'sessions', 'list', '--running', '--json')
+  return result
+}
 
 export const json = async (home: string, ...args: string[]): Promise<unknown> => {
   const result = await cmod(home, 'sessions', ...args, '--json')
@@ -118,3 +125,62 @@ export function mainMessages(project: string) {
     { id: 'p1', type: 'prompt', at: at(6), session: 's1', context: 1, turn: 'p1', text: 'Switch to build mode', from: { type: 'mod', name: 'demo' }, images: [] },
   ]
 }
+
+// What the index reads in a test: the sessions of the test adapter, which reads the transcripts of the home.
+export function adapterSource(home: string): Source {
+  const reads = join(home, 'reads')
+  const held = (native: string) => {
+    if (!sessions().some((each) => each.native === native)) throw new NotHeld(`No adapter holds ${native}.`)
+  }
+  return {
+    sessions: () => sessions(),
+    changes: (native, after) => {
+      held(native)
+      return changes(native, { after }, reads)
+    },
+    messages: (native, places) => {
+      held(native)
+      return messages(native, places)
+    },
+  }
+}
+
+const asynchronous = (source: Source): AsyncSource => ({
+  sessions: async () => source.sessions(),
+  changes: async (native, after) => source.changes(native, after),
+  messages: async (native, places) => source.messages(native, places),
+})
+
+async function inHome<Result>(home: string, run: () => Promise<Result> | Result): Promise<Result> {
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    return await run()
+  } finally {
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+}
+
+export const withIndex = <Result>(home: string, run: (index: HistoryIndex) => Promise<Result>, options: { readonly waitMs?: number } = {}): Promise<Result> =>
+  inHome(home, async () => {
+    const index = openIndex({ source: asynchronous(adapterSource(home)), ...options })
+    try {
+      return await run(index)
+    } finally {
+      await index.close()
+    }
+  })
+
+export const withHistory = <Result>(home: string, run: (history: History) => Promise<Result> | Result, options: { readonly isInMemory?: boolean } = { isInMemory: true }): Promise<Result> =>
+  inHome(home, async () => {
+    const history = openHistory({ ...options, source: adapterSource(home) })
+    try {
+      return await run(history)
+    } finally {
+      history.close()
+    }
+  })

@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, realpathSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readText } from '../src/files.js'
 import { cmod, cmodInTerminal, cmodOfStep, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
@@ -176,11 +176,11 @@ test('cmod try runs several mods in a new home that it deletes after the session
   expect(await sessionHome()).not.toBe(home)
   expect(existsSync(await sessionHome())).toBe(false)
   expect(withoutSessionId(await readFile(join(home, 'session-arguments'), 'utf8'))).toBe(`--plugin-dir ${join(home, 'demo')} --plugin-dir ${join(home, 'other')} -p hello\n`)
-  expect(await readFile(join(home, 'session-records'), 'utf8')).toBe('demo.json\nother.json\n')
+  expect(await readFile(join(home, 'session-records'), 'utf8')).toBe('cmod-claude-code.json\ndemo.json\nother.json\n')
   expect(await readFile(join(home, 'uninstalls'), 'utf8')).toBe('uninstalled\n')
   expect(JSON.parse(await readFile(join(home, 'session-keys'), 'utf8'))).toEqual({ bindings: [{ context: 'Chat', bindings: { 'shift+tab': 'command:other--cycle' } }] })
   expect(await readFile(join(home, 'session-path'), 'utf8')).toBe(`${await sessionHome()}/.local/bin\n`)
-  expect(['records', 'data', 'programs'].filter((folder) => existsSync(join(store, folder)))).toEqual([])
+  expect({ records: await readdir(join(store, 'records')), programs: await readdir(join(store, 'programs')), data: existsSync(join(store, 'data')) }).toEqual({ records: ['cmod-claude-code.json'], programs: ['cmod-claude-code'], data: false })
   expect(existsSync(join(home, '.claude/keybindings.json'))).toBe(false)
 })
 

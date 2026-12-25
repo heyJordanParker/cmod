@@ -39,6 +39,7 @@ test("cmod check passes a validator that answers after Claude Code's limit stops
   await writeFiles(home, { 'bin/claude': unfinished(1000), validates: '0\n' })
   const never = await cmod(home, 'check', root)
 
+  if (!never.stdout.includes('✘ claude plugin validate did not finish in 10 tries')) process.stderr.write(`validates holds ${await Bun.file(join(home, 'validates')).text()}and bin/claude starts ${(await Bun.file(join(home, 'bin/claude')).text()).slice(0, 400)}\n`)
   expect(slow.stdout).toContain('✔ Built the release as cmod publish builds it, and claude plugin validate --strict passed on it\n')
   expect(slow.stdout).toContain('✔ Claude Code loads the checkout as cmod link and claude --plugin-dir load it\n')
   expect(slow.exitCode).toBe(0)
@@ -479,6 +480,7 @@ test('cmod check on a machine without Claude Code writes the cmod dependency, fa
   const root = join(home, 'demo')
   await writeFiles(home, { '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })
   await writeFiles(root, newerCoreMod)
+  await rm(join(home, '.local/share/cmod/records/cmod-claude-code.json'))
   await mkdir(join(home, 'only-git'))
   await symlink(Bun.which('git') as string, join(home, 'only-git/git'))
 

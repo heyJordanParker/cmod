@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { mkdir, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { home } from '../../src/files.js'
-import { configRoot, keepSettings, keptSettings } from '../../src/settings.js'
+import { configRoot, keepSettings, keptSettings } from './settings.js'
 
 // What the test adapter keeps of the person's own Claude Code for a trial, as a real adapter does: the login and the
 // settings that say how the model is reached, copied into the home this program runs in. The own home is the folder

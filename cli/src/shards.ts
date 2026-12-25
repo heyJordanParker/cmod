@@ -2,12 +2,12 @@ import { Database, SQLiteError } from 'bun:sqlite'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const shardVersion = 1
+export const shardVersion = 2
 
 const shardSchema = `
 create table names (id integer primary key, name text not null unique);
 insert into names (id, name) values (0, '');
-create table messages (row integer primary key, id text not null, session integer not null, task integer not null, type integer not null, context integer not null, turn integer, agent_type integer, at integer not null, file integer not null, offset integer not null, length integer not null, part integer not null, built integer not null, source blob not null, unique (session, task, offset, part));
+create table messages (row integer primary key, id text not null, session integer not null, task integer not null, type integer not null, context integer not null, turn integer, agent_type integer, at integer not null, seq integer not null, place text not null, built integer not null, unique (session, task, seq));
 create index messages_by_id on messages (id);
 create index messages_by_turn on messages (turn, type);
 create virtual table message_text using fts5 (said, note, call, other, tokenize = 'unicode61 remove_diacritics 2', content = '', contentless_delete = 1);

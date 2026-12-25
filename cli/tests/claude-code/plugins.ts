@@ -14,7 +14,7 @@ import { testFiles } from '../../src/commands/check.js'
 import { readPlugin } from '../../src/plugin.js'
 import { manifestOptions } from '../../src/commands/install.js'
 import { syncRules } from './rules.js'
-import { bindKeys as addKeys, changeSettings as writeSettings, configRoot as configFolder, keybindingsPath, linkedPlugins, modBindings, restoreSettings, settingsFileOf, settingsPath, turnOnUpdates, unbindKeys, updatesToTurnOnFor } from '../../src/settings.js'
+import { bindKeys as addKeys, changeSettings as writeSettings, configRoot as configFolder, keybindingsPath, linkedPlugins, modBindings, restoreSettings, settingsFileOf, settingsPath, turnOnUpdates, unbindKeys, updatesToTurnOnFor } from './settings.js'
 
 // The plugin methods of the test adapter, which run the fake `claude` program as cmod-claude-code runs the real one.
 

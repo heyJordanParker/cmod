@@ -4,12 +4,14 @@ import { join } from 'node:path'
 import { NativeId } from '@cmodjs/core/src/ids.js'
 import { providers } from '@cmodjs/core/src/mod.js'
 import { storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, storeFolder } from '@cmodjs/core/src/records.js'
 import { relinkPluginFolders } from './claude.js'
 import { provideHarness } from '../../src/harness/command.js'
-import { configRoot as claudeRoot } from '../../src/settings.js'
+import { configRoot as claudeRoot } from './settings.js'
 import { bindKeys, changePlugin, changeSettings, configRoot, configurePlugin, hotkeys, link, linkRules, plugins, test, types, unlink, validate } from './plugins.js'
 import { keepLogin } from './trial.js'
+import { changes, messages, sessions, state } from './reads.js'
+import { deleteSession, updateSession } from './session-files.js'
 import { capabilities, detach, exportSession, followClaudeCode, fork, importIndexed, launch, list, openFromLastCompaction, readExports, translate, trustFolder, end } from './adapter.js'
 
 const [verb, ...rest] = Bun.argv.slice(2)
@@ -43,6 +45,14 @@ await provideHarness(claudeCodeHarness, {
     const followed = followClaudeCode(tell, report)
     const watched = watchPlugins(report)
     return { close: () => (followed.close(), watched.close()) }
+  },
+  reads: {
+    sessions,
+    changes: (native, options) => changes(native, options, join(storeFolder(process.env), 'claude-code-reads')),
+    messages,
+    state,
+    update: updateSession,
+    delete: deleteSession,
   },
   plugins: { plugins: async (folder) => (await askedForPlugins(), plugins(folder ?? undefined)), changePlugin, configurePlugin, link, unlink, validate, test, types, changeSettings, hotkeys, bindKeys, linkRules, configRoot },
 })

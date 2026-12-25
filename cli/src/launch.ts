@@ -3,11 +3,12 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { developmentPath, isObject, storeFolder, type JsonValue } from '@cmodjs/core/src/records.js'
+import { developmentPath, isObject, storeFolder, type JsonValue, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { HarnessQuestion, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
+import type { ConversationState, SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
+import type { Unplaced } from '@cmodjs/core/src/session/context/turn/message/message.js'
+import type { ChangePage, HarnessQuestion, HarnessRunning, HeldSession, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import type { BoundKey, Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
 import type { Attributes, Request as ModelRequest } from '@cmodjs/core/src/telemetry.js'
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
@@ -37,6 +38,12 @@ export type Harness = {
   plugins(folder?: { readonly path: string }): Promise<readonly Plugin[]>
   changePlugin(change: PluginChange): Promise<Plugin | null>
   hotkeys(): Promise<readonly BoundKey[]>
+  sessions(): Promise<readonly HeldSession[]>
+  changes(native: string, options: { readonly after: string | null }): Promise<ChangePage>
+  messages(native: string, places: readonly string[]): Promise<readonly (Unplaced | null)[]>
+  state(native: string): Promise<ConversationState | null>
+  update(native: string, changes: { readonly title?: string; readonly metadata?: SessionMetadata; readonly model?: string; readonly effort?: string; readonly agentType?: string }): Promise<null>
+  delete(native: string): Promise<null>
 }
 
 export const exportFormat = 'cmod-export'
@@ -108,6 +115,12 @@ export function harnessThrough(call: (method: string, args: readonly unknown[], 
     plugins: (folder) => call('plugins', folder === undefined ? [] : [folder]) as Promise<readonly Plugin[]>,
     changePlugin: (change) => call('changePlugin', [change]) as Promise<Plugin | null>,
     hotkeys: () => call('hotkeys', []) as Promise<readonly BoundKey[]>,
+    sessions: () => call('sessions', []) as Promise<readonly HeldSession[]>,
+    changes: (native, options) => call('changes', [native, options]) as Promise<ChangePage>,
+    messages: (native, places) => call('messages', [native, places]) as Promise<readonly (Unplaced | null)[]>,
+    state: (native) => call('state', [native]) as Promise<ConversationState | null>,
+    update: (native, changes) => call('update', [native, changes]) as Promise<null>,
+    delete: (native) => call('delete', [native]) as Promise<null>,
   }
 }
 
