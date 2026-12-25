@@ -2384,7 +2384,7 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
       .query<{ agent: string; session: string; at: string }, []>('select agent, session, max(at) as at from agent_sessions where isBranch = 0 group by agent')
       .all()
       .map((row) => ({ agent: row.agent, session: row.session, at: Date.parse(row.at) }))
-  const agentOfShort = (short: string): string | undefined => db.query<{ agent: string }, [string]>("select agent from agent_sessions where session >= ?1 and session < ?1 || 'g' limit 1").get(short)?.agent
+  const agentOfShort = (short: string): string | undefined => db.query<{ agent: string }, [string]>("select agent from agent_sessions where session > ?1 and session < ?1 || 'g' limit 1").get(short)?.agent
   const foundingSession = (agent: string): SessionId | undefined => {
     const found = db.query<{ session: string }, [string]>('select session from agent_sessions where agent = ? and isBranch = 0 order by at asc, rowid asc limit 1').get(agent)
     return found === null ? undefined : SessionId.parse(found.session)

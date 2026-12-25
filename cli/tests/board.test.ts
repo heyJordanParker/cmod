@@ -1953,6 +1953,41 @@ test('a tag by name or by a short session id reaches an agent that never posted,
   expect((await ended.board.post(lead, 'dev', 'ping @jarvis')).text).toBe(`ping @[person+${second}]`)
 })
 
+test("a tag in brackets by a short session id, or by a name, is stored with the agent's id and wakes that agent, who does not follow the thread", async () => {
+  const titled = jarvises([worker])
+  let isTitled = false
+  const { board } = await boardOn({ sessions: { ...titled, titleOf: (id: string) => (isTitled ? titled.titleOf(id) : undefined), loadTitles: async () => void (isTitled = true) } })
+  const root = await board.post(lead, 'dev', 'deploys')
+
+  const byName = await board.reply(lead, root.id, 'and @[person+Jarvis/review] too')
+  const byShort = await board.reply(lead, root.id, 'is it up, @[person+11111111]?')
+
+  expect([byName.text, byShort.text]).toEqual([`and @[person+${agent}/review] too`, `is it up, @[person+${agent}]?`])
+  expect((await board.inboxItems(agent, { unread: true })).items.map((item) => item['thread'])).toEqual([root.id])
+})
+
+test('a post and an edit that tag an id nobody has are refused with that tag, and change nothing', async () => {
+  const { board } = await boardOn({ sessions: jarvises([worker]) })
+  const root = await board.post(lead, 'dev', 'deploys')
+
+  const posted = await messageOf(board.post(lead, 'dev', 'is it up, @[person+deadbeef]?'))
+  const edited = await messageOf(board.edit(lead, root.id, 'deploys, @[person+ghost]'))
+
+  const nobody = 'no agent of that id, short id, or name has posted on the Board. Name its id, such as person+ag_...'
+  expect([posted, edited]).toEqual([`@[person+deadbeef]: ${nobody}`, `@[person+ghost]: ${nobody}`])
+  expect((await board.threads(null)).threads.map((each) => each.message.text)).toEqual(['deploys'])
+})
+
+test('a tag in code, the person, the whole id of an agent that never posted, and the id of anyone who posted are stored as typed', async () => {
+  const { board } = await boardOn({ sessions: jarvises([worker]) })
+  await board.post('deploy-bot', 'dev', 'deployed')
+  const typed = `\`@[person+deadbeef]\`, @[person], @[person+ag_zzzzzzzzzzzz], @[person+ag_zzzzzzzzzzzz/review], @[person+77777777-2222-4333-8444-555555555555], and @[person+deploy-bot]`
+
+  const stored = await board.post(lead, 'dev', typed)
+
+  expect(stored.text).toBe(typed)
+})
+
 test("a person's name tags the person, and the tag draws the new name after a rename", async () => {
   const { board } = await boardOn({ sessions: jarvises([]) })
   await board.profile(null, { name: 'Boss' })
@@ -2013,7 +2048,7 @@ test('an at-word whose reader cmod cannot name reaches no one, and the post stil
   expect(reported).toHaveLength(1)
 })
 
-test('a name that is no actor never becomes a reader, so a file of one in the inbox stays unread and untouched, and a mention of one writes none', async () => {
+test('a name that is no actor never becomes a reader, so a file of one in the inbox stays unread and untouched, and a post that mentions one is refused and writes none', async () => {
   const store = await mkdtemp(join(tmpdir(), 'cmod-board-'))
   folders.push(store)
   const file = join(store, 'inbox', 'person+d7522ce2 copium.jsonl')
@@ -2021,7 +2056,8 @@ test('a name that is no actor never becomes a reader, so a file of one in the in
   await writeFile(file, '{"type":"channel.level","channel":"dev","level":"all","at":"2026-12-17T10:26:09.555Z"}\n')
   const { board } = await boardOn({ store })
 
-  await board.post(lead, 'dev', `@[person+Not.An+Actor] look, @[person+${worker}]`)
+  await messageOf(board.post(lead, 'dev', '@[person+Not.An+Actor] look'))
+  await board.post(lead, 'dev', `look, @[person+${worker}]`)
 
   expect(await readFile(file, 'utf8')).toBe('{"type":"channel.level","channel":"dev","level":"all","at":"2026-12-17T10:26:09.555Z"}\n')
   expect((await readdir(join(store, 'inbox'))).filter((name) => name.includes('Not'))).toEqual([])
@@ -3061,7 +3097,7 @@ test("a reaction to a session's post reaches its inbox as an item with the reaso
 test("a reaction settles the reader's own row as a reply does, taking it back unsettles nothing, and it leaves every other reader's row unread", async () => {
   const { board } = await boardOn()
   const post = await board.post(lead, 'dev', `@[person+${worker}] ready for you`)
-  const last = await board.reply(lead, post.id, `@[person+${worker}] and @[person+other] with the numbers`)
+  const last = await board.reply(lead, post.id, `@[person+${worker}] and @[person+${other}] with the numbers`)
   const unread = async (reader: string) => (await board.inboxItems(reader, {})).items.map((item) => item['unread'])
   const before = await unread(worker)
 
@@ -3070,7 +3106,7 @@ test("a reaction settles the reader's own row as a reply does, taking it back un
   await board.react(worker, post.id, 'thumbs_up', { remove: true })
   await board.reply(lead, last.id, `@[person+${worker}] one more thing`)
 
-  expect([before, reacted, await unread(worker), await unread('other')]).toEqual([[2], [0], [1], [1]])
+  expect([before, reacted, await unread(worker), await unread(other)]).toEqual([[2], [0], [1], [1]])
 })
 
 test('inbox done moves an item to the cleared list, newest first, and the next post that reaches the reader takes it back', async () => {
