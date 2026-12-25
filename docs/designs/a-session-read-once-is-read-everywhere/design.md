@@ -28,22 +28,22 @@ The mark is a field of the record each session already has. No second record is 
 > even though *I* started them and *I* didn't settle them and that auto-settle is off
 > <cite>Jordan, 12-14, on sessions that settled by themselves</cite>
 
-This design changes no rule of what settles.
+No rule of what settles changes.
 
 ## Problem
 
-Jordan reads a session in Herdr, and the web app still shows it as unread. 98 of the 910 sessions that both lists hold are read in one and unread in the other. He opens a finished session a second time to find nothing new.
+Jordan reads a session in Herdr, and the web app still shows it as unread. 98 of the 910 sessions that both lists hold are read in one and unread in the other.
 
 ### Cause
 
-1. He reads a session in Herdr, and the web app still shows it bold. Herdr writes the mark into anyhost's marks. The web app writes it into `visited.json` of the computer that holds the session. Neither reads the other.
-2. anyhost has kept the mark since 11-11, for its own list. cmod's first `cmod serve` got one of its own on 11-19, a day after Jordan agreed that the marks move to cmod. No work was filed for the move.
+1. Herdr writes the mark into anyhost's marks. The web app writes it into `visited.json` of the computer that holds the session. Neither reads the other.
+2. anyhost has kept the mark since 11-11. `cmod serve` got one of its own on 11-19, a day after Jordan agreed that the marks move to cmod. No work was filed for the move.
 
 **Root cause:** cmod got a read mark beside the one anyhost had, and nobody decided which of the two holds it.
 
 ## Why
 
-What he read once no longer asks for him anywhere, so a bold name always means something new.
+What he read once no longer asks for him, so a bold name always means something new.
 
 ## Goal
 
@@ -51,38 +51,36 @@ none
 
 ## Current state
 
-- **Herdr** marks a session read when it shows, through anyhost, on every computer, also for a computer that is off.
-- **The web app** marks a session read when he looks at its reply, through cmod, on the computer that holds it. A session of a computer that is off goes to anyhost's marks.
+Herdr marks a session read when it shows, and the web app when he looks at its reply. Each app shows only its own marks. Only Herdr's also hold for a computer that is off.
 
 ## Solution
 
-cmod's record of a session holds when he last read it, and every app reads and writes that one mark. Looking at a session marks it read, and a session's data says when it last showed.
+cmod's record of a session holds when he last read it, and every app reads and writes that one mark.
 
 ## User's perspective
 
 - **Jordan** reads a session in Herdr, the web app, or on his phone, and it is read in all of them.
-- **A session of a computer that is off** can still be marked read or unread, and that computer has the mark once it is back.
+- **A session of a computer that is off** can still be marked read or unread.
 - **Nothing he read turns unread.** His marks from both places go into the one record, the newer one wins.
 
 ## UX
 
-1. A session finishes while Jordan is away, and its name is bold in Herdr and the web app.
-2. He opens it in Herdr. The name is no longer bold in Herdr, as today, and now neither in the web app.
-3. He marks it unread. It is bold in both, also while it still shows, until it ends another turn there, or he leaves it and comes back.
+1. A session finished while Jordan was away, and its name is bold in both apps. He opens it in Herdr, and it is no longer bold in either.
+2. He marks it unread. It is bold in both, also while it still shows, until it ends another turn there, or he leaves it and comes back.
 
-He agreed to the one change, that both apps show the same. No control is added or moved, and no `UX.md` changes.
+He agreed to the one change, that both apps show the same. No control and no `UX.md` changes.
 
 ## Architecture
 
 ```mermaid title="Who writes and who reads the mark"
 flowchart TB
   herdr["Herdr: knows what shows, and whether its window is in front"]
-  web["Web app: knows when he looks at a reply"]
+  web["Web app: knows which session its visible page shows"]
   serve["cmod serve: works out what a look marks read"]
   record["The session's record in the sessions database: visited"]
   anyhost["anyhost: copies the database to every computer, and settles by when a session last showed"]
   herdr -->|cmod/UI.show, isVisible| serve
-  web -->|cmod/Sessions.visit| serve
+  web -->|cmod/UI.show, isVisible| serve
   serve -->|the only writer| record
   record --> anyhost
 ```
@@ -93,21 +91,21 @@ flowchart TB
 + the session's record: visited { at, markedAt }
 ```
 
-**The fault:** two programs each kept the same fact, and no call goes from one to the other. **The rule:** the program that keeps a session's record keeps every fact of the session that all apps show.
+**The rule:** the program that keeps a session's record keeps every fact of the session that all apps show.
 
 - **What a look is.** `cmod/UI.show` with `isVisible: true`, made as the person by `view`. The parts a call names and `isHost` say what an app draws, and mark nothing. A call that leaves `isVisible` out says nothing about the look, also when the same client sent one before. `isVisible: false` ends it, and so does the lease that already ends a client's parts.
 - **What a look marks.** The session turns read when a look begins with no other look on it, and when it ends a turn during one. Between those two moments a look writes nothing, so a session he marks unread stays unread.
-- **`shownAt`.** The time of the last look, in memory where the session is held. A restart of `cmod serve` loses it, and an app that still shows the session says so again within its lease.
+- **`shownAt`.** The time of the last look in any app, in memory where the session is held. After a restart of `cmod serve`, an app that still shows the session says so again within its lease.
 - **Which computer writes.** The one that holds the session, as today. When it is not linked, `cmod serve` on the computer he sits at writes the record there.
-- **Two writes at once.** A computer that comes back writes its session's record before it has the mark made meanwhile. The database then holds two versions of the record. The computer that holds the session keeps its own, puts the mark with the newest `markedAt` on it, and drops the other version, as the Workspace drops one.
-- **His marks move over.** At its first start `cmod serve` puts each mark of `visited.json` into the record of its session, and deletes the file. anyhost then calls `visit` for each mark of its own that is newer than the session's `visitedAt`, once.
-- **Load:** a look costs one message for each session on screen every 5 seconds, as anyhost sends today. A record is written only when a mark changes.
+- **Two writes at once.** A computer that comes back writes its session's record before it has the mark made meanwhile. Of the two versions, the computer that holds the session keeps its own, puts the mark with the newest `markedAt` on it, and drops the other, as the Workspace does.
+- **His marks move over.** At its first start `cmod serve` puts each mark of `visited.json` into the record of its session, and deletes the file. anyhost then calls `visit` for each mark of its own that is newer than the session's `visitedAt`, once, and passes on each later one.
+- **Load:** one message for each session on screen every 5 seconds, as anyhost sends today, and one write when a mark changes.
 
-1. **One Precedent?** Yes. T3 Code's server keeps `lastVisitedAt` on the thread itself, and each app sends a visit. One deviation: Herdr says what shows, and cmod works out the visit, because cmod also keeps a shown session awake.
-2. **Do the Modules' Precedents still hold?** Yes. `cmod serve` holds the facts of a session, as VS Code's shared process holds what every window needs.
-3. **First principles:** two facts, each stored once: when he last read a session, and when it last showed. Unread is worked out from the first and the last turn.
-4. **Does today's code support it?** Yes. The record of each session is already copied to every computer. What is missing is the rule for two versions of it, which this adds.
-5. **One call for each action?** Yes. `visit` marks, at a time or now. `show` says what is on screen.
+1. **One Precedent?** Yes. T3 Code's server keeps `lastVisitedAt` on the thread itself, and each app sends a visit. One deviation: an app says what shows, and cmod works out the visit, because a shown session also stays awake and doesn't settle.
+2. **Do the Modules' Precedents still hold?** Yes.
+3. **First principles:** two facts, each stored once: when he last read a session, and when it last showed. Unread is worked out.
+4. **Does today's code support it?** Yes. Each session's record is already copied to every computer, and this adds the rule for two versions of it.
+5. **One call for each action?** Yes. `visit` marks, and `show` says what is on screen.
 
 ### Decision
 
@@ -306,7 +304,7 @@ As today.
 +   show(session, client, parts, { isHost?, isVisible?, as? })
 ```
 
-`isVisible` works today and is missing in the types. A look without `as` still keeps the session awake and marks nothing, so an app that is not updated changes nothing.
+`isVisible` works today and is missing in the types. A look without `as` keeps the session awake and marks nothing.
 
 ### Depends on
 
@@ -318,14 +316,18 @@ Decisions: [0011](../../architecture/decisions/0011-cmod-knows-no-mod-built-on-i
 Designs: [accounts](../accounts/design.md) gives a call its account and the act `view`. Herdr's design "A tab changes only when you change it" builds on this one.
 Other projects:
 
-- **anyhost** hands its newer marks over once, reads the mark from the session's record, deletes its own mark and its `visit`, and settles by `shownAt`.
+- **anyhost** hands its newer marks over once, and reads the mark from the session's record from then on. Until Herdr calls cmod itself, it passes each mark that `anyhost shown` and `anyhost visit` make on to `cmod/Sessions.visit`, and keeps none. It settles by `shownAt` once Herdr and the web app send it. Then it deletes both paths, its own mark, and its `visit`.
 - **Herdr** sends `isVisible` for each session on screen while its window is in front, and calls `cmod/Sessions.visit` for "Mark read" and "Mark unread".
-- **The web app** changes nothing. It calls `visit` once when he looks at a reply.
+- **The web app** sends `isVisible` for the session on its screen while its page is visible, in place of the `visit` it makes at a look. `visit` stays there for "Mark read" and "Mark unread".
+
+The releases go out as cmod, anyhost, Herdr with the web app, and then anyhost's delete, so no mark he makes between them is lost.
+
+**What it becomes in infinity,** the one app Jordan is deciding on: the mark on the session, what a look is, and `shownAt` carry over. The rule for two versions of a record goes, because one server holds each session there, and a call it can't take waits on the caller's computer. infinity's design has the mark and no `shownAt` yet, so it is asked for that one.
 
 ## Overlaps
 
 - The read mark: cmod and anyhost. cmod owns it.
-- When a session last showed: Herdr knows it, and anyhost worked it out from terminal labels. cmod keeps it, and anyhost asks.
+- When a session last showed: anyhost worked it out from terminal labels. cmod owns it, told by each app.
 - Settled, archived, snoozed, and pinned: anyhost owns them, as today.
 
 ## Verification
@@ -333,17 +335,19 @@ Other projects:
 In `cli/tests`, each red first:
 
 - A session shown with `isVisible` as the person's look gets a `visitedAt`. The same call with parts and `isHost` alone gives none, also beside a look of the same client.
+- Its `shownAt` moves with each look, also after he marked it unread.
 - A session marked unread during a look stays unread at the next `show`, and turns read when its turn ends.
 - With two databases that copy each other and the holding computer cut off, a mark made on the other one and a new state written on the holding one both stand after the two meet.
 - `visited.json` with two marks: both sessions carry them after a start, and the file is gone.
 
-Then on Jordan's Mac, with a test session of the Mac Studio: marked read there, `cmod sessions list --json` on the MacBook shows the same `visitedAt`.
+With cmod and anyhost released and Herdr not, on Jordan's Mac: a test session that today's Herdr shows is read in `cmod sessions list --json`.
 
 ## Done when
 
-- A test session shown in Herdr is read in `cmod sessions list --json`, and one read in the web app is read in `anyhost list --json`.
+- A test session of the Mac Studio, shown in Herdr on the MacBook, is read in `cmod sessions list --json`. One read in the web app is read in `anyhost list --json`.
 - No session that both lists hold is read in one and unread in the other. Today 98 are.
 
 ## Revisions
 
+2. anyhost passes on the marks made in Herdr until Herdr's own release, with the order of the releases and a check. The web app says what shows too. What carries over to infinity is stated. Refused in revision 1: a session open in the web app never counted as shown, a mark made between two releases was lost, and infinity was not named.
 1. The first version.
