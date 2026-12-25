@@ -781,6 +781,7 @@ export function createLocalBoard(options: BoardOptions) {
     upload,
     textOf: shownText,
     indexPage: () => index.step(),
+    isIndexed: () => index.isBuilt(),
     artifactPlaced: (id: string) => {
       const held = place.log.artifacts.get(id)
       return held === undefined || held.isDeleted ? undefined : { id, title: held.title, type: held.kind, version: artifactNewest(held) }

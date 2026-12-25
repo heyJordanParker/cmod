@@ -11,6 +11,7 @@ import { claimFile } from '../src/board/claims.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
 import { deviceKeyOf } from '../src/board/ids.js'
 import { runInShell, sessionShells } from '../src/board/schedules.js'
+import { textOfEntry, type BoardEntry } from '../src/board/record.js'
 import { openStore, type Database, type Store } from '../src/database.js'
 import { boardDatabase, createStream, deviceOfKey } from '../src/board/stream.js'
 import { deviceWaitMs, openBoard, readBoard, type BoardOptions, type BoardPeer, type BoardRepository, type BoardSessions } from '../src/board/route.js'
@@ -591,6 +592,21 @@ test('a search finds a post by a part of a word, in any capitals, with an accent
   await board.reply(worker, (await board.post(lead, 'dev', quoted)).id, 'Only on Visa')
 
   expect(await Promise.all(['heckou', 'CHECKOUT TIMES', 'café', '"try ag', 'vi', 'out for the café', 'nothing', 'x'.repeat(5000)].map((text) => found(board, text)))).toEqual([[checkout], [checkout], [checkout], [quoted], [quoted], [checkout], [], []])
+})
+
+test('cmod serve answers while it indexes the posts of before, and a search then finds one written meanwhile', async () => {
+  const before = await boardOn()
+  await before.board.post(lead, 'dev', 'Checkout times out')
+  await before.served.close()
+  await Promise.all(['', '-wal', '-shm'].map((file) => rm(join(before.store, `cmod-text.sqlite${file}`), { force: true })))
+  const { board, served, database } = await boardOn({ store: before.store })
+
+  await board.post(lead, 'dev', 'The banner is blank')
+  const first = await Promise.race([Promise.resolve(served.indexed).then(() => 'indexed'), board.threads(lead, {}).then(() => 'answered')])
+  await served.indexed
+  const index = database.index((body) => textOfEntry(body as unknown as BoardEntry))
+
+  expect([first, index.search('checkout')?.length, index.search('banner')?.length]).toEqual(['answered', 1, 1])
 })
 
 test('a search pages its threads newest first', async () => {

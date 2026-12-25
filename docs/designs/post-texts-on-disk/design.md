@@ -55,7 +55,9 @@ No `UX.md` changes.
 
 ```text
 cmod.sqlite
-├── the Board's entries, the only home of a post's text      unchanged
+└── the Board's entries, the only home of a post's text      unchanged
+
+cmod-text.sqlite
 └── + `board_text`   the search index of those texts, 27 MB on Jordan's Mac
 
 cmod serve
@@ -74,7 +76,9 @@ cmod serve
 - **The start** works out who each post tags from the entry it just read, and reads no text a second time. The trial did read them again at first, and started in 12 s of processor time for 6. With the tags kept, both took 3.8 s.
 - **A call that shows posts** reads their texts in one query: a thread, a channel, an inbox, a task list, and an event. 1,000 texts took 11 to 26 ms, one by one.
 - **A search by text** can not read them one by one: in the trial it took 2.9 s, for 0.23 s today. `board_text` is an FTS5 table with the `trigram` tokenizer, `content = ''`, `contentless_delete = 1`, and the entry's sequence as its row. It named the posts that can match in 1 ms. The server then reads those and compares as today, so the answer stays the same.
-- **The index** is written with each entry in the same transaction. A Board from before it is indexed a page at a time after the start, because the whole of it took 13 s under load. Until that ends, and for a text under three letters, a search reads every text in pages, which took 0.3 to 0.6 s.
+- **The index** has a file of its own. A Board from before it is indexed by a worker after the start, so `cmod serve` answers meanwhile, and no write to `cmod.sqlite` waits
+  for the index. Once the worker ends, `cmod serve` writes each new entry into the index after the entry is saved. Until then, and for a text under three letters, a search
+  reads every text in pages, which took 0.3 to 0.6 s.
 - **Titles, tags, and labels stay in memory.** They are small, and every list shows them.
 
 The fault today is that memory holds a second copy of what the database holds. The rule: memory keeps what a list needs, and a text is read when it is shown.

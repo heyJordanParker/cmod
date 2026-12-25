@@ -7,6 +7,7 @@ import type { BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, 
 import { boardInterface, type Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { readsOf, type BoardReads } from './reads.js'
+import { indexInWorker } from '../text-index.js'
 import { openStore, type Database } from '../database.js'
 import { boardDatabase, deviceOfKey, type Streamed } from './stream.js'
 import { attachmentShape, createLocalBoard, type BoardSource, type LocalBoard } from './engine.js'
@@ -84,7 +85,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly posterOf: (post: string) => string | undefined; readonly channelOf: (post: string) => string | undefined; readonly fileTask: (as: string, channel: string, input: { readonly text: string; readonly labels: Readonly<Record<string, string>> }) => Promise<unknown>; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly mailChanged: (post: string) => void; readonly turnChanged: (session: string) => void; readonly refreshed: (session: string) => void; readonly testUsersOpen: () => readonly string[]; readonly close: () => Promise<void> }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly indexed: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly posterOf: (post: string) => string | undefined; readonly channelOf: (post: string) => string | undefined; readonly fileTask: (as: string, channel: string, input: { readonly text: string; readonly labels: Readonly<Record<string, string>> }) => Promise<unknown>; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly mailChanged: (post: string) => void; readonly turnChanged: (session: string) => void; readonly refreshed: (session: string) => void; readonly testUsersOpen: () => readonly string[]; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -400,6 +401,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let own: BoardReads
   let hasScheduler = false
   const closing = new AbortController()
+  let indexed = Promise.resolve()
+  const indexPosts = async () => {
+    if (!engine.isIndexed()) await indexInWorker(options.database.path, options.database.name, closing.signal)
+    while (!closing.signal.aborted && !engine.indexPage());
+  }
   const opened = (async () => {
     engine = createLocalBoard({ store, database: options.database, device: await options.device, ...(options.deviceName === undefined ? {} : { deviceName: options.deviceName }), now, after, authorOf, canon, resolve: resolved, ready, statusesOf: statuses.of, onWrite: heard, report, ...(options.repository === undefined ? {} : { repository: options.repository }), ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }), ...(options.compact === undefined ? {} : { compact: options.compact }), ...(options.sources === undefined ? {} : { sources: options.sources }), ...(sessions.works === undefined ? {} : { works: sessions.works }) })
     isEngineSet = true
@@ -410,10 +416,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     own = readsOf({ engine, inbox, scheduler })
     await engine.open()
     recordAccount(options.database, person, new Date(now()).toISOString())
-    const indexPosts = () => {
-      if (!closing.signal.aborted && !engine.indexPage()) after(0, indexPosts)
-    }
-    after(0, indexPosts)
+    indexed = indexPosts().catch(report)
     engine.startPictures()
     await inbox.open()
     if (options.database.getLocal(queuedSeq) === null) options.database.putLocal(queuedSeq, options.database.info().sequence)
@@ -925,6 +928,9 @@ export function openBoard(options: BoardOptions): ServedBoard {
   return {
     implementation,
     opened,
+    get indexed() {
+      return indexed
+    },
     testUsersOpen: () => [...testBoards.keys()],
     sessionHere: (session) => hasScheduler && scheduler.sessionHere(session),
     titled,
@@ -969,6 +975,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     refreshed: (session) => statuses.refresh(session),
     close: async () => {
       closing.abort()
+      await indexed
       await Promise.all([...testBoards.keys()].map(closeTestBoard))
       if (hasScheduler) {
         checks.close()

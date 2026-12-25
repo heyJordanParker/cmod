@@ -13,8 +13,6 @@ const compactFreeBytes = 16_777_216
 
 const pageRows = 500
 
-const indexCursor = 'text-indexed'
-
 const searchParts = 64
 
 const schema = `
@@ -45,6 +43,7 @@ export type Store = {
 
 export type Database = {
   readonly name: string
+  readonly path: string
   info(): DatabaseInfo
   get<Body extends JsonValue = JsonValue>(id: string): Document<Body> | null
   all<Body extends JsonValue = JsonValue>(options?: { readonly prefix?: string }): Document<Body>[]
@@ -65,6 +64,7 @@ export type Database = {
 
 export type TextIndex = {
   step(): boolean
+  isBuilt(): boolean
   search(text: string): number[] | undefined
 }
 
@@ -74,6 +74,8 @@ const parsed = (text: string): Revision => {
 }
 
 const hashOf = (parent: Revision | null, isDeleted: boolean, body: JsonValue): string => createHash('sha256').update(JSON.stringify([parent === null ? null : revisionText(parent), isDeleted, body])).digest('hex').slice(0, 32)
+
+export const textIndexPath = (path: string): string => (path === ':memory:' ? path : path.replace(/(\.sqlite)?$/, '-text.sqlite'))
 
 export function openStore(path: string): Store {
   const sqlite = new Sqlite(path, { create: true })
@@ -85,6 +87,16 @@ export function openStore(path: string): Store {
   const listeners = new Set<(database: string, change: Change) => void>()
   const opened = new Map<string, Database>()
   const indexers = new Map<string, (sequence: number, body: JsonValue | null) => void>()
+  let textFile: Sqlite | undefined
+  const texts = () => {
+    if (textFile !== undefined) return textFile
+    textFile = new Sqlite(textIndexPath(path), { create: true })
+    textFile.exec(`pragma busy_timeout = ${lockWaitMs}`)
+    textFile.exec('pragma journal_mode = wal')
+    textFile.exec('pragma synchronous = normal')
+    textFile.exec('create table if not exists cursors (name text primary key, sequence integer not null)')
+    return textFile
+  }
 
   const rowOf = (name: string): DatabaseRow => {
     const row = sqlite.query<DatabaseRow, [string]>('select * from databases where name = ?').get(name)
@@ -148,10 +160,10 @@ export function openStore(path: string): Store {
       sqlite.query('insert into documents (database, id, edits, hash, isDeleted, sequence) values (?1, ?2, ?3, ?4, ?5, ?6) on conflict (database, id) do update set edits = ?3, hash = ?4, isDeleted = ?5, sequence = ?6').run(name, id, winner.revision.edits, winner.revision.hash, winner.isDeleted ? 1 : 0, sequence)
       const document = documentOf(id, winner.revision)
       if (document === null) throw new Error(`${name} holds no body for the winning revision of ${id}.`)
-      indexers.get(name)?.(sequence, winner.isDeleted ? null : document.body)
       return { sequence, document }
     }
     const told = (change: Change) => {
+      indexers.get(name)?.(change.sequence, change.document.isDeleted ? null : change.document.body)
       for (const listener of own) listener(change)
       for (const listener of listeners) listener(name, change)
     }
@@ -161,6 +173,7 @@ export function openStore(path: string): Store {
     }
     const database: Database = {
       name,
+      path,
       info: () => infoOf(rowOf(name)),
       get: <Body extends JsonValue>(id: string) => {
         const row = sqlite.query<DocumentRow, [string, string]>('select id, edits, hash, isDeleted, sequence from documents where database = ? and id = ?').get(name, id)
@@ -264,30 +277,41 @@ export function openStore(path: string): Store {
       },
       index: (textOf) => {
         const table = `"${name}_text"`
-        sqlite.exec(`create virtual table if not exists ${table} using fts5(text, content='', contentless_delete=1, detail=none, tokenize='trigram case_sensitive 1')`)
-        const indexed = () => Number(database.getLocal(indexCursor) ?? 0)
+        const text = texts()
+        text.exec(`create virtual table if not exists ${table} using fts5(text, content='', contentless_delete=1, detail=none, tokenize='trigram case_sensitive 1')`)
+        const indexed = () => text.query<{ sequence: number }, [string]>('select sequence from cursors where name = ?').get(name)?.sequence ?? 0
+        const setIndexed = (sequence: number) => void text.query('insert into cursors (name, sequence) values (?1, ?2) on conflict (name) do update set sequence = ?2').run(name, sequence)
         const add = (sequence: number, body: JsonValue | null) => {
-          const text = body === null ? undefined : textOf(body)
-          if (text !== undefined) sqlite.query(`insert or replace into ${table} (rowid, text) values (?, ?)`).run(sequence, text.toLowerCase())
+          const found = body === null ? undefined : textOf(body)
+          if (found !== undefined) text.query(`insert or replace into ${table} (rowid, text) values (?, ?)`).run(sequence, found.toLowerCase())
         }
         indexers.set(name, (sequence, body) => {
-          add(sequence, body)
-          if (indexed() === sequence - 1) database.putLocal(indexCursor, sequence)
+          if (indexed() !== sequence - 1) return
+          text.transaction(() => {
+            add(sequence, body)
+            setIndexed(sequence)
+          }).immediate()
         })
-        const step = sqlite.transaction(() => {
+        const unindexed = sqlite.transaction(() => {
           const rows = sqlite.query<JoinedRow, [string, number, number]>(`${joined} where d.database = ? and d.sequence > ? order by d.sequence limit ?`).all(name, indexed(), pageRows)
-          for (const row of rows) add(row.sequence, row.isDeleted === 1 ? null : (joinedOf(row)?.body ?? null))
-          const last = rows.length < pageRows ? undefined : rows.at(-1)
-          database.putLocal(indexCursor, last?.sequence ?? rowOf(name).sequence)
-          return last === undefined
+          return { rows, end: rows.length < pageRows ? rowOf(name).sequence : undefined }
         })
+        const isBuilt = () => indexed() === rowOf(name).sequence
         return {
-          step: () => step.immediate(),
-          search: (text) => {
-            const points = [...text.toLowerCase()]
-            if (points.length < 3 || indexed() !== rowOf(name).sequence) return undefined
+          step: () => {
+            const { rows, end } = unindexed()
+            text.transaction(() => {
+              for (const row of rows) add(row.sequence, row.isDeleted === 1 ? null : (joinedOf(row)?.body ?? null))
+              setIndexed(end ?? (rows.at(-1) as JoinedRow).sequence)
+            }).immediate()
+            return end !== undefined
+          },
+          isBuilt,
+          search: (wanted) => {
+            const points = [...wanted.toLowerCase()]
+            if (points.length < 3 || !isBuilt()) return undefined
             const parts = [...new Set(points.slice(2).map((_, at) => points.slice(at, at + 3).join('')))].slice(0, searchParts)
-            return sqlite
+            return text
               .query<{ rowid: number }, [string]>(`select rowid from ${table} where ${table} match ?`)
               .all(parts.map((part) => `"${part.replaceAll('"', '""')}"`).join(' AND '))
               .map(({ rowid }) => rowid)
@@ -318,7 +342,10 @@ export function openStore(path: string): Store {
       sqlite.exec('vacuum')
       sqlite.exec('pragma wal_checkpoint(truncate)')
     },
-    close: () => sqlite.close(),
+    close: () => {
+      textFile?.close()
+      sqlite.close()
+    },
   }
 }
 
