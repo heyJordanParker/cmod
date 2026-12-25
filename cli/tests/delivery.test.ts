@@ -3,20 +3,19 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
 import type { ModSession } from '@cmodjs/core/src/harness.js'
 import { mailLineOf } from '@cmodjs/core/src/records.js'
-import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
+import { bunClock } from '@cmodjs/core/src/runtime/bun.js'
 import { heldMail } from '@cmodjs/core/src/runtime/held-mail.js'
-import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
+import { RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import type { Mail } from '@cmodjs/core/src/session/session.js'
-import { deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
+import { serveChanges, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
+import { closeClients, connected } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
-const clients: RpcClient[] = []
 const serving: ReturnType<typeof startCmod>[] = []
 
 afterAll(async () => {
-  for (const client of clients.splice(0)) await client.close()
   for (const each of serving.splice(0)) each.child.kill()
-  await deleteTemporaryHomes()
+  await closeClients()
 })
 
 const project = (home: string) => join(home, 'work/app')
@@ -45,12 +44,6 @@ async function serve(home: string) {
     await started.done
   }
   return { ...started, kill }
-}
-
-function connected(home: string, handle: (method: string, params: unknown) => Promise<unknown>): RpcClient {
-  const client = connectRpc({ call: addressCall(bunFetch, `unix:${join(home, '.local/share/cmod/serve.sock')}`), handle, clock: bunClock(true) })
-  clients.push(client)
-  return client
 }
 
 function person(home: string) {

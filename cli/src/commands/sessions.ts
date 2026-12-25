@@ -255,9 +255,9 @@ whole entry equals the value. list --json and a mod's sessions.list read the
 metadata back.
 
 stop stops the session's running turn, as Esc does. end ends the session's
-Claude Code now between turns, or once its running turn ends, and says which,
-through claude stop for a background session and /exit for any other, and its
-conversation stays. With --message <text> the end keeps the text, which list --json
+Claude Code now between turns or at a question, or once its running turn ends,
+and says which, through claude stop for a background session and /exit for any
+other, and its conversation stays. With --message <text> the end keeps the text, which list --json
 shows as end.message, and once the process ended cmod writes the text to the
 terminal it ran in, if that terminal still exists, and says so. A terminal that
 closed with the process gets nothing. wait waits, as docker wait does, until the

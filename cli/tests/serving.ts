@@ -10,6 +10,12 @@ export const clients: RpcClient[] = []
 
 export const project = (home: string) => join(home, 'work/app')
 
+export function connected(home: string, handle: (method: string, params: unknown) => Promise<unknown>): RpcClient {
+  const client = connectRpc({ call: addressCall(bunFetch, `unix:${join(home, '.local/share/cmod/serve.sock')}`), handle, clock: bunClock(true) })
+  clients.push(client)
+  return client
+}
+
 export const transcript = (session: string, folder: string) =>
   [
     { type: 'user', uuid: `${session}-u`, sessionId: session, timestamp: '2026-11-19T10:00:00.000Z', cwd: folder, message: { role: 'user', content: 'Fix the login test' } },
