@@ -40,6 +40,9 @@
 - A person can send a message that enters its session once, also when the session restarts, crashes, or ends. (not built)
 - A person can stop a session's turn, end the session, restart it, and delete it.
 - A person can restart a session and still have one of it.
+- A person can force quit cmod, and every session keeps running where it is.
+- A person can find a session whose Claude Code crashed running again by itself.
+- A person can type, prompt, and run tools while `cmod serve` is stopped. (not built)
 - A person can keep reading a session that has finished its work.
 - A person can move a session to another computer.
 - A person can change a session's title, model, effort, agent, color, and tags.
