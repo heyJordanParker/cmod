@@ -74,7 +74,7 @@ export function artifactPage(html: string, theme: ArtifactTheme, stored: Readonl
     return `--${name}:${value}`
   })
   const added = `<style>:where(body){font-family:system-ui,sans-serif}:root{color-scheme:${theme.appearance};${variables.join(';')}}body{background:var(--background);color:var(--foreground)}</style><script>${sizeScript(stored)}</script>`
-  if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, `${added}</head>`)
+  if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, () => `${added}</head>`)
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0]
   return doctype === undefined ? `<!doctype html>${added}${html}` : `${doctype}${added}${html.slice(doctype.length)}`
 }
