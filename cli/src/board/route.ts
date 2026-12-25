@@ -22,7 +22,7 @@ import { createChecks } from './blockers.js'
 import { createScheduler, runInShell, type Ran, type Scheduler, type Stored } from './schedules.js'
 import { createAliases } from './aliases.js'
 import { canonicalActorOf } from './canon.js'
-import { boardActor, cursorText, eventView, isCursor, inboxFields, mentionsOf, messageView, parseCursor, pickerOf, refuse, taskFields, type Author, type PlacedArtifact } from './views.js'
+import { boardActor, cursorText, eventView, isCursor, inboxFields, messageView, parseCursor, pickerOf, refuse, taskFields, type Author, type PlacedArtifact } from './views.js'
 import { titleOf as wholeTitle } from '@cmodjs/core/src/references.js'
 import { createStatuses } from './status.js'
 import { waitingOf } from './waiting.js'
@@ -102,7 +102,7 @@ const queuedSeq = 'board-queued'
 
 const queueRetryMs = 1000
 
-const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, agentOfShort?: (short: string) => string | undefined, artifactOf?: (id: string) => PlacedArtifact | undefined, artifactTextOf?: (id: string) => string | undefined) => {
+const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, agentOfShort?: (short: string) => string | undefined, artifactOf?: (id: string) => PlacedArtifact | undefined) => {
   const owner = userInfo().username
   const known = new Map<string, { readonly author: Author; readonly at: number }>()
   const author = (actor: string): Author => {
@@ -116,10 +116,10 @@ const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: (
     known.set(actor, { author: named, at: now() })
     return named
   }
-  return Object.assign(author, { forget: (actor: string) => known.delete(actor), agentOfShort, artifactOf, artifactTextOf })
+  return Object.assign(author, { forget: (actor: string) => known.delete(actor), agentOfShort, artifactOf })
 }
 
-export type ReadBoard = Pick<InterfaceProvider<typeof boardInterface>, 'thread' | 'threads' | 'tasksList' | 'inboxItems' | 'schedules'>
+export type ReadBoard = Pick<InterfaceProvider<typeof boardInterface>, 'thread' | 'threads' | 'tasksList' | 'inboxItems' | 'schedules'> & { close(): Promise<void> }
 
 export async function readBoard(options: { readonly store: string; readonly device: string; readonly now?: () => number }): Promise<ReadBoard> {
   const now = options.now ?? Date.now
@@ -134,10 +134,12 @@ export async function readBoard(options: { readonly store: string; readonly devi
   await engine.open()
   await inbox.open()
   await scheduler.open()
-  opened.close()
-  await rm(copy, { recursive: true, force: true })
   const reads = readsOf({ engine, inbox, scheduler })
   return {
+    close: async () => {
+      opened.close()
+      await rm(copy, { recursive: true, force: true })
+    },
     thread: async (as, id, range) => reads.thread(as, id, range),
     threads: async (as, query) => reads.threads(as, query),
     tasksList: async (as, query) => {
@@ -156,12 +158,12 @@ export async function readBoard(options: { readonly store: string; readonly devi
 
 export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
-  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName(), sessions.agentOfShort, (id) => engine.artifactPlaced(id), (id) => engine.artifactTextOf(id))
+  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName(), sessions.agentOfShort, (id) => engine.artifactPlaced(id))
   const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session))
   const taken = new Map<string, readonly { readonly post: string; readonly text: string }[]>()
   const mentionedIn = (message: Message, known: readonly string[]) =>
     new Set(
-      [...mentionsOf(message.text)]
+      message.mentions
         .flatMap((named) =>
           named.startsWith(person)
             ? [canon(named)]
@@ -278,7 +280,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
     const threads = entries.filter(isThreadEntry)
-    const telling = { authorOf, cursorOf: (entry: BoardEntry) => cursorText({ [engine.deviceKey]: entry.seq }), agentOf: sessions.agentOf ?? ((session: string) => session), titleOf: engine.titleOf }
+    const telling = { authorOf, cursorOf: (entry: BoardEntry) => cursorText({ [engine.deviceKey]: entry.seq }), agentOf: sessions.agentOf ?? ((session: string) => session), titleOf: engine.titleOf, textOf: engine.textOf }
     for (const wake of wakesOf(log, threads, arrivals, (session) => running.has(session), telling)) await send(wake)
     for (const entry of threads) if (entry.type === 'message.edited') await correct(log, entry, telling)
     options.database.putLocal(queuedSeq, Math.max(queuedUpTo(), ...entries.map((entry) => entry.seq)))
@@ -294,7 +296,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const post = aliases.out(entry.payload.id)
     const mails = (sessions.mailsOf?.(post) ?? []).filter((mail) => mail.state !== 'failed' && mail.state !== 'withdrawn')
     const renewed = (text: string) =>
-      text.startsWith('<board-event>') ? `<board-event>${JSON.stringify({ ...JSON.parse(text.slice('<board-event>'.length, -'</board-event>'.length)), message: messageView(message, authorOf, engine.titleOf) })}</board-event>` : text
+      text.startsWith('<board-event>') ? `<board-event>${JSON.stringify({ ...JSON.parse(text.slice('<board-event>'.length, -'</board-event>'.length)), message: messageView(message, engine.textOf(message), authorOf, engine.titleOf) })}</board-event>` : text
     const waiting = new Set<string>()
     for (const mail of mails) if (mail.state === 'queued' && (await sessions.reword?.(mail.session, mail.id, renewed))) waiting.add(telling.agentOf(mail.session))
     if (entry.payload.by.profile !== null) return
@@ -338,7 +340,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
       const message = isThreadEntry(entry) ? log.messages.get(entry.payload.id) : undefined
-      told(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf, engine.titleOf), authorOf)))
+      told(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, engine.textOf(message), authorOf, engine.titleOf), authorOf)))
     }
     for (const entry of entries) {
       if (!isThreadEntry(entry)) continue
@@ -400,6 +402,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
     hasScheduler = true
     own = readsOf({ engine, inbox, scheduler })
     await engine.open()
+    const indexPosts = () => {
+      if (!closing.signal.aborted && !engine.indexPage()) after(0, indexPosts)
+    }
+    after(0, indexPosts)
     engine.startPictures()
     await inbox.open()
     if (options.database.getLocal(queuedSeq) === null) options.database.putLocal(queuedSeq, options.database.info().sequence)
