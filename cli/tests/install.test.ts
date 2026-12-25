@@ -785,6 +785,8 @@ test('cmod list says why Claude Code turned a mod off, and --json names each dep
   const listed = await cmod(home, 'list')
   const json = await cmod(home, 'list', '--json')
 
+  expect(listed.stderr).toBe('')
+  expect(json.stderr).toBe('')
   expect(rowsOf(listed.stdout)).toContainEqual(['demo@market', '0.1.0', `Claude Code turned it off: ${unmet}`])
   expect(JSON.parse(json.stdout)).toContainEqual(expect.objectContaining({ name: 'demo@market', version: '0.1.0', state: `Claude Code turned it off: ${unmet}`, unsatisfied: ['cmod@market'], folder: join(home, 'market/demo') }))
 })
