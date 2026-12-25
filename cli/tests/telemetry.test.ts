@@ -239,6 +239,21 @@ test('the requests an older cmod stored are kept, each with the price its harnes
   expect(kept.flat()).toEqual([{ session: 'worker', at: '2026-12-22T00:40:00.000Z', model: 'claude-opus-5-6', kind: 'turn', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000, isInferred: false }])
 })
 
+test('a request of the kind mod is kept with no trace of it, and every other kind stays', async () => {
+  const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
+  const request = { model: 'claude-haiku-5-5', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000 } as const
+  const span = (trace: string, id: string, session: string, at: string) => ({ trace, id, parent: null, name: 'api_request', session, start: at, end: at, attributes: { id } })
+  telemetry.record([span('mod made', 'summary', 'worker', '2026-12-20T10:00:05.000Z'), span('mod made', 'summary child', 'worker', '2026-12-20T10:00:06.000Z'), span('person asked', 'search', 'worker', '2026-12-20T10:01:05.000Z'), span('person asked', 'reply', 'worker', '2026-12-20T10:02:05.000Z')])
+  const kinds = { summary: 'mod', 'summary child': 'mod', search: 'other', reply: 'turn' } as const
+  await telemetry.translate(async (attributes) => ({ ...request, kind: kinds[attributes['id'] as keyof typeof kinds] }))
+  const kept = (await Array.fromAsync(telemetry.requests({}))).flat().map(({ at, kind }) => [at, kind])
+  const traced = telemetry.query({}).map(({ trace, id }) => [trace, id])
+  telemetry.close()
+
+  expect(kept).toEqual([['2026-12-20T10:01:05.000Z', 'other'], ['2026-12-20T10:02:05.000Z', 'turn']])
+  expect(traced).toEqual([['person asked', 'search'], ['person asked', 'reply']])
+})
+
 test("a request keeps the turn it counts to, so each sum after the first reads no session's prompts again, and a sum of one task reads only its requests", async () => {
   const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
   const thread = 'th_aaaabbbbcccc'

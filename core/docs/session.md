@@ -125,7 +125,7 @@ type HarnessSession = {
   reload(): void
   callTool(tool: { name: string }, input: JsonValue): JsonValue
 }
-type Request = { model: string; kind: 'turn' | 'subagent' | 'compaction' | 'other'; input: number; output: number; cacheRead: number; cacheCreation: number; costUsd: number | null; durationMs: number | null }
+type Request = { model: string; kind: 'turn' | 'subagent' | 'compaction' | 'other' | 'mod'; input: number; output: number; cacheRead: number; cacheCreation: number; costUsd: number | null; durationMs: number | null }
 type HarnessRunning = { native: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; hasBackgroundWork: boolean; waitingFor?: { dialog: string }; cwd: string; title?: string; isHosted: boolean }
 type HarnessQuestion = { text: string; choices: { label: string; keys: string }[]; decline: string }
 type HeldSession = { native: string; revision: string }

@@ -152,6 +152,7 @@ export function openTelemetry(path: string) {
   const sharedSet = sqlite.query<{ id: number }, [string]>('select id from shared where attributes = ?')
   const keepShared = sqlite.query<{ id: number }, [string]>('insert into shared (attributes) values (?) returning id')
   let commonTo = sharedByTheSession()
+  const dropTrace = sqlite.query('delete from spans where trace = ?')
   const keepRequest = sqlite.query('insert or replace into requests (trace, span, session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, durationMs) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const keepPast = sqlite.query("insert or ignore into requests (trace, span, session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, isInferred) values ('inferred', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)")
   return {
@@ -214,7 +215,10 @@ export function openTelemetry(path: string) {
       if (last === undefined) return []
       const found = (await Promise.all(rows.map(async (row) => ({ row, request: row.session === null ? null : await translated(attributesIn(row)) })))).flatMap(({ row, request }) => (row.session === null || request === null ? [] : [{ row, session: row.session, request }]))
       sqlite.transaction(() => {
-        for (const { row, session, request } of found) keepRequest.run(row.trace, row.span, session, row.start, request.model, request.kind, request.input, request.output, request.cacheRead, request.cacheCreation, request.costUsd, request.durationMs)
+        for (const { row, session, request } of found) {
+          if (request.kind === 'mod') dropTrace.run(row.trace)
+          else keepRequest.run(row.trace, row.span, session, row.start, request.model, request.kind, request.input, request.output, request.cacheRead, request.cacheCreation, request.costUsd, request.durationMs)
+        }
         sqlite.query('update translated set upto = ?').run(last.row)
       })()
       return [...new Set([...found.map((each) => each.session), ...(rows.length < translatedAtOnce ? [] : await this.translate(translated))])]
