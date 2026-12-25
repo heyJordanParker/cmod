@@ -1,8 +1,9 @@
 import type { ElementTable, MarkdownProps, PaneOpenArgs, RenderElement, RenderSurface } from '../ui/types.js'
 import type { EventInput } from '../harness.js'
 import { heldFor } from './holds.js'
-import type { Mod, ModAsk, Surface, Turn } from '../mod.js'
+import type { ActingAccount, Mod, ModAsk, Surface, Turn } from '../mod.js'
 import { browserCommand, isObject } from '../records.js'
+import { Person } from '../session/context/turn/message/sender.js'
 import { TurnEnd, type Area, type Widget, type WidgetContext, type WidgetInit } from '../ui/areas.js'
 import { Box, drawKeyed, drawnAs, drawsFocusable, drawWith, elementData, elementOf, Markdown, plainTerminal, Text, type DrawnIn, type Handler } from '../ui/elements.js'
 import type { Block, MarkdownPiece, MarkdownReader } from '../ui/markdown.js'
@@ -244,7 +245,7 @@ export type UiArea<State extends object> = {
   readonly styles: Mod<State>['styles']
   asked<Value>(run: () => Value | Promise<Value>): Promise<Value>
   leavePress(): Promise<void>
-  isPersonActing(): boolean
+  acting(): ActingAccount | undefined
   answerInput<Answer>(run: () => Promise<Answer>, passInput: () => Promise<unknown>): Promise<Answer>
   answer(method: string, input: unknown, caller: string): Promise<{ readonly value: unknown }> | undefined
   markdownIn(table: ElementTable, at: StyledAt): ((props: MarkdownProps) => RenderElement) | undefined
@@ -309,6 +310,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
   let collected: PartsUpdate[] | undefined
   let collecting = 0
   let pressing = 0
+  const pressers: string[] = []
   let handOff: (() => void) | undefined
   let pressLeft: Promise<void> | undefined
   let queued: PartsUpdate[] | undefined
@@ -906,6 +908,9 @@ export function createUi<State extends object>({ name, claude, router, report, a
     if (known === undefined || run === undefined) throw new Error(`${name}: ${stalePress}`)
     if (caller !== cmodPluginName && known.id !== 'markdown') throw new Error(`${name}: ${caller} pressed a button only the cmod plugin draws.`)
     const pressed = async () => {
+      const last = args.at(-1)
+      const presser = isObject(last) && typeof last['account'] === 'string' ? last['account'] : undefined
+      if (presser !== undefined) pressers.push(presser)
       pressing += 1
       try {
         await run(...args)
@@ -913,6 +918,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
         report({ id: known.id, message: 'Its button failed', error, isCritical: true })
       } finally {
         pressing -= 1
+        if (presser !== undefined) pressers.splice(pressers.lastIndexOf(presser), 1)
       }
     }
     if (caller === cmodPluginName) return collect(pressed)
@@ -943,7 +949,11 @@ export function createUi<State extends object>({ name, claude, router, report, a
       }
       await pressLeft
     },
-    isPersonActing: () => askedDepth > 0 || collecting > 0 || pressing > 0,
+    acting() {
+      const presser = pressers.at(-1)
+      if (presser !== undefined) return { account: presser }
+      return askedDepth > 0 || collecting > 0 || pressing > 0 ? { account: Person, by: 'press' } : undefined
+    },
     async answerInput(run, passInput) {
       const before = unheldRequests
       const answer = await asked(run)

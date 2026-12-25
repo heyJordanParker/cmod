@@ -18,6 +18,9 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Changed
 
 - A schedule that runs a command now posts as `schedule`, not as whoever made it, so what a command prints is no longer shown as your own words.
+- A command a schedule runs with no session acts as the app `schedule`, so a `cmod board` command in it no longer acts as you.
+- A button an agent presses with `cmod ui press` posts as that agent, not as you.
+- Every Board call a mod makes names its account, such as `{ account: 'person+<session>' }`. A mod's test with a fake `cmod/Board` reads that where it read a session id or `null`, and a mod that calls `cmod/Board` itself passes it. A mod built before this release runs as it did, and a mod built on it needs cmod 36.0.0.
 - A session's `lastAt` is the time of the last thing said or done in it, where the index took the time of any row of its file. A session whose file gained only an attachment row no longer moves up `cmod sessions list`.
 - `cmod update cmod` also updates the mod that connects cmod to your harness, such as cmod-claude-code.
 - A mod's test now skips a call into the mod while the mod's own `cmod.call` runs, as Claude Code does, so the call fails with `did not answer in time`. A test that relied on that call fails, as the mod does in a session.

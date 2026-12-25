@@ -1,14 +1,15 @@
-import type { BoardBlockedBy, BoardCall, BoardClaim, BoardWrite, BoardWriteListener, Imports, InterfaceProvider, Subscription } from '../mod.js'
+import type { ActingAccount, BoardBlockedBy, BoardCall, BoardClaim, BoardWrite, BoardWriteListener, Imports, InterfaceProvider, Subscription } from '../mod.js'
+import { sessionAccount } from './account.js'
 
 type Served = InterfaceProvider<'cmod/Board'>
 
-export function createModBoard({ served, session, isPersonActing }: { readonly served: () => Served; readonly session: () => Promise<string>; readonly isPersonActing: () => boolean }): Imports['board'] {
+export function createModBoard({ served, session, acting }: { readonly served: () => Served; readonly session: () => Promise<string>; readonly acting: () => ActingAccount | undefined }): Imports['board'] {
   let deciding = 0
-  const asCaller = async (): Promise<string> => {
-    if (deciding === 0) return session()
-    return { session: await session(), isDeciding: true } as unknown as string
+  const asCaller = async (): Promise<ActingAccount> => {
+    const own = sessionAccount(await session())
+    return deciding === 0 ? own : ({ ...own, isDeciding: true } as ActingAccount)
   }
-  const writer = async () => (isPersonActing() ? null : await asCaller())
+  const writer = async () => acting() ?? (await asCaller())
   const proof = ({ epoch, token }: BoardClaim) => ({ epoch, token })
   return {
     upload: async ({ data, name, type }) => served().upload(await asCaller(), { data: base64Of(data), name, ...(type === undefined ? {} : { type }) }),

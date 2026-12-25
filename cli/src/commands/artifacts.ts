@@ -8,7 +8,7 @@ import { artifactViewportHeight } from '@cmodjs/core/src/artifact-height.js'
 import { artifactColors, artifactHeightScript, artifactPage, artifactText, type ArtifactTheme } from '@cmodjs/core/src/artifacts.js'
 import type { Artifact, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { capture } from '../process.js'
+import { commandAccount, capture } from '../process.js'
 import { withScript } from '../script.js'
 
 export const summary = "Publish a page or a Markdown document as an artifact, read its versions, and see a page before it is published."
@@ -107,7 +107,7 @@ export async function run(argv: string[]): Promise<number> {
     out(result, result.text)
     return result.errors.length === 0 ? 0 : 1
   }
-  const as = process.env['CLAUDE_CODE_SESSION_ID'] || null
+  const as = commandAccount() ?? null
   return withScript('board', process.cwd(), async (script) => {
     const board = script.serve(boardInterface) as Served
     switch (command) {

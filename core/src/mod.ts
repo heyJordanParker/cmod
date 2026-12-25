@@ -159,6 +159,8 @@ export type BoardActor = { actor: string; principal: string; profile: string | n
 
 export type BoardAccount = { id: string; kind: string; name: string; createdAt: string }
 
+export type ActingAccount = { account: string; by?: 'press' | 'type' | 'view' }
+
 export type BoardAttachment = { id: string; name: string; type: string; size: number }
 
 export type BoardArtifact = { id: ArtifactId; title: string; type: ArtifactType; version: number }
@@ -343,6 +345,10 @@ export type ProviderBefore<Payload> = {
 
 export type InterfaceMethods<Name extends InterfaceName> = { readonly [Method in keyof MethodsOf<Name>]: MethodsOf<Name>[Method] extends (...args: infer Args) => infer Result ? (...args: Args) => Result | Promise<Awaited<Result>> : never }
 
+type HeldMethods<Name extends InterfaceName> = { readonly [Method in keyof MethodsOf<Name>]: MethodsOf<Name>[Method] extends (...args: infer Args) => infer Result ? (...args: Name extends 'cmod/Board' ? HeldArgs<Args> : Args) => Result | Promise<Awaited<Result>> : never }
+
+type HeldArgs<Args extends unknown[]> = Args extends [as: ActingAccount | null, ...rest: infer Rest] ? [as: string | null, ...rest: Rest] : Args
+
 export type Provided<Name extends InterfaceName> = Subscription & {
   readonly ready: Promise<void>
   tell<Event extends keyof EventsOf<Name> & string>(event: Event, payload: EventsOf<Name>[Event]): void
@@ -495,7 +501,7 @@ export type Imports = {
       (matcher: Matcher<BoardWrite>, listener: BoardWriteListener, options?: ProviderListenOptions): Subscription
     }
   }
-  provide<Name extends InterfaceName>(name: Name, methods: Partial<InterfaceMethods<Name>>): Provided<Name>
+  provide<Name extends InterfaceName>(name: Name, methods: Partial<HeldMethods<Name>>): Provided<Name>
   providers<Name extends InterfaceName>(name: Name): Promise<InterfaceProvider<Name>[]>
 }
 

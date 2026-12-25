@@ -1,6 +1,6 @@
 import type { AgentSettings as ClaudeAgentSettings, CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
 import type { AgentDefinition, AgentRecord, File, Folder, Hook as HarnessHook, Listed, Project, SkillDefinition, Tool } from '../agent.js'
-import type { Artifact, ArtifactRead, ArtifactVersion, BoardAccount, BoardAttachment, BoardBlockedBy, BoardCall, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
+import type { ActingAccount, Artifact, ArtifactRead, ArtifactVersion, BoardAccount, BoardAttachment, BoardBlockedBy, BoardCall, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Contact, SessionMetadata } from '../records.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { BoundKey, LinkedRules, ModRow, Plugin, PluginChange, Release, SettingChange, TextFile } from '../plugins.js'
@@ -27,70 +27,70 @@ declare module 'claude-code' {
     }
     'cmod/Board': {
       methods: {
-        accountsList(as: string | null): BoardAccount[]
-        accountsCreate(as: string | null, name: string, options?: { empty?: boolean }): { id: string }
-        accountsDelete(as: string | null, name: string): { ok: true }
-        upload(as: string | null, file: { data: string; name: string; type?: string }): BoardAttachment
-        download(as: string | null, id: string): BoardAttachment & { data: string }
-        post(as: string | null, channel: string, input: BoardPost): BoardMessage
-        reply(as: string | null, id: string, input: BoardReply): BoardMessage
-        edit(as: string | null, id: string, text: string, options?: { revision?: number }): { ok: true }
-        delete(as: string | null, id: string): { ok: true }
+        accountsList(as: ActingAccount | null): BoardAccount[]
+        accountsCreate(as: ActingAccount | null, name: string, options?: { empty?: boolean }): { id: string }
+        accountsDelete(as: ActingAccount | null, name: string): { ok: true }
+        upload(as: ActingAccount | null, file: { data: string; name: string; type?: string }): BoardAttachment
+        download(as: ActingAccount | null, id: string): BoardAttachment & { data: string }
+        post(as: ActingAccount | null, channel: string, input: BoardPost): BoardMessage
+        reply(as: ActingAccount | null, id: string, input: BoardReply): BoardMessage
+        edit(as: ActingAccount | null, id: string, text: string, options?: { revision?: number }): { ok: true }
+        delete(as: ActingAccount | null, id: string): { ok: true }
         versions(id: string): BoardVersion[]
-        move(as: string | null, id: string, channel: string): BoardMessage
-        label(as: string | null, id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): { ok: true }
-        react(as: string | null, id: string, emoji: string, options?: { remove?: boolean }): { ok: true }
-        schedule(as: string | null, target: string | { re: string }, input: BoardSchedule): BoardScheduleView
-        schedules(as: string | null, query?: BoardSchedulesQuery): BoardScheduleView[]
-        cancelSchedule(as: string | null, id: string): { schedule: BoardScheduleView; canceled: boolean }
-        pauseSchedule(as: string | null, id: string): BoardScheduleView
-        resumeSchedule(as: string | null, id: string): BoardScheduleView
-        editSchedule(as: string | null, id: string, changes: BoardScheduleEdit): BoardScheduleView
-        thread(as: string | null, id: string, range?: { after?: string; limit?: number }): BoardThread
-        threads(as: string | null, query?: BoardThreadsQuery): BoardThreads
-        typing(as: string | null, thread: string): { ok: true }
-        channels(as: string | null, query?: BoardChannelsQuery): BoardChannels
-        profile(as: string | null, change: { name: string }): { name: string }
-        artifactPublish(as: string | null, input: { data: string; name: string; title?: string; to?: string; from?: number }): Artifact
-        artifactRead(as: string | null, id: string, options?: { version?: number }): ArtifactRead
-        artifactVersions(as: string | null, id: string): ArtifactVersion[]
-        artifacts(as: string | null): Artifact[]
-        artifactDelete(as: string | null, id: string): { ok: true }
-        createChannel(as: string | null, path: string, options?: BoardChannelOptions): { channel: BoardChannel; created: boolean }
-        renameChannel(as: string | null, path: string, to: string): BoardChannel
-        archiveChannel(as: string | null, path: string): BoardChannel
-        unarchiveChannel(as: string | null, path: string): BoardChannel
-        deleteChannel(as: string | null, path: string): { ok: true }
-        tasksCreate(as: string | null, target: string | { re: string }, input?: BoardTaskInput): { task: BoardMessage; claim?: BoardClaim }
-        tasksList(as: string | null, query?: BoardTasksQuery): BoardTasks
-        tasksClaim(as: string | null, target: BoardClaimTarget, options?: { lease?: number; token?: string }): BoardClaim | null
-        tasksRenew(as: string | null, id: string, proof: { epoch: number; token: string }, lease?: number): BoardClaim | null
-        tasksRelease(as: string | null, id: string, proof: { epoch: number; token: string }): BoardMessage
-        tasksComplete(as: string | null, id: string, proof?: { epoch: number; token: string }, result?: string): BoardMessage
-        tasksFail(as: string | null, id: string, proof: { epoch: number; token: string }, reason: string): BoardMessage
-        tasksBlock(as: string | null, id: string, reason: string, options?: { kind?: string; message?: string; proof?: { epoch: number; token: string } }): BoardMessage
-        tasksBlockedBy(as: string | null, id: string, options: { by: BoardBlockedBy; proof?: { epoch: number; token: string } }): BoardMessage
-        tasksUnblock(as: string | null, id: string, options?: { by?: BoardBlockedBy }): BoardMessage
-        tasksCancel(as: string | null, id: string, reason?: string): BoardMessage
-        tasksReopen(as: string | null, id: string, reason?: string): BoardMessage
-        tasksAssign(as: string | null, id: string, actor: string | null): BoardMessage
-        labels(as: string | null): BoardLabels
-        poll(as: string | null, query?: BoardEventsQuery): BoardEvents
-        inboxItems(as: string | null, query?: BoardInboxQuery): BoardInboxPage
-        inboxMark(as: string | null, id: string, options?: { unread?: boolean }): BoardInboxItem | null
-        inboxMarkPosts(as: string | null, posts: string[]): null
-        inboxSnooze(as: string | null, id: string, until: string | null): BoardInboxItem
-        inboxDone(as: string | null, id: string): { ok: true }
-        inboxSave(as: string | null, id: string): BoardInboxItem
-        inboxUnsave(as: string | null, id: string): { ok: true }
-        inboxSettings(as: string | null): BoardInboxSettings
-        inboxUnfollow(as: string | null, id: string): { ok: true }
-        inboxFollow(as: string | null, target: string | { channel?: string; id?: string }): Record<string, JsonValue>
-        inboxRestoreFollows(as: string | null): { restored: number }
-        inboxMarkAll(as: string | null): { marked: number }
-        inboxCatchUp(as: string | null, options?: { keep?: boolean }): { item: BoardInboxItem | null; left: number }
-        inboxPause(as: string | null, until: string | null): { until: string | null }
-        inboxLevel(as: string | null, channel: string, level: string): { channel: string; level: string }
+        move(as: ActingAccount | null, id: string, channel: string): BoardMessage
+        label(as: ActingAccount | null, id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): { ok: true }
+        react(as: ActingAccount | null, id: string, emoji: string, options?: { remove?: boolean }): { ok: true }
+        schedule(as: ActingAccount | null, target: string | { re: string }, input: BoardSchedule): BoardScheduleView
+        schedules(as: ActingAccount | null, query?: BoardSchedulesQuery): BoardScheduleView[]
+        cancelSchedule(as: ActingAccount | null, id: string): { schedule: BoardScheduleView; canceled: boolean }
+        pauseSchedule(as: ActingAccount | null, id: string): BoardScheduleView
+        resumeSchedule(as: ActingAccount | null, id: string): BoardScheduleView
+        editSchedule(as: ActingAccount | null, id: string, changes: BoardScheduleEdit): BoardScheduleView
+        thread(as: ActingAccount | null, id: string, range?: { after?: string; limit?: number }): BoardThread
+        threads(as: ActingAccount | null, query?: BoardThreadsQuery): BoardThreads
+        typing(as: ActingAccount | null, thread: string): { ok: true }
+        channels(as: ActingAccount | null, query?: BoardChannelsQuery): BoardChannels
+        profile(as: ActingAccount | null, change: { name: string }): { name: string }
+        artifactPublish(as: ActingAccount | null, input: { data: string; name: string; title?: string; to?: string; from?: number }): Artifact
+        artifactRead(as: ActingAccount | null, id: string, options?: { version?: number }): ArtifactRead
+        artifactVersions(as: ActingAccount | null, id: string): ArtifactVersion[]
+        artifacts(as: ActingAccount | null): Artifact[]
+        artifactDelete(as: ActingAccount | null, id: string): { ok: true }
+        createChannel(as: ActingAccount | null, path: string, options?: BoardChannelOptions): { channel: BoardChannel; created: boolean }
+        renameChannel(as: ActingAccount | null, path: string, to: string): BoardChannel
+        archiveChannel(as: ActingAccount | null, path: string): BoardChannel
+        unarchiveChannel(as: ActingAccount | null, path: string): BoardChannel
+        deleteChannel(as: ActingAccount | null, path: string): { ok: true }
+        tasksCreate(as: ActingAccount | null, target: string | { re: string }, input?: BoardTaskInput): { task: BoardMessage; claim?: BoardClaim }
+        tasksList(as: ActingAccount | null, query?: BoardTasksQuery): BoardTasks
+        tasksClaim(as: ActingAccount | null, target: BoardClaimTarget, options?: { lease?: number; token?: string }): BoardClaim | null
+        tasksRenew(as: ActingAccount | null, id: string, proof: { epoch: number; token: string }, lease?: number): BoardClaim | null
+        tasksRelease(as: ActingAccount | null, id: string, proof: { epoch: number; token: string }): BoardMessage
+        tasksComplete(as: ActingAccount | null, id: string, proof?: { epoch: number; token: string }, result?: string): BoardMessage
+        tasksFail(as: ActingAccount | null, id: string, proof: { epoch: number; token: string }, reason: string): BoardMessage
+        tasksBlock(as: ActingAccount | null, id: string, reason: string, options?: { kind?: string; message?: string; proof?: { epoch: number; token: string } }): BoardMessage
+        tasksBlockedBy(as: ActingAccount | null, id: string, options: { by: BoardBlockedBy; proof?: { epoch: number; token: string } }): BoardMessage
+        tasksUnblock(as: ActingAccount | null, id: string, options?: { by?: BoardBlockedBy }): BoardMessage
+        tasksCancel(as: ActingAccount | null, id: string, reason?: string): BoardMessage
+        tasksReopen(as: ActingAccount | null, id: string, reason?: string): BoardMessage
+        tasksAssign(as: ActingAccount | null, id: string, actor: string | null): BoardMessage
+        labels(as: ActingAccount | null): BoardLabels
+        poll(as: ActingAccount | null, query?: BoardEventsQuery): BoardEvents
+        inboxItems(as: ActingAccount | null, query?: BoardInboxQuery): BoardInboxPage
+        inboxMark(as: ActingAccount | null, id: string, options?: { unread?: boolean }): BoardInboxItem | null
+        inboxMarkPosts(as: ActingAccount | null, posts: string[]): null
+        inboxSnooze(as: ActingAccount | null, id: string, until: string | null): BoardInboxItem
+        inboxDone(as: ActingAccount | null, id: string): { ok: true }
+        inboxSave(as: ActingAccount | null, id: string): BoardInboxItem
+        inboxUnsave(as: ActingAccount | null, id: string): { ok: true }
+        inboxSettings(as: ActingAccount | null): BoardInboxSettings
+        inboxUnfollow(as: ActingAccount | null, id: string): { ok: true }
+        inboxFollow(as: ActingAccount | null, target: string | { channel?: string; id?: string }): Record<string, JsonValue>
+        inboxRestoreFollows(as: ActingAccount | null): { restored: number }
+        inboxMarkAll(as: ActingAccount | null): { marked: number }
+        inboxCatchUp(as: ActingAccount | null, options?: { keep?: boolean }): { item: BoardInboxItem | null; left: number }
+        inboxPause(as: ActingAccount | null, until: string | null): { until: string | null }
+        inboxLevel(as: ActingAccount | null, channel: string, level: string): { channel: string; level: string }
       }
       events: { Change: BoardChange; Event: BoardEvent; Post: BoardWrite; Call: BoardCall }
     }

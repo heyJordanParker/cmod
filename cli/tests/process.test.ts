@@ -2,6 +2,7 @@ import { expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { callerAccount } from '../src/process.js'
 import { spawningTestLimitMs } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -46,6 +47,15 @@ test('a process whose designated parent ended and is not yet collected ends too,
   holder.kill()
 
   expect(outcomes).toEqual(['ended', 'stayed'])
+})
+
+test('a command acts as the session it runs in, else the account its schedule names, else the person only where someone types', () => {
+  expect([
+    callerAccount({ CLAUDE_CODE_SESSION_ID: 'lead', CMOD_AS: 'app+schedule' }, true),
+    callerAccount({ CMOD_AS: 'app+schedule' }, false),
+    callerAccount({}, true),
+    callerAccount({}, false),
+  ]).toEqual([{ account: 'person+lead' }, { account: 'app+schedule' }, { account: 'person', by: 'type' }, undefined])
 })
 
 const subreaper = `import { dlopen } from 'bun:ffi'

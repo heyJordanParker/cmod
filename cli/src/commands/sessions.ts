@@ -33,7 +33,7 @@ import { harnessFieldsOf, prepareDevelopment, runningOn, type Harness } from '..
 import { removeDevelopment } from '../program.js'
 import { isIn, runningOf, type Running } from '../running.js'
 import { attach, sayWaiting, serveRetryMs } from '../attach.js'
-import { currentSession, whenParentEnds } from '../process.js'
+import { commandAccount, currentSession, whenParentEnds } from '../process.js'
 import { startingHere } from '../lookup.js'
 import { starterOfThisCommand, waitForServe, withScript, withServe, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
@@ -321,7 +321,7 @@ const exportedParts: readonly string[] = ['messages', 'turns', 'contexts', 'suba
 
 type SessionsServed = {
   export(session: string, to: { readonly path: string; readonly since?: string }): Promise<{ readonly cursor: string }>
-  import(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly id?: string; readonly title?: string }): Promise<{ readonly session: string }>
+  import(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly id?: string; readonly title?: string }, context: object): Promise<{ readonly session: string }>
   read(session: string, part: string, options: Readonly<Record<string, unknown>>): Promise<unknown>
 }
 
@@ -424,8 +424,10 @@ async function takeForHook(): Promise<number> {
 
 async function onServe(script: Script, command: string, rest: readonly string[], values: Values, fields: Readonly<Record<string, string>>, print: (value: unknown, lines: () => string) => void, passed: readonly string[] | undefined): Promise<number> {
   const own = command === 'start' ? await starterOfThisCommand(script) : currentSession(process.env)
-  const act = (session: SessionId, action: string, input: unknown, task?: SubagentId) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }) })
-  const actAs = (caller: string, session: SessionId, action: string, input: unknown) => script.answer(conversationMethods.act, { session, action, input }, caller)
+  const account = commandAccount()
+  const actor = account === undefined ? {} : { as: account }
+  const act = (session: SessionId, action: string, input: unknown, task?: SubagentId) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }), ...actor })
+  const actAs = (caller: string, session: SessionId, action: string, input: unknown) => script.answer(conversationMethods.act, { session, action, input, ...actor }, caller)
   const ask = <Value>(method: string, input: object) => script.answer(method, input) as Promise<Value>
   const flags = (keys: readonly string[]): Readonly<Record<string, unknown>> => Object.fromEntries(keys.flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]])))
   const resolved = async (given: string): Promise<SessionId> => {
@@ -490,7 +492,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     return 0
   }
   if (command === 'import' && rest.length > 0) {
-    const { session } = await (script.serve(sessionsInterface) as SessionsServed).import({ paths: rest.map((file) => resolve(file)), ...(typeof values['cwd'] === 'string' ? { cwd: resolve(values['cwd']) } : {}), ...(typeof values['id'] === 'string' ? { id: values['id'] } : {}), ...(typeof values['title'] === 'string' ? { title: values['title'] } : {}) })
+    const { session } = await (script.serve(sessionsInterface) as SessionsServed).import({ paths: rest.map((file) => resolve(file)), ...(typeof values['cwd'] === 'string' ? { cwd: resolve(values['cwd']) } : {}), ...(typeof values['id'] === 'string' ? { id: values['id'] } : {}), ...(typeof values['title'] === 'string' ? { title: values['title'] } : {}) }, actor)
     print({ session }, () => `Imported session ${session}.\n`)
     return 0
   }
@@ -607,7 +609,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const source = await resolved(values['fork'])
     const fork = { ...fields, ...launches, ...(values['id'] === undefined ? {} : { id: String(values['id']) }), prompt: rest[0] as string, title: titleOf(values, 'start'), isBackground: true, ...flags(['at', 'model', 'effort', 'color', 'device', 'harness']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...(forkPluginDirs === undefined ? {} : { pluginDirs: forkPluginDirs }), ...givenMetadata('start') }
     const forkedOnDevice = Object.fromEntries(Object.entries(fork).filter(([field]) => field !== 'at'))
-    const startForked = (task: Readonly<Record<string, unknown>>) => (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, fork: { source, ...(typeof values['at'] === 'string' ? { at: values['at'] } : {}) } })
+    const startForked = (task: Readonly<Record<string, unknown>>) => (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...actor, ...task, fork: { source, ...(typeof values['at'] === 'string' ? { at: values['at'] } : {}) } })
     const forkHere = async () => {
       const reached = await ask<SessionData | undefined>(conversationMethods.session, { session: source })
       if (reached === undefined) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions start --fork on the computer that holds it. cmod sessions list names each session's device.`)
@@ -636,7 +638,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const title = typeof values['title'] === 'string' ? values['title'].trim() : ''
     const parent = values['parent'] === undefined ? (own === undefined ? {} : { parent: own }) : { parent: await resolved(String(values['parent'])) }
     const task = { ...fields, ...launches, ...(own === undefined ? {} : { startedBy: own }), ...(values['id'] === undefined ? {} : { id: String(values['id']) }), ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(rest[0] === undefined ? {} : { prompt: rest[0] }), ...(title === '' ? {} : { title }), ...(typeof values['task'] === 'string' ? { task: values['task'] } : {}), ...parent, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
-    const started = await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, cwd: resolve(String(values['cwd'] ?? process.cwd())) })
+    const started = await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...actor, ...task, cwd: resolve(String(values['cwd'] ?? process.cwd())) })
     if (values['attach'] === true) return attach(script.sessions, SessionId.parse(started.id))
     print(started, () => `${started.id}  ${started.title}\n`)
     return 0

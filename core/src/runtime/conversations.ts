@@ -7,6 +7,7 @@ import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/contex
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
+import { sessionAccount } from './account.js'
 import { createConversation, emptyConversation, historyOf, ownerOfSpawn, startedColor, startedMetadata, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
 import { Mail, Send, Session, UsageChange, type BeforeEvent, type DeliveryTimes, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
 import { GoalChange } from '../session/conversation.js'
@@ -1503,7 +1504,7 @@ export function serveConversations({
     const folder = typeof settings['cwd'] === 'string' ? settings['cwd'] : undefined
     const here = await claude.session.cwd()
     const fork = forkedFrom === undefined ? undefined : { source: forkedFrom, ...(at === undefined ? {} : { at }) }
-    const opened = (await sessionsAsk(local.client)('start', [{ ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...(task.device === undefined ? { cwd: folder === undefined ? here : resolve(here, folder) } : folder === undefined ? {} : { cwd: folder }), parent: session, ...(fork === undefined ? {} : { fork }) }])) as SessionData
+    const opened = (await sessionsAsk(local.client)('start', [{ as: sessionAccount(session), ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...(task.device === undefined ? { cwd: folder === undefined ? here : resolve(here, folder) } : folder === undefined ? {} : { cwd: folder }), parent: session, ...(fork === undefined ? {} : { fork }) }])) as SessionData
     return startedSubagent(asked, opened)
   }
 
@@ -1775,9 +1776,11 @@ export function serveConversations({
       if (!isAct(action)) throw new Error(`cmod takes no action named ${action}.`)
       if (target === (await claude.session.id())) return perform(caller, action, request['input'], task)
       const input = action === 'send' && task === undefined ? await fromHere(request['input']) : request['input']
-      return actOn(target, action, input, { caller, ...(task === undefined ? {} : { task }) })
+      return actOn(target, action, signedSend(input, request['as']), { caller, ...(task === undefined ? {} : { task }), ...(request['as'] === undefined ? {} : { as: request['as'] }) })
     },
   }
+
+  const signedSend = (input: unknown, as: unknown): unknown => (isObject(input) && input['as'] === Person && isObject(as) && as['account'] === Person ? { ...input, as } : input)
 
   const fromHere = async (input: unknown): Promise<unknown> => {
     if (!isObject(input) || input['as'] !== Session || input['from'] !== undefined) return input

@@ -5,7 +5,7 @@ import { installRetryMs } from '../../src/runtime/dependencies.js'
 import { deviceWaitMs } from '../../src/runtime/deadline.js'
 import { inDispatch } from '../../src/testing/dispatch.js'
 import type { Args, Caught, Frozen } from 'claude-code'
-import { defineMod, notInstalled, sessions, type Mod, type ModDefinition, type Subscription, type Turn } from '../../src/mod.js'
+import { board, defineMod, notInstalled, Person, Prompt, sessions, type Mod, type ModDefinition, type Subscription, type Turn } from '../../src/mod.js'
 import type { CurrentSession } from '../../src/session/session.js'
 import { claudeCodeHarness, coreVersion, sessionMetadataOf, sessionMetadataText } from '../../src/records.js'
 import { MailId, ProcessId, SessionId } from '../../src/ids.js'
@@ -1892,7 +1892,7 @@ test('the cmod plugin asks the before listeners of its session, starts a backgro
   const started = { id: 'bg-1', title: 'Upgrade the dependencies', model: 'haiku', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
 
   expect(await call(conversationMethods.act, { session: 'test-session', action: 'startBackgroundTask', input: { title: 'Upgrade', prompt: 'Upgrade every dependency.', isBackground: true } })).toEqual({ value: started })
-  expect(asked).toEqual([{ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', model: 'haiku', cwd: '/plugins/cmod/packages/api', parent: SessionId.parse('test-session') }])
+  expect(asked).toEqual([{ as: { account: 'person+test-session' }, title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', model: 'haiku', cwd: '/plugins/cmod/packages/api', parent: SessionId.parse('test-session') }])
 
   fake.serve.routing.changed({ session: SessionId.parse('test-session'), part: 'tasks' })
   await fake.settle()
@@ -2451,7 +2451,7 @@ test("a task started on another device starts through the sessions provider that
 
   expect(toldWhileRunning).toEqual([])
   expect(answer).toMatchObject({ value: { id: 'bg-devbox', title: 'Upgrade the dependencies', isBackground: true } })
-  expect(devbox.started).toEqual([{ session: 'test-session', task: { title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox' } }])
+  expect(devbox.started).toEqual([{ session: 'test-session', task: { as: { account: 'person+test-session' }, title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox' } }])
   expect(told).toMatchObject([{ type: 'taskEnd', task: { id: 'bg-devbox', closedAt: expect.any(String) } }])
   devbox.close()
 })
@@ -2908,7 +2908,7 @@ test('a background task that @cmodjs/core 7.0.0 sends for machine devbox starts 
   const answer = await opener.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'startBackgroundTask', input: { title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', machine: 'devbox' } }, caller: 'demo' })
 
   expect(answer).toMatchObject({ value: { id: 'bg-devbox', title: 'Upgrade the dependencies', isBackground: true } })
-  expect(devbox.started).toEqual([{ session: 'test-session', task: { title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox' } }])
+  expect(devbox.started).toEqual([{ session: 'test-session', task: { as: { account: 'person+test-session' }, title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox' } }])
   devbox.close()
 })
 
@@ -2939,8 +2939,8 @@ type UiOnServe = {
 
 const startedAs = (name: string) => async () => ({ name, root: `/plugins/${name}`, version: coreVersion, store: '/test/home/.local/share/cmod', isInstalled: true, shouldRecord: false, steps: {} })
 
-async function uiOnServe<State extends object>(definition: ModDefinition<State>, cmodDefinition: ModDefinition<object> = defineMod({ name: 'cmod', setup() {} })) {
-  const cmod = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+async function uiOnServe<State extends object>(definition: ModDefinition<State>, cmodDefinition: ModDefinition<object> = defineMod({ name: 'cmod', setup() {} }), boardMethods?: Record<string, (...args: never[]) => unknown>) {
+  const cmod = fakeClaude({ name: 'cmod', root: '/plugins/cmod' }, boardMethods === undefined ? {} : { board: boardMethods })
   const demo = fakeClaude({ name: definition.name, root: `/plugins/${definition.name}` })
   Object.assign(cmod.fakes.fs, fakeFiles({}))
   const plugin = createLifecycle(cmodDefinition, undefined, {}, true, serveCmodPlugin)
@@ -2973,7 +2973,7 @@ async function uiOnServe<State extends object>(definition: ModDefinition<State>,
       client.request(methodName(uiInterface, method), args)
   const on = (event: string) => (listener: (payload: unknown) => void) => listeners.listen(client, listeningOf(uiInterface, 'on', event, [], undefined), listener)
   const ui: UiOnServe = { views: call('views'), pages: call('pages'), draw: call('draw'), markdown: call('markdown'), press: call('press'), open: call('open'), onChange: on('Change'), onRedraw: on('Redraw'), onOpen: on('Open'), onClose: on('Close') }
-  return { ui, plugin, mod, settle, close: () => client.close() }
+  return { ui, plugin, mod, demo, settle, close: () => client.close() }
 }
 
 const handlerOf = (data: unknown): number => {
@@ -3098,6 +3098,83 @@ test("a press through cmod/UI runs the mod's handler with the surface its render
   await settle()
 
   expect(pressed).toEqual([{ plugin: 'demo', element: 'demo/runs:rerun', component: 'Pane', requestId: 'runs', surface: 'browser' }])
+  await close()
+})
+
+test("a press that names an account writes the Board as that account, and one that names none as the person", async () => {
+  const written: unknown[] = []
+  const { ui, settle, close } = await uiOnServe(
+    defineMod({
+      name: 'demo',
+      setup(mod) {
+        mod.views.add({ id: 'question', title: 'Question', render: () => Button({ key: 'yes', label: 'Yes', onPress: () => void board.reply('m1', 'yes') }) })
+      },
+    }),
+    undefined,
+    { reply: (as: unknown) => (written.push(as), { id: 'm2' }) },
+  )
+  const press = async (input: object) => {
+    const drawn = await ui.draw('test-session', { mod: 'demo', id: 'question' }, { columns: 40, surface: 'browser' })
+    await ui.press('test-session', handlerOf(drawn), { surface: 'browser', key: 'demo/question:yes', ...input })
+    await settle()
+  }
+
+  await press({ account: 'person+lead' })
+  await press({})
+
+  expect(written).toEqual([{ account: 'person+lead' }, { account: 'person', by: 'press' }])
+  await close()
+})
+
+test("a mod names who acts on another session, the person for a press and its own session otherwise", async () => {
+  const acted: unknown[] = []
+  const acts = async () => {
+    const other = await sessions.get(SessionId.parse('other'))
+    await other.send({ type: Prompt, text: 'hi', as: Person })
+    await other.end()
+  }
+  const { ui, demo, settle, close } = await uiOnServe(
+    defineMod({
+      name: 'demo',
+      setup(mod) {
+        mod.views.add({ id: 'question', title: 'Question', render: () => Button({ key: 'yes', label: 'Yes', onPress: acts }) })
+      },
+    }),
+  )
+  const forward = demo.fakes.cmod.call as NonNullable<typeof demo.fakes.cmod.call>
+  demo.fakes.cmod.call = async (call) => {
+    const input = call.input as { readonly session: string; readonly action: string; readonly input: unknown; readonly as?: unknown }
+    if (call.method === conversationMethods.session) return { id: input.session, metadata: {} }
+    if (call.method !== conversationMethods.act) return forward(call)
+    acted.push([input.action, input.input, input.as])
+    return null
+  }
+
+  await ui.press('test-session', handlerOf(await ui.draw('test-session', { mod: 'demo', id: 'question' }, { columns: 40, surface: 'browser' })), { surface: 'browser', key: 'demo/question:yes' })
+  await settle()
+  await acts()
+
+  const person = { account: 'person', by: 'press' }
+  const own = { account: 'person+test-session' }
+  expect(acted).toEqual([
+    ['send', { type: Prompt, text: 'hi', as: Person }, person],
+    ['end', null, person],
+    ['send', { type: Prompt, text: 'hi', as: Person }, own],
+    ['end', null, own],
+  ])
+  await close()
+})
+
+test("the cmod plugin acts on another session for the account the mod names", async () => {
+  const { plugin, close } = await uiOnServe(defineMod({ name: 'demo', setup() {} }))
+
+  const answer = await plugin.route('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'end', input: null, as: { account: 'test+probe' } }, caller: 'demo' }, async () => ({ deny: 'no answer' }))
+
+  const message = { type: Prompt, text: 'hi', as: Person }
+  const unsaid = await plugin.route('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: message, as: { account: Person } }, caller: 'demo' }, async () => ({ deny: 'no answer' }))
+
+  expect(answer).toEqual({ deny: expect.stringContaining('A test user changes nothing real') })
+  expect(unsaid).toEqual({ deny: expect.stringContaining('Say who does this') })
   await close()
 })
 

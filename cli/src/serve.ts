@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promise
 import { uptime } from 'node:os'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, parseDuration, devicePath, recordsFolder, eventsPath, holdsMetadata, isObject, runningSettings, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { cmodAccount } from '@cmodjs/core/src/runtime/account.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, isUnder, isWatchedUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
@@ -24,7 +25,7 @@ import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import { isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
-import type { BoardClaim, BoardThread } from '@cmodjs/core/src/mod.js'
+import type { ActingAccount, BoardClaim, BoardThread } from '@cmodjs/core/src/mod.js'
 import { boardModsOf, boardPeerOf } from './board/peers.js'
 import { commitsIn } from './commits.js'
 import { dropClaim, keepClaim } from './board/claims.js'
@@ -788,7 +789,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     nameOf: (session) => newestRunning(session)?.title ?? mail.computer.foundingSession(routing.agentOf(session))?.slice(0, 8) ?? session.slice(0, 8),
     claimOf: async (session) => (await claimsOf(session, routing.agentOf(session)))[0],
     read: async (thread) => {
-      const { message, replies } = await (board.implementation['thread'] as (as: null, id: string) => Promise<BoardThread>)(null, thread)
+      const { message, replies } = await (board.implementation['thread'] as (as: ActingAccount, id: string) => Promise<BoardThread>)(cmodAccount, thread)
       const said = replies.findLast((each) => each.by.profile === null && !each.deleted)
       const unanswered = said === undefined || replies.some((each) => each.by.profile === stuckPoster && each.replyTo === said.id) ? undefined : { id: said.id, text: said.text }
       const isClosed = message.closed !== undefined || ['completed', 'failed', 'canceled'].includes(String(message.task?.['state']))
@@ -2262,7 +2263,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-const stuckPoster = 'cmod'
+const stuckPoster = cmodAccount.account
 
 const stuckText = (mail: Mail, agent: string) => `A message has reached no session of its agent for 1 hour
 

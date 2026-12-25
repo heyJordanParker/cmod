@@ -13,7 +13,7 @@ test("a mod's beforePost hears only the writes of the session it runs in, with t
       return { remove: () => undefined }
     },
   } as unknown as InterfaceProvider<'cmod/Board'>
-  const board = createModBoard({ served: () => served, session: async () => 'worker', isPersonActing: () => false })
+  const board = createModBoard({ served: () => served, session: async () => 'worker', acting: () => undefined })
 
   board.beforePost({ action: 'post' }, (write) => ({ text: `${write.text} [checked]` }))
   const signal = new AbortController().signal
@@ -32,13 +32,13 @@ test("a Board call a mod makes while its beforeCall listener decides says so, an
     beforeCall: (_matcher: unknown, listener: typeof decide) => ((decide = listener), { remove: () => undefined }),
     inboxItems: async (as: unknown) => (callers.push(as), { items: [], older: null, mentions: 0, unread: 0 }),
   } as unknown as InterfaceProvider<'cmod/Board'>
-  const board = createModBoard({ served: () => served, session: async () => 'jarvis', isPersonActing: () => false })
+  const board = createModBoard({ served: () => served, session: async () => 'jarvis', acting: () => undefined })
   board.beforeCall({ method: 'inbox.items' }, async () => ({ result: await board.inbox.items() }))
 
   await decide({ session: 'copy', method: 'inbox.items', args: [] }, new AbortController().signal)
   await board.inbox.items()
 
-  expect(callers).toEqual([{ session: 'jarvis', isDeciding: true }, 'jarvis'])
+  expect(callers).toEqual([{ account: 'person+jarvis', isDeciding: true }, { account: 'person+jarvis' }])
 })
 
 test("a test fakes cmod serve's Board, and every board.onEvent of the mod hears each Event the fake tells, and board.post reaches the fake", async () => {
@@ -59,7 +59,7 @@ test("a test fakes cmod serve's Board, and every board.onEvent of the mod hears 
         })
       },
     }),
-    { providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods: { post: (as, channel, input) => (posted.push([as, channel, input]), { id: 'm1' }) as never } }] },
+    { providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods: { post: (as: unknown, channel: string, input: unknown) => (posted.push([as, channel, input]), { id: 'm1' }) as never } }] },
   )
   await tested.start()
   await tested.settle()
@@ -69,12 +69,12 @@ test("a test fakes cmod serve's Board, and every board.onEvent of the mod hears 
   await told
   await board.post('inbox:items', { text: 'hi' })
 
-  expect([heard, every, posted]).toEqual([['message.posted'], ['other', 'inbox:items'], [['test-session', 'inbox:items', { text: 'hi' }]]])
+  expect([heard, every, posted]).toEqual([['message.posted'], ['other', 'inbox:items'], [[{ account: 'person+test-session' }, 'inbox:items', { text: 'hi' }]]])
 })
 
 test("a Board write a person's press runs is the person's, so it wakes the session whose thread it answers, and the same write from the session's own code is the session's", async () => {
   const written: unknown[] = []
-  const reply = (as: string | null, id: string, input: unknown) => (written.push([as, id, input]), { id: 'm2' }) as never
+  const reply = (as: unknown, id: string, input: unknown) => (written.push([as, id, input]), { id: 'm2' }) as never
   const tested = testMod(
     defineMod({
       name: 'demo',
@@ -92,17 +92,17 @@ test("a Board write a person's press runs is the person's, so it wakes the sessi
   await board.reply('m1', 'checked')
 
   expect(written).toEqual([
-    [null, 'm1', 'yes'],
-    ['test-session', 'm1', 'checked'],
+    [{ account: 'person', by: 'press' }, 'm1', 'yes'],
+    [{ account: 'person+test-session' }, 'm1', 'checked'],
   ])
 })
 
 test("a mod's board.inbox reads and changes its session's inbox, and the Board has no inbox apart from it", async () => {
   const called: unknown[] = []
   const methods = {
-    inboxItems: (as: string | null) => (called.push(['items', as]), { items: [], mentions: 0, unread: 0, next: null }) as never,
-    inboxSnooze: (as: string | null, id: string, until: string | null) => (called.push(['snooze', as, id, until]), {}) as never,
-    inboxDone: (as: string | null, id: string) => (called.push(['done', as, id]), { ok: true }) as never,
+    inboxItems: (as: unknown) => (called.push(['items', as]), { items: [], mentions: 0, unread: 0, next: null }) as never,
+    inboxSnooze: (as: unknown, id: string, until: string | null) => (called.push(['snooze', as, id, until]), {}) as never,
+    inboxDone: (as: unknown, id: string) => (called.push(['done', as, id]), { ok: true }) as never,
   }
   const tested = testMod(defineMod({ name: 'demo', setup() {} }), { providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods }] })
   await tested.start()
@@ -111,10 +111,11 @@ test("a mod's board.inbox reads and changes its session's inbox, and the Board h
   await board.inbox.snooze('th_a', '2026-12-21T09:00:00Z')
   await board.inbox.done('th_a')
 
+  const own = { account: 'person+test-session' }
   expect(called).toEqual([
-    ['items', 'test-session'],
-    ['snooze', 'test-session', 'th_a', '2026-12-21T09:00:00Z'],
-    ['done', 'test-session', 'th_a'],
+    ['items', own],
+    ['snooze', own, 'th_a', '2026-12-21T09:00:00Z'],
+    ['done', own, 'th_a'],
   ])
   expect(Object.keys(board)).not.toContain('person')
 })

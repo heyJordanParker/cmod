@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { RpcError } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { pullBoard } from './board/accounts.js'
+import { person } from './board/identity.js'
 import { openBoard, type BoardSessions } from './board/route.js'
 import { boardDatabase } from './board/stream.js'
 import { openStore } from './database.js'
@@ -51,7 +52,7 @@ self.onmessage = async ({ data: { id, method, args } }: MessageEvent<TestCall>) 
     const board = await opened
     if (method === null) return answer({ id, value: await board.close() })
     board.pull()
-    answer({ id, value: await board.methods[method]?.(null, ...args) })
+    answer({ id, value: await board.methods[method]?.({ account: person, by: 'type' }, ...args) })
   } catch (error) {
     answer({ id, error: { message: messageOf(error), ...(error instanceof RpcError ? { code: error.code, data: error.data } : {}) } })
   }

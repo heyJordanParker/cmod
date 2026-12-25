@@ -3,11 +3,13 @@ import { parseArgs } from 'node:util'
 import { isObject, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { listenMethod, methodName, missedMethod, onMethod, uiEvents, uiInterface, uiParts, type Heard, type Listening } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes, type RpcHandler } from '@cmodjs/core/src/runtime/rpc.js'
+import { Person } from '@cmodjs/core/src/session/context/turn/message/sender.js'
 import { surfaces, type Surface } from '@cmodjs/core/src/session/session.js'
 import { areas, type Area } from '@cmodjs/core/src/ui/areas.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing } from '../files.js'
 import { startingHere } from '../lookup.js'
+import { commandAccount } from '../process.js'
 import { withServe } from '../script.js'
 
 export const summary = "Reach each session's widgets, views, and pages, as an app that draws them does."
@@ -83,7 +85,10 @@ async function asked(command: string | undefined, named: readonly string[], valu
   const session = given === undefined || command === 'list' || command === 'follow' ? given : await startingHere(given)
   if (command === 'list' && named.length === 2 && (uiParts as readonly unknown[]).includes(named[0])) return calledOnServe(named[0] as string, [await startingHere(named[1] as string)])
   if (command === 'draw' && named.length === 3) return calledOnServe('draw', [session, { mod, id }, { columns: columnsOf(values.columns), surface: surfaceOf(values.surface), ...areaOf(values.area) }])
-  if (command === 'press' && (named.length === 2 || named.length === 3)) return calledOnServe('press', [session, handlerOf(named[1] as string), pressOf(named[2])])
+  if (command === 'press' && (named.length === 2 || named.length === 3)) {
+    const account = commandAccount()?.account
+    return calledOnServe('press', [session, handlerOf(named[1] as string), { ...pressOf(named[2]), ...(account === undefined || account === Person ? {} : { account }) }])
+  }
   if ((command === 'open' || command === 'close') && named.length === 3) return calledOnServe(command, [session, { mod, id }])
   if (command === 'show' && named.length >= 2) return calledOnServe('show', [session, named[1], named.slice(2).map(partOf), ...(values.host === true || values.visible === true ? [{ ...(values.host === true ? { isHost: true } : {}), ...(values.visible === true ? { isVisible: true } : {}) }] : [])])
   if (command === 'follow') return follow(await Promise.all(named.map((each) => startingHere(each))), values.after)

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import type { BoardAttachment, BoardBlocker, BoardChannel, BoardChannelRule, BoardCheck, BoardEvent, BoardInboxItem, BoardMessage, BoardThread, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { ActingAccount, BoardAttachment, BoardBlocker, BoardChannel, BoardChannelRule, BoardCheck, BoardEvent, BoardInboxItem, BoardMessage, BoardThread, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { timeLabel } from '@cmodjs/core/src/references.js'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
@@ -15,6 +15,7 @@ import { boardDatabase } from '../board/stream.js'
 import { claimOf, dropClaim, heldClaim, keepClaim } from '../board/claims.js'
 import { startingHere } from '../lookup.js'
 import { withScript } from '../script.js'
+import { commandAccount } from '../process.js'
 
 export const summary = "Post to channels, hand tasks to sessions, read an inbox, and schedule posts on this computer's Board."
 
@@ -116,7 +117,8 @@ computer's cmod store, as that computer's cmod serve named them, and write nothi
 --cli-input-json <json>, an object of the query's fields, such as {"latest":true}, and a flag overrides the same field.
 
 It acts as the session CLAUDE_CODE_SESSION_ID names, so a post shows that session
-as its author, and as you when the variable is not set. A profile is a session id.
+as its author, and as you when the variable is not set. A command a schedule runs with no
+session acts as the app schedule. A profile is a session id.
 Label a thread wake=<session id> to wake that session with every post in it, as a
 prompt, and a schedule on such a thread is that session's, which it carries with
 it to the device it moves to.`
@@ -272,7 +274,7 @@ const taskLine = (message: BoardMessage) => {
 }
 
 // The kept claim proves a completion only while somebody claims the task now: a file from a claim that lapsed or was released proves nothing and is left out.
-async function accounts(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
+async function accounts(board: Served, as: ActingAccount | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
   const [verb, name] = rest
   if (verb === 'list' || verb === undefined) {
     const listed = await board.accountsList(as)
@@ -287,7 +289,7 @@ async function accounts(board: Served, as: string | null, values: Values, rest: 
   return 0
 }
 
-async function claimedNow(board: Served, as: string | null, id: string) {
+async function claimedNow(board: Served, as: ActingAccount | null, id: string) {
   const kept = await claimOf(id)
   if (kept === undefined) return undefined
   const claim = ((await board.thread(as, id)).message.task as { readonly state?: string; readonly claim?: { readonly until: string } | null } | undefined)?.claim
@@ -300,7 +302,7 @@ const attachmentText = (file: BoardAttachment) => `file ${file.name} · ${file.t
 
 const attachmentMax = 4 * 1024 * 1024
 
-async function uploaded(board: Served, as: string | null, paths: readonly string[] | undefined): Promise<{ readonly attachments?: BoardAttachment[] }> {
+async function uploaded(board: Served, as: ActingAccount | null, paths: readonly string[] | undefined): Promise<{ readonly attachments?: BoardAttachment[] }> {
   if (paths === undefined || paths.length === 0) return {}
   if (paths.length > 10) throw new Error('A message carries at most 10 files.')
   const files = await Promise.all(paths.map(async (path) => ({ path, data: await readFile(path) })))
@@ -403,7 +405,7 @@ function rulesFrom(text: string): BoardChannelRule[] {
   return parsed as BoardChannelRule[]
 }
 
-async function channels(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
+async function channels(board: Served, as: ActingAccount | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
   const [first, second, third] = rest
   const verb = first !== undefined && channelVerbs.has(first) ? first : first === undefined ? 'list' : undefined
   if (verb === undefined || verb === 'list') {
@@ -470,7 +472,7 @@ export async function run(argv: string[]): Promise<number> {
     return 0
   }
   if (values.as !== undefined && namedAccountOf(values.as) === undefined) throw new Error(`--as takes a test user or an app, such as test+probe or app+herdr, not ${values.as}.`)
-  const as = values.as ?? (process.env['CLAUDE_CODE_SESSION_ID'] || null)
+  const as = values.as === undefined ? (commandAccount() ?? null) : { account: values.as }
   const boardName = values.board ?? (process.env['CMOD_BOARD'] || undefined)
   if (boardName !== undefined) {
     if (values.store !== undefined) throw new Error('--board names a Board of its own and --store reads another computer\'s: give one.')
@@ -508,7 +510,8 @@ export async function run(argv: string[]): Promise<number> {
           out(thread, threadText(thread))
           const printed = new Set([thread.message, ...thread.replies].map((message) => message.id))
           const unread = (thread.unread ?? []).filter((id) => printed.has(id))
-          if (unread.length > 0 && values.store === undefined) await board.inboxMarkPosts(as, unread)
+          const isApp = as !== null && namedAccountOf(as.account)?.kind === 'app'
+          if (unread.length > 0 && values.store === undefined && !isApp) await board.inboxMarkPosts(as, unread)
           return 0
         }
         const page = await board.threads(as, { ...given, ...filtersOf(values, first), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }), ...(values.before === undefined ? {} : { before: values.before }) })
@@ -653,7 +656,7 @@ export async function run(argv: string[]): Promise<number> {
   }
 }
 
-async function tasks(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
+async function tasks(board: Served, as: ActingAccount | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
   const [verb, first, ...more] = rest
   const listed = (message: BoardMessage) => {
     const task = message.task as Record<string, unknown>
@@ -772,7 +775,7 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
   }
 }
 
-async function inbox(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
+async function inbox(board: Served, as: ActingAccount | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
   const [verb, first] = rest
   switch (verb) {
     case undefined: {

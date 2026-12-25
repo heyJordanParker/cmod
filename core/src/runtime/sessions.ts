@@ -1,4 +1,4 @@
-import type { CommandInfo } from '../mod.js'
+import type { ActingAccount, CommandInfo } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
 import { AgentId, nativeOf, noSession, Sequence, SessionId, unsavedMessage, unsavedTask, type MailId, type MessageId, type SubagentId } from '../ids.js'
 import { heldFor } from './holds.js'
@@ -181,7 +181,7 @@ export function withoutPermissionCheck(name: string, hearer: string): string {
 
 export type HookOn = (hook: string, listener: (input: unknown, signal: AbortSignal) => HookFields | undefined | Promise<HookFields | undefined>, failed?: (input: unknown, error: Error) => HookFields | undefined) => Subscription
 
-export function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes, pace }: { readonly name: string; readonly claude: ModSession; readonly pace?: Redraw; readonly report: (id: string, message: string, error: unknown) => void; readonly hearChanges?: (session: SessionId, provider: ProviderIdentity | undefined, heard: (change: SequencedChange) => void) => Registering; readonly hookOn?: HookOn; readonly routeOn?: RouteOn; readonly permissionRoutes?: () => PermissionRoutes | undefined }): SessionsClient {
+export function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes, pace, account = async () => undefined }: { readonly name: string; readonly account?: () => Promise<ActingAccount | undefined>; readonly claude: ModSession; readonly pace?: Redraw; readonly report: (id: string, message: string, error: unknown) => void; readonly hearChanges?: (session: SessionId, provider: ProviderIdentity | undefined, heard: (change: SequencedChange) => void) => Registering; readonly hookOn?: HookOn; readonly routeOn?: RouteOn; readonly permissionRoutes?: () => PermissionRoutes | undefined }): SessionsClient {
   const call = async <Answer>(method: string, input: unknown): Promise<Answer> => (await claude.cmod.call({ to: cmodPluginName, method, input })) as Answer
   const listening = new Map<string, Set<Listening>>()
   const deciding = new Map<string, Set<Listening>>()
@@ -419,7 +419,13 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
     return change.goal
   }
 
-  const act = <Answer>(session: SessionId, action: Act, input: unknown, owned?: Owned) => call<Answer>(conversationMethods.act, { session: owned?.session ?? session, action, input, ...(owned === undefined ? {} : { task: owned.task }) })
+  const actor = async (): Promise<{ readonly as?: ActingAccount }> => {
+    const as = await account()
+    return as === undefined ? {} : { as }
+  }
+
+  const act = async <Answer>(session: SessionId, action: Act, input: unknown, owned?: Owned) =>
+    call<Answer>(conversationMethods.act, { session: owned?.session ?? session, action, input, ...(owned === undefined ? {} : { task: owned.task }), ...(await actor()) })
 
   const sendHere = async ({ type, text, as }: SessionSend) => {
     if (type === Note) {
@@ -814,7 +820,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       },
       list: async (options: ListOptions = {}) => (await call<SessionData[]>(conversationMethods.sessions, options)).map(listed),
       harnesses: () => call<string[]>(conversationMethods.harnesses, {}),
-      start: async (start) => listed(await call<SessionData>(conversationMethods.start, { ...startWireOf(start), ...(start.metadata === undefined ? {} : { metadata: withMetadataEntry({}, name, start.metadata) }) }).catch((error: unknown) => Promise.reject(new Error(`${name}: ${messageOf(error)}`)))),
+      start: async (start) => listed(await call<SessionData>(conversationMethods.start, { ...(await actor()), ...startWireOf(start), ...(start.metadata === undefined ? {} : { metadata: withMetadataEntry({}, name, start.metadata) }) }).catch((error: unknown) => Promise.reject(new Error(`${name}: ${messageOf(error)}`)))),
       get: async (id: string) => listed(await call<SessionData>(conversationMethods.session, { session: id })),
       search: (text, matcher, options = {}) => searched({ text, ...searchOptionsOf(options) }, matcher),
     },

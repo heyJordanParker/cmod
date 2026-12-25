@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { commandAccount } from './process.js'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { coreVersion, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
@@ -27,7 +28,7 @@ export type Script = {
 export function connectScript(name: string, project: string = process.cwd()): Script {
   const report = (_id: string, message: string, error: unknown) => process.stderr.write(`cmod ${name}: ${message}: ${messageOf(error)}\n`)
   const claude = scriptClaude(name, (call) => answer(call.method, call.input, call.to))
-  const client = createSessionsClient({ name, claude, report, hearChanges: (session, provider, heard) => (provided.serveProvider(sessionsInterface, provider) as { onChange(matcher: unknown, listener: (change: SequencedChange) => void): Registering }).onChange({ session }, heard) })
+  const client = createSessionsClient({ name, claude, report, account: async () => commandAccount(), hearChanges: (session, provider, heard) => (provided.serveProvider(sessionsInterface, provider) as { onChange(matcher: unknown, listener: (change: SequencedChange) => void): Registering }).onChange({ session }, heard) })
   const conversations = serveConversations({
     claude,
     router: createRouter(),

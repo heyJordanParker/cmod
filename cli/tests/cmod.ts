@@ -257,6 +257,8 @@ export function environment(home: string): Record<string, string | undefined> {
     CMOD_DATA: undefined,
     CMOD_CACHE: undefined,
     CMOD_MOD: undefined,
+    CMOD_AS: undefined,
+    CLAUDE_CODE_SESSION_ID: undefined,
     CMOD_PROGRAM: undefined,
     HC_TERMINAL_ID: undefined,
     PATH: `${join(home, 'bin')}:${process.env['PATH']}`,

@@ -5,6 +5,7 @@ import { isConnectionGone, RpcError, rpcCodes } from './rpc.js'
 import type { SentMatcher } from '../utils/matcher.js'
 import { isObject } from '../records.js'
 import { messageOf } from '../utils/text.js'
+import { sessionOfCaller } from './account.js'
 
 export type BoardListener = { readonly caller?: string; readonly matcher?: SentMatcher }
 
@@ -141,9 +142,10 @@ export function heardBoard({
   }
 
   const heard = (name: string, run: (...args: unknown[]) => unknown) => async (as: unknown, ...given: unknown[]) => {
-    if (isObject(as) && as['isDeciding'] === true) return run(as['session'], ...given)
-    if (typeof as !== 'string' || agentIdPattern.test(as)) return run(as, ...given)
-    const decision = await decided(SessionId.parse(as), boardMethodName(name), given)
+    const session = sessionOfCaller(as)
+    if (isObject(as) && as['isDeciding'] === true) return run(session, ...given)
+    if (typeof session !== 'string' || agentIdPattern.test(session)) return run(as, ...given)
+    const decision = await decided(SessionId.parse(session), boardMethodName(name), given)
     return 'result' in decision ? decision.result : run(as, ...decision.args)
   }
 
