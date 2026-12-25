@@ -715,23 +715,39 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     if (terminal !== undefined && labels !== undefined) await labelTerminal(terminal, labels)
   }
 
-  const restart: SessionComputer['restart'] = async (session, context, registeredSession) => {
-    const entry = newestRunning(session)
-    const labels = entry === undefined ? undefined : await labelsOfPid(entry.pid)
-    if (labels === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} runs in a herdr-core terminal on this computer.`)
-    const oldTerminal = await terminalOfPid(entry?.pid)
-    const data = await routing.read(session)
-    carriedLabels.set(session, labels)
-    try {
-      await stopped(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined))
-      if ((await holdsConversation(session))) await open(session, context, registeredSession)
-      else await startAgain(session, entry?.cwd, data?.title)
-      const newTerminal = await terminalOfPid(newestRunning(session)?.pid)
-      if (oldTerminal !== undefined && newTerminal !== undefined && newTerminal !== oldTerminal && !hasOldPane(session)) await killTerminal(oldTerminal)
-    } finally {
-      carriedLabels.delete(session)
+  const reopening = new Map<SessionId, Promise<void>>()
+  const reopen = (session: SessionId, end: SessionEnd, prepare: (labels: Readonly<Record<string, string>> | undefined) => Promise<(cwd: string | undefined) => Promise<unknown>>): Promise<void> => {
+    const run = async () => {
+      const entry = newestRunning(session)
+      const labels = entry === undefined ? undefined : await labelsOfPid(entry.pid)
+      const startNext = await prepare(labels)
+      const oldTerminal = await terminalOfPid(entry?.pid)
+      if (labels !== undefined) carriedLabels.set(session, labels)
+      try {
+        await stopped(session, end)
+        await startNext(entry?.cwd)
+        const newTerminal = await terminalOfPid(newestRunning(session)?.pid)
+        if (oldTerminal !== undefined && newTerminal !== undefined && newTerminal !== oldTerminal && !hasOldPane(session)) await killTerminal(oldTerminal)
+      } finally {
+        carriedLabels.delete(session)
+      }
     }
+    const underway = run().finally(() => reopening.delete(session))
+    reopening.set(session, underway)
+    return underway
   }
+
+  const restart: SessionComputer['restart'] = (session, context, registeredSession) =>
+    reopening.get(session) ??
+    reopen(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined), async (labels) => {
+      if (labels === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} runs in a herdr-core terminal on this computer.`)
+      rolls.delete(session)
+      const data = await routing.read(session)
+      return async (cwd) => {
+        if ((await holdsConversation(session))) await open(session, context, registeredSession)
+        else await startAgain(session, cwd, data?.title)
+      }
+    })
 
   const words = new Map<string, TerminalWord>()
   const agents = serveAgents({
@@ -1522,15 +1538,16 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     const end = rolls.get(session)
     if (end === undefined) return
     const data = await routing.read(session)
-    if (rolls.get(session) !== end) return
+    if (rolls.get(session) !== end || reopening.has(session)) return
     const process = data === undefined ? undefined : processOf(data)
     if (process === undefined) rolls.delete(session)
     if (process?.status !== 'ready' && process?.status !== 'stopped') return
     rolls.delete(session)
-    await stopped(session, end)
-    await refreshRunning()
-    routing.changed({ session, part: 'running' })
-    await routing.call(session, 'open', null)
+    await reopen(session, end, async () => async () => {
+      await refreshRunning()
+      routing.changed({ session, part: 'running' })
+      await routing.call(session, 'open', null)
+    })
   }
   const release = async (session: SessionId) => {
     const end = records.releaseOf(session)

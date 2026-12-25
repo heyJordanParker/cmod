@@ -3,12 +3,14 @@ import { openStore } from '../src/database.js'
 import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
-import { appendFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cmod, cmodWith, deleteTemporaryHomes, procStartOf, serveChanges, spawned, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
+import { capture } from '../src/process.js'
+import { cmod, cmodWith, procStartOf, serveChanges, spawned, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
+import { closeClients, connected } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
-afterAll(deleteTemporaryHomes)
+afterAll(closeClients)
 
 const work = (home: string) => join(home, 'work')
 
@@ -29,6 +31,7 @@ case "$1" in
   run)
     printf '%s\\n' "$@" >> "$HOME/hc-args"
     printf '%s' '${await recordOf(home, next, 'idle')}' > "$HOME/.claude/sessions/2.json"
+    if [ -p "$HOME/hc-run-held" ]; then echo run > "$HOME/hc-run-reached"; read -r _ < "$HOME/hc-run-held"; rm "$HOME/hc-run-held"; fi
     echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
   *) exit 2 ;;
 esac
@@ -165,7 +168,7 @@ test.concurrent("a session resumes as the agent an update chose, though Claude C
 })
 
 test.concurrent("a restart of a session the person opened in a herdr-core terminal ends it and resumes it as the agent an update named, though Claude Code writes its old agent as it exits, in a new terminal that carries every label of the old one", async () => {
-  const { home, current, resumed } = await worker('idle', { isOwned: false, labels: { 'cmod.session': 'worker', 'herdr.tab': 'main' }, exitRow: { type: 'agent-setting', agentSetting: 'engineer' } })
+  const { home, current, resumed } = await worker('idle', { isOwned: false, labels: { 'herdr.tab': 'main' }, exitRow: { type: 'agent-setting', agentSetting: 'engineer' } })
 
   const updated = await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
   const restarted = await cmodWith(home, outside, 'sessions', 'restart', 'worker')
@@ -174,6 +177,25 @@ test.concurrent("a restart of a session the person opened in a herdr-core termin
   expect([updated.exitCode, restarted.exitCode, restarted.stderr]).toEqual([0, 0, ''])
   expect(await current.exited).toBe(0)
   expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
+  expect(readFileSync(join(home, 'hc-label'), 'utf8').trimEnd().split('\n')).toEqual(['label', 't9', 'herdr.tab=main'])
+  expect(readFileSync(join(home, 'hc-kill'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line).params)).toEqual([{ terminal: 't1' }])
+})
+
+test.concurrent('a restart asked while an update reopens a session cmod opened joins that reopen, which starts it once, in a new terminal that carries every label of the old one', async () => {
+  const { home, current, resumed } = await worker('idle', { isOwned: true, labels: { 'cmod.session': 'worker', 'herdr.tab': 'main' } })
+  await capture(['mkfifo', join(home, 'hc-run-reached'), join(home, 'hc-run-held')])
+  const client = connected(home, async () => null)
+
+  const updated = await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
+  await readFile(join(home, 'hc-run-reached'))
+  const restarted = client.request('$/restart', { session: 'worker' }).then(() => 'restarted', (error: Error) => error.message)
+  await client.request('cmod/Store.changed', ['mods'])
+  await writeFile(join(home, 'hc-run-held'), 'run\n')
+
+  expect([updated.exitCode, await restarted]).toEqual([0, 'restarted'])
+  expect(await current.exited).toBe(143)
+  expect((await resumed()).slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
+  expect(readFileSync(join(home, 'hc-args'), 'utf8').split('\n').filter((line) => line === '--resume')).toHaveLength(1)
   expect(readFileSync(join(home, 'hc-label'), 'utf8').trimEnd().split('\n')).toEqual(['label', 't9', 'cmod.session=worker', 'herdr.tab=main'])
   expect(readFileSync(join(home, 'hc-kill'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line).params)).toEqual([{ terminal: 't1' }])
 })
