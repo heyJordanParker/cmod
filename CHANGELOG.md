@@ -33,6 +33,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod program` prints why it exits when another process holds a web app's target port, and names that process, so the session's failure shows it too.
 - `cmod serve` no longer starts 15 s late after it was killed with a harness adapter, such as by a crash.
 - A session you started with `--plugin-dir` no longer keeps its own build of the program on the disk, often 100 MB, after it ends. Opening it again builds it again.
+- A tool call no longer waits for cmod's hook after it. A session that lost its cmod plugin still takes its messages while it works, through a watch on one file. Under `claude -p` it takes them at the end of its turn.
 
 ## [35.4.0] - 2026-12-25
 

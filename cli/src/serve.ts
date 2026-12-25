@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, parseDuration, devicePath, recordsFolder, eventsPath, holdsMetadata, isObject, runningSettings, updateOf, withMetadataEntry, type ChosenSettings, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
@@ -830,6 +830,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     onMail: (mail) => mail.post === undefined || board.mailChanged(mail.post),
     onAnswering: (session, unsent) => board.answering(session, unsent),
     onPrompt: (session) => records.dropRelease(session),
+    onHandedToHook: (session) => void rewriteLost(storeFolder(process.env), session).catch((error: unknown) => report('did not start the next hook of a session no cmod plugin reaches', error)),
     onTurn: (session, change, isTurnOpen) => {
       if (change === 'ended') board.turnEnded(session)
       else if (isTurnOpen === true) board.refreshed(session)
@@ -1625,7 +1626,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     const { lost, fresh } = unreached(Date.now(), [...new Set(runningSessions())], (each) => routing.registeredSession(each) !== undefined)
     routing.unreached(lost)
     keepLost(lost)
-    for (const session of fresh) report(`sees session ${session} run with no cmod plugin reaching it for ${unreachedGraceMs / 60_000} minutes, so it takes its messages after a tool call or a turn, or once cmod restarts it when it is idle and a message waits`, new Error('Its cmod plugin stopped polling cmod serve and did not connect again.'), 'warning')
+    for (const session of fresh) report(`sees session ${session} run with no cmod plugin reaching it for ${unreachedGraceMs / 60_000} minutes, so it takes its messages while it works and at the end of its turn, or once cmod restarts it when it is idle and a message waits`, new Error('Its cmod plugin stopped polling cmod serve and did not connect again.'), 'warning')
     void restartedLost(
       {
         now: () => Date.now(),
@@ -1755,6 +1756,11 @@ export async function markLost(store: string, lost: readonly SessionId[]): Promi
     ...lost.filter((session) => !marked.includes(session)).map((session) => writeFile(join(folder, session), '')),
     ...marked.filter((name) => !(lost as readonly string[]).includes(name)).map((name) => rm(join(folder, name), { force: true })),
   ])
+}
+
+export async function rewriteLost(store: string, session: SessionId): Promise<void> {
+  const now = new Date()
+  await utimes(join(store, 'lost', session), now, now).catch(ifMissing(undefined))
 }
 
 const restartSettleMs = 60_000

@@ -84,7 +84,7 @@ function fetchOf(routesAt: (socketPath: string | undefined) => RpcRoutes | undef
   }
 }
 
-function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, terminalRecords, board, agents, hasExited = async () => false, onProvidersChange, onIntake, onTurn, onStuck }: { readonly onStuck?: (mail: Mail) => Promise<void>; readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly terminalRecords?: (session: SessionId) => TerminalRecord | undefined; readonly board?: Implementation; readonly agents?: Implementation; readonly hasExited?: ProgramReach['hasExited']; readonly onProvidersChange?: (name: string) => Promise<void>; readonly onIntake?: (mail: Mail) => void; readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void } = {}) {
+function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, terminalRecords, board, agents, hasExited = async () => false, onProvidersChange, onIntake, onTurn, onStuck, onHandedToHook }: { readonly onStuck?: (mail: Mail) => Promise<void>; readonly onHandedToHook?: (session: SessionId) => void; readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly terminalRecords?: (session: SessionId) => TerminalRecord | undefined; readonly board?: Implementation; readonly agents?: Implementation; readonly hasExited?: ProgramReach['hasExited']; readonly onProvidersChange?: (name: string) => Promise<void>; readonly onIntake?: (mail: Mail) => void; readonly onTurn?: (session: SessionId, change: 'ended' | 'status') => void } = {}) {
   const computer: SessionComputer = { ...memoryMail(), ...given }
   const files = {
     list: async (path: string) => {
@@ -104,7 +104,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
   const reportedTimes = (count: number) => new Promise<void>((resolve) => (reported.length >= count ? resolve() : waiting.push({ count, resolve })))
   const fetch: HttpFetch = (url, init) => fetchOf((socketPath) => (socketPath === '/store/serve.sock' ? serve.routes : programs[socketPath ?? '']))(url, init)
   const clock = manualClock()
-  const serve = routeSessions({ computer, ...(agents === undefined ? {} : { agents }), device: async () => device, now: clock.now, after: clock.after, report, note: (text) => void noted.push(text), programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(terminalRecords === undefined ? {} : { terminalRecords }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }), ...(onIntake === undefined ? {} : { onIntake }), ...(onTurn === undefined ? {} : { onTurn }), ...(onStuck === undefined ? {} : { onStuck }) })
+  const serve = routeSessions({ computer, ...(onHandedToHook === undefined ? {} : { onHandedToHook }), ...(agents === undefined ? {} : { agents }), device: async () => device, now: clock.now, after: clock.after, report, note: (text) => void noted.push(text), programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(terminalRecords === undefined ? {} : { terminalRecords }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }), ...(onIntake === undefined ? {} : { onIntake }), ...(onTurn === undefined ? {} : { onTurn }), ...(onStuck === undefined ? {} : { onStuck }) })
   const connect = (name: string, provider?: ProviderIdentity) => {
     const listeners = interfaceListeners({ report })
     let served: ServedProviders | undefined
@@ -3787,13 +3787,15 @@ function lostSessions() {
     status: (session) => ({ process: { ...sessionNamed(session, true).process!, status: state.status, hasBackgroundWork: state.isBackground, isOwned: false } }),
     read: () => state.said,
   }
-  const served = servedComputer({}, {}, { computer })
+  const handed: SessionId[] = []
+  const served = servedComputer({}, {}, { computer, onHandedToHook: (session) => void handed.push(session) })
   const app = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   const send = (text: string, type = 'prompt') => app.request(methodName(sessionsInterface, 'send'), ['builder', { type, text, from: { session: 'boss', title: 'cmod' } }])
   const take = () => app.request<{ readonly text: string | null }>('$/take', { session: 'builder' })
   const states = async () => (await served.computer.mail(SessionId.parse('builder'), {})).map((mail) => mail.state)
   const lose = () => served.serve.unreached([SessionId.parse('builder')])
-  return { ...served, watched, state, app, send, take, states, lose }
+  const back = () => served.serve.unreached([])
+  return { ...served, watched, state, app, send, take, states, lose, back, handed }
 }
 
 const fromBoss = (id: number, text: string) => `<cmod-message from="boss" title="cmod" reply="cmod sessions send boss --reply-to ${id}">\n${text}\n</cmod-message>`
@@ -3883,6 +3885,25 @@ test('a lost session with no background work, or with only a note waiting, hands
   clock.pass(1_000)
 
   expect((await taken).text).toBe(`${fromBoss(1, 'The build is green.')}\n${fromBoss(2, 'Build it.')}`)
+  await app.close()
+  serve.close()
+})
+
+test('cmod serve is told of each handover to a lost session, so its next hook can start, and of none once its plugin is back', async () => {
+  const { serve, app, send, take, states, lose, back, handed, state } = lostSessions()
+  state.status = 'running'
+  await send('Build it.')
+  lose()
+  await take()
+  const atHandover = [...handed]
+
+  back()
+  const taken = take()
+  await send('Then test it.')
+
+  expect([atHandover, handed, await states()]).toEqual([[SessionId.parse('builder')], [SessionId.parse('builder')], ['held', 'queued']])
+  lose()
+  expect((await taken).text).toBe(fromBoss(2, 'Then test it.'))
   await app.close()
   serve.close()
 })
