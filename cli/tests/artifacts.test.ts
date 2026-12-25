@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createContext, runInContext } from 'node:vm'
 import { inflateSync } from 'node:zlib'
-import { fileOf, run, withPictures } from '../src/commands/artifacts.js'
-import { cmod, cmodWith, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
+import { artifactPage } from '@cmodjs/core/src/artifacts.js'
+import { fileOf, forgetsInput, run, withPictures } from '../src/commands/artifacts.js'
+import { cmod, cmodWith, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
 test('a page that shows a picture of this computer by its path holds the picture after the file is gone, and an https picture stays an address', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'artifact-pictures-'))
@@ -79,3 +81,106 @@ test('two previews at once, one from an empty home folder, each draw their own p
   expect(sharp).toEqual({ height: plain.height - 20, pixels: [600, (plain.height - 20) * 2], errors: ['Error: thrown', 'logged'], isDrawnOnce: true })
   expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod artifacts: --scale takes a number above 0.\n'])
 }, spawningTestLimitMs)
+
+test('a page that takes input and never names localStorage forgets it, and a page that stores, or whose one button gives a fixed string, does not', () => {
+  expect(forgetsInput('<textarea></textarea>')).toBe(true)
+  expect(forgetsInput('<input>')).toBe(true)
+  expect(forgetsInput('<select><option>a</option></select>')).toBe(true)
+  expect(forgetsInput('<div contenteditable>x</div>')).toBe(true)
+  expect(forgetsInput(`<button onclick="artifact.reply('yes')">y</button><button onclick='artifact.reply("no")'>n</button>`)).toBe(true)
+  expect(forgetsInput('<textarea></textarea><script>localStorage.setItem("a", "b")</script>')).toBe(false)
+  expect(forgetsInput(`<button onclick="artifact.reply('yes')">y</button>`)).toBe(false)
+  expect(forgetsInput('<h1>12 passed</h1>')).toBe(false)
+})
+
+test('publish prints how to store for a page that forgets, publishes it all the same, and says nothing more for a page that stores', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'form.html': '<textarea></textarea>', 'kept.html': '<textarea></textarea><script>localStorage.a = "b"</script>' })
+
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  const as = (...args: string[]) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: '6649fe37-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, ...args)
+  const forgets = await as('artifacts', 'publish', join(home, 'form.html'))
+  const stores = await as('artifacts', 'publish', join(home, 'kept.html'))
+  const json = await as('artifacts', 'publish', join(home, 'form.html'), '--json')
+  serving.child.kill()
+  await serving.child.exited
+  const help = await cmod(home, 'artifacts', 'help')
+
+  expect([forgets.exitCode, forgets.stderr]).toEqual([0, 'This page forgets what a person enters when it loads again. Keep it with localStorage, and publish the page again with --to <id>.\n'])
+  expect(forgets.stdout).toContain('version 1')
+  expect([stores.exitCode, stores.stderr]).toEqual([0, ''])
+  expect(JSON.parse(json.stdout)).toMatchObject({ version: 1 })
+  expect(help.stdout).toContain('A page keeps what a person enters with localStorage, up to 200,000 characters.')
+}, spawningTestLimitMs)
+
+type Sent = { type: string; items?: Record<string, string> }
+
+/** A page's own script, run against a stand-in for its frame: what it posts to its app, the listeners it adds, and its `localStorage` and root style. */
+function loaded(stored?: Record<string, string>) {
+  const sent: Sent[] = []
+  const listeners = new Map<string, (event: { source: unknown; data: unknown }) => void>()
+  const properties = new Map<string, string>()
+  const parent = { postMessage: (message: Sent) => sent.push(message) }
+  const frame = createContext({
+    parent,
+    DOMException,
+    JSON,
+    document: { documentElement: { getBoundingClientRect: () => ({ height: 10 }), style: { setProperty: (name: string, value: string) => properties.set(name, value) } }, body: { getBoundingClientRect: () => ({ bottom: 10 }) } },
+    getComputedStyle: () => ({ marginBottom: '0' }),
+    ResizeObserver: class {
+      observe() {}
+    },
+    addEventListener: (type: string, listener: (event: { source: unknown; data: unknown }) => void) => listeners.set(type, listener),
+  })
+  runInContext('var window = globalThis', frame)
+  const page = artifactPage('<p>hi</p>', { appearance: 'light', colors: {} }, stored)
+  runInContext(/<script>([\s\S]*?)<\/script>/.exec(page)![1]!, frame)
+  return { sent, parent, listeners, properties, run: (code: string): unknown => runInContext(code, frame) }
+}
+
+test('a page drawn with stored items reads them with getItem, as properties, and by key and length', () => {
+  const page = loaded({ vote: 'a', note: 'long' })
+
+  expect(page.run("[localStorage.getItem('vote'), localStorage.note, localStorage.getItem('none'), localStorage.length, localStorage.key(1)].join()")).toBe('a,long,,2,note')
+  expect(loaded().run('localStorage.length')).toBe(0)
+})
+
+test('setItem, a direct write, removeItem, and clear each tell the app every item that is left', () => {
+  const page = loaded({ keep: '1' })
+
+  page.run("localStorage.setItem('vote', 'a')")
+  page.run("localStorage.note = 'b'")
+  page.run("localStorage.removeItem('keep')")
+  page.run('delete localStorage.note')
+  page.run('localStorage.clear()')
+
+  expect(page.sent.filter(({ type }) => type === 'artifact.stored').map(({ items }) => items)).toEqual([{ keep: '1', vote: 'a' }, { keep: '1', vote: 'a', note: 'b' }, { vote: 'a', note: 'b' }, { vote: 'a' }, {}])
+})
+
+test('stored text that holds </script> comes back whole, and never ends the script that holds it', () => {
+  const text = '</script><script>x</script>'
+  const html = artifactPage('<p>hi</p>', { appearance: 'light', colors: {} }, { vote: text })
+
+  expect(html.match(/<\/script>/gi)).toHaveLength(1)
+  expect(loaded({ vote: text }).run("localStorage.getItem('vote')")).toBe(text)
+})
+
+test('an item over 200,000 characters throws QuotaExceededError and leaves the items as they were', () => {
+  const page = loaded({ vote: 'a' })
+
+  expect(page.run("try{localStorage.setItem('big','x'.repeat(200001))}catch(error){error.name}")).toBe('QuotaExceededError')
+  expect(page.run("localStorage.length + localStorage.getItem('vote')")).toBe('1a')
+  expect(page.sent.filter(({ type }) => type === 'artifact.stored')).toEqual([])
+})
+
+test('artifact.theme from the window that holds the frame changes the colors, and one from any other window changes nothing', () => {
+  const page = loaded()
+  const theme = { appearance: 'dark', colors: { background: '#111', 'chart-1': '#4f46e5' } }
+
+  page.listeners.get('message')!({ source: {}, data: { type: 'artifact.theme', theme } })
+  expect([...page.properties]).toEqual([])
+  page.listeners.get('message')!({ source: page.parent, data: { type: 'artifact.theme', theme } })
+
+  expect([...page.properties]).toEqual([['color-scheme', 'dark'], ['--background', '#111'], ['--chart-1', '#4f46e5']])
+})

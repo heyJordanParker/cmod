@@ -66,6 +66,8 @@
 - An agent can publish a page or a Markdown document as an artifact, update it in place, and place it in a post or a reply.
 - An agent can read any artifact and each of its versions, from any of the person's computers.
 - An agent can see its page as a picture before it publishes it.
+- An agent's page can keep what a person enters in it, in every app that draws artifacts.
+- An agent hears how its page can keep what a person enters, when the page does not yet.
 - A person can find a post by a word of the artifact it places.
 - An app can read only the parts of a task or an Inbox item that it draws.
 - An agent can do all of this too.

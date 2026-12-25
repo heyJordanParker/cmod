@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { artifactViewportHeight } from '@cmodjs/core/src/artifact-height.js'
-import { artifactColors, artifactHeightScript, artifactPage, artifactText, type ArtifactTheme } from '@cmodjs/core/src/artifacts.js'
+import { artifactColors, artifactHeightScript, artifactPage, artifactStoreLimit, artifactText, type ArtifactTheme } from '@cmodjs/core/src/artifacts.js'
 import type { Artifact, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { commandAccount, capture } from '../process.js'
@@ -29,6 +29,7 @@ ${summary}
 
 A file is .html or .md. Place an artifact in a post or a reply with ![title](artifact:<id>) on a line of its own.
 A page is drawn in the app's colors as var(--name), and the page may call artifact.reply(text) to fill the message box.
+A page keeps what a person enters with localStorage, up to ${artifactStoreLimit.toLocaleString('en-US')} characters.
 The colors: ${artifactColors.join(', ')}.`
 
 type Served = InterfaceProvider<typeof boardInterface>
@@ -89,6 +90,13 @@ export async function fileOf(path: string | undefined) {
   return { data: new Uint8Array(data), name: basename(path), path: resolve(path) }
 }
 
+/** Whether a page takes input and never names `localStorage`, so a person's entries are gone when it loads again. */
+export function forgetsInput(html: string): boolean {
+  if (html.includes('localStorage')) return false
+  const replies = new Set([...html.matchAll(/artifact\.reply\(\s*(['"`])(.*?)\1\s*\)/g)].map((match) => match[2]))
+  return /<(?:input|textarea|select)\b|contenteditable/i.test(html) || replies.size > 1
+}
+
 const artifactLine = (each: Artifact) => `${each.id}  v${each.version}  ${each.type}  ${each.title}`
 
 export async function run(argv: string[]): Promise<number> {
@@ -114,6 +122,7 @@ export async function run(argv: string[]): Promise<number> {
       case 'publish': {
         const file = await fileOf(first)
         const from = count(values.from, 'from')
+        if (/\.html?$/i.test(file.name) && forgetsInput(Buffer.from(file.data).toString('utf8'))) process.stderr.write(`This page forgets what a person enters when it loads again. Keep it with localStorage, and publish the page again with --to <id>.\n`)
         const artifact = (await board.artifactPublish(as, { data: Buffer.from(file.data).toString('base64'), name: file.name, ...(values.title === undefined ? {} : { title: values.title }), ...(values.to === undefined ? {} : { to: values.to }), ...(from === undefined ? {} : { from }) }))
         out(artifact, `${artifact.id}  version ${artifact.version}\n![${artifact.title}](artifact:${artifact.id})`)
         return 0
