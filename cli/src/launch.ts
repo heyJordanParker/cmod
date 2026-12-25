@@ -7,7 +7,7 @@ import { developmentPath, isObject, storeFolder, type JsonValue } from '@cmodjs/
 import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
+import type { HarnessQuestion, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import type { Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
 import type { Attributes, Request as ModelRequest } from '@cmodjs/core/src/telemetry.js'
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
@@ -29,6 +29,7 @@ export type Harness = {
   fork(source: NativeId, options: { readonly at?: string; readonly native?: string }): Promise<string>
   end(session: SessionData): Promise<{ readonly isEnded: boolean }>
   list(profile?: string): Promise<readonly HarnessRunning[]>
+  question(screen: string): Promise<HarnessQuestion | null>
   translate(record: Attributes): Promise<ModelRequest | null>
   exportSession(native: NativeId, to: { readonly path: string; readonly since?: string; readonly isAll?: boolean }, signal?: AbortSignal): Promise<{ readonly cursor: string }>
   importSession(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }): Promise<{ readonly native: string }>
@@ -98,6 +99,7 @@ export function harnessThrough(call: (method: string, args: readonly unknown[], 
     fork: (source, options) => call('fork', [source, options]) as Promise<string>,
     end: (session) => call('end', [session]) as Promise<{ readonly isEnded: boolean }>,
     list: (profile) => call('list', profile === undefined ? [] : [profile]) as Promise<readonly HarnessRunning[]>,
+    question: (screen) => call('question', [screen]) as Promise<HarnessQuestion | null>,
     translate: (record) => call('translate', [record]) as Promise<ModelRequest | null>,
     exportSession: (native, to, signal) => call('exportSession', [native, to], signal) as Promise<{ readonly cursor: string }>,
     importSession: (from) => call('importSession', [from]) as Promise<{ readonly native: string }>,

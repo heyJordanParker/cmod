@@ -9,7 +9,7 @@ import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Reply } from '../session/context/turn/message/reply.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import type { SubagentStatus } from '../session/subagent.js'
-import { waitConditions, type EndReason, type ExportOptions, type SessionExport, type ListOptions, type ProcessStatus, type SendReceipt, type SessionEnd, type SessionPart, type SessionProcess, type SessionStartWire, type WaitCondition } from '../session/session.js'
+import { waitConditions, type EndReason, type ExportOptions, type SessionExport, type ListOptions, type ProcessStatus, type QuestionAnswer, type SendReceipt,type SessionEnd, type SessionPart, type SessionProcess, type SessionStartWire, type WaitCondition } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
@@ -753,6 +753,9 @@ export type SessionComputer = {
   session(session: SessionId, registeredSession: RegisteredSessionOf, told: ToldAt, by?: string): SessionData | undefined | Promise<SessionData | undefined>
   launchedAt?(session: SessionId): number | undefined
   status(session: SessionId, told: ToldAt): Pick<SessionData, 'process' | 'waitingFor'> | Promise<Pick<SessionData, 'process' | 'waitingFor'>>
+  asks(session: SessionId): Pick<NonNullable<SessionData['waitingFor']>, 'question' | 'choices'> | undefined
+  readQuestion(session: SessionId): Promise<void>
+  answer(session: SessionId, answer: QuestionAnswer): Promise<void>
   search(text: string, options: Readonly<Record<string, unknown>>): unknown
   indexed(session: SessionId): Promise<void>
   read(session: SessionId, part: string, options: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf): unknown
@@ -884,11 +887,20 @@ export type SessionRouting = {
   close(): void
 }
 
-export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'commands', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reload', 'restart', 'forkSession', 'update', 'open', 'release', 'draft', 'hooks', 'move'] as const
+export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'commands', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reload', 'restart', 'forkSession', 'update', 'open', 'release', 'draft', 'hooks', 'move', 'answer'] as const
 
 export const showLeaseMs = 16_000
 
 const minLeaseMs = 3000
+
+function questionAnswerOf(input: unknown): QuestionAnswer {
+  if (isObject(input) && typeof input['question'] === 'string') {
+    const { question, choice, text } = input
+    if (typeof choice === 'number' && text === undefined) return { question, choice }
+    if (typeof text === 'string' && text.trim() !== '' && choice === undefined) return { question, text }
+  }
+  throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.answer takes { question, choice } or { question, text }: the question as waitingFor.question reads it, and the index of one of waitingFor.choices or words that decline it.`)
+}
 
 export function sessionEnd(reason: EndReason, at: number, by?: string, message?: string): SessionEnd {
   return { reason, at: new Date(at).toISOString(), ...(by === undefined ? {} : { by }), ...(message === undefined ? {} : { message }), exitCode: null, signal: null }
@@ -1320,6 +1332,14 @@ export function routeSessions({
       return null
     }
     if (action === 'move') return move(session, input)
+    if (action === 'answer') {
+      const runner = await runnerElsewhere(session)
+      if (runner !== undefined) throw await refusedOn(session, action, runner, context, 'so this computer answers no question of it')
+      const answer = questionAnswerOf(input)
+      await computer.answer(session, answer)
+      if ('text' in answer) await send(session, { type: Prompt, text: answer.text, as: Person }, context)
+      return null
+    }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
     if (action === 'update' && isObject(input) && ['pinned', 'resting', 'repositoryUrl', 'parent', 'profile', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
     if (action === 'open' || action === 'release') {
@@ -2782,8 +2802,13 @@ export function routeSessions({
 
   const processOf = async (session: SessionId) => withStatus({ id: session, ...(await computer.status(session, toldAt())) }, registrationOf(session)).process
 
+  const withQuestion = <Listed extends StatusSource>(shown: Listed & SessionStatusData): Listed & SessionStatusData => {
+    const asked = shown.process?.status === 'waiting' && shown.waitingFor !== undefined ? computer.asks(shown.id) : undefined
+    return asked === undefined ? shown : { ...shown, waitingFor: { ...(shown.waitingFor as NonNullable<SessionData['waitingFor']>), ...asked } }
+  }
+
   const withStatus = <Listed extends StatusSource>(listed: Listed, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): Listed & SessionStatusData => {
-    const shown = toldStatus(listed, registration)
+    const shown = withQuestion(toldStatus(listed, registration))
     const told = isHeldForPerson(listed.id) && shown.process !== undefined ? { ...shown, process: { ...shown.process, status: 'waiting' as const }, waitingFor: { dialog: 'message' } } : shown
     const process = told.process === undefined ? undefined : { ...told.process, ...(told.process.status === 'ready' && awaitsTurn(told) ? { status: 'running' as const } : {}) }
     if (process === undefined) return told
@@ -3211,6 +3236,7 @@ export function routeSessions({
         if (registration.told.status === 'ready' && told.status !== undefined && told.status !== 'ready') onPrompt(registration.session)
         statusHeardAt.set(registration.session, heardAt)
         if (told.status !== undefined && told.status !== registration.told.status) await computer.moveSession(registration.session, { isTurnOpen: told.status !== 'ready' })
+        if (isMoved && told.status === 'waiting') await computer.readQuestion(registration.session)
         changed({ session: registration.session, part: 'status' })
         return { result: null }
       }
@@ -3468,8 +3494,8 @@ function taskMoveOf(task: KeptTask, data: SessionData, answer: string | undefine
   }
   const status = data.process?.status
   const waiting = status === 'waiting' ? data.waitingFor : undefined
-  if (waiting?.question !== undefined) return woken('waiting', `waiting:${waiting.question}`, `It asks the person: ${waiting.question}\n${leaveItBe}`)
   if (waiting?.tool !== undefined) return woken('waiting', `waiting:${waiting.tool}:${JSON.stringify(waiting.input)}`, `It waits for the person to allow ${waiting.tool}: ${callSummary(waiting.input ?? {})}\n${leaveItBe}`)
+  if (waiting?.question !== undefined) return woken('waiting', `waiting:${waiting.question}`, `It asks the person: ${waiting.question}\n${leaveItBe}`)
   if (waiting !== undefined) return woken('waiting', `waiting:${waiting.dialog}`, `It waits for the person in its terminal. ${leaveItBe}`)
   if (settled !== undefined) {
     if (data.process?.hasBackgroundWork === true) return task.status === 'running' && JSON.stringify(task.held) === JSON.stringify(settled) ? undefined : { status: 'running', held: settled }

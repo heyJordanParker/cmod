@@ -1,7 +1,7 @@
 import { provide, type SessionWire } from '@cmodjs/core/src/mod.js'
 import { connect } from '@cmodjs/core/src/rpc.js'
 import { cancellable, harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
+import type { HarnessCapabilities, HarnessChange, HarnessQuestion, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import type { Attributes, Request } from '@cmodjs/core/src/telemetry.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { NativeId } from '@cmodjs/core/src/ids.js'
@@ -25,7 +25,8 @@ changed. It exits once cmod serve, its parent, exits.
 
 fake is the harness cmod's own tests script: it keeps each session as
 harness-fake/<session>.json in the cmod store, and run <session> writes that
-file for its own process and deletes it on SIGTERM.`
+file for its own process and deletes it on SIGTERM. A screen that is JSON
+asks that JSON as its question.`
 
 export type Adapter = {
   readonly capabilities: () => HarnessCapabilities
@@ -33,6 +34,7 @@ export type Adapter = {
   readonly fork: (source: string, options?: { readonly at?: string }) => Promise<string> | Promise<never>
   readonly end: (session: Pick<SessionWire, 'id'>) => Promise<{ readonly isEnded: boolean }>
   readonly list: () => HarnessRunning[]
+  readonly question?: (screen: string) => HarnessQuestion | null
   readonly exportSession: (native: string, to: { readonly path: string; readonly since?: string; readonly isAll?: boolean }, signal?: AbortSignal) => Promise<{ readonly cursor: string }> | { readonly cursor: string }
   readonly importSession: (from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }) => Promise<{ readonly native: string }> | { readonly native: string }
   readonly translate: (record: Attributes) => Request | null
@@ -54,6 +56,7 @@ const adapters: Readonly<Record<string, Adapter>> = {
     fork: () => fake.fork(),
     end: ({ id }) => fake.end(NativeId.parse(id)),
     list: fake.list,
+    question: fake.question,
     exportSession: (native, to, signal) => fake.exportSession(NativeId.parse(native), to, signal),
     importSession: (from) => fake.importSession(from),
     translate: () => null,
@@ -90,6 +93,7 @@ export async function provideHarness(name: string, adapter: Adapter): Promise<ne
     fork: (source, options) => adapter.fork(source, options),
     end: adapter.end,
     list: adapter.list,
+    ...(adapter.question === undefined ? {} : { question: adapter.question }),
     exportSession: cancellable(adapter.exportSession),
     importSession: adapter.importSession,
     translate: adapter.translate,

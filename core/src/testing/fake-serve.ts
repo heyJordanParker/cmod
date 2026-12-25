@@ -263,6 +263,9 @@ const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   sessions: () => [],
   session: () => undefined,
   status: () => ({}),
+  asks: () => undefined,
+  readQuestion: async () => undefined,
+  answer: (session) => Promise.reject(notHere(session)),
   search: () => [],
   indexed: async () => undefined,
   read: (_session, part) => (part === 'goal' ? { text: '' } : part === 'state' ? null : []),
@@ -405,6 +408,9 @@ export function fakeServe(
         const found = (await answer('sessions')({ everyProject: true }, () => undefined, told)).find((each) => each.id === session)
         return { ...(found?.process === undefined ? {} : { process: found.process }), ...(found?.waitingFor === undefined ? {} : { waitingFor: found.waitingFor }) }
       },
+      asks: (...args) => answer('asks')(...args),
+      readQuestion: (...args) => answer('readQuestion')(...args),
+      answer: (...args) => answer('answer')(...args),
       search: (...args) => answer('search')(...args),
       indexed: (...args) => answer('indexed')(...args),
       read: (...args) => answer('read')(...args),
