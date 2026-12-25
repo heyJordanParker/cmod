@@ -13,7 +13,7 @@ import { addressCall, connectRpc, RpcError, rpcCodes } from '@cmodjs/core/src/ru
 import { version } from '../package.json'
 import { cmodBinary } from './cmod-binary.js'
 import { cmod, cmodExecutable, cmodWith, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, runningIn, temporaryHome, until, writeFiles } from './cmod.js'
-import { clients, closeClients, programPids, programServedHome, olderRecord, project, projectFolder, servedFiles, servedHome, transcript, backgroundClaude, woken, withoutExitLine } from './serving.js'
+import { clients, closeClients, programPids, programServedHome, runningProgram, olderRecord, project, projectFolder, servedFiles, servedHome, transcript, backgroundClaude, woken, withoutExitLine } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 
@@ -536,6 +536,66 @@ test('a session that crashed before its first prompt starts again as it was star
   expect(startedWith).toContain('th_1')
   const withoutTimes = (text: string) => text.replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'at')
   expect(withoutTimes(startedAgainWith)).toBe(withoutTimes(startedWith))
+})
+
+const startedSession = async () => {
+  const id = '7d8e9f00-0000-4000-8000-000000000012'
+  const served = await programServedHome(id)
+  await writeFiles(served.home, { 'hc-run-effect': `${runningProgram(id).replace('/work', project(served.home))}printf '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t9","pid":%s,"labels":{}}]}}' "$!" > "$HOME/hc-terminals.json"\n` })
+  const serving = await servedHome({}, served.home)
+  const argumentsOfRuns = () => readFileSync(join(served.home, 'hc-args'), 'utf8').replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'at')
+  await serving.client.request('cmod/Sessions.start', [{ id, cwd: project(served.home), title: 'Fix the login', prompt: 'Why does it loop?', model: 'haiku', effort: 'low', options: { permissionMode: 'bypassPermissions' }, metadata: { board: { thread: 'th_1' } } }])
+  const startedWith = argumentsOfRuns()
+  await rm(join(served.home, 'hc-args'))
+  const read = () => serving.client.request('cmod/Sessions.session', [id])
+  return { ...served, ...serving, id, read, startedWith, argumentsOfRuns }
+}
+
+test('a session restarted before its first answer starts again with its prompt and settings, and is answered for at every moment of the restart', async () => {
+  const { id, act, read, startedWith, argumentsOfRuns, stop, endPrograms } = await startedSession()
+
+  const restarting = act('restart', id).then(() => 'restarted')
+  const answers: unknown[] = []
+  while ((await Promise.race([restarting, Promise.resolve('running')])) === 'running') answers.push(await read())
+  const startedAgainWith = argumentsOfRuns()
+  stop()
+  await endPrograms()
+
+  expect(startedWith).toContain('Why does it loop?')
+  expect(startedWith).toContain('haiku')
+  expect(startedAgainWith).toBe(startedWith)
+  expect(answers.filter((answer) => answer === undefined || answer === null)).toEqual([])
+})
+
+test('a session that crashed before its first answer starts again with its prompt and settings, and one the person quit is answered for no longer', async () => {
+  const { home, end, read, startedWith, argumentsOfRuns, stop, endPrograms } = await startedSession()
+
+  await end(',"reason":"exited","exit_code":1,"signal":null')
+  await until(() => programPids(home).length === 2)
+  const startedAgainWith = argumentsOfRuns()
+  await rm(join(home, 'hc-removed'), { force: true })
+  await end(',"reason":"exited","exit_code":0,"signal":null')
+  await until(() => existsSync(join(home, 'hc-removed')))
+  const quit = await read().then(() => 'answered', (error: unknown) => (error as Error).message)
+  stop()
+  await endPrograms()
+
+  expect(startedAgainWith).toBe(startedWith)
+  expect(quit).toContain('No session')
+})
+
+test('a model chosen before a session is restarted with no conversation is the one its new process runs', async () => {
+  const { id, act, argumentsOfRuns, stop, endPrograms } = await startedSession()
+
+  await act('update', id, { model: 'sonnet' })
+  await act('restart', id)
+  const startedAgainWith = argumentsOfRuns()
+  stop()
+  await endPrograms()
+
+  expect(startedAgainWith).toContain('sonnet')
+  expect(startedAgainWith).not.toContain('haiku')
+  expect(startedAgainWith).toContain('Why does it loop?')
 })
 
 test('a session whose program crashed while cmod serve was down starts again once cmod serve runs', async () => {
