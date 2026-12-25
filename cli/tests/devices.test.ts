@@ -9,8 +9,9 @@ import type { Document, RevisionsMissing } from '@cmodjs/core/src/store.js'
 import { claudeCodeOf } from '@cmodjs/core/src/testing/claude-code.js'
 import { openStore } from '../src/database.js'
 import { closeClients, connected } from './serving.js'
+import { project } from './serving.js'
 import { cmodWith, deleteTemporaryHomes, fakeOnly, fakeRunning, spawningTestLimitMs, startCmod, startCmodWith, serveChanges, until } from './cmod.js'
-import { coreSource, connect, type Echo, servedHome, sessionOn, deviceHome, startProgram, listsDevices, elsewhereProgram, endedOn, ownerProgram, starterProgram, sessionsProvidersOn, stopAll } from './interfaces-kit.js'
+import { coreSource, connect, type DeviceHome, type Echo, servedHome, sessionOn, deviceHome, startProgram, listsDevices, elsewhereProgram, endedOn, ownerProgram, starterProgram, sessionsProvidersOn, stopAll } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterEach(stopAll)
@@ -296,6 +297,11 @@ test("a replicator that copies the board database through each cmod serve's cmod
 const uuid = () => globalThis.crypto.randomUUID()
 
 async function toldSession(home: string, session: string, settings: Readonly<Record<string, unknown>> = {}) {
+  await fakeRunning(home, { [session]: { cwd: home } })
+  return registered(home, session, settings)
+}
+
+async function registered(home: string, session: string, settings: Readonly<Record<string, unknown>> = {}) {
   const told: string[] = []
   let heard = Promise.withResolvers<void>()
   const client = connected(home, async (method, params) => {
@@ -307,7 +313,6 @@ async function toldSession(home: string, session: string, settings: Readonly<Rec
     }
     return null
   })
-  await fakeRunning(home, { [session]: { cwd: home } })
   await client.request('$/registerSession', { session, project: home, cwd: home, acceptsMail: true, ...settings })
   return {
     client,
@@ -317,9 +322,9 @@ async function toldSession(home: string, session: string, settings: Readonly<Rec
   }
 }
 
-async function twoComputers() {
-  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', () => ({}), fakeOnly)
-  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', () => ({}), fakeOnly)
+async function twoComputers(env: Record<string, string> = fakeOnly, files: (home: string) => Record<string, string> = () => ({}), macFiles = files) {
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', files, env)
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', macFiles, env)
   await listsDevices(mac, devbox)
   const from = connect(devbox.address).client
   const to = connect(mac.address).client
@@ -472,3 +477,77 @@ test('a command on a computer with no adapter says no harness is set up there, t
 
   expect(ran.stderr).toBe("cmod hotkeys: No harness is set up here. Install its cmod adapter with the harness's own plugin command.\n")
 })
+
+const sleeper = '5b7f3c1a-9d2e-4a6b-8c1f-2e4d6a8b0c13'
+
+async function sleepingOnDevbox(macFiles: (home: string) => Record<string, string> = () => ({ 'work/app/.keep': '' })) {
+  const computers = await twoComputers({}, (home) => endedOn(home, sleeper), macFiles)
+  const client = connected(computers.devbox.home, async () => null)
+  await client.request('$/registerSession', { session: sleeper, project: project(computers.devbox.home), cwd: project(computers.devbox.home), acceptsMail: true })
+  const actor = await computers.namedThere(sleeper)
+  await client.close()
+  await computers.copyRecords()
+  const tags = (tagged: string) => cmodWith(computers.mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', `Look at this @[${tagged}]`)
+  return { ...computers, actor, tags }
+}
+
+const resumed = async (home: string): Promise<string> => {
+  await until(() => existsSync(join(home, 'hc-args')) && readFileSync(join(home, 'hc-args'), 'utf8').includes('</cmod-message>'))
+  return readFileSync(join(home, 'hc-args'), 'utf8')
+}
+
+test('a tag of an agent whose session ended on another computer wakes it there', async () => {
+  const { devbox, actor, tags } = await sleepingOnDevbox()
+
+  await tags(actor)
+
+  expect(await resumed(devbox.home)).toContain(`--resume\n${sleeper}`)
+  expect(await resumed(devbox.home)).toContain('Look at this')
+})
+
+test('a tag of the id of a session that ended on another computer wakes it there', async () => {
+  const { devbox, tags } = await sleepingOnDevbox()
+
+  await tags(`person+${sleeper}`)
+
+  expect(await resumed(devbox.home)).toContain(`--resume\n${sleeper}`)
+})
+
+test('a tag of an agent on a computer that is off holds up no later wake', async () => {
+  const { devbox, mac, actor, tags } = await sleepingOnDevbox()
+  const session = uuid()
+  const here = await registered(mac.home, session)
+  const mine = (JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: session }, 'board', 'post', 'here', 'Here', '--json')).stdout) as { readonly by: { readonly actor: string } }).by.actor
+  await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--every-project', '--json')
+  devbox.serving.child.kill('SIGSTOP')
+
+  const started = Date.now()
+  await tags(actor)
+  await tags(mine)
+
+  await here.hears('Look at this').finally(() => devbox.serving.child.kill('SIGCONT'))
+  expect(Date.now() - started).toBeLessThan(15_000)
+})
+
+test('a tag of an agent whose session moved here and has not started yet wakes it here', async () => {
+  const { mac, devbox, actor, tags } = await sleepingOnDevbox((home) => ({ ...endedOn(home, sleeper), 'bin/owner-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/owner.ts"\n` }))
+  writeFileSync(join(mac.home, 'owner.ts'), ownsHere(mac.device))
+  await startProgram(mac.home, 'owner-provider')
+
+  await tags(actor)
+
+  expect(await resumed(mac.home)).toContain(`--resume\n${sleeper}`)
+  expect(existsSync(join(devbox.home, 'hc-args'))).toBe(false)
+})
+
+const ownsHere = (device: DeviceHome['device']) => `import { connect, NotHeld } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+provide('cmod/Sessions', {
+  sessions: () => [],
+  session: (session) => {
+    if (session !== '${sleeper}') throw new NotHeld(session)
+    return { id: session, title: '', project: '/work/app', model: '', cwd: '/work/app', isRunning: false, startedAt: '', lastAt: '', device: ${JSON.stringify(device)} }
+  },
+})
+`

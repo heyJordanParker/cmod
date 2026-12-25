@@ -799,6 +799,7 @@ export type SessionComputer = {
   boardListeners(session: SessionId): readonly BoardListener[]
   keepBoardListeners(branch: SessionId, listeners: readonly BoardListener[]): void
   ranOn(session: SessionId): SessionDevice | undefined
+  newestElsewhere(agent: string): SessionId | undefined
   ran(session: SessionId, root: string): Promise<void>
   queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via' | 'context'> & { readonly context?: MailContext }): Promise<MailId>
   queuedAs(key: string): Promise<MailId | undefined>
@@ -1306,6 +1307,9 @@ export function routeSessions({
     return found
   }
 
+  const newestElsewhere = (asked: SessionId): SessionId | undefined =>
+    agentIdPattern.test(asked) && !computer.agentSessions(asked).some((each) => registrationOf(each) !== undefined) ? computer.newestElsewhere(asked) : undefined
+
   const moved = new Set<string>()
   const moveSingleInstance = async (session: SessionId, agentType: string, cwd: string, pid: number | undefined) => {
     if (computer.isBranch(session)) return
@@ -1326,7 +1330,10 @@ export function routeSessions({
   const call = async (asked: SessionId, action: string, input: unknown, context: SessionContext = {}): Promise<unknown> => {
     const elsewhere = agentIdPattern.test(asked) ? await agentElsewhere(asked) : undefined
     if (elsewhere !== undefined) return elsewhere.ask(action, [elsewhere.session.id, input, context])
-    const session = resolvedSession(asked)
+    const away = action === 'send' && context['task'] === undefined ? newestElsewhere(asked) : undefined
+    const awayOn = away === undefined || (await ownerHolds(away)) === true ? undefined : computer.ranOn(away)
+    if (awayOn !== undefined) return sendOn(awayOn, asked, [asked, input, context])
+    const session = away ?? resolvedSession(asked)
     if (!(sessionActions as readonly string[]).includes(action)) throw new RpcError(rpcCodes.methodNotFound, `A session takes no ${action}.`)
     if (action === 'visit') {
       await computer.visit(session, typeof input === 'string' ? input : new Date(now()).toISOString(), registeredSession)
@@ -2089,10 +2096,12 @@ export function routeSessions({
 
   type Unheld = { readonly to: 'wait' } | { readonly to: 'nowhere' } | { readonly to: 'wake'; readonly ended: SessionData } | { readonly to: 'device'; readonly provider: ProviderIdentity }
 
+  const sessionsOn = async (computerThere: SessionDevice): Promise<ProviderIdentity | undefined> => (await providers.list(sessionsInterface)).find((other) => other.mod === cmodPluginName && other.device?.id === computerThere.id)
+
   const unheldRoute = async (session: SessionId): Promise<Unheld> => {
     const elsewhere = await runnerElsewhere(session)
-    if (elsewhere !== undefined) {
-      const provider = (await providers.list(sessionsInterface)).find((other) => other.mod === cmodPluginName && other.device?.id === elsewhere.id)
+    if (elsewhere !== undefined && (await ownerHolds(session)) !== true) {
+      const provider = await sessionsOn(elsewhere)
       return provider === undefined ? { to: 'wait' } : { to: 'device', provider }
     }
     const found = await computer.session(session, registeredSession, toldAt(), 'unheldRoute')
@@ -2787,6 +2796,20 @@ export function routeSessions({
     else await send(startedBy, { type: Note, text, from: { session, title: '' } }, { caller: serveCaller })
   }
 
+  const sendOn = async (there: SessionDevice, named: SessionId, args: readonly unknown[]): Promise<unknown> => {
+    const provider = await sessionsOn(there)
+    if (provider === undefined) throw new RpcError(rpcCodes.notHeld, `${there.name}, which ran ${named}, is not linked, so it gets nothing.`)
+    return providers.call({ interface: sessionsInterface, method: 'send', args, ...provider })
+  }
+
+  const sendElsewhere = async (session: SessionId, args: readonly unknown[]): Promise<unknown> => {
+    const ran = await runnerElsewhere(session)
+    if (ran !== undefined) return sendOn(ran, session, args)
+    const [elsewhere] = await runningElsewhere(session, (provider, error) => report(new Error(`cmod could not ask ${nameOf(provider)} whether session ${session} runs there, so it sends it nothing through there: ${messageOf(error)}`)))
+    if (elsewhere === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+    return elsewhere.ask('send', args)
+  }
+
   const send = async (session: SessionId, input: unknown, context: SessionContext): Promise<SendReceipt & { readonly isHeld: boolean }> => {
     const given = isObject(input) ? input['id'] : undefined
     if (given !== undefined && (typeof given !== 'string' || given === '')) throw new RpcError(rpcCodes.invalidParams, 'send takes id as the text the same message is sent again under.')
@@ -2801,11 +2824,7 @@ export function routeSessions({
     const sent = asksSend(written) ? await sendersAnswer(session, written, context) : written
     const isConnected = registrationOf(session) !== undefined
     const found = isConnected ? undefined : await computer.session(session, registeredSession, toldAt(), 'send')
-    if (!isConnected && found === undefined) {
-      const [elsewhere] = await runningElsewhere(session, (provider, error) => report(new Error(`cmod could not ask ${nameOf(provider)} whether session ${session} runs there, so it sends it nothing through there: ${messageOf(error)}`)))
-      if (elsewhere === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-      return elsewhere.ask('send', [session, input, context]) as Promise<SendReceipt & { readonly isHeld: boolean }>
-    }
+    if (!isConnected && found === undefined) return sendElsewhere(session, [session, input, context]) as Promise<SendReceipt & { readonly isHeld: boolean }>
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
     const stored = { session, ...sent, ...(key === undefined ? {} : { key }), ...caller, sentAt: new Date(now()).toISOString() }
     const id = await computer.queue(stored)

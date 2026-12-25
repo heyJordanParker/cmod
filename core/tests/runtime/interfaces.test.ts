@@ -41,6 +41,7 @@ const threeDaysMs = 3 * 86_400_000
 const noSessions: Computer = {
   claimsOf: async () => [],
   ranOn: () => undefined,
+  newestElsewhere: () => undefined,
   ran: async () => undefined,
   dropClaims: async () => undefined,
   starter: async () => undefined,
