@@ -31,8 +31,8 @@ test('a call to an adapter that runs a program of its harness waits as long as c
   const { provided, answers, pass } = scripted()
   const [adapter] = (await provided.providers(harnessInterface)) as [Record<string, (...args: unknown[]) => Promise<unknown>>]
 
-  const link = adapter.link?.({ path: '/work/demo' }).then(() => 'linked', (error: Error) => error.message)
-  const plugins = adapter.plugins?.().then(() => 'listed', (error: Error) => error.message)
+  const link = adapter['link']?.({ path: '/work/demo' }).then(() => 'linked', (error: Error) => error.message)
+  const plugins = adapter['plugins']?.().then(() => 'listed', (error: Error) => error.message)
   pass(30_000)
   const listed = await plugins
   for (const answer of answers) answer()
