@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** every change to a session or the Board names who makes it. A call that names no account, or `as: 'person'`, is refused with `Say who does this`, and your own account takes your press or your typed command, so no app or agent is taken for you. A script with no session names an app or a test user with `--as` or `CMOD_AS`. A mod built on `@cmodjs/core` before 36.0.0 can no longer change another session until it is built again.
+- `cmod terminal press` names who typed. When an agent or an app pressed, what that session then does as you in the next 10 seconds, on the Board or to a session, is written as theirs.
+- **Breaking:** `cmod board --board` and `CMOD_BOARD` are removed, and this version deletes the Boards they made. Test with a test user instead, `cmod board --as test+<name>`.
+
 ### Added
 
 - A search of sessions or posts finds a word you typed with a mistake in it, after what matches as you typed it, and names the word it found. A search of posts also finds words that stand apart, so "slop lint" finds "ai-slop-lint".

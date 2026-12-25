@@ -7,6 +7,7 @@ import { tool } from '../src/jobs/tool.js'
 import { artifacts, BelowPrompt, board, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, Person, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type ModAsk, type ModRow, type PaneInit } from '../src/mod.js'
 import type { ModSession } from '../src/harness.js'
 import { engineOf } from '../src/runtime/engine.js'
+import { partMethods } from '../src/runtime/ui.js'
 import { testMod, type TestOptions } from '../src/testing.js'
 import { claudeCodeOf } from '../src/claude-code/testing/claude-code.js'
 import { Box, Button, Image, Input, Markdown, Select, Text } from '../src/ui/elements.js'
@@ -557,6 +558,60 @@ test("a press in a view posts to the Board as the person, also after the handler
   await tested.shown.view.press('Answer')
 
   expect(actors).toEqual([{ account: 'person', by: 'press' }])
+})
+
+test("a press in a mod's own pane writes as the person while an agent's press still runs", async () => {
+  const written: unknown[] = []
+  let finish: () => void = () => undefined
+  const held = new Promise<void>((resolve) => (finish = resolve))
+  let replied: () => void = () => undefined
+  const personReplied = new Promise<void>((resolve) => (replied = resolve))
+  const answering = defineMod({
+    name: 'demo',
+    setup(mod) {
+      mod.views.add({
+        id: 'agent',
+        title: 'Agent',
+        render: () =>
+          Button({
+            label: 'Agent',
+            onPress: async () => {
+              await personReplied
+              await board.reply('th_a', 'the agent')
+              finish()
+            },
+          }),
+      })
+      void mod.panes
+        .add({
+          id: 'answer',
+          title: 'Answer',
+          render: () =>
+            Button({
+              label: 'Answer',
+              onPress: async () => {
+                await board.reply('th_a', 'the person')
+                replied()
+                await held
+              },
+            }),
+        })
+        .open()
+    },
+  })
+  const tested = testMod(answering, { providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods: { reply: (as: unknown, _id: unknown, input: unknown) => (written.push([input, as]), { id: 'r' } as never) } }] })
+  await tested.start()
+  const call = (method: string, input: unknown) => tested.fire('cmod.call', { to: 'demo', method, input, caller: 'cmod' }) as Promise<{ readonly value: { readonly draw: number } }>
+  const { draw } = (await call(partMethods.draw, { page: 'agent', params: null, columns: 40, isFocused: true, surface: 'terminal' })).value
+
+  const agentPress = call(partMethods.press, { draw, handler: 0, args: [{ account: 'person+lead' }] })
+  await tested.shown.pane.press('Answer')
+  await agentPress
+
+  expect(written).toEqual([
+    ['the person', { account: 'person', by: 'press' }],
+    ['the agent', { account: 'person+lead' }],
+  ])
 })
 
 test("a message a person's press sends to another session is recorded as the person's", async () => {

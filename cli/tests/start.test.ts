@@ -22,10 +22,10 @@ async function copying() {
   await writeFiles(home, { 'hc-run-effect': runsItsSession(spawned(['sleep', '300']).pid) })
   await capture(['mkfifo', join(home, 'fork-held')])
   const served = await servedHome({}, home)
-  const start = (task: object = {}) => served.client.request(methodName(sessionsInterface, 'start'), [{ cwd: project(home), prompt: 'Try the other parser.', title: 'Copy', startedBy: 'older', fork: { source: 'ended' }, ...task }]) as Promise<{ readonly id: string }>
-  const listed = async () => JSON.parse((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly Row[]
+  const start = (task: object = {}) => served.client.request(methodName(sessionsInterface, 'start'), [{ as: { account: 'app+probe' }, cwd: project(home), prompt: 'Try the other parser.', title: 'Copy', startedBy: 'older', fork: { source: 'ended' }, ...task }]) as Promise<{ readonly id: string }>
+  const listed = async () => JSON.parse((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly Row[]
   const row = async (id: string) => (await listed()).find((each) => each.id === id)
-  const line = async (id: string) => (await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--every-project')).stdout.split('\n').find((each) => each.includes(id))
+  const line = async (id: string) => (await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--every-project')).stdout.split('\n').find((each) => each.includes(id))
   const changes = (session?: string) => serveChanges(home).listen(sessionsInterface, { ...(session === undefined ? {} : { session }), part: 'running' })
   const launched = () => (existsSync(join(home, 'launches')) ? readFileSync(join(home, 'launches'), 'utf8').split('\n').filter((each) => each.startsWith('resume ')) : [])
   const copies = (refusal = '') => writeFile(join(home, 'fork-held'), refusal)
@@ -64,7 +64,7 @@ test.concurrent('a fork whose copy fails after its answer tells the session that
   await copies('the disk is full')
   await told()
   const ended = await row(started.id)
-  const mail = JSON.parse((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'read', 'mail', 'older', '--json')).stdout) as readonly { readonly type: string; readonly text: string }[]
+  const mail = JSON.parse((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'read', 'mail', 'older', '--json')).stdout) as readonly { readonly type: string; readonly text: string }[]
   stop()
 
   expect(mail.map(({ type, text }) => [type, text])).toEqual([['note', `Session ${started.id} did not start. the disk is full`]])
@@ -125,7 +125,7 @@ test.concurrent('a start cmod serve stops in the middle of tells the session tha
 
   const next = await servedHome({}, home)
   const told = await next.mailChanges('older')
-  const notes = async () => (JSON.parse((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'read', 'mail', 'older', '--json')).stdout) as readonly { readonly text: string }[]).map(({ text }) => text)
+  const notes = async () => (JSON.parse((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'read', 'mail', 'older', '--json')).stdout) as readonly { readonly text: string }[]).map(({ text }) => text)
   let mail = await notes()
   while (mail.length === 0) {
     await told()

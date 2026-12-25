@@ -37,7 +37,7 @@ type Acted = readonly [session: string, action: string, input: unknown]
 
 type Answers = Readonly<Record<string, (input: unknown) => unknown>>
 
-const outside = { CLAUDE_CODE_SESSION_ID: '' }
+const outside = { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
 
 async function servedSessions(held: Readonly<Record<string, Answers>>, { isFake = false }: { readonly isFake?: boolean } = {}) {
   const home = await temporaryHome()
@@ -249,13 +249,13 @@ const started = () => ({ id: 'bg-1', title: 'Walk', openedBy: '', openedAt: '202
 
 test.concurrent('a script under a session starts that session\'s background task with the session variable unset, so does a command that only carries the variable, and a command a person types into an interactive shell starts none', async () => {
   const { home, acted, stop } = await servedSessions({ planner: { startBackgroundTask: started } }, { isFake: true })
-  const env = { ...environment(home), ...outside }
+  const env = { ...environment(home), CLAUDE_CODE_SESSION_ID: '' }
   const agent = spawned(['sh', '-c', 'read go; "$0" sessions start "Walk." --title Walk; exit $?', cmodBinary], { cwd: home, env, stdin: 'pipe', stdout: 'pipe' })
   await fakeRunning(home, { planner: { pid: agent.pid } })
   void agent.stdin.write('go\n')
   void agent.stdin.end()
   const walked = [await agent.exited, await new Response(agent.stdout).text()]
-  const carried = await cmodWith(home, { ...outside, CMOD_FAKE_SESSION: 'planner' }, 'sessions', 'start', 'Carried.', '--title', 'Carried')
+  const carried = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_FAKE_SESSION: 'planner' }, 'sessions', 'start', 'Carried.', '--title', 'Carried')
   const person = spawned(['sh', '-i'], { cwd: home, env: { ...env, CMOD_FAKE_SESSION: 'planner' }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
   void person.stdin.write(`"${cmodBinary}" task start "Typed." --title Typed\nexit\n`)
   void person.stdin.end()
@@ -744,6 +744,7 @@ test.concurrent("cmod terminal reads, types into, and shows a session's terminal
   const provider = startCmod(home, 'run', 'terminal.ts')
   expect(await provider.firstLine()).toBe('provided')
 
+  const unnamed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'terminal', 'press', 'worker', '2\\r')
   const pressed = await cmodWith(home, outside, 'terminal', 'press', 'worker', '1\\r')
   const screen = await cmodWith(home, outside, 'terminal', 'screen', 'worker')
   const shown = await cmodWith(home, outside, 'terminal', 'show', 'worker', 'peek')
@@ -757,6 +758,7 @@ test.concurrent("cmod terminal reads, types into, and shows a session's terminal
     { exitCode: 0, stdout: 'Showed the terminal of session worker (peek).\n', stderr: '' },
   ])
   expect([misplaced.exitCode, misplaced.stderr]).toEqual([1, 'cmod terminal: cmod terminal show takes focus, peek, tab, right, down, hide, not sideways.\n'])
+  expect([unnamed.exitCode, unnamed.stderr]).toEqual([1, expect.stringContaining('Say who does this')])
 })
 
 test.concurrent("cmod sessions export writes a session's files, read --exports reads them on another computer, and import puts the session there", async () => {

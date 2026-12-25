@@ -43,7 +43,7 @@ const cmod = async (home: string, ...args: string[]) => {
     serves.set(home, serving)
     await serving.firstLine()
   }
-  return cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, ...args)
+  return cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, ...args)
 }
 
 const json = async (home: string, ...args: string[]): Promise<Record<string, unknown>[]> => {

@@ -129,7 +129,7 @@ test.concurrent("a list made while the service restarts cmod serve still lists a
   const copy = await serviceServing(home)
   await writeFiles(home, { 'elsewhere.ts': elsewhereProgram(home), 'bin/elsewhere-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/elsewhere.ts"\n` })
   expect(await startCmod(home, 'program', 'elsewhere', '--no-wait', '--', 'elsewhere-provider').firstLine()).toBe('provided')
-  const listing = startCmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--every-project', '--json')
+  const listing = startCmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--every-project', '--json')
   await until(() => existsSync(join(home, 'elsewhere-asked')))
 
   process.kill(copy, 'SIGTERM')
@@ -201,7 +201,7 @@ test.concurrent("cmod serve takes fd 3 only from its parent's LISTEN_PID, and no
   await writeFiles(home, { 'hc-run-effect': 'printf "%s\\n" "$(env | grep -c ^LISTEN_)" "$([ -e /dev/fd/3 ] && echo open || echo closed)" > "$HOME/child-state.part" && mv "$HOME/child-state.part" "$HOME/child-state"' })
   await serviceServing(home, { hc: fakePrograms['hc'] as string, claude: backgroundClaude })
   await cmod(home, 'sessions', 'index')
-  await serveChanges(home).tell('cmod/Sessions', 'send', ['ended', { type: 'prompt', text: 'Run it again' }, { project: project(home) }])
+  await serveChanges(home).tell('cmod/Sessions', 'send', ['ended', { type: 'prompt', text: 'Run it again' }, { project: project(home), as: { account: 'app+probe' } }])
   await until(() => existsSync(join(home, 'child-state')))
 
   expect([strangerAnswer.exitCode, strangerAnswer.stderr]).toEqual([0, ''])
@@ -223,13 +223,13 @@ async function launchedOnce(home: string): Promise<number> {
   const mail = new Database(join(home, '.local/share/cmod/mail.sqlite'))
   mail.run("insert into sessions (session, isTurnOpen, at) values ('ended', 0, '2026-11-19T10:00:00.000Z')")
   mail.close()
-  const fireAll = (served: Awaited<ReturnType<typeof servedHome>>) => Promise.all([served.act('open', 'ended'), served.act('send', 'ended', { type: 'prompt', text: 'Run it again' }), served.client.request('cmod/Sessions.start', [{ id: 'ended', cwd: project(home) }])])
+  const fireAll = (served: Awaited<ReturnType<typeof servedHome>>) => Promise.all([served.act('open', 'ended'), served.act('send', 'ended', { type: 'prompt', text: 'Run it again' }), served.client.request('cmod/Sessions.start', [{ as: { account: 'app+probe' }, id: 'ended', cwd: project(home) }])])
   const first = await servedHome({}, home)
   await fireAll(first)
   await first.stopped()
   const { client, stop } = await servedHome({}, home)
 
-  await fireAll({ ...first, client, act: (action: string, session: string, input: unknown = null) => client.request(`cmod/Sessions.${action}`, [session, input, { project: project(home) }]) })
+  await fireAll({ ...first, client, act: (action: string, session: string, input: unknown = null) => client.request(`cmod/Sessions.${action}`, [session, input, { project: project(home), as: { account: 'app+probe' } }]) })
   await writeFiles(home, { '.claude/sessions/9.json': JSON.stringify({ pid: copy.pid, sessionId: 'ended', cwd: project(home), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now(), statusUpdatedAt: Date.now() }) })
   await cmod(home, 'sessions', 'wait', 'ended', '--condition', 'ready', '--timeout', '10s')
   const delivered = await serveChanges(home).listen('cmod/Sessions', { session: 'ended', part: 'mail' })
@@ -482,7 +482,7 @@ test.concurrent('a command whose request is refused after it reached cmod serve 
   const served = await servedHome({}, home)
   const env = await preloaded(home, "const ask = globalThis.fetch\nlet isRefused = false\nglobalThis.fetch = ((url, init) => {\n  if (isRefused || !String(url).endsWith('/rpc/connect')) return ask(url, init)\n  isRefused = true\n  return Promise.reject(Object.assign(new TypeError('ECONNREFUSED'), { code: 'ECONNREFUSED' }))\n}) as typeof fetch\n")
 
-  const { exitCode, stderr } = await cmodWith(home, env, 'board', 'channels')
+  const { exitCode, stderr } = await cmodWith(home, { ...env, CMOD_AS: 'app+probe' }, 'board', 'channels')
   await served.stopped()
 
   expect([exitCode, stderr]).toEqual([0, ''])
@@ -513,7 +513,7 @@ test.concurrent('a command that finds serve.sock refused waits for the next cmod
 test.concurrent('a post, a mail, and a label sent just before cmod serve exits are there once it starts again', async () => {
   const home = await servedFiles(await temporaryHome())
   const first = await servedHome({}, home)
-  const env = { CLAUDE_CODE_SESSION_ID: '' }
+  const env = { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
   const { id } = JSON.parse((await cmodWith(home, env, 'board', 'post', 'dev', 'Kept post', '--json')).stdout) as { readonly id: string }
   await cmodWith(home, env, 'board', 'label', id, 'stage=todo')
   const mail = (await first.act('send', 'older', { type: 'prompt', text: 'Kept mail' })) as { readonly id: number }
@@ -678,9 +678,9 @@ test.concurrent('a session that told cmod its profile resumes on it, starts its 
   await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
   await nextMailChange()
   await nextMailChange()
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Go', '--title', 'Child', '--parent', 'ended', '--id', child, '--cwd', project(home))
-  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Try it.', '--title', 'Copy', '--fork', 'ended', '--parent', 'none')
-  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Go', '--title', 'Child', '--parent', 'ended', '--id', child, '--cwd', project(home))
+  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Try it.', '--title', 'Copy', '--fork', 'ended', '--parent', 'none')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--running', '--every-project', '--json')
   stop()
 
   expect([started.stderr, forked.stderr]).toEqual(['', ''])
@@ -705,7 +705,7 @@ test.concurrent("a session on a profile runs on that profile's roles and agents,
   })
   const { act, stop } = await servedHome({}, home)
   await act('update', 'ended', { profile })
-  const start = (name: string, id: string) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Go', '--title', name, '--agent-type', name, '--parent', 'ended', '--id', id, '--cwd', project(home))
+  const start = (name: string, id: string) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Go', '--title', name, '--agent-type', name, '--parent', 'ended', '--id', id, '--cwd', project(home))
 
   const boss = await start('boss', '11111111-2222-4333-8444-555555555551')
   const helper = await start('helper', '11111111-2222-4333-8444-555555555552')

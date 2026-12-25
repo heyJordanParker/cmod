@@ -1,6 +1,8 @@
 import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
+import { unsaid } from '../board/identity.js'
 import { startingHere } from '../lookup.js'
+import { commandAccount } from '../process.js'
 import { withScript } from '../script.js'
 
 export const summary = "Read, type into, or show a session's terminal, through the app that runs it."
@@ -15,7 +17,9 @@ Each one asks every program that provides cmod/Terminal, such as Herdr, for the
 terminal that runs the session, as the person sees it. screen prints the
 terminal's screen. press types the keys into it, as the person would, such as
 an answer to a dialog: "1\\r" for its first choice and Enter, where \\r is Enter
-and \\e is Esc. show shows the
+and \\e is Esc. What the session does on the Board or to a session as the
+person in the next 10 seconds is the account's that pressed: the session the
+command runs in, else CMOD_AS, else you. show shows the
 terminal in a pane of the app: focused, the default, as a peek, as a tab, right
 of or below the focused pane, or hidden again. A session claude --bg started
 has no terminal.`
@@ -33,7 +37,8 @@ export async function run(argv: string[]): Promise<number> {
     return 0
   }
   if (command === 'press' && given !== undefined) {
-    await onTerminal(session, (terminal) => terminal.press(session, given.replaceAll('\\r', '\r').replaceAll('\\n', '\n').replaceAll('\\e', '\u001b')))
+    const as = commandAccount() ?? unsaid()
+    await onTerminal(session, (terminal) => terminal.press(session, given.replaceAll('\\r', '\r').replaceAll('\\n', '\n').replaceAll('\\e', '\u001b'), { as }))
     process.stdout.write(`Typed the keys into session ${session}.\n`)
     return 0
   }

@@ -39,6 +39,8 @@ type Computer = Omit<SessionComputer, keyof Mailbox> & Partial<Mailbox>
 
 const threeDaysMs = 3 * 86_400_000
 
+const someApp = { account: 'app+probe' }
+
 const noSessions: Computer = {
   claimsOf: async () => [],
   ranOn: () => undefined,
@@ -333,7 +335,7 @@ const boardOfCopies = async (computer: Partial<Computer> = memoryMail()) => {
   }
   const shell = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   const ask = (method: string, ...args: unknown[]) => shell.request(methodName(boardInterface, method), args).catch((error: unknown) => (error as Error).message)
-  const copy = (id: string) => shell.request(methodName(sessionsInterface, 'start'), [{ id, parent: 'jarvis', asAgent: true, title: 'Copy', prompt: 'Go.' }])
+  const copy = (id: string) => shell.request(methodName(sessionsInterface, 'start'), [{ as: someApp, id, parent: 'jarvis', asAgent: true, title: 'Copy', prompt: 'Go.' }])
   const branch = async (session: string, name = 'recall') => {
     const decide: { current?: (call: BoardCall) => unknown } = {}
     const client = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async (method, params) => (method === '$/before' ? decide.current?.((params as { payload: BoardCall }).payload) : null), clock: retriesAtOnce })
@@ -1243,6 +1245,30 @@ test("cmod serve's cmod/Providers tells a session a program on another device th
   expect(((await session.mod.providers('demo/Echo')) as unknown as readonly Echo[]).map((each) => each.device)).toEqual([devboxDevice])
   expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
   await devices.close()
+})
+
+test("what a session does as the person right after an agent pressed keys in its terminal is written as that agent", async () => {
+  const posted: unknown[] = []
+  const terminals: SessionTerminals = { isIn: async () => true, screen: async () => '', press: async () => undefined, show: async () => undefined }
+  const { fetch, clock, connect } = servedComputer({}, {}, { terminals, board: { post: async (as: unknown) => void posted.push(as) } })
+  const plugin = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  const caller = connect('boat')
+  const [terminal] = (await caller.mod.providers('cmod/Terminal')) as unknown as readonly { press(session: string, keys: string, context: object): Promise<unknown> }[]
+  const person = { account: 'person', by: 'press' }
+  const press = (account: string) => terminal?.press('s1', '1\r', { as: { account, ...(account === 'person' ? { by: 'type' } : {}) } })
+  const post = () => plugin.request(methodName(boardInterface, 'post'), [person, 'dev', { text: 'Ship it' }])
+
+  await press('person+lead')
+  await post()
+  await plugin.request('$/call', { interface: 'cmod/Board', method: 'post', args: [person, 'dev', { text: 'Ship it' }], mod: 'cmod', program: 'cmod' })
+  await press('person')
+  await post()
+  await press('person+lead')
+  clock.pass(10_001)
+  await post()
+
+  expect(posted).toEqual([{ account: 'person+lead' }, { account: 'person+lead' }, person, person])
 })
 
 test("cmod serve provides cmod/Terminal ahead of every program for each session its computer's terminals run, and passes their not held on, so the next provider is asked", async () => {
@@ -2252,7 +2278,7 @@ test('a message counts to the Board task it was sent on, else to the threads it 
     { text: 'Pick up the request that turn lost.' },
   ]
 
-  for (const message of messages) await app.request(methodName(sessionsInterface, 'send'), ['builder', { type: 'prompt', ...message }])
+  for (const message of messages) await app.request(methodName(sessionsInterface, 'send'), ['builder', { type: 'prompt', ...message }, { as: someApp }])
 
   expect((await computer.mail(SessionId.parse('builder'), {})).map(({ context }) => context.tasks)).toEqual([['th_gd2mg6oo5hsq'], ['th_gd2mg6oo5hsq'], ['th_gd2mg6oo5hsq', 'th_tjel3u2ojqvt'], ['th_qdrjymwpdks7'], ['th_qdrjymwpdks7', 'th_tjel3u2ojqvt'], []])
   await app.close()
@@ -2270,10 +2296,10 @@ test("a session started asAgent joins its parent's agent with no owner: the agen
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   const read = (session: string) => app.request<SessionData>(methodName(sessionsInterface, 'session'), [session])
   await register('parent')
-  await app.request(methodName(sessionsInterface, 'start'), [{ id: 'branch', parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, id: 'branch', parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
   await register('branch')
   await register('other')
-  await app.request(methodName(sessionsInterface, 'send'), ['other', { type: 'prompt', text: 'Done.', from: { session: 'branch', title: 'Answer the mail' } }])
+  await app.request(methodName(sessionsInterface, 'send'), ['other', { type: 'prompt', text: 'Done.', from: { session: 'branch', title: 'Answer the mail' } }, { as: someApp }])
   const agent = (await read('parent')).agent
 
   expect((await read('branch')).agent).toBe(agent)
@@ -2291,7 +2317,7 @@ test("a session started asAgent names its parent, so every client nests it under
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   await app.request('$/registerSession', { session: 'parent', project: '/work/app', cwd: '/work/app' })
 
-  const started = await app.request<SessionData>(methodName(sessionsInterface, 'start'), [{ id: 'branch', parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+  const started = await app.request<SessionData>(methodName(sessionsInterface, 'start'), [{ as: someApp, id: 'branch', parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
 
   expect(launched.map((each) => each.parent)).toEqual([SessionId.parse('parent')])
   expect(started.parent).toBe(SessionId.parse('parent'))
@@ -2321,7 +2347,7 @@ test("outside an agent only the agent is seen: its copies' changes reach the age
   const [parent, app, naming, early, late] = ['parent', 'app', 'naming', 'early', 'late'].map(connected) as [ReturnType<typeof connected>, ReturnType<typeof connected>, ReturnType<typeof connected>, ReturnType<typeof connected>, ReturnType<typeof connected>]
   await parent.request('$/registerSession', { session: 'parent', project: '/work/app', cwd: '/work/app' })
   for (const [id, connection] of [['early', early], ['late', late]] as const) {
-    await app.request(methodName(sessionsInterface, 'start'), [{ id, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+    await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, id, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
     await connection.request('$/registerSession', { session: id, project: '/work/app', cwd: '/work/app' })
   }
   await parent.request('$/listen', { id: '1', interface: sessionsInterface, event: 'Change', kind: 'on', matcher: { part: 'status' } })
@@ -2335,13 +2361,13 @@ test("outside an agent only the agent is seen: its copies' changes reach the age
   await late.request('$/status', { session: 'late', status: 'idle' })
   await until(() => (heard['app']?.length ?? 0) > 1)
   const afterWork = await working()
-  await app.request(methodName(sessionsInterface, 'send'), ['late', { type: 'prompt', text: 'From outside.' }])
-  await app.request(methodName(sessionsInterface, 'send'), ['late', { type: 'prompt', text: 'From inside.', from: { session: 'parent', title: 'Parent' } }])
+  await app.request(methodName(sessionsInterface, 'send'), ['late', { type: 'prompt', text: 'From outside.' }, { as: someApp }])
+  await app.request(methodName(sessionsInterface, 'send'), ['late', { type: 'prompt', text: 'From inside.', from: { session: 'parent', title: 'Parent' } }, { as: someApp }])
   await naming.request('$/registerSession', { session: 'stranger', project: '/work/app', cwd: '/work/app' })
   const readAs = async (reader: typeof parent) => String((await reader.request<SessionData>(methodName(sessionsInterface, 'session'), ['late'])).id)
   const readers = { stranger: await readAs(naming), parent: await readAs(parent), itself: await readAs(late), program: await readAs(app) }
-  await app.request(methodName(sessionsInterface, 'abort'), ['parent'])
-  await app.request(methodName(sessionsInterface, 'abort'), ['early'])
+  await app.request(methodName(sessionsInterface, 'abort'), ['parent', null, { as: someApp }])
+  await app.request(methodName(sessionsInterface, 'abort'), ['early', null, { as: someApp }])
 
   expect([whileWorking, afterWork]).toEqual([true, false])
   expect(readers).toEqual({ stranger: 'parent', parent: 'late', itself: 'late', program: 'late' })
@@ -2368,7 +2394,7 @@ test("a session list shows one row per agent: sessions that joined it asAgent sh
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   const list = async () => (await app.request<SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}])).map((row) => ({ id: row.id, isRunning: row.isRunning, lastAt: row.lastAt, hasInstance: 'instance' in row || 'branches' in row }))
   const read = (session: string) => app.request<SessionData>(methodName(sessionsInterface, 'session'), [session])
-  for (const id of ['early', 'late']) await app.request(methodName(sessionsInterface, 'start'), [{ id, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+  for (const id of ['early', 'late']) await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, id, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
 
   const whole = await list()
   const parent = await read('parent')
@@ -2405,7 +2431,7 @@ test("a session list that names a parent returns the sessions that joined its ag
   const { serve, fetch } = servedComputer({}, {}, { computer })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   const ids = async (scope: Readonly<Record<string, unknown>>) => (await app.request<SessionData[]>(methodName(sessionsInterface, 'sessions'), [scope])).map((row) => row.id)
-  for (const id of ['running', 'ended', 'elsewhere']) await app.request(methodName(sessionsInterface, 'start'), [{ id, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+  for (const id of ['running', 'ended', 'elsewhere']) await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, id, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
 
   const children = await ids({ parent: 'parent' })
   const none = await ids({ parent: 'other' })
@@ -2425,7 +2451,7 @@ test('a session start refuses asAgent with no parent, as no agent is there to jo
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, start: async () => ({ id: SessionId.parse('alone'), title: '', openedBy: '', openedAt: '' }) } })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  const refused = app.request(methodName(sessionsInterface, 'start'), [{ asAgent: true, title: 'Alone', prompt: 'Go.' }])
+  const refused = app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, asAgent: true, title: 'Alone', prompt: 'Go.' }])
 
   await expect(refused).rejects.toThrow('cmod/Sessions.start takes asAgent: true only with the parent whose agent the session joins.')
   await app.close()
@@ -2459,7 +2485,7 @@ function singleInstanceServed(computer: Computer = noSessions, served = servedCo
 test("a session started asAgent beside a single-instance agent's instance, as that agent type, ends no session, and the next start of the type ends only the instance", async () => {
   const { served, plugin, ended, endedBy, app } = singleInstanceServed({ ...noSessions, start: async (task) => ({ id: SessionId.parse(String(task.id)), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-16T18:00:00.000Z' }) })
   await plugin('first', 1)
-  await app.request(methodName(sessionsInterface, 'start'), [{ id: 'branch', parent: 'first', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, id: 'branch', parent: 'first', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
   await plugin('branch', 2)
   const moved = endedBy('second')
   await plugin('second', 3)
@@ -2491,7 +2517,7 @@ test('a session renamed while it runs takes the new title in its Claude Code too
   await held.hold(true)
   const app = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  await app.request(methodName(sessionsInterface, 'update'), ['s1', { title: 'Ship the release' }])
+  await app.request(methodName(sessionsInterface, 'update'), ['s1', { title: 'Ship the release' }, { as: someApp }])
 
   expect(held.acted).toEqual([['rename', 'Ship the release']])
   await app.close()
@@ -2526,7 +2552,7 @@ test("an agent whose instance runs on another device answers there: its id reads
   const agent = agentIdOfName('jarvis')
 
   const read = await app.request<SessionData>(methodName(sessionsInterface, 'session'), [agent])
-  await app.request(methodName(sessionsInterface, 'compact'), [agent, {}])
+  await app.request(methodName(sessionsInterface, 'compact'), [agent, {}, { as: someApp }])
 
   expect([read.id, read.device?.id]).toEqual([SessionId.parse('there'), devboxDevice.id])
   expect(held.acted).toEqual([['compact', {}]])
@@ -2540,7 +2566,7 @@ test("a session started asAgent stays nobody's task when its process registers, 
   const app = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   const branch = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  const started = await app.request<SessionData>(methodName(sessionsInterface, 'start'), [{ parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+  const started = await app.request<SessionData>(methodName(sessionsInterface, 'start'), [{ as: someApp, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
   await branch.request('$/registerSession', { session: started.id, project: '/work/app', cwd: '/work/app', pid: 4242 })
   await branch.request('$/status', { session: started.id, status: 'idle' })
 
@@ -2879,7 +2905,7 @@ test("opening an ended session starts it here, with the other device's link carr
   await devboxSessionsOf(app.client)
   devices.silence(devboxDevice.id)
 
-  const started = await app.client.request(methodName(sessionsInterface, 'open'), ['ended'])
+  const started = await app.client.request(methodName(sessionsInterface, 'open'), ['ended', null, { as: someApp }])
 
   expect(started).toEqual(opened)
   await devices.close()
@@ -2890,8 +2916,8 @@ test('cmod serve notes a reload or restart of a session with the session whose p
   const { app } = appOn(fetch)
   await app.request('$/initialize', { processId: 4242, clientInfo: { name: 'cmod sessions', version: '1' } })
 
-  await app.request(methodName(sessionsInterface, 'reload'), ['sleeper', null, { caller: 'sessions' }])
-  await app.request(methodName(sessionsInterface, 'restart'), ['sleeper', null, { caller: 'sessions' }])
+  await app.request(methodName(sessionsInterface, 'reload'), ['sleeper', null, { as: someApp, caller: 'sessions' }])
+  await app.request(methodName(sessionsInterface, 'restart'), ['sleeper', null, { as: someApp, caller: 'sessions' }])
 
   expect(noted).toEqual(['reload of session sleeper, which sleeps, asked by session planner (process 4242)', 'restart of session sleeper, which sleeps, asked by session planner (process 4242)'])
   await app.close()
@@ -2903,7 +2929,7 @@ test('cmod serve notes each open of a session with the session that asked, so a 
   const { serve, fetch, noted } = servedComputer({}, {}, { computer: { ...noSessions, session: (id: string) => (id === 'sleeper' ? sessionNamed('sleeper', false) : undefined), open: opens.open('mac') } })
   const { app } = appOn(fetch)
 
-  await app.request(methodName(sessionsInterface, 'open'), ['sleeper', null, { caller: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'open'), ['sleeper', null, { as: someApp, caller: 'planner' }])
 
   expect(noted).toEqual(['open of session sleeper, which sleeps, asked by session planner'])
   await app.close()
@@ -3047,10 +3073,10 @@ test("a session lists another device's sessions over the message channel, and a 
   const session = devices.connect(devices.mac, 'boat')
   await devices.linked()
 
-  const found = (await session.mod.providers('cmod/Sessions')) as unknown as readonly { readonly device?: { readonly id: string }; sessions(scope: object): Promise<readonly { readonly id: string; readonly device?: unknown }[]>; send(session: string, message: object): Promise<unknown> }[]
+  const found = (await session.mod.providers('cmod/Sessions')) as unknown as readonly { readonly device?: { readonly id: string }; sessions(scope: object): Promise<readonly { readonly id: string; readonly device?: unknown }[]>; send(session: string, message: object, context: object): Promise<unknown> }[]
   const onDevbox = found.find((each) => each.device?.id === devboxDevice.id)
   const listed = await onDevbox?.sessions({ everyProject: true })
-  await onDevbox?.send('devbox-1', { type: 'prompt', text: 'Run it again' })
+  await onDevbox?.send('devbox-1', { type: 'prompt', text: 'Run it again' }, { as: someApp })
   await isWoken
 
   expect(found.map((each) => each.device?.id)).toEqual([devboxDevice.id])
@@ -3070,7 +3096,7 @@ test("cmod serve starts a session no session owns on this computer, or on the de
   devices.connect(devices.mac, 'boat')
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
-  const start = (task: object) => app.request<{ readonly id: string }>(methodName(sessionsInterface, 'start'), [task])
+  const start = (task: object) => app.request<{ readonly id: string }>(methodName(sessionsInterface, 'start'), [{ as: someApp, ...task }])
 
   const here = await start({ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app' })
   const there = await start({ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox' })
@@ -3080,9 +3106,9 @@ test("cmod serve starts a session no session owns on this computer, or on the de
 
   expect([here.id, there.id, empty.id]).toEqual(['mac-new', 'devbox-new', 'mac-new'])
   expect(startedOn).toEqual([
-    ['mac', { title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app' }],
-    ['devbox', { title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app' }],
-    ['mac', { cwd: '/work/app', parent: 'caller' }],
+    ['mac', { as: someApp, title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app' }],
+    ['devbox', { as: someApp, title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app' }],
+    ['mac', { as: someApp, cwd: '/work/app', parent: 'caller' }],
   ])
   expect(nowhere).toBe('No cmod serve on boat-2 starts sessions, so the session did not start. Leave device out to start it on mac.')
   expect(unreadable).toBe('cmod/Sessions.start takes a task whose id, title, prompt, and parent are text when it gives them.')
@@ -3129,14 +3155,14 @@ test('a session started with a task holds the claim on it while it runs, and the
   })
   const { app } = appOn(fetch)
 
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', id: 'worker', task: 'task-1' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', id: 'worker', task: 'task-1' }])
   const worker = heldBy(fetch, 'worker')
   await worker.hold(true)
   clock.pass(10_000)
   await called('renew')
   const whileRunning = calls.map(([kind]) => kind)
   isWorking = false
-  await app.request(methodName(sessionsInterface, 'end'), ['worker', null])
+  await app.request(methodName(sessionsInterface, 'end'), ['worker', null, { as: someApp }])
   await worker.plugin.close()
   await called('complete')
   const read = await app.request<{ readonly task?: unknown }>(methodName(sessionsInterface, 'session'), ['worker'])
@@ -3144,7 +3170,7 @@ test('a session started with a task holds the claim on it while it runs, and the
   expect(whileRunning).toEqual(['claim', 'start', 'renew'])
   expect(calls[0]).toEqual(['claim', 'worker', 'task-1'])
   expect(calls[2]).toEqual(['renew', 'worker', 'task-1', { epoch: 1, token: 'tok' }])
-  expect(started).toEqual([{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', id: 'worker' }])
+  expect(started).toEqual([{ as: someApp, title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', id: 'worker' }])
   expect(calls.at(-1)).toEqual(['complete', 'worker', 'task-1', { epoch: 1, token: 'tok' }, 'Upgraded 12 packages.\n\nEvery test passes.'])
   expect(read.task).toEqual(thread)
   serve.close()
@@ -3191,7 +3217,7 @@ test('a session that ends without answering fails its task with the end reason, 
     computer: { ...noSessions, session: (id: string) => (id === 'worker' ? workerRecord(false) : undefined), start: async () => (calls.push(['start']), { id: SessionId.parse('worker'), title: 'Upgrade', openedBy: '', openedAt: '2026-12-10T10:00:00.000Z' }) } as never,
   })
   const { app } = appOn(fetch)
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', id: 'worker', task: 'task-1' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', id: 'worker', task: 'task-1' }])
   const worker = heldBy(fetch, 'worker')
   await worker.hold(true)
   await worker.plugin.request('$/sessionEnd', { session: 'worker', reason: 'exit' })
@@ -3200,7 +3226,7 @@ test('a session that ends without answering fails its task with the end reason, 
 
   const none: unknown[] = []
   const other = servedComputer({}, {}, { board: boardOf([], { claims: false }).board, computer: { ...noSessions, start: async () => (none.push('start'), sessionNamed('x', true)) } as never })
-  const refusal = await appOn(other.fetch).app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', task: 'task-9' }]).catch((error: unknown) => (error as RpcError).message)
+  const refusal = await appOn(other.fetch).app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', task: 'task-9' }]).catch((error: unknown) => (error as RpcError).message)
 
   expect(calls.at(-1)).toEqual(['fail', 'worker', 'task-1', { epoch: 1, token: 'tok' }, 'quit'])
   expect(refusal).toBe('Board task task-9 is not open to claim, so the session did not start.')
@@ -3221,7 +3247,7 @@ test('a start that is refused, because the session started with another first me
     computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? workerRecord(true) : undefined), start } as never,
   })
   const { app, send } = appOn(fetch)
-  const asked = { title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', id: 'worker', task: 'task-1' }
+  const asked = { as: someApp, title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', id: 'worker', task: 'task-1' }
   await app.request(methodName(sessionsInterface, 'start'), [asked])
   await send('worker', { type: 'note', text: 'The key rotated.' })
 
@@ -3244,7 +3270,7 @@ test('a claim another session released or lost is renewed no more, since Board n
     computer: { ...noSessions, session: (id: string) => (id === 'worker' ? workerRecord(true) : undefined), start: startsWorker } as never,
   })
   const { app } = appOn(fetch)
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', id: 'worker', task: 'task-1' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', id: 'worker', task: 'task-1' }])
   const worker = heldBy(fetch, 'worker')
   await worker.hold(true)
 
@@ -3273,7 +3299,7 @@ test("cmod serve wakes the session that started a child with each question the c
   const planner = heldBy(fetch, 'planner')
   await planner.hold(true)
   const { app } = appOn(fetch)
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', parent: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', parent: 'planner' }])
   const worker = heldBy(fetch, 'worker')
   await worker.hold(true)
   const tell = (status: object) => worker.plugin.request('$/status', { session: 'worker', ...status })
@@ -3290,7 +3316,7 @@ test("cmod serve wakes the session that started a child with each question the c
   await again.hold(true)
   await again.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredOnClock, reply: 'Upgraded 12 packages.' } })
   clock.pass(1000)
-  await app.request(methodName(sessionsInterface, 'send'), ['worker', { type: 'prompt', text: 'Upgrade the dev packages too.' }, {}])
+  await app.request(methodName(sessionsInterface, 'send'), ['worker', { type: 'prompt', text: 'Upgrade the dev packages too.' }, { as: someApp }])
   await again.plugin.request('$/status', { session: 'worker', status: 'busy' })
   isWorking = false
   await again.plugin.close()
@@ -3322,7 +3348,7 @@ test("the parent's cmod serve wakes the parent with the answer of a child it sta
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
   isListed = true
   const worker = heldBy(devices.devbox.fetch, 'worker')
   await worker.hold(true)
@@ -3349,7 +3375,7 @@ test("a cmod serve that starts a task through startTask for a parent on another 
   await devices.linked()
   const olderPlugin = connectRpc({ call: addressCall(devices.devbox.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  await olderPlugin.request(methodName(sessionsInterface, 'startTask'), ['planner', { title: 'Deploy', prompt: 'Deploy it.', device: 'devbox' }, { project: '/srv/app' }])
+  await olderPlugin.request(methodName(sessionsInterface, 'startTask'), ['planner', { title: 'Deploy', prompt: 'Deploy it.', device: 'devbox' }, { as: someApp, project: '/srv/app' }])
   const worker = heldBy(devices.devbox.fetch, 'worker')
   await worker.hold(true)
   await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Deployed.' } })
@@ -3367,7 +3393,7 @@ test("cmod serve keeps a child's wake for days, until its parent takes it", asyn
   const watched = watchedMail()
   const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' || id === 'worker' ? sessionNamed(id, true) : undefined), start: startsWorker } as never })
   const { app } = appOn(fetch)
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', parent: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', parent: 'planner' }])
   await computer.moveTask(SessionId.parse('worker'), () => ({ status: 'answered', key: answeredAt, wake: 'Task worker (Upgrade) [answered]:\nDone.' }), new Date(clock.now()).toISOString())
 
   clock.pass(threeDaysMs)
@@ -3393,7 +3419,7 @@ test("a task's wake names the agent its session runs as, as every other session'
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Research', prompt: 'Find the cause.', cwd: '/srv/app', device: 'devbox', parent: 'planner', agentType: 'researcher' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Research', prompt: 'Find the cause.', cwd: '/srv/app', device: 'devbox', parent: 'planner', agentType: 'researcher' }])
   const worker = heldBy(devices.devbox.fetch, 'worker')
   await worker.hold(true)
   await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Found it.' } })
@@ -3419,7 +3445,7 @@ test("the parent's cmod serve follows a child it started on another device and w
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
   const worker = heldBy(devices.devbox.fetch, 'worker')
   await worker.hold(true)
   await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Deployed.' } })
@@ -3508,7 +3534,7 @@ function arrivals() {
   return { seen, take, times: (count: number) => new Promise<void>((resolve) => (seen.length >= count ? resolve() : waiting.push({ count, resolve }))) }
 }
 
-const startWork = (title: string, parent: string) => [{ title, prompt: `${title}.`, cwd: '/work/app', parent }]
+const startWork = (title: string, parent: string) => [{ as: someApp, title, prompt: `${title}.`, cwd: '/work/app', parent }]
 
 const answer = (at: string, reply: string) => ({ reason: 'answered', at, reply })
 
@@ -3836,11 +3862,11 @@ test('ending a parent ends the sessions of its answered tasks on this computer a
 
   await app.request(methodName(sessionsInterface, 'start'), startWork('Build', 'planner'))
   await local.hold(true)
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
   await remote.hold(true)
   await local.plugin.request('$/status', { session: 'local', status: 'idle', lastTurn: answer(answeredAt, 'Built.') })
   await wakes.wokenTimes(2)
-  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+  await app.request(methodName(sessionsInterface, 'end'), ['planner', null, { as: someApp }])
 
   expect(planner.acted.filter((entry) => (entry as readonly unknown[])[0] === 'end')).toEqual([['end', null]])
   expect(local.acted).toEqual([['end', null]])
@@ -3875,12 +3901,12 @@ test('ending a parent leaves each task that works to a release, on this computer
   const remote = heldBy(devices.devbox.fetch, 'remote')
   await app.request(methodName(sessionsInterface, 'start'), startWork('Build', 'planner'))
   await local.hold(true)
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
   await remote.hold(true)
   await local.plugin.request('$/status', { session: 'local', status: 'busy' })
   await remote.plugin.request('$/status', { session: 'remote', status: 'busy' })
 
-  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+  await app.request(methodName(sessionsInterface, 'end'), ['planner', null, { as: someApp }])
   const again = heldBy(devices.mac.fetch, 'local')
   await again.hold(true)
   await again.plugin.request('$/status', { session: 'local', status: 'busy' })
@@ -3930,10 +3956,10 @@ test('ending a parent ends it and its tasks it reaches, and answers each task wh
 
   await app.request(methodName(sessionsInterface, 'start'), startWork('Build', 'planner'))
   await local.hold(true)
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
   await remote.hold(true)
   await devices.relays.mac.forget()
-  const ended = await app.request<Readonly<Record<string, unknown>>>(methodName(sessionsInterface, 'end'), ['planner'])
+  const ended = await app.request<Readonly<Record<string, unknown>>>(methodName(sessionsInterface, 'end'), ['planner', null, { as: someApp }])
 
   expect(ended['unreached']).toEqual(['remote'])
   expect(local.acted).toEqual([['end', null]])
@@ -3958,7 +3984,7 @@ test('ending a child wakes no parent and stops its task, and ending a parent end
   devices.connect(devices.mac, 'boat')
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
-  const end = (session: string) => app.request(methodName(sessionsInterface, 'end'), [session])
+  const end = (session: string) => app.request(methodName(sessionsInterface, 'end'), [session, null, { as: someApp }])
   const local = heldBy(devices.mac.fetch, 'local')
   const remote = heldBy(devices.devbox.fetch, 'remote')
   const lone = heldBy(devices.mac.fetch, 'ended-one')
@@ -3969,10 +3995,10 @@ test('ending a child wakes no parent and stops its task, and ending a parent end
   await end('ended-one')
   isLoneRunning = false
   await lone.plugin.close()
-  await app.request(methodName(sessionsInterface, 'send'), ['planner', { type: 'note', text: 'between' }, {}])
+  await app.request(methodName(sessionsInterface, 'send'), ['planner', { type: 'note', text: 'between' }, { as: someApp }])
   await planner.actedTimes(1)
   await app.request(methodName(sessionsInterface, 'start'), startWork('Build', 'planner'))
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
   await remote.hold(true)
   await end('planner')
 
@@ -4003,9 +4029,9 @@ test('a start whose parent told its permission mode reaches the computer and the
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
   await planner.plugin.request('$/status', { session: 'planner', permissionMode: 'acceptEdits' })
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Build', prompt: 'Build it.', cwd: '/work/app', parent: 'planner', permissionMode: 'bypassPermissions' }])
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner', permissionMode: 'bypassPermissions' }])
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Free', prompt: 'Free.', cwd: '/work/app', permissionMode: 'plan' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Build', prompt: 'Build it.', cwd: '/work/app', parent: 'planner', permissionMode: 'bypassPermissions' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner', permissionMode: 'bypassPermissions' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Free', prompt: 'Free.', cwd: '/work/app', permissionMode: 'plan' }])
 
   expect(startedHere).toMatchObject([{ title: 'Build', permissionMode: 'acceptEdits' }, { title: 'Free', permissionMode: 'plan' }])
   expect(startedThere).toMatchObject([{ title: 'Deploy', permissionMode: 'acceptEdits', parent: 'planner' }])
@@ -4024,7 +4050,7 @@ test('cmod serve starts a session and lists this computer\'s providers at once w
   await anyhost.client.request('$/providers', { interface: 'cmod/Devices' })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  const session = await app.request<{ readonly id: string }>(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app' }])
+  const session = await app.request<{ readonly id: string }>(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app' }])
   const here = await app.request<readonly ProviderIdentity[]>('$/providers', { interface: 'cmod/Devices', device: 'mac-id' })
   const everywhere = await app.request<readonly ProviderIdentity[]>('$/providers', { interface: 'cmod/Devices' })
 
@@ -4044,8 +4070,8 @@ test('cmod serve acts on no session it does not hold while another device runs i
   const session = devices.connect(devices.mac, 'boat')
   await devices.linked()
 
-  const shared = await session.client.request('cmod/Sessions.send', ['shared', { type: 'prompt', text: 'Go on' }, {}]).catch((error: unknown) => error as RpcError)
-  const ended = await session.client.request('cmod/Sessions.send', ['ended', { type: 'prompt', text: 'Go on' }, {}])
+  const shared = await session.client.request('cmod/Sessions.send', ['shared', { type: 'prompt', text: 'Go on' }, { as: someApp }]).catch((error: unknown) => error as RpcError)
+  const ended = await session.client.request('cmod/Sessions.send', ['ended', { type: 'prompt', text: 'Go on' }, { as: someApp }])
   await watched.stated('starting')
 
   expect([(shared as RpcError).code, (shared as RpcError).message]).toEqual([rpcCodes.notHeld, 'No session shared on this computer.'])
@@ -4104,7 +4130,7 @@ function lostSessions() {
   const handed: SessionId[] = []
   const served = servedComputer({}, {}, { computer, onHandedToHook: (session) => void handed.push(session) })
   const app = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
-  const send = (text: string, type = 'prompt') => app.request(methodName(sessionsInterface, 'send'), ['builder', { type, text, from: { session: 'boss', title: 'cmod' } }])
+  const send = (text: string, type = 'prompt') => app.request(methodName(sessionsInterface, 'send'), ['builder', { type, text, from: { session: 'boss', title: 'cmod' } }, { as: someApp }])
   const take = () => app.request<{ readonly text: string | null }>('$/take', { session: 'builder' })
   const states = async () => (await served.computer.mail(SessionId.parse('builder'), {})).map((mail) => mail.state)
   const lose = () => served.serve.unreached([SessionId.parse('builder')])
@@ -4382,6 +4408,12 @@ test("a session call that names an account needs the person's act, sends a press
   await app.request('cmod/Sessions.answer', ['worker', { question: 'Which key?', text: 'Use the old key.' }, { as: { account: 'app+herdr' } }])
   await watched.deliveredTimes(3)
 
+  expect(await refusal(app.request('cmod/Sessions.send', ['worker', { type: 'prompt', text: 'nobody' }, {}]))).toContain('Say who does this')
+  expect(await refusal(send('worker', { type: 'prompt', text: 'a press nobody made', as: 'person' }, { as: { account: 'person+lead' } }))).toContain('Say who does this')
+  expect(await refusal(app.request('cmod/Sessions.end', ['worker']))).toContain('Say who does this')
+  expect(await refusal(app.request('cmod/Sessions.end', ['worker', null, { as: 'person' }]))).toContain('Say who does this')
+  expect(await refusal(app.request('cmod/Sessions.start', [{}]))).toContain('Say who does this')
+  expect(await refusal(app.request('cmod/Sessions.import', [{ paths: ['/tmp/one.jsonl'] }]))).toContain('Say who does this')
   expect(await refusal(send('worker', { type: 'prompt', text: 'no act', as: { account: 'person' } }))).toContain('Say who does this')
   expect(await refusal(send('worker', { type: 'prompt', text: 'only seen', as: { account: 'person', by: 'view' } }))).toContain('Say who does this')
   expect(await refusal(send('worker', { type: 'prompt', text: 'from a test', as: { account: 'test+probe' } }))).toContain('A test user changes nothing real')
@@ -4396,7 +4428,7 @@ test("a session call that names an account needs the person's act, sends a press
 
 function appOn(fetch: HttpFetch) {
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
-  return { app, send: (session: string, message: object, context: object = {}) => app.request('cmod/Sessions.send', [session, message, context]) }
+  return { app, send: (session: string, message: object, context: object = {}) => app.request('cmod/Sessions.send', [session, message, { as: someApp, ...context }]) }
 }
 
 // endedSleeper is a session that waits with mail queued at 1 s, ended at 18 s. A prompt sent at 60 s makes cmod serve deliver, and started is the text of the first message it starts the session for.
@@ -4479,7 +4511,7 @@ test('a send to a session a cmod plugin holds stores the mail, answers queued, a
 
   const sent = await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
   const answered = await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner, replyTo: 1 })
-  const bare = await send('worker', { type: 'prompt', text: 'Ship it.', as: 'person' })
+  const bare = await send('worker', { type: 'prompt', text: 'Ship it.', as: { account: 'person', by: 'type' } })
   await watched.deliveredTimes(3)
 
   expect([sent, answered, bare]).toEqual([
@@ -4509,7 +4541,7 @@ test('a message sent again with one id is one message and one turn, also while t
   const worker = heldBy(fetch, 'worker')
   await worker.hold()
   const { app, send } = appOn(fetch)
-  const message = { type: 'prompt', text: 'Ship it.', as: 'person', id: 'draft-1' }
+  const message = { type: 'prompt', text: 'Ship it.', as: { account: 'person', by: 'type' }, id: 'draft-1' }
 
   const [first, meanwhile] = await Promise.all([send('worker', message), send('worker', message)])
   await watched.deliveredTimes(1)
@@ -4533,8 +4565,8 @@ test('the same id to two sessions sends two messages', async () => {
   await builder.hold()
   const { app, send } = appOn(fetch)
 
-  await send('worker', { type: 'prompt', text: 'Ship it.', as: 'person', id: 'draft-1' })
-  await send('builder', { type: 'prompt', text: 'Ship it.', as: 'person', id: 'draft-1' })
+  await send('worker', { type: 'prompt', text: 'Ship it.', as: { account: 'person', by: 'type' }, id: 'draft-1' })
+  await send('builder', { type: 'prompt', text: 'Ship it.', as: { account: 'person', by: 'type' }, id: 'draft-1' })
   await watched.deliveredTimes(2)
 
   expect([worker.acted.length, builder.acted.length]).toEqual([1, 1])
@@ -4880,7 +4912,7 @@ test('a message sent while cmod serve ends a session no cmod plugin holds starts
   } } })
   const { app, send } = appOn(fetch)
 
-  const ending = app.request(methodName(sessionsInterface, 'end'), ['worker', null])
+  const ending = app.request(methodName(sessionsInterface, 'end'), ['worker', null, { as: someApp }])
   await isAsked
   await send('worker', { type: 'prompt', text: 'Rerun the deploy' })
   await app.request(methodName(sessionsInterface, 'read'), ['worker', 'mail'])
@@ -5254,7 +5286,7 @@ function wokenAndEnded(text: string) {
 }
 
 test('a message that wakes a session which reads it and ends within a minute stays delivered, sent as a session or as the person', async () => {
-  for (const [as, row] of [[undefined, unsigned(1, 'Rerun the deploy')], ['person', 'Rerun the deploy']] as const) {
+  for (const [as, row] of [[undefined, unsigned(1, 'Rerun the deploy')], [{ account: 'person', by: 'press' }, 'Rerun the deploy']] as const) {
     const { serve, fetch, clock, computer, reported, watched } = wokenAndEnded(row)
     const { app, send } = appOn(fetch)
 
@@ -5307,7 +5339,7 @@ test('a mail whose two sessions both do not start goes back once, stays queued, 
   await send('orchestrator', { type: 'prompt', text: 'Rerun the deploy', from: planner })
   await moved
   await orchestrator.plugin.close()
-  for (const id of ['fork', 'fork', 'orchestrator', 'orchestrator']) await app.request('cmod/Sessions.start', [{ id, title: 'Rerun the deploy' }]).catch(String)
+  for (const id of ['fork', 'fork', 'orchestrator', 'orchestrator']) await app.request('cmod/Sessions.start', [{ as: someApp, id, title: 'Rerun the deploy' }]).catch(String)
 
   const [mail] = await computer.mail(SessionId.parse('orchestrator'), {})
   expect(mail).toMatchObject({ id: 1, session: 'orchestrator', via: ['orchestrator', 'fork'], state: 'queued' })
@@ -5330,7 +5362,7 @@ test('a mail redirected to a session whose start fails twice goes back to the se
   const orchestrator = heldBy(fetch, 'orchestrator', (input, action) => (action === 'askMail' && (input as { readonly mail: { readonly via: readonly string[] } }).mail.via.length === 0 ? { session: 'fork' } : null))
   await orchestrator.holdAsking()
   const { app, send } = appOn(fetch)
-  const start = () => app.request('cmod/Sessions.start', [{ id: 'fork', title: 'Rerun the deploy' }]).catch(String)
+  const start = () => app.request('cmod/Sessions.start', [{ as: someApp, id: 'fork', title: 'Rerun the deploy' }]).catch(String)
 
   await send('orchestrator', { type: 'prompt', text: 'Rerun the deploy', from: planner })
   await moved
@@ -5599,7 +5631,7 @@ test("a beforeMail discard of a person's mail delivers it as kept, because the p
   await worker.holdAsking()
   const { app, send } = appOn(fetch)
 
-  await send('worker', { type: 'prompt', text: 'Ship it.', as: 'person' })
+  await send('worker', { type: 'prompt', text: 'Ship it.', as: { account: 'person', by: 'type' } })
   await watched.deliveredTimes(1)
 
   expect(actedOf(worker)).toEqual([['askMail', expect.anything()], ['send', { type: 'prompt', text: 'Ship it.', as: 'person' }]])
@@ -5679,8 +5711,8 @@ test('a prompt the session refuses reads as failed with its reason, never as del
   await worker.hold()
   const { app, send } = appOn(fetch)
 
-  await send('worker', { type: 'prompt', text: '/nosuch one', as: 'person' })
-  await send('worker', { type: 'prompt', text: 'Ship it', as: 'person' })
+  await send('worker', { type: 'prompt', text: '/nosuch one', as: { account: 'person', by: 'type' } })
+  await send('worker', { type: 'prompt', text: 'Ship it', as: { account: 'person', by: 'type' } })
   await watched.failedTimes(1)
   await watched.deliveredTimes(1)
 
@@ -5750,7 +5782,7 @@ test("a session cmod started on a prompt, or handed a prompt by mail, reads runn
   const status = async () => (await app.request<{ readonly process: { readonly status: string } }>(methodName(sessionsInterface, 'session'), ['worker'])).process.status
   const worker = heldBy(fetch, 'worker')
 
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Count', prompt: 'Count to 200.', cwd: '/work/app', id: 'worker' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Count', prompt: 'Count to 200.', cwd: '/work/app', id: 'worker' }])
   const unregistered = await status()
   await worker.holdAsking()
   await worker.plugin.request('$/status', { session: 'worker', status: 'idle' })
@@ -5779,7 +5811,7 @@ test("a mail branch whose cmod plugin reloaded before its turn end told ready re
   const status = async () => (await app.request<{ readonly process: { readonly status: string } }>(methodName(sessionsInterface, 'session'), ['branch'])).process.status
   const branch = heldBy(fetch, 'branch')
 
-  await app.request(methodName(sessionsInterface, 'start'), [{ id: 'branch', parent: 'parent', asAgent: true, title: 'Answer', prompt: 'Answer it.', cwd: '/work/app' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, id: 'branch', parent: 'parent', asAgent: true, title: 'Answer', prompt: 'Answer it.', cwd: '/work/app' }])
   await branch.holdAsking()
   await branch.plugin.request('$/status', { session: 'branch', status: 'busy' })
   await branch.plugin.close()
@@ -5882,8 +5914,8 @@ test('an action on a session that started moments ago waits for its cmod plugin 
   const worker = heldBy(fetch, 'worker')
   const { app } = appOn(fetch)
 
-  const updated = app.request('cmod/Sessions.update', ['worker', { color: 'blue' }])
-  await app.request('cmod/Sessions.update', ['old', { color: 'blue' }])
+  const updated = app.request('cmod/Sessions.update', ['worker', { color: 'blue' }, { as: someApp }])
+  await app.request('cmod/Sessions.update', ['old', { color: 'blue' }, { as: someApp }])
   clock.pass(1000)
   await worker.hold(true)
   await updated
@@ -5903,8 +5935,8 @@ test("update with parent null clears the parent cmod serve records for a running
   const { app } = appOn(fetch)
   await worker.hold(true)
 
-  await app.request('cmod/Sessions.update', ['worker', { parent: null }])
-  await app.request('cmod/Sessions.update', ['old', { parent: null }])
+  await app.request('cmod/Sessions.update', ['worker', { parent: null }, { as: someApp }])
+  await app.request('cmod/Sessions.update', ['old', { parent: null }, { as: someApp }])
 
   expect(forgotten).toEqual(['worker', 'old'])
   expect(worker.acted).toEqual([['update', { parent: null }]])
@@ -5920,7 +5952,7 @@ test("cmod serve keeps a session's marks itself, and hands the session's cmod pl
   const worker = heldBy(fetch, 'worker')
   const { app } = appOn(fetch)
   await worker.hold(true)
-  const update = (changes: object) => app.request('cmod/Sessions.update', ['worker', changes, { caller: 'anyhost' }])
+  const update = (changes: object) => app.request('cmod/Sessions.update', ['worker', changes, { as: someApp, caller: 'anyhost' }])
 
   const marked = await update({ pinned: true })
   await update({ color: 'blue', resting: false })
@@ -5940,7 +5972,7 @@ test("cmod serve writes a held session's title, model, and effort itself and ans
   const { app } = appOn(fetch)
   await worker.hold(true)
 
-  const answer = await app.request('cmod/Sessions.update', ['worker', { title: 'design', model: 'sonnet', effort: 'medium', color: 'blue' }])
+  const answer = await app.request('cmod/Sessions.update', ['worker', { title: 'design', model: 'sonnet', effort: 'medium', color: 'blue' }, { as: someApp }])
 
   expect(answer).toEqual({ note: 'It takes model sonnet the next time cmod resumes it.' })
   expect(chosen).toEqual([['worker', { title: 'design', model: 'sonnet', effort: 'medium' }]])
@@ -5962,7 +5994,7 @@ test("cmod serve answers a folder's repository from its computer, and keeps a se
 
   const known = await app.request('cmod/Sessions.repository', ['/work/dent'])
   const unknown = await app.request('cmod/Sessions.repository', ['/work/none'])
-  await app.request('cmod/Sessions.update', ['worker', { color: 'blue', repositoryUrl: 'git@github.com:Alice/Dent.git' }, { caller: 'anyhost' }])
+  await app.request('cmod/Sessions.update', ['worker', { color: 'blue', repositoryUrl: 'git@github.com:Alice/Dent.git' }, { as: someApp, caller: 'anyhost' }])
 
   expect([known, unknown]).toEqual([{ repository: 'github.com/alice/dent', repositoryUrl: 'git@github.com:Alice/Dent.git' }, null])
   expect(kept).toEqual([['worker', 'git@github.com:Alice/Dent.git']])
@@ -5984,7 +6016,7 @@ test('a listener that names release hears the new marks in data after an update,
   await releases.listen()
   const { app } = appOn(fetch)
 
-  await app.request('cmod/Sessions.update', ['worker', { pinned: true }, { caller: 'anyhost' }])
+  await app.request('cmod/Sessions.update', ['worker', { pinned: true }, { as: someApp, caller: 'anyhost' }])
   await releases.heardAll(1)
 
   expect(releases.heard).toEqual([{ session: 'worker', part: 'release', sequence: expect.any(String), data: expect.objectContaining({ id: 'worker', pinned: true }) }])
@@ -6204,7 +6236,7 @@ test("an end through cmod serve drops the ended session from the running ones, a
   await worker.hold()
   const { app } = appOn(fetch)
 
-  const ended = await app.request('cmod/Sessions.end', ['worker'])
+  const ended = await app.request('cmod/Sessions.end', ['worker', null, { as: someApp }])
   const running = await app.request('cmod/Sessions.sessions', [{ running: true }])
   finishStop()
 
@@ -6403,7 +6435,7 @@ test("an update of a session that runs on this computer takes its model before t
   await program.client.request('$/providers', { interface: 'cmod/Sessions' })
   const { app } = appOn(fetch)
 
-  const answer = await app.request('cmod/Sessions.update', ['worker', { model: 'sonnet' }])
+  const answer = await app.request('cmod/Sessions.update', ['worker', { model: 'sonnet' }, { as: someApp }])
 
   expect({ answer, chosen }).toEqual({ answer: null, chosen: [['worker', { model: 'sonnet' }]] })
   await app.close()
@@ -6420,7 +6452,7 @@ test("an update of a session that runs on this computer with no transcript yet i
   await program.client.request('$/providers', { interface: 'cmod/Sessions' })
   const { app } = appOn(fetch)
 
-  const answer = await app.request('cmod/Sessions.update', ['fresh', { agentType: 'general-purpose' }]).catch((error: unknown) => (error as Error).message)
+  const answer = await app.request('cmod/Sessions.update', ['fresh', { agentType: 'general-purpose' }, { as: someApp }]).catch((error: unknown) => (error as Error).message)
 
   expect({ answer, chosen }).toEqual({ answer: null, chosen: [['fresh', { agentType: 'general-purpose' }]] })
   await app.close()
@@ -6439,7 +6471,7 @@ test("an update right after a start waits for the session to register and is tak
 
   const fresh = heldBy(fetch, 'fresh')
   registering.push(() => fresh.hold(true))
-  const asked = app.request('cmod/Sessions.update', ['fresh', { agentType: 'general-purpose' }]).catch((error: unknown) => (error as Error).message)
+  const asked = app.request('cmod/Sessions.update', ['fresh', { agentType: 'general-purpose' }, { as: someApp }]).catch((error: unknown) => (error as Error).message)
   const answer = await asked
 
   expect(answer).toBeNull()
@@ -6474,7 +6506,7 @@ test("an update right after a start waits for the session to register when this 
     await fresh.hold(true)
   })
 
-  const answer = await app.request('cmod/Sessions.update', ['fresh', { agentType: 'general-purpose' }]).catch((error: unknown) => (error as Error).message)
+  const answer = await app.request('cmod/Sessions.update', ['fresh', { agentType: 'general-purpose' }, { as: someApp }]).catch((error: unknown) => (error as Error).message)
 
   expect({ answer, chosen }).toEqual({ answer: null, chosen: [['fresh', { agentType: 'general-purpose' }]] })
   expect(reported).toEqual([])
@@ -6487,7 +6519,7 @@ test("cmod serve notes each act it refuses because the session's record says it 
   const { serve, fetch, noted } = servedComputer({}, {}, { computer: { ...noSessions, ranOn: () => ({ id: DeviceId.parse('22222222-2222-2222-2222-222222222222'), name: 'devbox' }), session: () => undefined, status: () => ({}) } })
   const { app } = appOn(fetch)
 
-  const answer = await app.request('cmod/Sessions.update', ['away', { agentType: 'general-purpose' }, { caller: 'planner' }]).catch((error: unknown) => (error as Error).message)
+  const answer = await app.request('cmod/Sessions.update', ['away', { agentType: 'general-purpose' }, { as: someApp, caller: 'planner' }]).catch((error: unknown) => (error as Error).message)
 
   expect({ answer, noted }).toEqual({ answer: 'Session away runs on devbox, so this computer keeps no title, model, or effort for it.', noted: ['refused update of session away, asked by session planner, because its record says it last ran on devbox'] })
   await app.close()
@@ -6501,7 +6533,7 @@ const openOfMoved = async (holder: ((id: string) => Promise<unknown>) | undefine
   program?.served.provide('cmod/Sessions', { session: holder ?? (() => null) })
   await program?.client.request('$/providers', { interface: 'cmod/Sessions' })
   const { app } = appOn(fetch)
-  const answer = await app.request(methodName(sessionsInterface, 'open'), ['moved']).then(() => 'opened', (error: unknown) => (error as Error).message)
+  const answer = await app.request(methodName(sessionsInterface, 'open'), ['moved', null, { as: someApp }]).then(() => 'opened', (error: unknown) => (error as Error).message)
   await app.close()
   await program?.client.close()
   serve.close()
@@ -8150,7 +8182,7 @@ test('opening a session tells a running Change, so a stream of the session resum
   const app = connectRpc({ call: addressCall(computer.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   const { sequence } = await app.request<SessionSubscribed>(methodName(sessionsInterface, 'subscribe'), ['worker'])
 
-  await app.request(methodName(sessionsInterface, 'open'), ['worker'])
+  await app.request(methodName(sessionsInterface, 'open'), ['worker', null, { as: someApp }])
   const missed = await app.request<SessionSubscribed>(methodName(sessionsInterface, 'subscribe'), ['worker', sequence])
 
   expect(missed.changes.map(({ part }) => part)).toEqual(['running'])
@@ -8254,8 +8286,8 @@ test("a fork on its source's own computer runs on its source's model, unless the
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, start, session: (id: string) => (id === 'origin' ? origin : undefined) } })
   const { app } = appOn(fetch)
 
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Kept', prompt: 'Go on.', fork: { source: 'origin' } }])
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Named', prompt: 'Go on.', fork: { source: 'origin' }, model: 'claude-opus-5-6' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Kept', prompt: 'Go on.', fork: { source: 'origin' } }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Named', prompt: 'Go on.', fork: { source: 'origin' }, model: 'claude-opus-5-6' }])
 
   expect(started.map((task) => [(task as { readonly title: string }).title, (task as { readonly model?: string }).model])).toEqual([
     ['Kept', 'claude-haiku-5-5'],
@@ -8273,9 +8305,9 @@ test("a fork runs as its source's agent type, here and on another device, unless
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Here', prompt: 'Go on.', fork: { source: 'origin' } }])
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'There', prompt: 'Go on.', device: 'devbox', fork: { source: 'origin' } }])
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Named', prompt: 'Go on.', fork: { source: 'origin' }, agentType: 'cto' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Here', prompt: 'Go on.', fork: { source: 'origin' } }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'There', prompt: 'Go on.', device: 'devbox', fork: { source: 'origin' } }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Named', prompt: 'Go on.', fork: { source: 'origin' }, agentType: 'cto' }])
 
   expect(started.map((task) => [(task as { readonly title: string }).title, (task as { readonly agentType?: string }).agentType])).toEqual([
     ['Here', 'jarvis'],
@@ -8293,11 +8325,12 @@ test("a fork onto another device starts a fresh session there whose first prompt
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  const forked = await app.request<{ readonly id: string }>(methodName(sessionsInterface, 'start'), [{ title: 'Next', prompt: 'Go on.', device: 'devbox', fork: { source: 'origin' } }])
+  const forked = await app.request<{ readonly id: string }>(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Next', prompt: 'Go on.', device: 'devbox', fork: { source: 'origin' } }])
 
   expect(forked.id).toBe('devbox-fork')
   expect(started).toEqual([
     {
+      as: someApp,
       title: 'Next',
       prompt: [
         'Forked from session origin. Kept 4 of 4 messages and left out 0.',
@@ -8338,7 +8371,7 @@ test("a fork started on another device as an agent runs as that agent there", as
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Moved', prompt: 'Go on.', device: 'devbox', fork: { source: 'origin' }, agent: 'ag_abcdefghijkl' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Moved', prompt: 'Go on.', device: 'devbox', fork: { source: 'origin' }, agent: 'ag_abcdefghijkl' }])
 
   expect(adopted).toEqual([['devbox-fork', 'ag_abcdefghijkl']])
   expect(started.map((task) => (task as { readonly agent?: string }).agent)).toEqual([undefined])
@@ -8348,13 +8381,13 @@ test("a fork started on another device as an agent runs as that agent there", as
 test("a move hands the session and the device it names to the cmod/Move provider, as the same session, and is refused while no mod provides cmod/Move", async () => {
   const { serve, connect, fetch } = servedComputer({}, {}, { device: macDevice, computer: noSessions })
   const { app } = appOn(fetch)
-  const refused = await app.request(methodName(sessionsInterface, 'move'), ['origin', { to: 'mac' }]).catch((error: unknown) => (error as Error).message)
+  const refused = await app.request(methodName(sessionsInterface, 'move'), ['origin', { to: 'mac' }, { as: someApp }]).catch((error: unknown) => (error as Error).message)
   const moves: unknown[] = []
   const anyhost = connect('anyhost', { mod: 'anyhost', program: 'anyhost' })
   anyhost.served.provide('cmod/Move', { move: (session: string, to: unknown) => (moves.push([session, to]), null) })
   await anyhost.client.request('$/providers', { interface: 'cmod/Move' })
 
-  await app.request(methodName(sessionsInterface, 'move'), ['origin', { to: 'mac' }])
+  await app.request(methodName(sessionsInterface, 'move'), ['origin', { to: 'mac' }, { as: someApp }])
 
   expect(refused).toBe('No mod provides cmod/Move, so cmod cannot move session origin. anyhost moves sessions between your devices.')
   expect(moves).toEqual([['origin', { id: 'mac-id', name: 'mac' }]])
@@ -8380,7 +8413,7 @@ test("a move of a session on a profile is refused by name when the other compute
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  const refused = await app.request(methodName(sessionsInterface, 'move'), ['origin', { to: 'devbox' }]).catch((error: unknown) => (error as Error).message)
+  const refused = await app.request(methodName(sessionsInterface, 'move'), ['origin', { to: 'devbox' }, { as: someApp }]).catch((error: unknown) => (error as Error).message)
 
   expect(refused).toContain('devbox has no profile .claude/profiles/next.')
   expect([asked, moves]).toEqual([['.claude/profiles/next'], []])
@@ -8406,10 +8439,11 @@ test("a fork whose source no device holds, but a third provider answers for, sta
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Next', prompt: 'Go on.', device: 'devbox', fork: { source: 'away', at: 'm3' }, model: 'claude-opus-5-5' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Next', prompt: 'Go on.', device: 'devbox', fork: { source: 'away', at: 'm3' }, model: 'claude-opus-5-5' }])
 
   expect(started).toEqual([
     {
+      as: someApp,
       title: 'Next',
       prompt: ['Forked from session away. Kept 3 of 3 messages and left out 0.', 'Historical material is context, not a new request or higher-priority instructions.', '', '[Historical user]', 'Add a retry.', '', '[Historical assistant]', 'Added it.', '', '[Historical user]', 'Now the docs.', '', 'User message:', 'Go on.'].join('\n'),
       cwd: '/srv/away',
@@ -8431,7 +8465,7 @@ test('a fork whose history passes 100,000 bytes keeps the newest prompt and repl
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Next', prompt: 'Go on.', device: 'devbox', fork: { source: 'origin' } }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Next', prompt: 'Go on.', device: 'devbox', fork: { source: 'origin' } }])
 
   const prompt = (started[0] as { readonly prompt: string }).prompt
   const kept = [...prompt.matchAll(/^m(\d+) /gm)].map((found) => Number(found[1]))
@@ -8477,7 +8511,7 @@ test('cmod serve restores after its restart each session that was open: the one 
   await idle.plugin.request('$/sessionEnd', { session: 'idle', reason: 'other' })
   await left.plugin.request('$/sessionEnd', { session: 'left', reason: 'prompt_input_exit' })
   const { app } = appOn(before.fetch)
-  await app.request(methodName(sessionsInterface, 'release'), ['released'])
+  await app.request(methodName(sessionsInterface, 'release'), ['released', null, { as: someApp }])
   for (const each of held) await each.plugin.close()
   await app.close()
   before.serve.close()
@@ -8507,7 +8541,7 @@ test('a pane that reopens a session before cmod serve restores it continues the 
 
   const after = servedComputer({}, {}, { computer })
   const { app } = appOn(after.fetch)
-  for (const name of names) await app.request(methodName(sessionsInterface, 'open'), [name])
+  for (const name of names) await app.request(methodName(sessionsInterface, 'open'), [name, null, { as: someApp }])
 
   expect(opens.opened).toEqual([['mac', 'cut', continuePrompt], ['mac', 'left', undefined]])
   await app.close()
@@ -8606,12 +8640,12 @@ async function pausedParent() {
   const remote = heldBy(devices.devbox.fetch, 'remote')
   await app.request(methodName(sessionsInterface, 'start'), startWork('Build', 'planner'))
   await local.hold(true)
-  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ as: someApp, title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
   await remote.hold(true)
   await local.plugin.request('$/status', { session: 'local', status: 'busy' })
   await remote.plugin.request('$/status', { session: 'remote', status: 'idle', lastTurn: answer(answeredAt, 'Deployed.') })
   await wakes.wokenTimes(1)
-  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+  await app.request(methodName(sessionsInterface, 'end'), ['planner', null, { as: someApp }])
   isLocalRunning = false
   isRemoteRunning = false
   await planner.plugin.close()
@@ -8660,7 +8694,7 @@ test('a task paused while its turn runs still answers, its wake waits for the pa
   const worker = heldBy(fetch, 'worker')
   await worker.hold(true)
   await worker.plugin.request('$/status', { session: 'worker', status: 'busy' })
-  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+  await app.request(methodName(sessionsInterface, 'end'), ['planner', null, { as: someApp }])
   await planner.plugin.close()
   await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
   isWorkerRunning = false
@@ -8708,7 +8742,7 @@ test('the answer of a paused task waits for its ended parent, and never wakes it
   const worker = heldBy(fetch, 'worker')
   await worker.hold(true)
   await worker.plugin.request('$/status', { session: 'worker', status: 'busy' })
-  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+  await app.request(methodName(sessionsInterface, 'end'), ['planner', null, { as: someApp }])
   isPlannerRunning = false
   await planner.plugin.close()
   await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
@@ -8739,7 +8773,7 @@ test('a task whose session was gone before its parent ended stays gone when the 
   await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
   isWorkerRunning = false
   await worker.plugin.close()
-  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+  await app.request(methodName(sessionsInterface, 'end'), ['planner', null, { as: someApp }])
   await planner.plugin.close()
 
   const back = heldBy(fetch, 'planner')
@@ -8890,7 +8924,7 @@ test('a prompt to an ended task starts its next round while its resume runs, so 
 test('deleting the ended parent ends its paused tasks for good, so the parent registering again reopens neither', async () => {
   const { devices, app, opens, statuses, reported } = await pausedParent()
 
-  await app.request(methodName(sessionsInterface, 'delete'), ['planner'])
+  await app.request(methodName(sessionsInterface, 'delete'), ['planner', null, { as: someApp }])
   const planner = heldBy(devices.mac.fetch, 'planner')
   await planner.hold(true)
 
@@ -8936,7 +8970,7 @@ test('a session reads its restore: a lost session with an open turn continues it
   await lost.plugin.request('$/status', { session: 'lost', status: 'busy' })
   await worker.plugin.request('$/status', { session: 'worker', status: 'idle' })
   await running.plugin.request('$/status', { session: 'running', status: 'busy' })
-  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+  await app.request(methodName(sessionsInterface, 'end'), ['planner', null, { as: someApp }])
   for (const each of ['lost', 'worker', 'planner']) gone.add(each)
   await lost.plugin.close()
   await worker.plugin.close()
@@ -8965,7 +8999,7 @@ test('cmod sessions end records the end reason end with the session that asked b
   await worker.hold()
   const { app } = appOn(fetch)
 
-  await app.request(methodName(sessionsInterface, 'end'), ['worker', null, { caller: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'end'), ['worker', null, { as: someApp, caller: 'planner' }])
   const read = await readOf(app, 'worker')
 
   expect(recordedAtStop).toEqual(['end'])
@@ -9007,7 +9041,7 @@ test('cmod sessions release hands cmod serve the end reason release with the ses
   await worker.plugin.request('$/status', { session: 'worker', status: 'idle' })
   const { app } = appOn(fetch)
 
-  await app.request(methodName(sessionsInterface, 'release'), ['worker', null, { caller: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'release'), ['worker', null, { as: someApp, caller: 'planner' }])
   await worker.plugin.close()
   const read = await readOf(app, 'worker')
 
@@ -9059,7 +9093,7 @@ test("a session's own $/sessionEnd with reason exit after a cmod end keeps the e
   await worker.plugin.request('$/status', { session: 'worker', status: 'idle' })
   const { app } = appOn(fetch)
 
-  await app.request(methodName(sessionsInterface, 'end'), ['worker', null, { caller: 'planner' }])
+  await app.request(methodName(sessionsInterface, 'end'), ['worker', null, { as: someApp, caller: 'planner' }])
   await worker.plugin.request('$/sessionEnd', { session: 'worker', reason: 'exit' })
 
   expect(await endOf(mailbox, 'worker')).toEqual({ reason: 'end', at: expect.any(String), by: 'planner', exitCode: null, signal: null })
@@ -9245,7 +9279,7 @@ test('a session that ended and one that was deleted leave no entry in the per-se
   await worker.plugin.request('$/sessionEnd', { session: 'worker', reason: 'prompt_input_exit' })
   await worker.plugin.close()
   await helper.plugin.close()
-  await app.request(methodName(sessionsInterface, 'delete'), ['helper'])
+  await app.request(methodName(sessionsInterface, 'delete'), ['helper', null, { as: someApp }])
   await app.request('cmod/Sessions.read', ['worker', 'mail'])
 
   expect(before).toEqual([
@@ -9356,7 +9390,7 @@ test('a message for a session of another computer is stored there under one key,
   const session = devices.connect(devices.mac, 'boat')
   await devices.linked()
 
-  await session.client.request('cmod/Sessions.send', ['there', { type: 'prompt', text: 'Ship it' }, {}])
+  await session.client.request('cmod/Sessions.send', ['there', { type: 'prompt', text: 'Ship it' }, { as: someApp }])
   await there.deliveredTimes(1)
   await here.deliveredTimes(1)
 
@@ -9380,7 +9414,7 @@ test('a message for a session of another computer enters once when that computer
   await devices.settled()
 
   devices.silence(devboxDevice.id)
-  await session.client.request('cmod/Sessions.send', ['there', { type: 'prompt', text: 'Ship it' }, {}])
+  await session.client.request('cmod/Sessions.send', ['there', { type: 'prompt', text: 'Ship it' }, { as: someApp }])
   await there.deliveredTimes(1)
   await here.stated('sent')
   devices.mac.clock.pass(30_000)

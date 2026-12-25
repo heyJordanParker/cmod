@@ -8,7 +8,7 @@ import { cmod, cmodWith, deleteTemporaryHomes, fakeHarness, fakeSession, spawnin
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
 
-const outside = { CLAUDE_CODE_SESSION_ID: '' }
+const outside = { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
 
 const recordOf = (home: string, session: string, pid: number) => JSON.stringify({ pid, sessionId: session, cwd: join(home, 'work'), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now() - 5_000, statusUpdatedAt: Date.now() })
 
@@ -71,7 +71,7 @@ const attached = async (home: string) => (await readFile(join(home, 'hc-attached
 test.concurrent('cmod sessions attach on a session whose process runs in a terminal runs hc attach on that terminal', async () => {
   const home = await fakeRunningInTerminal()
 
-  const attaching = await cmod(home, 'sessions', 'attach', 'owned')
+  const attaching = await cmodWith(home, outside, 'sessions', 'attach', 'owned')
 
   expect(attaching.stderr).toBe('')
   expect(await attached(home)).toEqual(['t7'])
@@ -80,7 +80,7 @@ test.concurrent('cmod sessions attach on a session whose process runs in a termi
 test.concurrent('cmod sessions attach labels its own herdr-core terminal with the session while it runs, so a Herdr dock shows that session, and takes the label off when it exits', async () => {
   const home = await fakeRunningInTerminal()
 
-  const attaching = await startCmodWith(home, { HC_TERMINAL_ID: 't3' }, 'sessions', 'attach', 'owned').done
+  const attaching = await startCmodWith(home, { HC_TERMINAL_ID: 't3', CMOD_AS: 'app+probe' }, 'sessions', 'attach', 'owned').done
 
   expect(attaching.exitCode).toBe(0)
   expect((await readFile(join(home, 'hc-labels'), 'utf8')).trim().split('\n')).toEqual(['t3 cmod.session=owned', 't3 cmod.session='])
@@ -108,7 +108,7 @@ cp "$HOME/hc-terminals-t9.json" "$HOME/hc-terminals.json"`,
 test.concurrent('hc attach returning while the process still runs makes attach exit 0 and attach nothing again', async () => {
   const home = await fakeRunningInTerminal()
 
-  const attaching = await cmod(home, 'sessions', 'attach', 'owned')
+  const attaching = await cmodWith(home, outside, 'sessions', 'attach', 'owned')
 
   expect(attaching.exitCode).toBe(0)
   expect(attaching.stdout).toBe('')
@@ -174,7 +174,7 @@ test.concurrent('a process another client opens while attach draws the session i
   const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
   await attaching.waitForOutput('enter: open')
 
-  const opened = await cmod(home, 'sessions', 'open', 'owned')
+  const opened = await cmodWith(home, outside, 'sessions', 'open', 'owned')
   const finished = await attaching.done
 
   expect(opened.exitCode).toBe(0)
@@ -220,7 +220,7 @@ test.concurrent('an open attach pane stays through a restart of cmod serve, and 
   servings.get(home)?.child.kill()
   await servings.get(home)?.done
   await startCmod(home, 'serve').waitForOutput('unix:')
-  const opened = await cmod(home, 'sessions', 'open', 'owned')
+  const opened = await cmodWith(home, outside, 'sessions', 'open', 'owned')
   const finished = await attaching.done
 
   expect([opened.exitCode, finished.exitCode, finished.stderr]).toEqual([0, 0, ''])

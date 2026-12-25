@@ -5,7 +5,7 @@ import type { ActingAccount, Mod, ModAsk, Surface, Turn } from '../mod.js'
 import { browserCommand, isObject } from '../records.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import { TurnEnd, type Area, type Widget, type WidgetContext, type WidgetInit } from '../ui/areas.js'
-import { Box, drawKeyed, drawnAs, drawsFocusable, drawWith, elementData, elementOf, Markdown, plainTerminal, Text, type DrawnIn, type Handler } from '../ui/elements.js'
+import { Box, drawKeyed, drawnAs, drawsFocusable, drawWith, elementData, elementOf, Markdown, personPressed, plainTerminal, Text, type DrawnIn, type Handler } from '../ui/elements.js'
 import type { Block, MarkdownPiece, MarkdownReader } from '../ui/markdown.js'
 import { resourceHost, type AppRef, type Resource, type ResourceInit } from '../ui/resources.js'
 import { checkPane, checkPart, sizeKeys, type OpenOptions, type Pane, type PaneInit, type ScrollOptions, type ScrollTarget, type View, type ViewInit } from '../ui/panes.js'
@@ -268,6 +268,16 @@ export const keptDrawInputs = 200
 
 const tellGapMs = 100
 
+declare global {
+  interface ErrorConstructor {
+    stackTraceLimit: number
+  }
+}
+
+async function agentPressed(run: () => unknown): Promise<unknown> {
+  return await run()
+}
+
 export function createUi<State extends object>({ name, claude, router, report, announce, mod, borrowed, nextDraw, provided, drawnIn, rest }: UiOptions<State>): UiArea<State> {
   const panes = new Map<string, AddedPane<State>>()
   const paneLogs = new Map<string, (failure: string) => void>()
@@ -309,7 +319,6 @@ export function createUi<State extends object>({ name, claude, router, report, a
   let unheldRequests = 0
   let collected: PartsUpdate[] | undefined
   let collecting = 0
-  let pressing = 0
   const pressers: string[] = []
   let handOff: (() => void) | undefined
   let pressLeft: Promise<void> | undefined
@@ -432,7 +441,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
   const asked = async <Value>(run: () => Value | Promise<Value>): Promise<Value> => {
     askedDepth += 1
     try {
-      const value = await run()
+      const value = await personPressed(run)
       while (askedCalls.size > 0) await Promise.allSettled(askedCalls)
       return value
     } finally {
@@ -909,16 +918,14 @@ export function createUi<State extends object>({ name, claude, router, report, a
     if (caller !== cmodPluginName && known.id !== 'markdown') throw new Error(`${name}: ${caller} pressed a button only the cmod plugin draws.`)
     const pressed = async () => {
       const last = args.at(-1)
-      const presser = isObject(last) && typeof last['account'] === 'string' ? last['account'] : undefined
-      if (presser !== undefined) pressers.push(presser)
-      pressing += 1
+      const presser = isObject(last) && typeof last['account'] === 'string' ? last['account'] : Person
+      pressers.push(presser)
       try {
-        await run(...args)
+        await (presser === Person ? personPressed : agentPressed)(() => run(...args))
       } catch (error) {
         report({ id: known.id, message: 'Its button failed', error, isCritical: true })
       } finally {
-        pressing -= 1
-        if (presser !== undefined) pressers.splice(pressers.lastIndexOf(presser), 1)
+        pressers.splice(pressers.lastIndexOf(presser), 1)
       }
     }
     if (caller === cmodPluginName) return collect(pressed)
@@ -950,9 +957,17 @@ export function createUi<State extends object>({ name, claude, router, report, a
       await pressLeft
     },
     acting() {
-      const presser = pressers.at(-1)
-      if (presser !== undefined) return { account: presser }
-      return askedDepth > 0 || collecting > 0 || pressing > 0 ? { account: Person, by: 'press' } : undefined
+      let running = [...new Set(askedDepth > 0 ? [...pressers, Person] : pressers)]
+      if (running.length > 1) {
+        const limit = Error.stackTraceLimit
+        Error.stackTraceLimit = Infinity
+        const { stack = '' } = new Error()
+        Error.stackTraceLimit = limit
+        running = stack.includes(agentPressed.name) ? running.filter((actor) => actor !== Person) : stack.includes(personPressed.name) ? [Person] : []
+      }
+      const [actor, another] = running
+      if (!actor || another) return undefined
+      return { account: actor, ...(actor === Person && { by: 'press' as const }) }
     },
     async answerInput(run, passInput) {
       const before = unheldRequests

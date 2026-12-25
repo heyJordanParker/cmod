@@ -49,7 +49,7 @@ async function serve(home: string) {
 
 function person(home: string) {
   const client = connected(home, async () => null)
-  const write = async (method: 'post' | 'reply', target: string, text: string) => ((await client.request(`cmod/Board.${method}`, [null, target, { text }])) as { readonly id: string }).id
+  const write = async (method: 'post' | 'reply', target: string, text: string) => ((await client.request(`cmod/Board.${method}`, [{ account: 'person', by: 'press' }, target, { text }])) as { readonly id: string }).id
   return { client, post: (text: string) => write('post', 'work', text), reply: (thread: string, text: string) => write('reply', thread, text) }
 }
 
@@ -251,7 +251,7 @@ test.each(['a post', "a person's message"])('%s a session recorded and lost befo
   })
   const jordan = person(home)
   if (kind === 'a post') await jordan.post(`${agent.mention} marker-1`)
-  else await jordan.client.request('cmod/Sessions.send', [agent.session, { type: 'prompt', text: 'marker-1', as: 'person' }, { project: project(home) }])
+  else await jordan.client.request('cmod/Sessions.send', [agent.session, { type: 'prompt', text: 'marker-1', as: { account: 'person', by: 'type' } }, { project: project(home) }])
   await recorded.fired
 
   await agent.restart()
@@ -275,7 +275,7 @@ test.concurrent('one post to three agents reaches the other two while the first 
   expect(agents.map((agent) => agent.markers())).toEqual([[], [1], [1]])
 })
 
-const statusesOf = async (client: RpcClient, thread: string) => ((await client.request('cmod/Board.thread', [null, thread])) as { readonly statuses: readonly { readonly actor: string; readonly status: string }[] }).statuses.map(({ actor, status }) => `${actor} ${status}`)
+const statusesOf = async (client: RpcClient, thread: string) => ((await client.request('cmod/Board.thread', [{ account: 'app+probe' }, thread])) as { readonly statuses: readonly { readonly actor: string; readonly status: string }[] }).statuses.map(({ actor, status }) => `${actor} ${status}`)
 
 // The first moment a thread shows what it should, polled as a client of the web app polls it.
 async function showsAt(client: RpcClient, thread: string, shown: readonly string[]): Promise<number> {
@@ -337,7 +337,7 @@ test.concurrent('a message stored twice under one key, as a second send from ano
   const agent = agentSession(home, 0)
   await agent.start()
   const { client } = person(home)
-  const send = () => client.request('cmod/Sessions.send', [agent.session, { type: 'prompt', text: 'marker-1', key: 'mac/7' }, { project: project(home) }]) as Promise<{ readonly id: number }>
+  const send = () => client.request('cmod/Sessions.send', [agent.session, { type: 'prompt', text: 'marker-1', key: 'mac/7' }, { project: project(home), as: { account: 'app+probe' } }]) as Promise<{ readonly id: number }>
 
   const first = await send()
   await agent.entered(1)
@@ -367,7 +367,7 @@ test.concurrent("a person's message no session has had for an hour puts one fail
   stuck(sessionOf(2))
   await serve(home)
   await until(() => failures().length === 2)
-  const { threads } = (await person(home).client.request('cmod/Board.threads', [null, {}])) as { readonly threads: readonly unknown[] }
+  const { threads } = (await person(home).client.request('cmod/Board.threads', [{ account: 'app+probe' }, {}])) as { readonly threads: readonly unknown[] }
 
   expect(failures().map(({ details, count }) => [details.split(' has been')[0], count])).toEqual([
     [`Message 2 from you to session ${sessionOf(2)}`, 1],

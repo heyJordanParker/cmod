@@ -152,7 +152,7 @@ test('a person who opens a session that ran here and has no conversation file is
   await claudeCodeOf(session).fire('SessionEnd', { reason: 'prompt_input_exit' })
   await session.settle()
 
-  const opened = await startCmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'open', 'test-session').done
+  const opened = await startCmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'open', 'test-session').done
 
   expect([opened.exitCode, opened.stderr]).toEqual([1, 'cmod sessions: Session test-session has no conversation on this computer, where it last ran, so it cannot open.\n'])
 })
@@ -185,7 +185,7 @@ test("a page published on one device is read in both versions on a linked one fr
   const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
   await listsDevices(mac, devbox)
   await listsDevices(devbox, mac)
-  const person = { CLAUDE_CODE_SESSION_ID: '' }
+  const script = { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
   const from = connect(mac.address).client
   const to = connect(devbox.address).client
   const replicate = async () => {
@@ -198,17 +198,17 @@ test("a page published on one device is read in both versions on a linked one fr
   const page = join(mac.home, 'tests.html')
   writeFileSync(page, '<h1>12 passed</h1>')
 
-  const first = JSON.parse((await cmodWith(mac.home, person, 'artifacts', 'publish', page, '--title', 'Tests', '--json')).stdout) as { readonly id: string }
+  const first = JSON.parse((await cmodWith(mac.home, script, 'artifacts', 'publish', page, '--title', 'Tests', '--json')).stdout) as { readonly id: string }
   writeFileSync(page, '<h1>14 passed</h1>')
-  await cmodWith(mac.home, person, 'artifacts', 'publish', page, '--to', first.id)
+  await cmodWith(mac.home, script, 'artifacts', 'publish', page, '--to', first.id)
   await replicate()
   const heard = await Promise.race([nextPublish(), Bun.sleep(5000).then(() => 'nothing in 5 s')])
-  const old = await cmodWith(devbox.home, person, 'artifacts', 'read', first.id, '--version', '1')
-  const newest = await cmodWith(devbox.home, person, 'artifacts', 'read', first.id)
+  const old = await cmodWith(devbox.home, script, 'artifacts', 'read', first.id, '--version', '1')
+  const newest = await cmodWith(devbox.home, script, 'artifacts', 'read', first.id)
   const published = await serveChanges(devbox.home).request('cmod/Database.changes', ['board', { since: 0 }]).then((changes) => (changes as readonly { readonly document: Document }[]).filter(({ document }) => document.id.startsWith('a/')))
   mac.serving.child.kill('SIGTERM')
   await mac.serving.done
-  const off = await cmodWith(devbox.home, person, 'artifacts', 'read', first.id)
+  const off = await cmodWith(devbox.home, script, 'artifacts', 'read', first.id)
 
   expect(heard).toMatchObject({ type: 'artifact.published', payload: { id: first.id, version: 1 } })
   expect([old.stdout, old.stderr]).toEqual(['<h1>12 passed</h1>\n', ''])
@@ -255,10 +255,10 @@ test("a computer frees a linked computer's lapsed claim once cmod serve reads th
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
   const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
   await listsDevices(mac, devbox)
-  const person = { CLAUDE_CODE_SESSION_ID: '' }
+  const script = { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
   const from = connect(devbox.address).client
   const to = connect(mac.address).client
-  const made = JSON.parse((await cmodWith(devbox.home, person, 'board', 'tasks', 'create', 'dev', 'fix the login', '--json')).stdout) as { readonly task: { readonly id: string } }
+  const made = JSON.parse((await cmodWith(devbox.home, script, 'board', 'tasks', 'create', 'dev', 'fix the login', '--json')).stdout) as { readonly task: { readonly id: string } }
   expect((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '99999999-8888-4777-8666-555555555555' }, 'board', 'tasks', 'claim', made.task.id, '--lease', '1h')).stderr).toBe('')
   const nextExpiry = await serveChanges(mac.home).listen('cmod/Board', { type: 'task.expired' }, 'Event')
   const changes = await from.request<readonly { readonly document: Document }[]>('cmod/Database.changes', ['board', { since: 0 }])
@@ -283,12 +283,13 @@ test("a replicator that copies the board database through each cmod serve's cmod
     const documents = await from.request<readonly Document[]>('cmod/Database.bulkGet', ['board', missing.flatMap(({ id, missing: revisions }) => revisions.map((revision) => ({ id, revision })))])
     await to.request('cmod/Database.bulkDocs', ['board', documents])
   }
-  const here = JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', 'Login loops\nit never ends', '--json')).stdout) as { readonly id: string }
-  const there = JSON.parse((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', 'Checkout times out\nit takes 40 s', '--json')).stdout) as { readonly id: string }
-  await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'reply', there.id, `see #${here.id}`)
+  const script = { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
+  const here = JSON.parse((await cmodWith(mac.home, script, 'board', 'post', 'dev', 'Login loops\nit never ends', '--json')).stdout) as { readonly id: string }
+  const there = JSON.parse((await cmodWith(devbox.home, script, 'board', 'post', 'dev', 'Checkout times out\nit takes 40 s', '--json')).stdout) as { readonly id: string }
+  await cmodWith(devbox.home, script, 'board', 'reply', there.id, `see #${here.id}`)
 
   await replicate()
-  const read = JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', there.id, '--json')).stdout) as { readonly message: { readonly text: string }; readonly replies: readonly { readonly text: string; readonly references: readonly { readonly id: string; readonly label: string }[] }[] }
+  const read = JSON.parse((await cmodWith(mac.home, script, 'board', 'read', there.id, '--json')).stdout) as { readonly message: { readonly text: string }; readonly replies: readonly { readonly text: string; readonly references: readonly { readonly id: string; readonly label: string }[] }[] }
 
   expect(read.message.text).toBe('Checkout times out\nit takes 40 s')
   expect(read.replies.map((reply) => [reply.text, reply.references.map((each) => [each.id, each.label])])).toEqual([[`see @${here.id}`, [[here.id, 'Login loops']]]])
@@ -362,8 +363,8 @@ async function twoComputers(env: Record<string, string> = fakeOnly, files: (home
     await to.request('cmod/Database.bulkDocs', ['sessions', documents])
   }
   const namedThere = async (session: string) => (JSON.parse((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: session }, 'board', 'post', 'there', 'Here', '--json')).stdout) as { readonly by: { readonly actor: string } }).by.actor
-  const assignsHere = async (session: string) => (JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'tasks', 'create', 'dev', 'Ship the parser', '--for', session, '--json')).stdout) as { readonly task: { readonly id: string } }).task.id
-  const assigneeHere = async (id: string) => (JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', id, '--json')).stdout) as { readonly message: { readonly task: { readonly for: string } } }).message.task.for
+  const assignsHere = async (session: string) => (JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'board', 'tasks', 'create', 'dev', 'Ship the parser', '--for', session, '--json')).stdout) as { readonly task: { readonly id: string } }).task.id
+  const assigneeHere = async (id: string) => (JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'board', 'read', id, '--json')).stdout) as { readonly message: { readonly task: { readonly for: string } } }).message.task.for
   return { devbox, mac, copyRecords, namedThere, assignsHere, assigneeHere }
 }
 
@@ -394,7 +395,7 @@ test("a task assigned before another computer's record of the session came wakes
   await there.hears(second)
   await copyRecords()
 
-  const listed = await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'tasks', 'list', '--for', actor, '--json')
+  const listed = await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'board', 'tasks', 'list', '--for', actor, '--json')
 
   expect((JSON.parse(listed.stdout) as { readonly tasks: readonly { readonly id: string }[] }).tasks.map(({ id }) => id)).toEqual([first, second])
 })
@@ -414,8 +415,8 @@ test('a tag by the short id of a session on another computer names its agent, no
   madeAWrongAgent(mac.home, session)
   await copyRecords()
 
-  const posted = await cmodWith(mac.home, fakeOnly, 'board', 'post', 'how-we-work', `hello @${session.slice(0, 8)}`, '--json')
-  const read = await cmodWith(mac.home, fakeOnly, 'board', 'read', (JSON.parse(posted.stdout) as { id: string }).id, '--json')
+  const posted = await cmodWith(mac.home, { ...fakeOnly, CMOD_AS: 'app+probe' }, 'board', 'post', 'how-we-work', `hello @${session.slice(0, 8)}`, '--json')
+  const read = await cmodWith(mac.home, { ...fakeOnly, CMOD_AS: 'app+probe' }, 'board', 'read', (JSON.parse(posted.stdout) as { id: string }).id, '--json')
 
   expect((JSON.parse(read.stdout) as { message: { text: string } }).message.text).toBe(`hello @[${actor}]`)
 })
@@ -440,7 +441,7 @@ test('a session cleared, forked, and branched on one computer is the same agent 
   const first = await toldSession(devbox.home, started)
   await toldSession(devbox.home, cleared, { replaces: started })
   await toldSession(devbox.home, forked, { forkedFrom: started })
-  await first.client.request('cmod/Sessions.start', [{ id: branch, parent: cleared, asAgent: true, prompt: 'Review it', cwd: devbox.home }])
+  await first.client.request('cmod/Sessions.start', [{ as: { account: 'app+probe' }, id: branch, parent: cleared, asAgent: true, prompt: 'Review it', cwd: devbox.home }])
   await connected(devbox.home, async () => null).request('$/registerSession', { session: branch, project: devbox.home, cwd: devbox.home })
   const there = []
   for (const session of [started, cleared, forked, branch]) there.push(await namedThere(session))
@@ -514,7 +515,7 @@ async function sleepingOnDevbox(macFiles: (home: string) => Record<string, strin
   const actor = await computers.namedThere(sleeper)
   await client.close()
   await computers.copyRecords()
-  const tags = (tagged: string) => cmodWith(computers.mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', `Look at this @[${tagged}]`)
+  const tags = (tagged: string) => cmodWith(computers.mac.home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'board', 'post', 'dev', `Look at this @[${tagged}]`)
   return { ...computers, actor, tags }
 }
 

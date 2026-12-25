@@ -1197,7 +1197,7 @@ export function serveConversations({
     const changes = updateOf(input)
     const { metadata, profile } = changes
     const served = { ...chosenOf(changes), ...(profile === undefined ? {} : { profile }) }
-    if (Object.keys(served).length > 0) await actOn(session, 'update', served, { caller })
+    if (Object.keys(served).length > 0) await actOn(session, 'update', served, { caller, as: sessionAccount(session) })
     if (metadata !== undefined) withMetadataEntry((await heldMetadata()).metadata, caller, metadata)
     for (const [setting, command] of Object.entries(settingCommands)) {
       const value = changes[setting as keyof typeof settingCommands]
@@ -1504,7 +1504,7 @@ export function serveConversations({
         return { deny: messageOf(error) }
       }))
     }
-    return actOn(session, action satisfies 'visit' | 'delete' | 'open' | 'release' | 'move', input, { caller })
+    return actOn(session, action satisfies 'visit' | 'delete' | 'open' | 'release' | 'move', input, { caller, as: sessionAccount(session) })
   }
 
   const abortTurn = async (input: unknown, task: string | undefined) => {

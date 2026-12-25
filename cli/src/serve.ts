@@ -587,7 +587,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       const own = device.device?.id ?? noDevice
       const [peer] = (await routing.providers.list(boardInterface)).filter((provider) => provider.mod === cmodPluginName && provider.device !== undefined && provider.device.id !== own && deviceKeyOf(provider.device.id) === key)
       if (peer === undefined) return undefined
-      const answered = (await routing.providers.call({ interface: boardInterface, method: 'download', args: [null, id], ...peer })) as { readonly data: string }
+      const answered = (await routing.providers.call({ interface: boardInterface, method: 'download', args: [cmodAccount, id], ...peer })) as { readonly data: string }
       return Buffer.from(answered.data, 'base64')
     },
   })

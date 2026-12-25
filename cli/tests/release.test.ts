@@ -187,8 +187,8 @@ test.concurrent('cmod sessions release on a session cmod opened ends it once its
   const { home, endings } = await ownedHome()
   await fakeSession(home, 'person', { status: 'ready', pid: process.pid, startedAt: new Date(Date.now() - 5_000).toISOString() })
 
-  const refused = await cmod(home, 'sessions', 'release', 'person')
-  const released = await cmod(home, 'sessions', 'release', 'owned')
+  const refused = await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'person')
+  const released = await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'owned')
 
   expect(refused.stderr).toContain('runs in a process cmod did not open')
   expect(released.stdout).toContain('releases once it is ready')
@@ -340,7 +340,7 @@ test.concurrent('cmod sessions release stops every copy of a session Claude Code
   await startCmod(home, 'serve').waitForOutput('unix:')
   await cmod(home, 'sessions', 'list', '--running', '--json')
 
-  await cmod(home, 'sessions', 'release', 'twin')
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'twin')
   await Promise.all(copies.map((copy) => copy.exited))
 
   expect(copies.map((copy) => copy.signalCode)).toEqual(['SIGTERM', 'SIGTERM'])
@@ -361,9 +361,9 @@ test.concurrent("cmod sessions release stops the process of a session that runs 
   await startCmod(home, 'serve').waitForOutput('unix:')
   await cmod(home, 'sessions', 'list', '--running', '--json')
 
-  const releasedRemoved = await cmod(home, 'sessions', 'release', 'removed')
-  const releasedStuck = await cmod(home, 'sessions', 'release', 'stuck')
-  const releasedPlain = await cmod(home, 'sessions', 'release', 'plain')
+  const releasedRemoved = await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'removed')
+  const releasedStuck = await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'stuck')
+  const releasedPlain = await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'plain')
   await Promise.all([removed.exited, stuck.exited, plain.exited])
 
   expect([releasedRemoved.exitCode, releasedStuck.exitCode, releasedPlain.exitCode]).toEqual([0, 0, 0])
@@ -407,9 +407,9 @@ test.concurrent('cmod sessions release ends an idle session while another one ow
     return answer.promise
   })
 
-  const releasing = cmod(home, 'sessions', 'release', 'slow')
+  const releasing = cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'slow')
   await asked.promise
-  await cmod(home, 'sessions', 'release', 'idle')
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'idle')
   await idle.exited
   const stillRuns = slow.signalCode === null && slow.exitCode === null
   answer.resolve({ isHeld: false })
@@ -430,13 +430,13 @@ test.concurrent('cmod sessions release keeps a session with unsent text open, an
     return { isHeld }
   })
 
-  await cmod(home, 'sessions', 'release', 'typed')
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'typed')
   await asked.promise
-  await cmod(home, 'sessions', 'release', 'idle')
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'idle')
   await idle.exited
   const stillRuns = typed.signalCode === null && typed.exitCode === null
   isHeld = false
-  await cmod(home, 'sessions', 'release', 'typed')
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'typed')
   await typed.exited
   await plugin.close()
 
@@ -457,7 +457,7 @@ test.concurrent('cmod sessions wait --condition ended returns as soon as a relea
 
   const waiting = cmod(home, 'sessions', 'wait', 'lone', '--condition', 'ended', '--timeout', '5s')
   await cmod(home, 'sessions', 'wait', 'lone', '--condition', 'ready', '--timeout', '5s')
-  await cmod(home, 'sessions', 'release', 'lone')
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'lone')
   const waited = await waiting
 
   expect(waited).toEqual({ exitCode: 0, stdout: 'Session lone reached ended.\n', stderr: '' })
@@ -510,7 +510,7 @@ test.concurrent('cmod sessions open on an ended session resumes it, and its proc
   await serving.waitForOutput('unix:')
   expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
 
-  const opening = await cmod(home, 'sessions', 'open', 'ended')
+  const opening = await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'open', 'ended')
   const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--running', '--json')).stdout) as { id: string; process: { isOwned: boolean; id: string } }[]
 
   expect(opening.stdout).toContain('opened by cmod')
@@ -537,7 +537,7 @@ esac
   await startCmod(home, 'serve').waitForOutput('unix:')
   expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
 
-  const opening = await cmod(home, 'sessions', 'open', 'ended')
+  const opening = await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'open', 'ended')
   const openedId = /process (\S+), starting/.exec(opening.stdout)?.[1] ?? 'none'
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: copy.pid, sessionId: 'ended', cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now(), statusUpdatedAt: Date.now() }) })
   await cmod(home, 'sessions', 'wait', 'ended', '--condition', 'ready', '--timeout', '5s')
@@ -565,7 +565,7 @@ esac
   await startCmod(home, 'serve').waitForOutput('unix:')
   expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
 
-  await cmod(home, 'sessions', 'open', 'ended')
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'open', 'ended')
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: copy.pid, sessionId: 'cleared', cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now(), statusUpdatedAt: Date.now() }) })
   await cmod(home, 'sessions', 'wait', 'cleared', '--condition', 'ready', '--timeout', '5s')
   const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--running', '--json')).stdout) as { id: string }[]
@@ -590,7 +590,7 @@ esac
   await startCmod(home, 'serve').waitForOutput('unix:')
   expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
 
-  await cmod(home, 'sessions', 'open', 'ended')
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'open', 'ended')
   const waited = await cmod(home, 'sessions', 'wait', 'ended', '--condition', 'starting,ready,running,waiting', '--timeout', '5s')
   const read = JSON.parse((await cmod(home, 'sessions', 'list', '--running', '--json')).stdout) as { id: string; process: { status: string } }[]
 
@@ -610,12 +610,12 @@ test.concurrent('cmod sessions update --pinned and --resting keep the marks acro
   }
 
   const before = await marksOf()
-  const updated = await cmod(home, 'sessions', 'update', 'ended', '--pinned', 'true', '--resting', 'true')
+  const updated = await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'update', 'ended', '--pinned', 'true', '--resting', 'true')
   first.child.kill()
   await first.done
   await startCmod(home, 'serve').waitForOutput('unix:')
   const kept = await marksOf()
-  await cmod(home, 'sessions', 'update', 'ended', '--pinned', 'false', '--resting', 'false')
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'update', 'ended', '--pinned', 'false', '--resting', 'false')
 
   expect(updated.exitCode).toBe(0)
   expect([before, kept, await marksOf()]).toEqual([[false, false], [true, true], [false, false]])
@@ -764,7 +764,7 @@ esac
   await startCmod(home, 'serve').waitForOutput('unix:')
   expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
 
-  await cmod(home, 'sessions', 'open', 'ended')
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'open', 'ended')
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: copy.pid, sessionId: 'cleared', cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now(), statusUpdatedAt: Date.now() }) })
   await cmod(home, 'sessions', 'wait', 'cleared', '--condition', 'ready', '--timeout', '5s')
   const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--running', '--json')).stdout) as { id: string; process: { isOwned: boolean } }[]
@@ -814,7 +814,7 @@ async function ownedSessions() {
     return serving
   }
   const releaseWhenReady = async (session: string) => {
-    await cmod(home, 'sessions', 'release', session)
+    await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', session)
     await record(session, 'ready')
   }
   const ended = (session: string) => agents.get(session)?.exited
@@ -875,9 +875,9 @@ test.concurrent('a prompt sent to a released session, or typed in it, drops the 
   const told = (status: string) => plugin.request('$/status', { session: 'third', sentAt: Date.now(), status })
 
   await told('busy')
-  await cmod(home, 'sessions', 'release', 'owned')
-  await cmod(home, 'sessions', 'release', 'third')
-  expect((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'owned', 'One more thing.')).exitCode).toBe(0)
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'owned')
+  await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'release', 'third')
+  expect((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'send', 'owned', 'One more thing.')).exitCode).toBe(0)
   await told('idle')
   await told('busy')
   await told('idle')

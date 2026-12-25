@@ -16,6 +16,8 @@ import { cmod, cmodWith, serveChanges, startCmod, startCmodWith, environment, sp
 import { coreSource } from './interfaces-kit.js'
 import { clients, connected, programPids, programServedHome, runningProgram, project, projectFolder, servedFiles, servedHome, closeClients } from './serving.js'
 
+const someApp = { account: 'app+probe' }
+
 setDefaultTimeout(spawningTestLimitMs)
 
 afterAll(closeClients)
@@ -61,7 +63,7 @@ const promptedStart = async (effect = '') => {
   const launched = () => (existsSync(join(home, 'hc-args')) ? readFileSync(join(home, 'hc-args'), 'utf8').split('\n') : [])
   const startsIn = async () => {
     const serving = await servedHome({}, home)
-    const start = (asked: object = {}) => serving.client.request('cmod/Sessions.start', [{ id, cwd: project(home), title: 'Fix the login', prompt: 'Why does it loop?', model: 'haiku', ...asked }]) as Promise<SessionData>
+    const start = (asked: object = {}) => serving.client.request('cmod/Sessions.start', [{ as: someApp, id, cwd: project(home), title: 'Fix the login', prompt: 'Why does it loop?', model: 'haiku', ...asked }]) as Promise<SessionData>
     const read = () => serving.client.request('cmod/Sessions.session', [id]) as Promise<SessionData>
     const mail = async () => ((await serving.client.request('cmod/Sessions.read', [id, 'mail'])) as readonly Mail[]).map(({ text, state, failure }) => ({ text, state, failure }))
     const failed = async () => {
@@ -248,8 +250,8 @@ test('a session the Agent tool started is listed and read with the call that ope
   const { home, endPrograms } = await programServedHome(opened)
   const { client, stop } = await servedHome({}, home)
 
-  await client.request('cmod/Sessions.start', [{ id: opened, cwd: project(home), title: 'Explore the tree', parent: 'ended', openedBy: 'toolu_1' }])
-  await client.request('cmod/Sessions.start', [{ id: started, cwd: project(home), title: 'Build the tree', parent: 'ended' }])
+  await client.request('cmod/Sessions.start', [{ as: someApp, id: opened, cwd: project(home), title: 'Explore the tree', parent: 'ended', openedBy: 'toolu_1' }])
+  await client.request('cmod/Sessions.start', [{ as: someApp, id: started, cwd: project(home), title: 'Build the tree', parent: 'ended' }])
   const read = [await client.request('cmod/Sessions.session', [opened]), await client.request('cmod/Sessions.session', [started])] as readonly { readonly parent?: string; readonly openedBy?: string }[]
   const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly { readonly id: string; readonly openedBy?: string }[]
   stop()
@@ -263,7 +265,7 @@ test('a session that crashed before its first prompt starts again as it was star
   const id = '7d8e9f00-0000-4000-8000-000000000011'
   const { home, end, endPrograms } = await programServedHome(id)
   const { client, act, stop } = await servedHome({}, home)
-  await client.request('cmod/Sessions.start', [{ id, cwd: project(home), title: 'Fix the login', metadata: { board: { thread: 'th_1' } } }])
+  await client.request('cmod/Sessions.start', [{ as: someApp, id, cwd: project(home), title: 'Fix the login', metadata: { board: { thread: 'th_1' } } }])
   await act('open', id)
   const startedWith = readFileSync(join(home, 'hc-args'), 'utf8')
   await rm(join(home, 'hc-args'))
@@ -286,7 +288,7 @@ const startedSession = async () => {
   await writeFiles(served.home, { 'hc-run-effect': `${runningProgram(id).replace('/work', project(served.home))}printf '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t9","pid":%s,"labels":{}}]}}' "$!" > "$HOME/hc-terminals.json"\n` })
   const serving = await servedHome({}, served.home)
   const argumentsOfRuns = () => readFileSync(join(served.home, 'hc-args'), 'utf8').replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'at')
-  await serving.client.request('cmod/Sessions.start', [{ id, cwd: project(served.home), title: 'Fix the login', prompt: 'Why does it loop?', model: 'haiku', effort: 'low', options: { permissionMode: 'bypassPermissions' }, metadata: { board: { thread: 'th_1' } } }])
+  await serving.client.request('cmod/Sessions.start', [{ as: someApp, id, cwd: project(served.home), title: 'Fix the login', prompt: 'Why does it loop?', model: 'haiku', effort: 'low', options: { permissionMode: 'bypassPermissions' }, metadata: { board: { thread: 'th_1' } } }])
   await serving.act('open', id)
   const startedWith = argumentsOfRuns()
   await rm(join(served.home, 'hc-args'))
@@ -379,7 +381,7 @@ test('a pane an older cmod opened shows its session through attach once the sess
 test('cmod serve notes a reload of a released session with the running session whose command asked, and leaves it released', async () => {
   const { home, waitForOutput, printed, stop } = await servedHome()
 
-  const reloaded = await cmod(home, 'sessions', 'reload', 'ended')
+  const reloaded = await cmodWith(home, { CMOD_AS: 'app+probe' }, 'sessions', 'reload', 'ended')
   await waitForOutput('reload of session ended')
   const noted = printed()
   stop()
@@ -447,7 +449,7 @@ test('cmod sessions list answers every session with no adapter connected, also o
   const serving = startCmodWith(home, { adapters: '' }, 'serve')
   await serving.waitForOutput('unix:')
 
-  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--every-project', '--json')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--every-project', '--json')
   serving.child.kill()
 
   expect([listed.exitCode, listed.stderr]).toEqual([0, ''])
@@ -593,7 +595,7 @@ test("a session moved here has this computer written into its record again when 
   }
   const resumes = () => readFileSync(join(home, 'hc-args'), 'utf8').split('\n').filter((each) => each === '--resume').length
   const running = await serveChanges(home).listen('cmod/Sessions', { session: moved, part: 'running' })
-  await client.request('cmod/Sessions.release', [moved, null])
+  await client.request('cmod/Sessions.release', [moved, null, { as: someApp }])
   while ((await client.request<{ readonly isRunning: boolean }>('cmod/Sessions.session', [moved])).isRunning) await running()
   const nextMailChange = await mailChanges(moved)
   await act('send', moved, { type: 'prompt', text: 'Run it again' })

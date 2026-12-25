@@ -1,17 +1,15 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { ActingAccount, BoardAttachment, BoardBlocker, BoardChannel, BoardChannelRule, BoardCheck, BoardEvent, BoardInboxItem, BoardMessage, BoardThread, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { timeLabel } from '@cmodjs/core/src/references.js'
-import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
+import { isObject } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
-import { namedAccountOf } from '../board/identity.js'
+import { namedAccountOf, unsaid } from '../board/identity.js'
 import { retriedAfterDeadline } from '../board/retry.js'
-import { openBoard, readBoard } from '../board/route.js'
-import { openStore } from '../database.js'
-import { boardDatabase } from '../board/stream.js'
+import { readBoard } from '../board/route.js'
 import { claimOf, dropClaim, heldClaim, keepClaim } from '../board/claims.js'
 import { startingHere } from '../lookup.js'
 import { withScript } from '../script.js'
@@ -19,7 +17,7 @@ import { commandAccount } from '../process.js'
 
 export const summary = "Post to channels, hand tasks to sessions, read an inbox, and schedule posts on this computer's Board."
 
-export const help = `Usage: cmod board [--board <name>] <command> [arguments] [--json]
+export const help = `Usage: cmod board <command> [arguments] [--json]
 
 ${summary}
 
@@ -113,9 +111,6 @@ Live:
 --as <account> runs the command as a test user, test+<name>, or an app, app+<name>. What a test user
 writes stays in a database of its own on this computer, and reaches no person, agent, or other computer.
 
---board <name> (or CMOD_BOARD) runs the command on a Board of its own, kept in this computer's cmod store under
-boards/<name>/, never through cmod serve and never synced, so a probe or a check posts nothing to your Board.
-
 read, tasks, inbox, and schedules take --store <folder> --device <id>: they read the Board files of another
 computer's cmod store, as that computer's cmod serve named them, and write nothing. They also take
 --cli-input-json <json>, an object of the query's fields, such as {"latest":true}, and a flag overrides the same field.
@@ -181,7 +176,6 @@ const options = {
   store: { type: 'string' },
   'cli-input-json': { type: 'string' },
   device: { type: 'string' },
-  board: { type: 'string' },
   rules: { type: 'string' },
   as: { type: 'string' },
   empty: { type: 'boolean', default: false },
@@ -278,7 +272,7 @@ const taskLine = (message: BoardMessage) => {
 }
 
 // The kept claim proves a completion only while somebody claims the task now: a file from a claim that lapsed or was released proves nothing and is left out.
-async function accounts(board: Served, as: ActingAccount | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
+async function accounts(board: Served, as: ActingAccount, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
   const [verb, name] = rest
   if (verb === 'list' || verb === undefined) {
     const listed = await board.accountsList(as)
@@ -293,7 +287,7 @@ async function accounts(board: Served, as: ActingAccount | null, values: Values,
   return 0
 }
 
-async function claimedNow(board: Served, as: ActingAccount | null, id: string) {
+async function claimedNow(board: Served, as: ActingAccount, id: string) {
   const kept = await claimOf(id)
   if (kept === undefined) return undefined
   const claim = ((await board.thread(as, id)).message.task as { readonly state?: string; readonly claim?: { readonly until: string } | null } | undefined)?.claim
@@ -306,7 +300,7 @@ const attachmentText = (file: BoardAttachment) => `file ${file.name} · ${file.t
 
 const attachmentMax = 4 * 1024 * 1024
 
-async function uploaded(board: Served, as: ActingAccount | null, paths: readonly string[] | undefined): Promise<{ readonly attachments?: BoardAttachment[] }> {
+async function uploaded(board: Served, as: ActingAccount, paths: readonly string[] | undefined): Promise<{ readonly attachments?: BoardAttachment[] }> {
   if (paths === undefined || paths.length === 0) return {}
   if (paths.length > 10) throw new Error('A message carries at most 10 files.')
   const files = await Promise.all(paths.map(async (path) => ({ path, data: await readFile(path) })))
@@ -410,7 +404,7 @@ function rulesFrom(text: string): BoardChannelRule[] {
   return parsed as BoardChannelRule[]
 }
 
-async function channels(board: Served, as: ActingAccount | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
+async function channels(board: Served, as: ActingAccount, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
   const [first, second, third] = rest
   const verb = first !== undefined && channelVerbs.has(first) ? first : first === undefined ? 'list' : undefined
   if (verb === undefined || verb === 'list') {
@@ -448,24 +442,6 @@ function unreachedLines(page: unknown): string[] {
   return Array.isArray(unreached) ? (unreached as readonly BoardUnreached[]).map(({ device, asOf }) => (asOf === null ? `${device} unreached` : `${device} unreached, as of ${asOf}`)) : []
 }
 
-async function named(name: string): Promise<{ readonly board: Served; readonly close: () => Promise<void> }> {
-  if (!/^[a-z0-9][a-z0-9_-]*$/.test(name)) throw new Error(`--board takes a name of lowercase letters, digits, - and _, got: ${name}`)
-  const folder = join(storeFolder(process.env), 'boards', name)
-  await mkdir(folder, { recursive: true })
-  const store = openStore(join(folder, 'cmod.sqlite'))
-  const served = openBoard({
-    store: folder,
-    database: store.create({ name: boardDatabase, isReplicated: false }),
-    device: Promise.resolve(createHash('sha256').update(name).digest('hex').slice(0, 32)),
-    now: Date.now,
-    after: (ms, run) => void setTimeout(run, ms).unref(),
-    report: (error) => process.stderr.write(`cmod board: ${error instanceof Error ? error.message : String(error)}\n`),
-    sessions: { titleOf: () => undefined, folderOf: async () => undefined, wake: async () => undefined, holds: async () => false, forbids: async () => null },
-  })
-  await served.opened
-  return { board: served.implementation as unknown as Served, close: async () => (await served.close(), store.close()) }
-}
-
 const taskVerbs = new Set(['list', 'create', 'claim', 'renew', 'release', 'complete', 'fail', 'block', 'unblock', 'cancel', 'reopen', 'assign'])
 
 export async function run(argv: string[]): Promise<number> {
@@ -477,17 +453,7 @@ export async function run(argv: string[]): Promise<number> {
     return 0
   }
   if (values.as !== undefined && namedAccountOf(values.as) === undefined) throw new Error(`--as takes a test user or an app, such as test+probe or app+herdr, not ${values.as}.`)
-  const as = values.as === undefined ? (commandAccount() ?? null) : { account: values.as }
-  const boardName = values.board ?? (process.env['CMOD_BOARD'] || undefined)
-  if (boardName !== undefined) {
-    if (values.store !== undefined) throw new Error('--board names a Board of its own and --store reads another computer\'s: give one.')
-    const own = await named(boardName)
-    try {
-      return await reading(own.board)
-    } finally {
-      await own.close()
-    }
-  }
+  const as = values.as === undefined ? (commandAccount() ?? unsaid()) : { account: values.as }
   if (values.store !== undefined) {
     const [verb] = rest
     const named = command === 'tasks' || command === 'inbox' ? `${command} ${verb ?? ''}`.trim() : command
@@ -515,7 +481,7 @@ export async function run(argv: string[]): Promise<number> {
           out(thread, threadText(thread))
           const printed = new Set([thread.message, ...thread.replies].map((message) => message.id))
           const unread = (thread.unread ?? []).filter((id) => printed.has(id))
-          const isApp = as !== null && namedAccountOf(as.account)?.kind === 'app'
+          const isApp = namedAccountOf(as.account)?.kind === 'app'
           if (unread.length > 0 && values.store === undefined && !isApp) await board.inboxMarkPosts(as, unread)
           return 0
         }
@@ -667,7 +633,7 @@ const taskRow = (message: BoardMessage) => {
   return `#${message.id}  ${String(task['state']).padEnd(9)} ${message.channel}  ${firstLine(message, 60)}${held === undefined ? '' : ` · ${held}`}`
 }
 
-async function tasks(board: Served, as: ActingAccount | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
+async function tasks(board: Served, as: ActingAccount, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
   const [verb, first, ...more] = rest
   switch (verb) {
     case undefined:
@@ -781,7 +747,7 @@ async function tasks(board: Served, as: ActingAccount | null, values: Values, re
   }
 }
 
-async function inbox(board: Served, as: ActingAccount | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
+async function inbox(board: Served, as: ActingAccount, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
   const [verb, first] = rest
   switch (verb) {
     case undefined: {

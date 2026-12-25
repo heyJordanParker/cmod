@@ -217,7 +217,7 @@ test.concurrent("a message to a running session no cmod plugin holds survives a 
 
 test.concurrent('cmod sessions send --task counts the message to that Board task, whatever its text names, after a cmod serve restart too', async () => {
   const first = await servedHome()
-  const sent = await cmodWith(first.home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'older', 'Fix it as #th_qdrjymwpdks7 says.', '--task', 'th_gd2mg6oo5hsq')
+  const sent = await cmodWith(first.home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'send', 'older', 'Fix it as #th_qdrjymwpdks7 says.', '--task', 'th_gd2mg6oo5hsq')
   await first.stopped()
 
   const { client, stop } = await servedHome({}, first.home)

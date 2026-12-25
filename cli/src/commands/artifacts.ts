@@ -9,6 +9,7 @@ import { artifactColors, artifactHeightScript, artifactPage, artifactStoreLimit,
 import { timeLabel } from '@cmodjs/core/src/references.js'
 import type { Artifact, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
+import { unsaid } from '../board/identity.js'
 import { commandAccount, capture } from '../process.js'
 import { withScript } from '../script.js'
 
@@ -121,7 +122,7 @@ export async function run(argv: string[]): Promise<number> {
     out(result, result.text)
     return result.errors.length === 0 ? 0 : 1
   }
-  const as = commandAccount() ?? null
+  const as = commandAccount() ?? unsaid()
   return withScript('board', process.cwd(), async (script) => {
     const board = script.serve(boardInterface) as Served
     switch (command) {
