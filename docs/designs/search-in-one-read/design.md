@@ -75,6 +75,8 @@ searchMessages, in cli/src/history.ts
 - **The fault today:** the limit stands before the filter, so the query has to guess how many matches of other projects come first.
 - **The inner query** orders by score, then newest first, then row, as today, and takes the limit. Only its rows are joined to `names`, for the texts a result shows.
 - **A search with `--session`, `--task`, `--turn`, `--before`, or `--since`** goes through the same query. Those filters move before the limit too.
+- **A search with no filter** keeps its own query, a week's 400 best matches by rank. The filtered query reads each match's row before the limit, which made a common word 2 to 4 times slower over every project.
+- **Two indexes on `sessions`,** by `project` and by `repository`, find a project's sessions. Without them a search reads every session's row, and a word nobody wrote took 25 ms in place of 5.
 
 1. **One Precedent?** Yes, SQLite's own way: filter in the `where` clause and let `limit` end the query.
 2. **Do the Modules' Precedents still hold?** Yes.
@@ -209,3 +211,4 @@ none
 ## Revisions
 
 - 1: the first.
+- 2: a search with no filter keeps its own query, and two indexes find a project's sessions.
