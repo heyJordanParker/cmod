@@ -40,41 +40,55 @@ One answer or one Done in a thread takes every question of that thread out of Ac
 
 ## Solution
 
-A reply ends the question it is for. Done clears the question the row shows. Each other one stays, and the row shows the next.
+With one question open, any post of his answers it, as today. With several open, a reply under one of them ends that one, and a main reply reaches every agent that asked while each question stays until its agent has reacted. Done clears the question the row shows, and the row goes on to the next.
 
 ## User's perspective
 
-- **He answers one Proposal,** and the row asks for the next one in the same thread, until none is left.
-- **He marks a row Done** without answering, and it clears the question he saw. A question he has not seen comes up next.
-- **Each agent hears its own answer.** Today an answer to one wakes every agent that asked in the thread.
+- **He answers one Proposal under it,** and the row asks for the next one in the same thread, until none is left.
+- **He answers in the main box,** as he does most, and each agent that asked hears him. What one of them did not get an answer to stays in his Activity.
+- **An agent** hears every answer it hears today, whoever he tags in it.
 
 ## UX
 
-No screen changes. A row holds one label and opens at one post, as today. What changes is that a row with a second question stays, with that question.
+One thing changes for him, in a thread where more than one question is open. That was so for 5 of his last 199 answers.
+
+```text
+Unread
+  before  he presses Done on a row        -> the row leaves, with questions he never saw
+~ after   he presses Done on a row        -> the row stays in its place, and shows the next question
+          he presses Done on the last one -> the row leaves, as today
+```
+
+- **"Select all" and Done** do the same for each row. A row he has seen whole leaves. One with a question he has not seen shows it, and the next Done takes it away. So nothing is locked.
+- **The row never leaves and comes back.** `board.inbox.done` answers the row as it is after the press, and each app draws that answer.
+- **After his answer** the row shows the next question at once, with its label. Today it reads as answered.
+
+His order covers this: a Proposal that waits on him stands in his Activity.
 
 ## Architecture
 
 ```text
 Jordan posts in a thread
-├── the Board finds the questions the post answers, once, and keeps them in the post's entry
-~   ├── it stands under a question                 -> that question
-~   ├── else it replies to an agent, or tags one   -> the open questions of those agents
-~   └── else it is a main reply that tags nobody   -> every open question of the thread
-├── each of those questions ends, and the agent that asked it is woken
-└── the row shows the oldest question that is still open
+├── one question is open       -> it ends, and its agent is woken, wherever he wrote and whomever he tags
+~ └── several are open
+~     ├── his reply stands under one of them    -> that one ends, and only its agent is woken
+~     └── any other post                        -> every agent that asked is woken with it
+~                                                  each question ends once its agent posts in the thread again
 
 Jordan marks a row Done
-~ ├── the entry keeps the question the row showed, and that one is cleared
-~ ├── another open question                        -> the row stays, and shows it
-  └── none                                         -> the row goes to Done, as today
+~ ├── the question it shows is cleared
+~ ├── another question is open -> the row shows that one
+  └── none                     -> the row goes to Done, as today
 ```
 
-- **When it can't tell, a question stays.** A main reply that tags one agent leaves the questions of the others open. He clears one with Done.
-- **Entries from before the change carry neither field,** and keep the rule of today. So no row he cleared comes back, and nothing is rewritten.
-- **"Mark all as done" and Select** work as today for a thread with one question. With more, the next question comes up.
+- **The Board can't tell what a main reply answers,** and the agents can. An agent that got its answer goes on with its work and says so. One that did not asks again, or leaves its question standing.
+- **"Under" a question** means a reply to its post, or to any post below it.
+- **Which questions a post ended is kept in its entry,** and an `item.done` entry keeps the question it cleared. Entries from before carry neither, and keep the rule of today. So no row he cleared comes back, and nothing is rewritten.
+- **An answer from an artifact** counts as a reply under the post the artifact stands in.
 - **A thread that ends** takes its questions with it, as today.
-- **An answer from an artifact** ends the question of the post that artifact stands in, by the same rule.
 - **`isAnswered`** is false while a question of the row is open.
+
+**This keeps the decision of [person-inbox](../person-inbox/design.md), and narrows it.** It chose that any reply answers, because 332 of his 333 replies named no post, and a rule by post would leave an agent waiting on an answer he gave. That holds for one open question, and stays. It did not look at threads with several, where the same rule loses questions. There every agent still hears every answer, so none waits on one he gave.
 
 1. **One Precedent?** Yes, Linear's inbox for a person, as approved. Linear has one item for each thing that reached you. A row for each thread stays, because Jordan approved it, and it goes through its questions one by one.
 2. **Do the Modules' Precedents still hold?** Yes.
@@ -130,7 +144,12 @@ As today.
 
 ### API
 
-No call changes. `core/docs/board.md` says which question a reply answers, and what Done clears.
+```diff
+  board.inbox.done(id)
+~   answers the item as it is now, or null once it is in Done. It answered { ok: true }
+```
+
+`core/docs/board.md` says which question a reply answers, and what Done clears.
 
 ### Depends on
 
@@ -254,7 +273,7 @@ As today.
 
 ### API
 
-No command changes. The log's `message.posted` entry of a person gains `answers`, the posts it answers. The `item.done` entry gains `post`, the question it clears.
+No command changes. The log's `message.posted` entry of a person gains `answers`, the questions it ended. The `item.done` entry gains `post`, the question it clears.
 
 ### Depends on
 
@@ -266,7 +285,7 @@ Designs: [manual-inbox](../manual-inbox/design.md), under which a row leaves onl
 
 ## Overlaps
 
-The web app hides a row the moment he presses Done, and draws it again when the Board still lists it. Its owner checks how that looks.
+The web app takes a row away the moment he presses Done. It draws the answered row in its place instead, in a thread of its own that waits for the release with this change. Herdr's Inbox does the same. Until then they draw the row again with their next read.
 
 ## Plan
 
@@ -277,9 +296,11 @@ One change.
 In `cli/tests/board.test.ts`, each red first:
 
 - Three agents ask in one thread. He answers the first in a reply under it: the row asks the second, and only the first agent is woken.
-- He then marks the row Done: it asks the third. A second Done takes the row away.
-- He answers in a reply under an agent's later post that stands under the question: that question ends.
-- A main reply that tags nobody ends all three. One that tags the second agent ends only the second's.
+- He then marks the row Done: the answer of that call shows the third. A second Done answers `null`, and the row is in Done.
+- He replies under an agent's later post that stands under the question: that question ends.
+- Three are open, and he writes "Approved." in the main box: all three agents are woken, and the row still asks all three. The first agent replies: its question ends, and the other two stay.
+- The same with a tag of an agent that asked nothing: the same three wakes.
+- One is open, and he answers in the main box with a tag of another agent: it ends, and its agent is woken, as today.
 - A log written by the released cmod reads the same before and after: the same rows, the same questions.
 
 On a sealed copy of Jordan's Board, with the program of this change and with the released one: the same rows in Unread, Done, and Snoozed.
@@ -291,4 +312,5 @@ On a sealed copy of Jordan's Board, with the program of this change and with the
 
 ## Revisions
 
+- 2: with one question open, any post answers it. With several, a main reply wakes every agent that asked and ends no question by itself. Revision 1 went by his tags, and left agents without answers he gave. It also named no change he sees.
 - 1: the first.
