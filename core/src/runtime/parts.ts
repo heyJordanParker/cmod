@@ -8,7 +8,7 @@ import { resourceHost, type AppRef } from '../ui/resources.js'
 import type { StyledAt } from '../ui/styles.js'
 import { listed, messageOf } from '../utils/text.js'
 import type { ModSession, Timer } from '../harness.js'
-import { closeStepMethod, cmodPluginName, drawStepMethod, isNotInstalled, isStillInstalling, isUnanswered, modFinishStepsMethod, openStepsMethod, pressStepMethod } from './dependencies.js'
+import { closeStepMethod, cmodPluginName, drawStepMethod, isNotInstalled, isStillInstalling, isUnanswered, modFinishStepsMethod, needsReloadMethod, openStepsMethod, pressStepMethod } from './dependencies.js'
 import { installView } from './installer.js'
 import { insideData, refusal } from './drawing-rules.js'
 import { styleInterface, uiParts, type Implementation } from './interfaces.js'
@@ -214,6 +214,7 @@ export type Parts = {
   revealed(mod: string, id: string): boolean
   tell(mod: string, shown: ShownParts): void
   steps(method: string, input: unknown, caller: string): Promise<unknown> | undefined
+  needsReload(mods: readonly string[]): void
   apply(listener: PartApply): void
   browse(listener: (mod: string, id: string) => string | undefined): void
   onStart(listener: (mod: string) => void): void
@@ -433,6 +434,7 @@ export function serveParts({
   }
 
   const openSteps = new Set<string>()
+  let needingReload: ReadonlySet<string> = new Set()
   const askListeners = new Set<string>()
   const heldAsks = new Map<string, ModAsk[]>()
   const stepAsk = (mod: string, is: 'opened' | 'changed' | 'closed'): ModAsk => ({ mod, asks: 'step', is })
@@ -490,9 +492,9 @@ export function serveParts({
 
   const steps: Parts['steps'] = (method, input, caller) => {
     const { name, props, press: pressed, hearsAsks } = (isObject(input) ? input : {}) as { readonly name: string; readonly props?: Readonly<Record<string, unknown>>; readonly press: PartPress; readonly hearsAsks?: boolean }
-    if (method === openStepsMethod) {
+    if (method === openStepsMethod || method === needsReloadMethod) {
       if (hearsAsks === true) askListeners.add(caller)
-      return Promise.resolve([...openSteps])
+      return Promise.resolve([...(method === openStepsMethod ? openSteps : needingReload)])
     }
     if (method === drawStepMethod) return claude.cmod.call({ to: name, method: partMethods.draw, input: { ...props, page: installView } })
     if (method === pressStepMethod) return answeringAsks(caller, () => press(name, pressed))
@@ -737,6 +739,12 @@ export function serveParts({
       if (wasShowingStep && !showsStep(shown) && openSteps.delete(mod)) tellAsks([stepAsk(mod, 'closed')])
     },
     steps,
+    needsReload(mods) {
+      const before = needingReload
+      needingReload = new Set(mods)
+      const reloadAsk = (is: 'opened' | 'closed') => (mod: string): ModAsk => ({ mod, asks: 'reload', is })
+      tellAsks([...[...needingReload].filter((mod) => !before.has(mod)).map(reloadAsk('opened')), ...[...before].filter((mod) => !needingReload.has(mod)).map(reloadAsk('closed'))])
+    },
     apply(listener) {
       applyTo = listener
     },
