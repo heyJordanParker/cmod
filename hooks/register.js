@@ -610,7 +610,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "36.0.1";
+var coreVersion = "36.1.0";
 var oldestCmodVersion = "36.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -3170,10 +3170,13 @@ function createModArtifacts({ served, session, acting }) {
     get: (id) => ({
       read: async (options) => (await served().artifactRead(await own(), id, options)).text,
       versions: async () => served().artifactVersions(await own(), id),
+      answer: async (answer) => served().artifactAnswer(await writer(), id, answer),
+      answers: async () => served().artifactAnswers(await own(), id),
       delete: async () => void await served().artifactDelete(await writer(), id)
     }),
     list: async () => served().artifacts(await own()),
-    onPublish: (listener) => served().onEvent({ type: "artifact.published" }, (event) => listener({ id: event.payload["id"], title: event.payload["title"], type: event.payload["type"], version: event.payload["version"] }))
+    onPublish: (listener) => served().onEvent({ type: "artifact.published" }, (event) => listener({ id: event.payload["id"], title: event.payload["title"], type: event.payload["type"], version: event.payload["version"] })),
+    onAnswer: (listener) => served().onEvent({ type: "artifact.answered" }, (event) => listener(event.payload["answer"]))
   };
 }
 
@@ -10405,7 +10408,7 @@ var Badge = hostComponent("Badge", (given) => ("color" in given) ? { color: give
     return Text({ ...body, children: [" ", badge.children, " "] });
   return Text({ children: [Text({ color: fill, children: pillCaps.start }), Text({ ...body, children: badge.children }), Text({ color: fill, children: pillCaps.end })] });
 });
-var wordsOf2 = (children) => {
+var wordsOf3 = (children) => {
   const all = [children].flat(Infinity).filter((each) => each !== null && each !== undefined && typeof each !== "boolean");
   return all.every((each) => typeof each === "string" || typeof each === "number") ? all.join("") : undefined;
 };
@@ -10413,7 +10416,7 @@ var Banner = hostComponent("Banner", ({ tone = "info", title, children, actions 
   flexDirection: "column",
   children: [
     ...title === undefined ? [] : [Text({ ...textOf2(tone), bold: true, wrap: "wrap", children: title })],
-    ...children === undefined ? [] : [wordsOf2(children) === undefined ? children : Text({ ...title === undefined ? textOf2(tone) : {}, wrap: "wrap", children: wordsOf2(children) })],
+    ...children === undefined ? [] : [wordsOf3(children) === undefined ? children : Text({ ...title === undefined ? textOf2(tone) : {}, wrap: "wrap", children: wordsOf3(children) })],
     ...actions === undefined ? [] : [Box({ gap: 2, flexShrink: 0, children: actions })]
   ]
 }));
@@ -14609,7 +14612,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-TBRMdG/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-7VSt96/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: null, reporting: null, preferences: [] };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -15011,7 +15014,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-TBRMdG/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-7VSt96/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -15201,7 +15204,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-TBRMdG/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-7VSt96/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15552,7 +15555,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-TBRMdG/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-7VSt96/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ruleFolders: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -16320,7 +16323,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-TBRMdG/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-7VSt96/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

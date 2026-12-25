@@ -4,6 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [36.1.0] - 2026-12-25
+
+### Added
+
+- An agent can publish a file of options, questions with options to choose from, with `cmod artifacts publish options.json`. A mod that draws artifacts sends a person's answer with `artifacts.get(id).answer(...)`, straight to the agent that asked, and it posts no message. The Board keeps each answer on the post it was given on, and `cmod board read` and `cmod artifacts read` print it. The web app and Claude Code draw the options once their mods update.
+- An app can send a message again after a lost answer, and it happens once. A `send` that carries the same `id` to the same session answers as the first one did and sends nothing.
+- An app can start a session again after a lost answer. The same `id` with the same prompt answers the session that started, and with another prompt it is refused, so changed words are not lost.
+- A session that did not start stays readable and says why. Its first prompt stays in its mail. The same `id` starts it again with the new prompt, agent, model, and folder.
+
+### Fixed
+
+- A list of sessions comes within a second while the Claude Code adapter starts or is busy. Before, cmod asked the adapter for the last reply of each session with no cmod plugin and did nothing else until it answered, up to 30 seconds, so every name and session waited behind it. A reply that comes late shows in the next list.
+- A page of a long conversation no longer holds a list back while the adapter reads it. cmod reads messages apart from sessions and names, and asks for a session once for each change of it, where it asked each time it checked whether to release or restart it.
+
 ## [36.0.1] - 2026-12-25
 
 ### Fixed
