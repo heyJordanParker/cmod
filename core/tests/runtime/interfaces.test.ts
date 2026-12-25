@@ -8586,6 +8586,46 @@ test('a task paused while its turn runs still answers, its wake waits for the pa
   serve.close()
 })
 
+test('the answer of a paused task waits for its ended parent, and never wakes it', async () => {
+  const watched = watchedMail()
+  const woken: string[] = []
+  let isPlannerRunning = true
+  let queued = () => undefined as void
+  const waked = new Promise<void>((resolve) => (queued = resolve))
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, {
+    computer: {
+      ...noSessions, ...watched.mailbox, start: startsWorker,
+      moveTask: async (...moved: Parameters<typeof watched.mailbox.moveTask>) => {
+        const result = await watched.mailbox.moveTask(...moved)
+        if (result?.mail !== undefined) queued()
+        return result
+      },
+      session: (id: string) => (id === 'planner' ? sessionNamed('planner', isPlannerRunning) : id === 'worker' ? sessionNamed('worker', true) : undefined),
+      unheld: async (session: string) => void woken.push(session),
+    } as never,
+  })
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  const { app } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'busy' })
+  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+  isPlannerRunning = false
+  await planner.plugin.close()
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await waked
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle' })
+
+  expect((await computer.mail(SessionId.parse('planner'), {})).map((mail) => mail.text)).toEqual(['Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'])
+  expect(woken).toEqual([])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
 test('a task whose session was gone before its parent ended stays gone when the parent registers again, as fg continues only the jobs a stop paused', async () => {
   const watched = watchedMail()
   const opens = opening()
