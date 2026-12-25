@@ -196,6 +196,7 @@ export type BoardMessage = {
   references: BoardReference[]
   title: string
   artifacts?: BoardArtifact[]
+  answersTo?: string[]
   answers?: Omit<ArtifactAnswer, 'items'>[]
   task?: Record<string, JsonValue>
   closed?: { at: string; by: string; as: 'completed' | 'canceled' }
