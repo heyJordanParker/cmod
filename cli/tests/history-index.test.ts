@@ -882,6 +882,72 @@ test("a search of one project reads each week's ranked matches once, however man
   )
 })
 
+const manyPanes = async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const other = join(home, 'work/site')
+  const said = (uuid: string, cwd: string, timestamp: string, content: string) => ({ type: 'user', uuid, timestamp, cwd, origin: { kind: 'human' }, message: { role: 'user', content } })
+  const grepped = { type: 'assistant', uuid: 'c1', timestamp: at(2, 12), cwd: project, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'grep pane' } }] } }
+  await writeFiles(home, {
+    [`${projectFolder(project)}/s1.jsonl`]: lines([said('u1', project, at(1, 5), 'pane pane pane'), said('u2', project, at(2, 5), 'pane two'), said('u3', project, at(1, 12), 'the pane three'), grepped, said('u4', project, at(3, 12), 'the pane four')]),
+    [`${projectFolder(other)}/s9.jsonl`]: lines([said('w1', other, at(4, 12), 'pane of the site'), said('w2', other, at(5, 12), 'another pane of the site')]),
+  })
+  await indexed(home)
+  return { home, project }
+}
+
+const pagesOf = (history: History, scope: Parameters<typeof searchMessages>[2], limit: number, newestFrom: number) => {
+  const pages: string[][] = []
+  for (let page = searchMessages(history, 'pane', { ...scope, limit }, newestFrom); page.length > 0; ) {
+    pages.push(ids(page))
+    const last = page.at(-1) as (typeof page)[number]
+    page = searchMessages(history, 'pane', { ...scope, limit, before: { session: last.session, id: last.id } }, newestFrom)
+  }
+  return pages
+}
+
+const onDisk = (home: string, run: (history: History) => void) => withHistory(home, run, { isInMemory: false })
+
+const everywhere = { project: '', everyProject: true, since: undefined }
+
+test('a search for words that many messages hold gives the newest that say them first, across weeks, before one that only a tool input holds, and each page goes on where the last ended', async () => {
+  const { home } = await manyPanes()
+
+  await onDisk(home, (history) => {
+    expect(pagesOf(history, everywhere, 3, 3)).toEqual([['w2', 'w1', 'u4'], ['u3', 'u2', 'u1'], ['c1']])
+  })
+})
+
+test('a search of one project for words that many messages hold gives only the messages of that project', async () => {
+  const { home, project } = await manyPanes()
+
+  await onDisk(home, (history) => {
+    expect(pagesOf(history, { project, everyProject: false, since: undefined }, 10, 3)).toEqual([['u4', 'u3', 'u2', 'u1', 'c1']])
+  })
+})
+
+test('a search for words that few messages hold ranks them by how well they match', async () => {
+  const { home } = await manyPanes()
+
+  await onDisk(home, (history) => {
+    expect(ids(searchMessages(history, 'pane', everywhere, 100))[0]).toBe('u1')
+  })
+})
+
+test('pages of the newest messages hold each one once, also when a later index run wrote older messages', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const said = (uuid: string, second: number) => ({ type: 'user', uuid, timestamp: at(second, 12), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'pane' } })
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([said('u5', 5), said('u6', 6)]) })
+  await indexed(home)
+  await writeFiles(home, { [`${projectFolder(project)}/s2.jsonl`]: lines([said('v1', 1), said('v2', 2)]) })
+  await indexed(home)
+
+  await onDisk(home, (history) => {
+    expect(pagesOf(history, everywhere, 3, 3).flat().toSorted()).toEqual(['u5', 'u6', 'v1', 'v2'])
+  })
+})
+
 const overTheWire = async <Answer>(ask: () => Answer): Promise<Answer> => {
   try {
     return await ask()
