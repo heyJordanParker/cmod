@@ -123,7 +123,10 @@ other message 1.5, the newest first among equals, each with the words around
 the match. When 5,000 or more messages of any session hold the words, it prints
 the newest matches, prompts and replies before the others. Its words are ANDed,
 and OR, NOT, -word, "a phrase", prefix*, and parentheses work. Words that match
-fewer than 3 messages together match any of them instead. Each tool input value
+fewer than 3 messages together match any of them instead. When the words as typed
+fill less than the limit, messages with words near them follow, after an "Also
+found:" line that names those words: one wrong, missing, extra, or swapped letter
+from 4 letters on, two from 8 on. Each tool input value
 is searched in its first 1,024 characters, tool results are not searched, and
 earlier cmod sessions searches are left out.
 The matches of several devices merge by reciprocal rank fusion. --every-project,
@@ -487,6 +490,10 @@ async function onServe(script: Script, command: string, rest: readonly string[],
       .slice(0, limit)
     reportSkipped(skipped, values['timeout'], values['json'] === true)
     const nothing = values['every-project'] === true || values['all'] === true || record['session'] !== undefined ? 'No message matches.\n' : `No message of ${resolve(typeof values['project'] === 'string' ? values['project'] : process.cwd())} matches. --every-project searches all of them.\n`
+    const alsoFound = (messages: readonly SessionMessage[]) => {
+      const near = [...new Set(messages.flatMap((message) => message.near ?? []))]
+      return near.length === 0 ? '' : `Also found: ${near.join(', ')}\n`
+    }
     const budget = values['max-tokens'] === undefined ? Number.POSITIVE_INFINITY : countOf('--max-tokens', String(values['max-tokens'])) * charsPerToken
     if (values['sessions'] === true) {
       const bySession = [...new Set(found.map((message) => message.session))].map((session) => {
@@ -494,11 +501,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
         return { session, matches: matches.length, lastAt: matches.map((message) => message.at).toSorted().at(-1) ?? '' }
       })
       const kept = withinBudget(bySession, budget, (each) => (values['json'] === true ? JSON.stringify(each) : sessionMatchLine(each)))
-      print(kept, () => kept.map(sessionMatchLine).join('') || nothing)
+      print(kept, () => alsoFound(found) + kept.map(sessionMatchLine).join('') || nothing)
       return 0
     }
     const kept = withinBudget(found, budget, (message) => (values['json'] === true ? JSON.stringify(message) : foundLine(message, words)))
-    print(kept, () => kept.map((message) => foundLine(message, words)).join('') || nothing)
+    print(kept, () => alsoFound(kept) + kept.map((message) => foundLine(message, words)).join('') || nothing)
     return 0
   }
   if (command === 'export' && rest.length <= 1) {
@@ -1027,7 +1034,7 @@ function messageLine(message: SessionMessage, withSession: boolean): string {
 }
 
 function foundLine(message: SessionMessage, words: readonly string[]): string {
-  return `${localTime(message.at, true)}  ${message.session}  ${message.id}  ${labelOf(message).padEnd(7)}  ${snippetOf(searchText(message), words)}\n`
+  return `${localTime(message.at, true)}  ${message.session}  ${message.id}  ${labelOf(message).padEnd(7)}  ${snippetOf(searchText(message), [...words, ...(message.near ?? [])])}\n`
 }
 
 function sessionMatchLine(found: { readonly session: string; readonly matches: number; readonly lastAt: string }): string {

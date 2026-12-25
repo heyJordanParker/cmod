@@ -27,6 +27,7 @@
 ## Sessions
 
 - A person can find, search, and read every session.
+- A person can find a session or a post by a word they typed with a mistake in it.
 - A person can start a session in any folder, on any computer.
 - A person can start a session from another one's conversation.
 - A person can have every agent of a session run on the profile that session runs on.

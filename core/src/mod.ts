@@ -218,7 +218,7 @@ export type BoardThread = { message: BoardMessage; replies: BoardMessage[]; labe
 
 export type BoardUnreached = { device: string; asOf: string | null }
 
-export type BoardThreads = { threads: { message: BoardMessage; replies: number; last: BoardMessage | null; statuses: BoardThreadStatus[] }[]; cursor: string; older: string | null; unreached?: BoardUnreached[] }
+export type BoardThreads = { threads: { message: BoardMessage; replies: number; last: BoardMessage | null; statuses: BoardThreadStatus[] }[]; cursor: string; older: string | null; near?: string[]; unreached?: BoardUnreached[] }
 
 export type BoardEvent = { cursor: string; type: string; createdAt: string; payload: Record<string, JsonValue>; message?: BoardMessage; actor: { id: string; kind: string; handle: string; name: string; avatar: string | null } }
 

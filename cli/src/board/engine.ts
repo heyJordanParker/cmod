@@ -50,6 +50,8 @@ export type BoardSource = {
 
 type Held = { readonly holder: Holder; log: Log }
 
+type Holding = (posts: readonly Message[]) => (message: Message) => boolean
+
 type Written = Omit<BoardEntry, 'seq' | 'at'> & { readonly at?: string }
 
 type Proof = { readonly epoch: number; readonly token: string }
@@ -344,16 +346,38 @@ export function createLocalBoard(options: BoardOptions) {
     return { terms: [wanted, ...placing], holds: (text: string) => text.toLowerCase().includes(wanted) || (placing.size > 0 && artifactsIn(text).some((id) => placing.has(id))) }
   }
 
-  const postsHolding = (needle: string): ((posts: readonly Message[]) => (message: Message) => boolean) => {
-    const { terms, holds } = searching(needle)
-    const found = terms.map((term) => index.search(term))
-    const candidates = found.every((each) => each !== undefined) ? new Set(found.flat()) : undefined
+  const postsHolding = (wanted: readonly (readonly string[])[]): Holding => {
+    const groups = wanted.map((alternatives) => alternatives.map(searching))
+    const candidates = groups.map((group) => {
+      const found = group.flatMap(({ terms }) => terms).map((term) => index.search(term))
+      return found.every((each) => each !== undefined) ? new Set(found.flat()) : undefined
+    })
     return (posts) => {
-      const asked = posts.filter((message) => message.textAt !== 0 && (candidates?.has(message.textAt) ?? true))
+      const asked = posts.filter((message) => message.textAt !== 0 && candidates.every((each) => each?.has(message.textAt) ?? true))
       const texts = textsOf(stream, asked)
-      const holding = new Set(asked.filter((message) => holds(texts(message))))
+      const holding = new Set(asked.filter((message) => groups.every((group) => group.some(({ holds }) => holds(texts(message))))))
       return (message) => holding.has(message)
     }
+  }
+
+  const termsOf = (text: string) =>
+    (text.toLowerCase().match(/"[^"]*"?|[^\s"]+/g) ?? []).flatMap((piece) => {
+      const isQuoted = piece.startsWith('"')
+      const isBeginning = !isQuoted && piece.length > 1 && piece.endsWith('*')
+      const word = isQuoted ? piece.replaceAll('"', '') : isBeginning ? piece.slice(0, -1) : piece
+      return word === '' ? [] : [{ word, isQuoted, isBeginning }]
+    })
+
+  const searchSteps = (text: string): (() => { readonly holding: Holding; readonly near: readonly string[] } | undefined)[] => {
+    const terms = termsOf(text)
+    return [
+      () => ({ holding: postsHolding([[text]]), near: [] }),
+      () => (terms.length === 1 && terms[0]!.word === text.toLowerCase() ? undefined : { holding: postsHolding(terms.map(({ word }) => [word])), near: [] }),
+      () => {
+        const nearby = terms.map(({ word, isQuoted, isBeginning }) => (isQuoted ? [] : index.near(word, isBeginning)))
+        return nearby.every((each) => each.length === 0) ? undefined : { holding: postsHolding(terms.map(({ word }, at) => [word, ...nearby[at]!])), near: nearby.flat() }
+      },
+    ]
   }
 
   const sessionMention = /@\[person\+person\]\+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|(?<![\w@.-])@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w-])/gi
@@ -608,12 +632,12 @@ export function createLocalBoard(options: BoardOptions) {
 
   const checkedViews = new WeakMap<readonly ChannelRule[], WeakMap<Message, { readonly touched: number | undefined; readonly isMatch: boolean }>>()
 
-  const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string; readonly viewer: string }, keeps: (root: string) => boolean = () => true, view?: readonly ChannelRule[], page?: Page) => {
+  const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string; readonly viewer: string }, keeps: (root: string) => boolean = () => true, view?: readonly ChannelRule[], page?: Page, step?: { readonly holding: Holding; readonly except: readonly Holding[] }) => {
     const checked = view === undefined ? undefined : (checkedViews.get(view) ?? new WeakMap<Message, { readonly touched: number | undefined; readonly isMatch: boolean }>())
     if (view !== undefined && checked !== undefined) checkedViews.set(view, checked)
     const asksLabels = filters.some((each) => each.label !== undefined)
     const searched = filters.find((each) => each.text !== undefined)?.text
-    const holdingIn = searched === undefined ? undefined : postsHolding(searched)
+    const holdingIn = searched === undefined ? undefined : (step?.holding ?? postsHolding([[searched]]))
     let wanted = page === undefined || holdingIn === undefined ? Number.POSITIVE_INFINITY : page.limit + 1
     const placeOf = (log: Log, root: string) => ({ at: Date.parse((log.messages.get(log.threads.get(root)?.at(-1) ?? root) as Message).createdAt), id: root })
     const isOnPage = (log: Log, root: string) => page?.bound === undefined || byPlace(placeOf(log, root), { at: page.bound[0], id: page.bound[1] }) < 0
@@ -630,8 +654,12 @@ export function createLocalBoard(options: BoardOptions) {
         const thread = threadOf(place.log, root)
         if (!isKnown) {
           const rooted = asksLabels ? wordsOf(root) : undefined
-          const holdsText = holdingIn?.([root, ...thread.replies])
-          const isMatch = !root.deleted && [root, ...thread.replies].some((message) => filters.some((each) => matches(message, root, each, filterCaller, authorOf, rooted, holdsText)))
+          const posts = [root, ...thread.replies]
+          const isFound = (holding?: Holding) => {
+            const holdsText = holding?.(posts)
+            return posts.some((message) => filters.some((each) => matches(message, root, each, filterCaller, authorOf, rooted, holdsText)))
+          }
+          const isMatch = !root.deleted && isFound(holdingIn) && !step?.except.some(isFound)
           checked?.set(root, { touched, isMatch })
           if (!isMatch) return []
         }
@@ -645,6 +673,7 @@ export function createLocalBoard(options: BoardOptions) {
   const headCursor = (): Cursor => Object.fromEntries([...held.entries()].map(([key, place]) => [key, place.log.seq]))
 
   const pageKey = (at: number, id: string) => `${at}.${id}`
+  const stepsOfPages = new WeakMap<BoardThreads, readonly number[]>()
 
   const parsePage = (text: string): readonly [number, string] => {
     const dot = text.indexOf('.')
@@ -1103,20 +1132,52 @@ export function createLocalBoard(options: BoardOptions) {
       const { filterCaller } = caller(as)
       const { limit: limitGiven, before } = query ?? {}
       const limit = limitGiven === undefined ? 50 : typeof limitGiven === 'number' && Number.isInteger(limitGiven) && limitGiven >= 1 && limitGiven <= 500 ? limitGiven : refuse('invalid_request', 400, 'limit: a page is 1 to 500 threads')
-      const bound = typeof before === 'string' ? parsePage(before) : undefined
+      const stepped = typeof before === 'string' ? /^(?:([23]):)?(.*)$/s.exec(before)! : undefined
+      const boundStep = Number(stepped?.[1] ?? 1)
+      const bound = stepped === undefined ? undefined : parsePage(stepped[2]!)
       const filters = filtersOf(query)
       const isWholeView = filters.channel !== undefined && Object.keys(filters).length === 1
-      const found = allThreads(filtersFor(filters), filterCaller, keeps, isWholeView ? (channelStates().get(filters.channel)?.rules ?? undefined) : undefined, { limit, bound })
-        .sort((left, right) => byPlace({ at: left.at, id: left.thread.root.id }, { at: right.at, id: right.thread.root.id }))
-      const page = found.slice(-limit)
-      const oldest = page[0]
+      const view = isWholeView ? (channelStates().get(filters.channel)?.rules ?? undefined) : undefined
+      const newestFirst = (threads: ReturnType<typeof allThreads>) => threads.sort((left, right) => byPlace({ at: right.at, id: right.thread.root.id }, { at: left.at, id: left.thread.root.id }))
+      const found: (ReturnType<typeof allThreads>[number] & { readonly step: number })[] = []
+      const nearWanted: string[] = []
+      if (filters.text === undefined) found.push(...newestFirst(allThreads(filtersFor(filters), filterCaller, keeps, view, { limit, bound })).map((each) => ({ ...each, step: 1 })))
+      else {
+        const earlier: Holding[] = []
+        for (const [index, next] of searchSteps(filters.text).entries()) {
+          if (found.length > limit) break
+          const searched = next()
+          if (searched === undefined) continue
+          const step = index + 1
+          if (step >= boundStep) {
+            const more = allThreads(filtersFor(filters), filterCaller, keeps, view, { limit: limit - found.length, bound: step === boundStep ? bound : undefined }, { holding: searched.holding, except: earlier })
+            found.push(...newestFirst(more).map((each) => ({ ...each, step })))
+            nearWanted.push(...searched.near)
+          }
+          earlier.push(searched.holding)
+        }
+      }
+      const taken = found.slice(0, limit)
+      const last = taken.at(-1)
+      const page = taken.sort((left, right) => left.step - right.step || byPlace({ at: left.at, id: left.thread.root.id }, { at: right.at, id: right.thread.root.id }))
+      const texts = page.filter(({ step }) => step === 3).flatMap(({ thread }) => {
+        const posts = [thread.root, ...thread.replies]
+        const textIn = textsOf(stream, posts)
+        return posts.map((message) => textIn(message).toLowerCase())
+      })
+      const near = [...new Set(nearWanted)].filter((word) => texts.some((text) => text.includes(word)))
       const viewed = new Map(views(page.flatMap((each) => [each.thread.root, ...(each.last === undefined ? [] : [each.last])])).map((each) => [each.id, each]))
-      return {
+      const answer: BoardThreads = {
         threads: page.map((each) => ({ message: viewed.get(each.thread.root.id)!, replies: each.thread.replies.length, last: each.last === undefined ? null : viewed.get(each.last.id)!, statuses: options.statusesOf?.(each.thread.root.id) ?? [] })),
         cursor: cursorText(headCursor()),
-        older: found.length > page.length && oldest !== undefined ? pageKey(oldest.at, oldest.thread.root.id) : null,
+        older: found.length > page.length && last !== undefined ? `${last.step === 1 ? '' : `${last.step}:`}${pageKey(last.at, last.thread.root.id)}` : null,
+        ...(near.length === 0 ? {} : { near }),
       }
+      stepsOfPages.set(answer, page.map(({ step }) => step))
+      return answer
     },
+
+    stepsOf: (page: BoardThreads): readonly number[] | undefined => stepsOfPages.get(page),
 
     channels(as: string | null, query?: Readonly<Record<string, unknown>>): BoardChannels {
       const { filterCaller } = caller(as)

@@ -19,6 +19,7 @@ import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-r
 import { TurnEnd, TurnStart } from '@cmodjs/core/src/session/context/turn/turn.js'
 import { SubagentEnd, SubagentStart, type SubagentStatus } from '@cmodjs/core/src/session/subagent.js'
 import type { ChangePage, Usage } from '@cmodjs/core/src/session/session.js'
+import { addWords, countWords, isListed, nearWords, tokensOf, wordsTable } from './near-words.js'
 import { metadataOf, searchLimit, type ContextData, type GoalData, type SessionData, type TaskData, type TurnData } from '@cmodjs/core/src/session/conversation.js'
 import { firstLine, leadingJson, messageOf } from '@cmodjs/core/src/utils/text.js'
 import { DeviceId, MessageId, noSession, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
@@ -53,7 +54,9 @@ create index sessions_by_repository on sessions (repository);
 // What the 35.4.0 cmod's index read of each session whole, until the sweep has the adapter's revision to put in its place.
 const carriedTable = 'create table carried (session text not null, path text not null, size integer not null, primary key (session, path)) without rowid;\n'
 
-const schema = `${repliesTable}${sessionsTable}${carriedTable}create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
+const wordsTables = `${wordsTable('words')};\ncreate table unlisted (week text primary key) without rowid;\n`
+
+const schema = `${repliesTable}${sessionsTable}${carriedTable}${wordsTables}create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
 create table about (device text not null);
 create table turns (session text not null, task text not null, prompt text not null, context integer not null, opened_at text not null, closed_at text, device text, built integer not null default 0, primary key (session, prompt));
 create index turns_by_time on turns (session, task, opened_at);
@@ -69,7 +72,7 @@ const oldestCarried = 32
 export type Steps = Readonly<Record<number, (db: Database) => void>>
 
 // One step for each version number, as a Rails migration is one for each change: the step at 34 moves an index of version 33 to version 34 where it stands. A change of the format adds its step here, with its tables in `schema`, and `indexVersion` is the highest one.
-export const indexSteps: Steps = { 33: carryCatalog }
+export const indexSteps: Steps = { 33: carryCatalog, 34: listWeeks }
 
 const versionOf = (steps: Steps): number => Math.max(...Object.keys(steps).map(Number))
 
@@ -82,6 +85,10 @@ function carryCatalog(db: Database): void {
     ${sessionsTable}insert into sessions (id, project, cwd, model, title, color, agent_type, effort, started_at, last_at, forked_from, is_prompted, is_fork_checked, metadata, built, is_rebuilding, repository, repository_url, repository_root)
       select id, project, cwd, model, coalesce(nullif(custom_title, ''), title), color, agent_type, effort_choice, started_at, last_at, forked_from, is_prompted, is_fork_checked, metadata, built, is_rebuilding, repository, repository_url, repository_root from old_sessions;
     drop table old_sessions; drop table files; drop table folders; drop table reply_backfill;`)
+}
+
+function listWeeks(db: Database): void {
+  db.exec(`${wordsTables}insert into unlisted (week) select distinct week from session_weeks;`)
 }
 
 const numberedIndex = /^history-\d+\.sqlite(-wal|-shm)?$/
@@ -309,6 +316,10 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
       .catch((error: unknown) => (isClosed ? undefined : console.error(`cmod moves the conversation index's week files again at its next start, because ${messageOf(error)}`)))
       .then((count) => ((count as number | undefined) === undefined || count === 0 ? undefined : sweepAll()))
       .then(undefined, (error: unknown) => (isClosed ? undefined : console.error(`cmod reads the sessions of the moved weeks at its next sweep, because ${messageOf(error)}`)))
+      .then(async () => {
+        while (!isClosed && ((await moves.ask('listWords', [])) as number) > 0) continue
+      })
+      .then(undefined, (error: unknown) => (isClosed ? undefined : console.error(`cmod lists the words of the older weeks again at its next start, because ${messageOf(error)}`)))
       .finally(() => void moves.close())
   }
   setTimeout(startMoves, movesStartMs).unref()
@@ -606,6 +617,7 @@ function topSeq(history: History, session: SessionId): number {
 function applyPage(history: History, session: SessionId, page: ChangePage, revision: string | undefined, after: string | null): boolean {
   const { catalog } = history
   const writes = shardWrites(history)
+  const counted = new Map<string, number>()
   catalog.exec('begin immediate')
   try {
     const saved = catalog.query<{ cursor: string | null }, [string]>('select cursor from sessions where id = ?').get(session)?.cursor ?? null
@@ -655,7 +667,10 @@ function applyPage(history: History, session: SessionId, page: ChangePage, revis
           shard.query('delete from message_text where rowid = ?').run(held.row)
         }
         const text = searchText(message)
-        if (row !== undefined && text !== '') shard.query(`insert into message_text (rowid, ${textColumnOf(message.type)}) values (?, ?)`).run(row, text)
+        if (row !== undefined && text !== '') {
+          shard.query(`insert into message_text (rowid, ${textColumnOf(message.type)}) values (?, ?)`).run(row, text)
+          countWords(counted, text)
+        }
       } else if (change.type === TurnStart) {
         saw(change.turn.openedAt)
         catalog.query('insert or replace into turns (session, task, prompt, context, opened_at, closed_at, device, built) values (?, ?, ?, ?, ?, ?, ?, ?)').run(session, change.turn.prompt.task ?? '', change.turn.prompt.id, change.turn.context, change.turn.openedAt, change.turn.closedAt ?? null, change.turn.device === undefined ? null : JSON.stringify(change.turn.device), generation)
@@ -720,6 +735,7 @@ function applyPage(history: History, session: SessionId, page: ChangePage, revis
       catalog.query('delete from carried where session = ?').run(session)
       catalog.exec('pragma optimize')
     }
+    addWords(catalog, 'words', counted)
     writes.commit()
     catalog.exec('commit')
     boundWal(catalog)
@@ -781,6 +797,25 @@ export function moveWeeks(history: History): number {
   }
   history.catalog.exec('create index if not exists replies_by_task on replies (session, task, at)')
   return count
+}
+
+export function listWords(history: History): number {
+  const { catalog } = history
+  const week = catalog.query<{ week: string }, []>('select week from unlisted order by week desc limit 1').get()?.week
+  if (week === undefined) return 0
+  const counted = new Map<string, number>()
+  const shard = history.shards.existing(week)
+  if (shard !== undefined) {
+    shard.exec('create virtual table if not exists temp.listed using fts5vocab(main, message_text, row)')
+    for (const { term, doc } of shard.query<{ term: string; doc: number }, []>('select term, doc from temp.listed').iterate()) if (isListed(term)) counted.set(term, doc)
+  }
+  catalog
+    .transaction(() => {
+      addWords(catalog, 'words', counted)
+      catalog.query('delete from unlisted where week = ?').run(week)
+    })
+    .immediate()
+  return 1
 }
 
 // A session the 35.4.0 index read whole takes the revision the adapter lists while its files are as long as that index read them, and is read only once it changes.
@@ -1282,15 +1317,25 @@ function taskTree(catalog: Database, session: SessionId, task: string): string[]
 
 type SearchScope = Scope & { readonly limit?: number; readonly before?: { readonly session: SessionId; readonly id: MessageId }; readonly record?: RecordScope }
 
-export type SearchQuery = { readonly all: string; readonly any?: string; readonly words: readonly string[] }
+export type SearchQuery = { readonly all: string; readonly any?: string; readonly words: readonly string[]; readonly near: readonly string[] }
 
 const operators: readonly string[] = ['AND', 'OR', 'NOT', '(', ')']
 
-export function searchQuery(text: string): SearchQuery {
+function joined(pieces: readonly string[]): string {
+  const runs: string[][] = [[]]
+  for (const piece of pieces) {
+    if (operators.includes(piece)) runs.push([piece], [])
+    else runs.at(-1)!.push(piece)
+  }
+  return runs.flatMap((run) => (run.length === 0 ? [] : [run.length === 1 ? run[0]! : `(${run.join(' AND ')})`])).join(' ')
+}
+
+export function searchQuery(text: string, nearOf: (word: string, isPrefix: boolean) => readonly string[] = () => []): SearchQuery {
   const pieces = text.match(/-?"[^"]*"?|[()]|[^\s()"]+/g) ?? []
   const kept: string[] = []
   const left: string[] = []
   const words: string[] = []
+  const near: string[] = []
   let isPlain = true
   for (const piece of pieces) {
     if (operators.includes(piece)) {
@@ -1308,13 +1353,15 @@ export function searchQuery(text: string): SearchQuery {
       left.push(`NOT ${phrase}`)
       isPlain = false
     } else {
-      kept.push(phrase)
+      const nearby = body.startsWith('"') ? [] : nearOf(term, isPrefix)
+      near.push(...nearby)
+      kept.push(nearby.length === 0 ? phrase : `(${[phrase, ...nearby.map((word) => `"${word}"`)].join(' OR ')})`)
       words.push(term)
     }
   }
   if (words.length === 0) throw new Error('cmod sessions search takes at least one word to find. Words are ANDed, and OR, NOT, -word, "a phrase", prefix*, and parentheses work.')
-  const all = [...kept, ...left].join(' ')
-  return { all, ...(isPlain && kept.length > 1 ? { any: kept.join(' OR ') } : {}), words }
+  const all = [...(near.length === 0 ? kept : [joined(kept)]), ...left].join(' ')
+  return { all, ...(isPlain && kept.length > 1 ? { any: kept.join(' OR ') } : {}), words, near }
 }
 
 type Ranked = Place & { readonly score: number; readonly at: number }
@@ -1362,10 +1409,11 @@ export function searchMessages(history: History, text: string, scope: SearchScop
   }
   const match = any !== undefined && counted(query.all, fallbackHits, `${matches} ${filters}`) < fallbackHits ? any : query.all
   const before = scope.before
-  const cursor = before === undefined ? undefined : shards.flatMap(({ week, shard }) => matching<Ranked & { readonly type: string }>(shard, `select f.rank as score, m.at, m.row, (select name from names where id = m.type) as type from messages m cross join message_text f on f.rowid = m.row where message_text match $match and f.rank match '${textRank}' and ${named('session', '$cursorSession')} and m.id = $cursorId limit 1`, match, { $cursorSession: before.session, $cursorId: before.id }).map((found) => ({ ...found, week })))[0]
-  if (before !== undefined && cursor === undefined) throw new Error(`No message ${before.id} of session ${before.session} matches ${JSON.stringify(text)}.`)
-  const limit = scope.limit ?? searchLimit
-  const newest = () => {
+  const cursorIn = (match: string) =>
+    before === undefined
+      ? undefined
+      : shards.flatMap(({ week, shard }) => matching<Ranked & { readonly type: string }>(shard, `select f.rank as score, m.at, m.row, (select name from names where id = m.type) as type from messages m cross join message_text f on f.rowid = m.row where message_text match $match and f.rank match '${textRank}' and ${named('session', '$cursorSession')} and m.id = $cursorId limit 1`, match, { $cursorSession: before.session, $cursorId: before.id }).map((found) => ({ ...found, week })))[0]
+  const newest = (match: string, cursor: ReturnType<typeof cursorIn>, limit: number) => {
     const found: Place[] = []
     const cursorColumn = cursor === undefined ? 0 : textColumns.indexOf(textColumnOf(cursor.type as SessionMessage['type']))
     for (const [index, column] of textColumns.entries()) {
@@ -1381,19 +1429,37 @@ export function searchMessages(history: History, text: string, scope: SearchScop
     }
     return found
   }
-  if (counted(match, newestFrom, 'from message_text where message_text match $match') >= newestFrom) return messagesAt(history, newest())
-  const found = shards.flatMap(({ week, shard }) => {
-    const tie = cursor === undefined ? '' : week < cursor.week ? '1' : week > cursor.week ? '0' : 'm.row < $row'
-    const after = cursor === undefined ? '' : `and (f.rank > $score or (f.rank = $score and (m.at < $at or (m.at = $at and ${tie}))))`
-    const more = { $limit: limit, ...(cursor === undefined ? {} : { $score: cursor.score, $at: cursor.at, $row: cursor.row }) }
-    const ranked =
-      filters === '' && after === ''
-        ? `select rowid as row, rank as score from message_text where message_text match $match and rank match '${textRank}' order by rank limit ${Math.max(unfilteredWindow, limit * 8)}`
-        : `select f.rowid as row, f.rank as score ${matches} ${filters} ${after} order by f.rank, m.at desc, m.row desc limit $limit`
-    return matching<Omit<Ranked, 'week'>>(shard, `select ${placeColumns}, f.score, m.at from (${ranked}) f join messages m on m.row = f.row ${placeNames} order by f.score, m.at desc, m.row desc limit $limit`, match, more).map((place) => ({ ...place, week }))
-  })
-  const best = found.toSorted((first, second) => first.score - second.score || second.at - first.at || second.week.localeCompare(first.week) || second.row - first.row).slice(0, limit)
-  return messagesAt(history, best)
+  const best = (match: string, cursor: ReturnType<typeof cursorIn>, limit: number) => {
+    const found = shards.flatMap(({ week, shard }) => {
+      const tie = cursor === undefined ? '' : week < cursor.week ? '1' : week > cursor.week ? '0' : 'm.row < $row'
+      const after = cursor === undefined ? '' : `and (f.rank > $score or (f.rank = $score and (m.at < $at or (m.at = $at and ${tie}))))`
+      const more = { $limit: limit, ...(cursor === undefined ? {} : { $score: cursor.score, $at: cursor.at, $row: cursor.row }) }
+      const ranked =
+        filters === '' && after === ''
+          ? `select rowid as row, rank as score from message_text where message_text match $match and rank match '${textRank}' order by rank limit ${Math.max(unfilteredWindow, limit * 8)}`
+          : `select f.rowid as row, f.rank as score ${matches} ${filters} ${after} order by f.rank, m.at desc, m.row desc limit $limit`
+      return matching<Omit<Ranked, 'week'>>(shard, `select ${placeColumns}, f.score, m.at from (${ranked}) f join messages m on m.row = f.row ${placeNames} order by f.score, m.at desc, m.row desc limit $limit`, match, more).map((place) => ({ ...place, week }))
+    })
+    return found.toSorted((first, second) => first.score - second.score || second.at - first.at || second.week.localeCompare(first.week) || second.row - first.row).slice(0, limit)
+  }
+  const foundBy = (match: string, cursor: ReturnType<typeof cursorIn>, limit: number): Place[] => (counted(match, newestFrom, 'from message_text where message_text match $match') >= newestFrom ? newest(match, cursor, limit) : best(match, cursor, limit))
+  const limit = scope.limit ?? searchLimit
+  const exactCursor = cursorIn(match)
+  const isPastExact = before !== undefined && exactCursor === undefined
+  const exact = isPastExact ? [] : foundBy(match, exactCursor, limit)
+  if (exact.length === limit) return messagesAt(history, exact)
+  const nearby = searchQuery(text, (word, isPrefix) => nearWords(catalog, 'words', word, isPrefix))
+  const nearMatch = `(${nearby.all}) NOT (${match})`
+  const nearCursor = isPastExact && nearby.near.length > 0 ? cursorIn(nearMatch) : undefined
+  if (isPastExact && nearCursor === undefined) throw new Error(`No message ${before.id} of session ${before.session} matches ${JSON.stringify(text)}.`)
+  const near = nearby.near.length === 0 ? [] : foundBy(nearMatch, nearCursor, limit - exact.length)
+  return [
+    ...messagesAt(history, exact),
+    ...messagesAt(history, near).map((message) => {
+      const held = new Set(tokensOf(searchText(message)))
+      return { ...message, near: nearby.near.filter((word) => held.has(word)) }
+    }),
+  ]
 }
 
 function foldersMarks(count: number): string {

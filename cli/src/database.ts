@@ -1,4 +1,5 @@
 import { Database as Sqlite } from 'bun:sqlite'
+import { addWords, countWords, nearWords, wordsTable } from './near-words.js'
 import { createHash } from 'node:crypto'
 import type { JsonValue } from '@cmodjs/core/src/records.js'
 import { databaseInterface, type Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
@@ -66,6 +67,7 @@ export type TextIndex = {
   step(): boolean
   isBuilt(): boolean
   search(text: string): number[] | undefined
+  near(word: string, isBeginning: boolean): string[]
 }
 
 const parsed = (text: string): Revision => {
@@ -279,16 +281,26 @@ export function openStore(path: string): Store {
         const table = `"${name}_text"`
         const text = texts()
         text.exec(`create virtual table if not exists ${table} using fts5(text, content='', contentless_delete=1, detail=none, tokenize='trigram case_sensitive 1')`)
+        const words = `"${name}_words"`
+        text.transaction(() => {
+          if (text.query('select 1 from sqlite_schema where name = ?').get(`${name}_words`) !== null) return
+          text.exec(wordsTable(words))
+          text.query('delete from cursors where name = ?').run(name)
+        }).immediate()
         const indexed = () => text.query<{ sequence: number }, [string]>('select sequence from cursors where name = ?').get(name)?.sequence ?? 0
         const setIndexed = (sequence: number) => void text.query('insert into cursors (name, sequence) values (?1, ?2) on conflict (name) do update set sequence = ?2').run(name, sequence)
-        const add = (sequence: number, body: JsonValue | null) => {
+        const add = (sequence: number, body: JsonValue | null, counted: Map<string, number>) => {
           const found = body === null ? undefined : textOf(body)
-          if (found !== undefined) text.query(`insert or replace into ${table} (rowid, text) values (?, ?)`).run(sequence, found.toLowerCase())
+          if (found === undefined) return
+          text.query(`insert or replace into ${table} (rowid, text) values (?, ?)`).run(sequence, found.toLowerCase())
+          countWords(counted, found)
         }
         indexers.set(name, (sequence, body) => {
           if (indexed() !== sequence - 1) return
           text.transaction(() => {
-            add(sequence, body)
+            const counted = new Map<string, number>()
+            add(sequence, body, counted)
+            addWords(text, words, counted)
             setIndexed(sequence)
           }).immediate()
         })
@@ -301,12 +313,15 @@ export function openStore(path: string): Store {
           step: () => {
             const { rows, end } = unindexed()
             text.transaction(() => {
-              for (const row of rows) add(row.sequence, row.isDeleted === 1 ? null : (joinedOf(row)?.body ?? null))
+              const counted = new Map<string, number>()
+              for (const row of rows) add(row.sequence, row.isDeleted === 1 ? null : (joinedOf(row)?.body ?? null), counted)
+              addWords(text, words, counted)
               setIndexed(end ?? (rows.at(-1) as JoinedRow).sequence)
             }).immediate()
             return end !== undefined
           },
           isBuilt,
+          near: (word, isBeginning) => nearWords(text, words, word, isBeginning),
           search: (wanted) => {
             const points = [...wanted.toLowerCase()]
             if (points.length < 3 || !isBuilt()) return undefined

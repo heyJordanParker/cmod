@@ -706,7 +706,7 @@ test('the numbered index files of an older cmod are deleted, and the index is hi
   db.close()
 
   expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
-  expect(version).toBe(33)
+  expect(version).toBe(34)
 })
 
 test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
@@ -722,12 +722,12 @@ test('an index of an older version is rebuilt in place, and one of a newer versi
   const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
   const newer = new Database(path)
   newer.exec('pragma busy_timeout = 10000')
-  newer.exec('pragma user_version = 34')
+  newer.exec('pragma user_version = 35')
   newer.close()
   const refused = await cmod(home, 'sessions', 'index')
 
   expect(ids(rebuilt)).toEqual(['u1', 'o1'])
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 34, and this cmod reads version 33. Run cmod update cmod.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 35, and this cmod reads version 34. Run cmod update cmod.\n'])
 })
 
 test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {
@@ -748,7 +748,7 @@ test('search ranks prompts and replies over tool calls, ANDs its words, matches 
 
   expect(await search('deploy parser')).toEqual(['u1', 'a2', 'a1'])
   expect(await search('tree banana')).toEqual(['u2'])
-  expect(await search('deploy -Bash')).toEqual(['u1'])
+  expect(await search('deploy -Bash')).toEqual(['u1', 'a1'])
   expect(await search('"the parser"')).toEqual(['u1', 'a1', 'a2'])
   expect(await search('pars*')).toEqual(['u3', 'u1', 'a1', 'a2'])
   expect(await search('rename OR parsing')).toEqual(['u3', 'u2'])

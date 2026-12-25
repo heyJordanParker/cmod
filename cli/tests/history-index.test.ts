@@ -947,6 +947,57 @@ test('pages of the newest messages give what was indexed last first and hold eac
   })
 })
 
+const saidInOrder = async (contents: readonly string[]) => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines(contents.map((content, index) => ({ type: 'user', uuid: `u${index + 1}`, timestamp: at(index + 1), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content } }))) })
+  await indexed(home)
+  return home
+}
+
+const foundWith = (history: History, text: string, limit?: number) => searchMessages(history, text, { ...everywhere, ...(limit === undefined ? {} : { limit }) }).map((message) => [String(message.id), message.near])
+
+test('a search with a typo gives the messages with the word as typed first, then those with a word near it, and names that word', async () => {
+  const home = await saidInOrder(['the repository of breadguy', 'breadgy is how I spelled it', 'nothing of it'])
+
+  await onDisk(home, (history) => {
+    expect(foundWith(history, 'breadgy')).toEqual([['u2', undefined], ['u1', ['breadguy']]])
+  })
+})
+
+test('one wrong, missing, extra, or swapped letter is forgiven from 4 letters on and two from 8, and a short word, a quoted phrase, and most wrong first letters are not', async () => {
+  const home = await saidInOrder(['telemetry', 'session', 'deploy', 'constructor', 'cat'])
+
+  await onDisk(home, (history) => {
+    const found = (text: string) => searchMessages(history, text, everywhere).map((message) => String(message.id))
+    expect(['telemetrq', 'sesion', 'sessiion', 'depoly', 'constrcutoe', 'yelemetry'].map(found)).toEqual([['u1'], ['u2'], ['u2'], ['u3'], ['u4'], ['u1']])
+    expect(['yeploy', 'cot', '"sesion"', 'sesion -session'].map(found)).toEqual([[], [], [], []])
+  })
+})
+
+test('the beginning of a word finds the word also with a typo in it, and a beginning without one finds what it found', async () => {
+  const home = await saidInOrder(['the constructor', 'php and r2 in cmod 36.2.0 at f812d0ab'])
+
+  await onDisk(home, (history) => {
+    const found = (text: string) => searchMessages(history, text, everywhere).map((message) => String(message.id))
+    expect(found('constuc*')).toEqual(['u1'])
+    expect(['php*', 'r2*', '36.2*', 'f812d0*'].map(found)).toEqual([['u2'], ['u2'], ['u2'], ['u2']])
+  })
+})
+
+test('words with a typo among others are each forgiven, and a page filled as typed adds no near word, while the next page goes on with them', async () => {
+  const home = await saidInOrder(['the breadguy repository', 'breadgy repositry one', 'breadgy repositry two'])
+
+  await onDisk(home, (history) => {
+    const first = searchMessages(history, 'breadgy repositry', { ...everywhere, limit: 2 })
+    const last = first.at(-1) as (typeof first)[number]
+    const second = searchMessages(history, 'breadgy repositry', { ...everywhere, limit: 2, before: { session: last.session, id: last.id } })
+
+    expect(first.map((message) => message.near)).toEqual([undefined, undefined])
+    expect(second.map((message) => [String(message.id), message.near?.toSorted()])).toEqual([['u1', ['breadguy', 'repository']]])
+  })
+})
+
 const overTheWire = async <Answer>(ask: () => Answer): Promise<Answer> => {
   try {
     return await ask()
