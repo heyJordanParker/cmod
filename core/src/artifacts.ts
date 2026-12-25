@@ -65,7 +65,12 @@ const storeScript = (stored: Readonly<Record<string, string>>) => `let items=new
 
 const themeScript = `addEventListener('message',({source,data})=>{if(source===parent&&data?.type==='artifact.theme'){const root=document.documentElement.style;root.setProperty('color-scheme',data.theme.appearance);for(const [name,value] of Object.entries(data.theme.colors))root.setProperty('--'+name,value)}});`
 
-const sizeScript = (stored: Readonly<Record<string, string>>) => `(()=>{const send=(message)=>parent.postMessage(message,'*');${storeScript(stored)}${themeScript}window.artifact={reply:(text)=>send({type:'artifact.reply',text:String(text)})};const size=()=>send({type:'artifact.size',height:${artifactHeightScript}});addEventListener('load',size);new ResizeObserver(size).observe(document.documentElement)})()`
+const reachScript = (stored: Readonly<Record<string, string>>) => `(()=>{const send=(message)=>parent.postMessage(message,'*');${storeScript(stored)}${themeScript}window.artifact={reply:(text)=>send({type:'artifact.reply',text:String(text)})}})()`
+
+const sizeScript = `(()=>{const size=()=>parent.postMessage({type:'artifact.size',height:${artifactHeightScript}},'*');addEventListener('load',size);new ResizeObserver(size).observe(document.documentElement)})()`
+
+// Only a doctype, comments, and <html> may stand before the head's opening tag, so a "<head>" that a page writes later, as in a script's text, stays as it is.
+const openingHead = /^(?:\s|<!--[\s\S]*?-->|<!doctype[^>]*>|<html(?:\s[^>]*)?>)*<head(?:\s[^>]*)?>/i
 
 /** The page as a client loads it in a frame: the app's colors as `--name` variables, `artifact.reply(text)` for a button, a message with the page's height at each change, and a `localStorage` that starts with `stored` and tells the app every item at each change. The app answers a `{ type: 'artifact.theme', theme }` message with new colors. */
 export function artifactPage(html: string, theme: ArtifactTheme, stored: Readonly<Record<string, string>> = {}): string {
@@ -73,10 +78,16 @@ export function artifactPage(html: string, theme: ArtifactTheme, stored: Readonl
     if (!isName.test(name) || !isValue.test(value)) throw new Error(`The theme color ${JSON.stringify(name)} is not a color name and a value, such as "chart-1" and "#4f46e5".`)
     return `--${name}:${value}`
   })
-  const added = `<style>:where(body){font-family:system-ui,sans-serif}:root{color-scheme:${theme.appearance};${variables.join(';')}}body{background:var(--background);color:var(--foreground)}</style><script>${sizeScript(stored)}</script>`
-  if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, () => `${added}</head>`)
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0]
-  return doctype === undefined ? `<!doctype html>${added}${html}` : `${doctype}${added}${html.slice(doctype.length)}`
+  const look = `<style>:where(body){font-family:system-ui,sans-serif}:root{color-scheme:${theme.appearance};${variables.join(';')}}body{background:var(--background);color:var(--foreground)}</style><script>${sizeScript}</script>`
+  const reach = `<script>${reachScript(stored)}</script>`
+  const head = openingHead.exec(html)?.[0]
+  const isClosed = /<\/head>/i.test(html)
+  const closed = html.replace(/<\/head>/i, () => `${look}</head>`)
+  const page = head === undefined ? closed : `${head}${reach}${closed.slice(head.length)}`
+  const first = `${isClosed ? '' : look}${head === undefined ? reach : ''}`
+  if (first === '') return page
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(page)?.[0]
+  return `${doctype ?? (isClosed ? '' : '<!doctype html>')}${first}${page.slice(doctype?.length ?? 0)}`
 }
 
 /** The words of a page, for a search: an HTML page without its scripts, styles, and tags. */
