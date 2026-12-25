@@ -65,6 +65,7 @@ cmod serve
     └── it ended                  + sent before an end somebody asked for?
         ├── no                    → starts the session, as today
         ├── yes, a session's    + → refuseMail: marked failed, and the sender gets a note
+        │                             unless somebody ended the sender too
         ├── yes, cmod's own     + → marked failed, and nobody gets a note
         ├── yes, handed on      + → notStarted: goes back to the session that handed it on
         └── yes, a Board post or a person's → starts the session, as today
@@ -75,7 +76,8 @@ cmod serve
 - **The time of the end** is the one `keptSessions` holds. A session's next start clears it, so a later end is compared by itself.
 - **A message the session was just taking** is settled first by `askHeld`, as today. Found in the conversation, it is finished and nobody is told anything.
 - **A message `cmod serve` wrote itself**, a task's answer or the note of `wait --notify`, names the session it tells about in `from`. A refusal note would go there and could start a session that ended too. So it is only marked failed. The answer stays readable in the task's own conversation.
-- **A handed-on message** goes back at every end. Today that happens only at an end at a question, in `endAtQuestion`. Its loop goes, because `deliver` does the same.
+- **A sender that somebody ended too** gets no note, because the note is newer than its end and would start it. The message is marked failed, and `cmod sessions read mail` of the ended session shows why. A sender that ended itself still gets the note.
+- **A handed-on message** goes back at every end, also one with no `by`, and also when no conversation of the ended session is listed. Today that happens only at an end at a question, in `endAtQuestion`. Its loop goes, because `deliver` does the same.
 
 **What it costs:** one read of the session's row before a start of about 2 seconds or more. Nothing waits longer.
 
@@ -212,6 +214,7 @@ none
 - A Board post and a person's message sent before the end: one start, as today.
 - An end with no `by`: one start, as today.
 - A parent is ended while a child's answer waits for it, and the child ended too: neither starts, and the child gets no note.
+- A session's prompt waits for a session, and somebody ends both: neither starts, and the prompt is marked failed.
 - A handed-on message at an end in no question: it goes back to the session that handed it on.
 
 `env -C cli bun test tests/questions.test.ts`: the end at a question passes unchanged.
@@ -220,9 +223,10 @@ In a test home with a real session: send a note and a prompt while its turn runs
 
 ## Done when
 
-In that run the session has no process after 15 minutes, `cmod sessions delete` deletes it, the sender's conversation holds both notes, and in a second session a prompt sent after the end starts it once.
+In that run the session has no process after 15 minutes, `cmod sessions delete` deletes it, the sender's conversation holds both notes, and in a second session a prompt sent after the end starts it once. When the sender was ended too, the sender has no process either.
 
 ## Revisions
 
+- 3: a sender that somebody ended too is not started by the note, and a handed-on message goes back at an end with no `by`.
 - 2: counts only the sessions somebody ended.
 - 1: the first.
