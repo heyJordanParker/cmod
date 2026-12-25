@@ -46,7 +46,6 @@ const serviceLog = (home: string) => ['service-log', '.local/share/cmod/services
 async function serviceServing(home: string, programs: Record<string, string> = {}, env: Record<string, string> = {}): Promise<number> {
   const executables = { cmod: cmodExecutable, 'cmod-claude-code': claudeCodeProgram, ...programs }
   await writeFiles(home, Object.fromEntries(Object.entries(executables).map(([name, text]) => [`.local/share/cmod/programs/${name}`, text])))
-  for (const name of Object.keys(executables)) await chmod(join(storeOf(home), 'programs', name), 0o755)
   expect((await cmodWith(home, env, 'program', 'cmod', '--service', '--socket', join(storeOf(home), 'serve.sock'), '--', 'cmod', 'serve')).stdout).toBe('held\n')
   await until(() => copyOf(home) !== undefined)
   return copyOf(home) as number
@@ -245,7 +244,7 @@ test.concurrent('open, a mail wake, a start by id, and the restore of a cmod ser
   await template.stopped()
   const homes = await Promise.all(Array.from({ length: 10 }, async () => {
     const home = await temporaryHome()
-    await Bun.$`cp -R ${`${template.home}/.`} ${home}`.quiet()
+    await Bun.$`rsync -a ${`${template.home}/`} ${home}`.quiet()
     return home
   }))
 

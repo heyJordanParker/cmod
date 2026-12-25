@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { appendFile, chmod, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openStore } from '../src/database.js'
@@ -385,7 +385,6 @@ test.concurrent('cmod serve runs the program of each mod whose record names a ha
     '.local/share/cmod/programs/two-adapter': programOf('two-adapter'),
     '.local/share/cmod/records/one-adapter.json': record('one-adapter', 'one'),
   })
-  for (const name of ['one-adapter', 'two-adapter']) await chmod(join(store, 'programs', name), 0o755)
   const serving = startCmod(home, 'serve')
   await serving.firstLine()
   const changes = serveChanges(home)

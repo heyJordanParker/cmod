@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
-import { chmodSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from 'node:fs'
-import { appendFile, chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { existsSync, linkSync, mkdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
+import { appendFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { readSteps, scriptsSha256, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
@@ -283,19 +283,30 @@ export async function writeLinked(home: string, checkout: string): Promise<void>
   })
 }
 
+const programsFolder = join(temporaryRoot, 'cmod-programs')
+
+function placeProgram(path: string, text: string): void {
+  const kept = join(programsFolder, Bun.hash(text).toString(16))
+  if (!existsSync(kept)) {
+    mkdirSync(programsFolder, { recursive: true })
+    writeFileSync(`${kept}.${process.pid}`, text, { mode: 0o555 })
+    renameSync(`${kept}.${process.pid}`, kept)
+  }
+  if (statSync(path, { throwIfNoEntry: false })?.ino === statSync(kept).ino) return
+  rmSync(`${path}.new`, { force: true })
+  linkSync(kept, `${path}.new`)
+  renameSync(`${path}.new`, path)
+}
+
 export async function writeFiles(root: string, files: Record<string, string>): Promise<void> {
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true })
-    const isProgram = path.endsWith('.sh') || path.startsWith('bin/')
+    const isProgram = path.endsWith('.sh') || path.startsWith('bin/') || path.includes('cmod/programs/')
     if (!isProgram) {
       await Bun.write(join(root, path), text)
       continue
     }
-    // A program that still runs from the old file keeps it, so the new text goes in beside it and replaces it by rename, as an installer does. Writing over it fails with ETXTBSY.
-    const next = `${join(root, path)}.new`
-    await Bun.write(next, text)
-    await chmod(next, 0o755)
-    await rename(next, join(root, path))
+    placeProgram(join(root, path), text)
   }
 }
 
@@ -475,8 +486,7 @@ function registerAdapters(home: string, harnesses: readonly string[]): void {
     const name = `cmod-${harness}`
     if (!harnesses.includes(harness)) rmSync(join(store, 'records', `${name}.json`), { force: true })
     else {
-      writeFileSync(join(store, 'programs', name), adapterPrograms[harness] ?? '')
-      chmodSync(join(store, 'programs', name), 0o755)
+      placeProgram(join(store, 'programs', name), adapterPrograms[harness] ?? '')
       writeFileSync(join(store, 'records', `${name}.json`), JSON.stringify({ name, version: '0.1.0', root: join(home, 'dev', name), installedAt: '2026-12-22T10:00:00.000Z', scriptsSha256: '', uninstall: null, program: name, harness }))
     }
   }

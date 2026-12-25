@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, watch, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, watch, writeFileSync } from 'node:fs'
 import { mkdir, open, rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
@@ -10,7 +10,7 @@ import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { version } from '../package.json'
-import { cmod, cmodExecutable, cmodWith, environment, servedChanges, serveChanges, spawned, startCmod, procStartOf, runningIn, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
+import { changedTo, cmod, cmodExecutable, cmodWith, environment, servedChanges, serveChanges, spawned, startCmod, procStartOf, runningIn, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
 import { olderRecord, project, servedFiles, servedHome, backgroundClaude, woken, withoutExitLine, closeClients } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -20,6 +20,7 @@ afterAll(closeClients)
 test.concurrent('cmod serve ends within 8 seconds of SIGTERM while its adapter has not connected, so a serve a late command started leaves no process behind', async () => {
   const home = await temporaryHome()
   const adapter = join(home, '.local/share/cmod/programs/cmod-claude-code')
+  rmSync(adapter)
   writeFileSync(adapter, `#!/bin/sh\necho up > "${home}/adapter-up"\nexec sleep 60\n`)
   chmodSync(adapter, 0o755)
   const serving = startCmod(home, 'serve')
@@ -377,7 +378,7 @@ test.concurrent('cmod serve deletes the program of a --plugin-dir session that e
   for (const session of [ended, 'older']) utimesSync(join(development, `${session}.json`), longAgo, longAgo)
   const { stop } = await servedHome({}, home)
 
-  for (let waited = 0; existsSync(join(store, 'records/tried.json')) && waited < 5000; waited += 50) await Bun.sleep(50)
+  await changedTo(join(store, 'records'), () => !existsSync(join(store, 'records/tried.json')))
   while ((await runningIn([home])).some((line) => line.endsWith(' teardown tried'))) await Bun.sleep(50)
   stop()
 
