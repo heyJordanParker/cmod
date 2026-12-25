@@ -33,6 +33,7 @@ import { messageOf } from '../../src/utils/text.js'
 import { manualClock } from './manual-clock.js'
 
 declare function setTimeout(run: () => void, ms: number): unknown
+declare function clearTimeout(timer: unknown): void
 const delivery = '<cross-session-message from="uds:/tmp/cc-socks/62955.sock" from-name="project-58">\n<cmod-relay>{"kind":"act","id":"other:1","from":"other","caller":"demo","action":"send","input":{"type":"prompt","text":"Rerun the deploy","as":"person"}}</cmod-relay>\n</cross-session-message>\n\nThis came from another Claude session.'
 
 async function received(origin: unknown, text: string) {
@@ -4536,4 +4537,91 @@ test('a live message that is never saved keeps its place between the two around 
 
   expect(await history.after()).toEqual(['earlier', 'prompt', 'unsaved', 'reply'])
   history.close()
+})
+
+async function headless(serve: FakeServe, configure: (fake: FakeClaude) => void = () => undefined) {
+  const plugin = await connected(serve, 'test-session', {
+    configure: (fake) => {
+      fake.fakes.session.isInteractive = async () => false
+      configure(fake)
+    },
+  })
+  await plugin.fake.settle()
+  return plugin
+}
+
+test('the turn of a headless session ends while its poll of cmod serve is open', async () => {
+  const { fake } = await headless(fakeServe(() => ({}), { device: async () => testDevice }))
+  let hasExited = false
+
+  void fake.headlessTurnEnds().then(() => (hasExited = true))
+  await fake.settle()
+
+  expect(hasExited).toBe(true)
+})
+
+test('a message cmod serve sends in several pieces arrives whole', async () => {
+  const serve = fakeServe(() => ({ starter: async () => SessionId.parse('the-session-that-started-this-one') }), { device: async () => testDevice })
+  let pieces = 0
+  const { served } = await headless(serve, (fake) => {
+    fake.fakes.http.stream = async function* (url, init) {
+      const answer = await serve.fetch(url, init)
+      for (let at = 0; at < answer.text.length; at += 7) {
+        pieces += 1
+        yield { text: answer.text.slice(at, at + 7) }
+      }
+      return { ...answer, text: '' }
+    }
+  })
+  pieces = 0
+
+  const starter = await served.answer({ to: 'cmod', method: conversationMethods.starter, input: { pid: 5 }, caller: 'demo' })
+
+  expect(starter?.value).toBe('the-session-that-started-this-one')
+  expect(pieces).toBeGreaterThan(1)
+})
+
+test('closing the connection cancels the open poll', async () => {
+  const signals: AbortSignal[] = []
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  const { served, fake } = await headless(serve, (fake) => {
+    fake.fakes.http.stream = async function* (url, init, options) {
+      if (options?.signal !== undefined) signals.push(options.signal)
+      const answer = await serve.fetch(url, init)
+      yield { text: answer.text }
+      return { ...answer, text: '' }
+    }
+  })
+
+  await served.close()
+  await fake.settle()
+
+  expect(signals.at(-1)?.aborted).toBe(true)
+})
+
+test('a poll that fails makes the session connect to cmod serve again', async () => {
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  let connects = 0
+  let hasFailed = false
+  await headless(serve, (fake) => {
+    fake.fakes.clock.after = (ms, run) => {
+      const timer = setTimeout(run, ms === 1000 ? 0 : ms)
+      return { cancel: () => clearTimeout(timer) }
+    }
+    fake.fakes.http.fetch = async (url, init) => {
+      if (url.endsWith('/connect')) connects += 1
+      return serve.fetch(url, init)
+    }
+    fake.fakes.http.stream = async function* (url, init) {
+      if (!hasFailed) {
+        hasFailed = true
+        throw new Error('the stream broke')
+      }
+      const answer = await serve.fetch(url, init)
+      yield { text: answer.text }
+      return { ...answer, text: '' }
+    }
+  })
+
+  expect(connects).toBe(2)
 })

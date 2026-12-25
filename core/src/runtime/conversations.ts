@@ -26,7 +26,7 @@ import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, whileInstalli
 import { MissingMachineId } from './device.js'
 import { findSession, harnessInterface, harnessSessionInterface, interfaceListeners, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, uiInterface, type HarnessAct, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { sessionFiles } from './session-files.js'
-import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient } from './rpc.js'
+import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, streamingGets, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
 import { heldMail } from './held-mail.js'
@@ -574,7 +574,7 @@ export function serveConversations({
         void claude.clock.after(0, () => {
           const startedAt = performance.now()
           if (init.method === 'POST') posts.hopMs = Math.max(posts.hopMs, startedAt - askedAt)
-          void claude.http.fetch(url, init).then(
+          void streamingGets(claude.http)(url, init).then(
             (answer) => (init.method === 'POST' && (posts.fetchMs = Math.max(posts.fetchMs, performance.now() - startedAt)), resolve(answer)),
             reject,
           )

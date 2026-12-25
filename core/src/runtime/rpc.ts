@@ -484,6 +484,19 @@ export function httpAddressOf(address: string): { readonly url: string; readonly
   return { url: /^https?:\/\//.test(address) ? address.replace(/\/+$/, '') : `http://${address}` }
 }
 
+export type HttpStream = (url: string, init: Parameters<HttpFetch>[1], options?: { readonly signal?: AbortSignal }) => AsyncGenerator<{ readonly text?: string }, { readonly status: number }>
+
+export function streamingGets({ fetch, stream }: { readonly fetch: HttpFetch; readonly stream: HttpStream }): HttpFetch {
+  return async (url, init) => {
+    if (init.method !== 'GET') return fetch(url, init)
+    const pieces = stream(url, init, init.signal === undefined ? {} : { signal: init.signal })
+    let text = ''
+    let piece = await pieces.next()
+    for (; piece.done !== true; piece = await pieces.next()) text += piece.value.text
+    return { status: piece.value.status, text }
+  }
+}
+
 export function addressCall(fetch: HttpFetch, address: string): HttpCall {
   const { url: base, socketPath } = httpAddressOf(address)
   return async (path, init) => {

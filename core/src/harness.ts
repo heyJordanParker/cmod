@@ -200,7 +200,10 @@ export type HarnessSession = {
     exists(path: string): Promise<boolean>
     stat(path: string, options?: FsStatOptions): Promise<FsStat>
   }
-  readonly http: { fetch(url: string, init?: HttpInit): Promise<HttpResponse> }
+  readonly http: {
+    fetch(url: string, init?: HttpInit): Promise<HttpResponse>
+    stream(url: string, init?: HttpInit, options?: { readonly signal?: AbortSignal }): AsyncGenerator<{ readonly text?: string }, HttpResponse>
+  }
   readonly settings: { read(args?: SettingsReadArgs): Promise<Settings> }
   readonly config: { list(): Promise<ConfigRow[]> }
   readonly store: {
