@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod preferences` lists what cmod itself does for all your mods, and `cmod preferences set` turns one on or off.
 - `mods.pendingSteps` and `mods.finishSteps` read a running mod's open setup steps and open the first of them.
 - A mod in a session calls `cmod:screens` to read that cmod draws its screens, where you put each widget, and the tabs that session's Sidebar has open.
+- Agents now show a chart, diagram, or control as an artifact under the text it is about, and publish it again when it changes.
 
 ### Changed
 
