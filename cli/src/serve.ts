@@ -1331,6 +1331,12 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     if (each.pid === undefined) return each.listedAt === undefined && each.terminal !== undefined && !(await terminalIsLive(each.terminal))
     return hasEnded(each.session, each.pid, each.openedAt)
   }
+  const isHeldElsewhere = async (session: SessionId): Promise<boolean> => {
+    const ran = records.ranOn(session)
+    if (ran === undefined || ran.id === device.device?.id) return false
+    const holds = await routing.ownerHolds(session)
+    return holds === false || holds === 'unknown'
+  }
   const followListed = async (heard: readonly Running[]) => {
     const moved = new Map<SessionId, Running>()
     for (const each of heard) {
@@ -1342,6 +1348,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     if (moved.size === 0) return
     const terminals = await coreTerminalsOfPids([...moved.values()].map((each) => each.pid)).catch((error: unknown) => (report('recorded sessions with no herdr-core terminal', error, 'warning'), undefined))
     for (const [session, each] of moved) {
+      if (await isHeldElsewhere(session)) continue
       const terminal = terminals?.get(each.pid)
       const own = terminal?.labels?.[sessionLabel] === session ? { terminal: terminal.address, isExitKept: true as const } : {}
       const before = records.processOf(session)
@@ -1408,6 +1415,13 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     readRunning(next, heard)
     if (!isBaseline) void restartOwed()
   })
+  const retake = async (session: SessionId, held: SessionRecord) => {
+    if (held.openedAt === undefined && !running.some((each) => each.session === session && each.pid === held.state?.process?.pid)) return
+    if ((await routing.ownerHolds(session)) !== true) return
+    records.retake(session, held)
+    await refreshRunning()
+  }
+  records.onTaken((session, held) => void retake(session, held).catch((error: unknown) => report(`left another computer's name in the record of session ${session}`, error)))
   const readOpenQuestions = async () => {
     const unlisted = launches.filter((each) => each.listedAt === undefined && each.terminal !== undefined && isLive(each, running))
     const unread = running.filter((each) => each.status === 'waiting' && questions.of(each.session) === undefined)
