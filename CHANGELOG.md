@@ -4,6 +4,31 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [35.5.0] - 2026-12-25
+
+### Added
+
+- Agents now show a chart, diagram, or control as an artifact under the text it is about, and publish it again when it changes.
+
+### Changed
+
+- A mod's test now skips a call into the mod while the mod's own `cmod.call` runs, as Claude Code does, so the call fails with `did not answer in time`. A test that relied on that call fails, as the mod does in a session.
+
+### Fixed
+
+- A tool call no longer waits for cmod's hook after it. A session that lost its cmod plugin still takes its messages while it works, through a watch on one file. Under `claude -p` it takes them at the end of its turn.
+- cmod asks a mod before a tool call, or anything else it can change, only when one of its matchers fits. A mod that listens for `Bash` calls no longer adds a wait to every other tool call.
+- A mod's `ask` that no mod listens to no longer waits for cmod after the first one. A mod has to be built again on this release to get it.
+- After a compaction, a mod in that session reads the current context again. Each compaction counted twice, so the mod saw only the open turn, and a mod that keeps a session short never compacted it a second time. A mod has to be built again on this release to get it.
+- A tag such as `@[person+<short id>]` reaches that session's agent, where it reached nobody and nothing said so. A tag in brackets that names nobody now fails, and names the tag.
+- A tag that a scheduled command prints, such as `@<short id>`, wakes that agent, where it reached nobody.
+- A session you end stays ended. A message another session sent before the end no longer starts it again, and its sender is told.
+- A session you started with `--plugin-dir` no longer keeps its own build of the program on the disk, often 100 MB, after it ends. Opening it again builds it again.
+- `cmod serve` holds about 110 MB less of the Board in memory.
+- `cmod serve` reads one session's tasks to answer about one session, where it read every open task of the computer each time.
+- The record of what your sessions cost grows less than half as fast.
+- Opening a session whose conversation is gone from the computer it last ran on says so, where the error named that computer as if the session ran there.
+
 ## [35.4.0] - 2026-12-25
 
 ### Added
