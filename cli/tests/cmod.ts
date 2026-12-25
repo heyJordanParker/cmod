@@ -31,7 +31,7 @@ export async function deleteTemporaryHomes(): Promise<void> {
   await Promise.all(started.splice(0).map((stop) => stop()))
   const ended = new Set<string>()
   if (made.length > 0) endCmodRuns(await runningIn(made), ended)
-  await Promise.all(made.map(stopFakeService))
+  await Promise.all(made.map((home) => stopFakeService(home, ended)))
   const left = await stopLeftIn(made, ended)
   for (const home of made) await removeTemporary(home)
   if (left.length > 0) throw new Error(`These processes still ran in a test home after their tests ended, so cmod's tests killed them:\n${left.join('\n')}`)
@@ -111,11 +111,12 @@ async function stopStarted(child: Started): Promise<void> {
   clearTimeout(killing)
 }
 
-async function stopFakeService(home: string): Promise<void> {
+async function stopFakeService(home: string, ended: Set<string>): Promise<void> {
   if (!existsSync(join(home, 'service-calls'))) return
   if (existsSync(join(home, 'services-loaded'))) await Bun.spawn([join(home, 'bin', 'launchctl'), 'bootout', 'tests'], { env: { ...process.env, HOME: home } }).exited
   const deadline = Date.now() + 10_000
   while ((await Bun.spawn(['pgrep', '-f', home], { stdout: 'ignore' }).exited) === 0) {
+    endCmodRuns(await runningIn([home]), ended)
     if (Date.now() > deadline) throw new Error(`The fake service in ${home} still runs 10 seconds after cmod's tests stopped it:\n${Bun.spawnSync(['/bin/sh', '-c', `ps -o pid,ppid,lstart,args -p "$(pgrep -d, -f '${home}')"; cat ${home}/service-calls; cat ${home}/services-loaded/*.pid; ps -o pid,ppid,args -p $(ps -o ppid= -p $(pgrep -f "${home}" | head -1))`]).stdout.toString()}`)
     await Bun.sleep(100)
   }
