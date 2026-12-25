@@ -504,7 +504,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         const sessions = agentIdPattern.test(given) ? mail.computer.agentSessions(given) : [given]
         return (await Promise.all(sessions.map(async (session) => SessionId.is(session) && (await routing.works(session))))).includes(true)
       },
-      wake: ({ session, text, post, key, byPerson }) => session === stuckPoster && post !== undefined ? askedOnBoard.replied(post) : routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${routing.agentOf(SessionId.parse(session))}` }), ...(byPerson === undefined ? {} : { byPerson }) }),
+      replied: (thread) => void askedOnBoard.replied(thread),
+      wake: ({ session, text, post, key, byPerson }) => session === stuckPoster ? Promise.resolve() : routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${routing.agentOf(SessionId.parse(session))}` }), ...(byPerson === undefined ? {} : { byPerson }) }),
       holds: async (given) => {
         const session = routing.resolvedSession(SessionId.parse(given))
         return runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || ((await routing.ownerHolds(SessionId.parse(session))) ?? hasTranscript(SessionId.parse(session), ''))
@@ -762,20 +763,21 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       await harnessesStarted
       const each = newestRunning(session)
       if (each === undefined || !isStopped(each)) return undefined
-      await questions.read(session, each)
+      await questions.look(session, each)
       return questions.of(session)
     },
     runs: (session) => runs(session),
     nameOf: (session) => newestRunning(session)?.title ?? mail.computer.foundingSession(routing.agentOf(session))?.slice(0, 8) ?? session.slice(0, 8),
     claimOf: async (session) => (await claimsOf(session, routing.agentOf(session)))[0],
-    read: async (post) => {
-      const { message, replies } = await (board.implementation['thread'] as (as: null, id: string) => Promise<BoardThread>)(null, post)
-      const said = replies.find((each) => each.id === post)
+    read: async (thread) => {
+      const { message, replies } = await (board.implementation['thread'] as (as: null, id: string) => Promise<BoardThread>)(null, thread)
+      const said = replies.findLast((each) => each.by.profile === null && !each.deleted)
+      const unanswered = said === undefined || replies.some((each) => each.by.profile === stuckPoster && each.replyTo === said.id) ? undefined : { id: said.id, text: said.text }
       const isClosed = message.closed !== undefined || ['completed', 'failed', 'canceled'].includes(String(message.task?.['state']))
-      return { thread: message.id, question: message.text, ...(said?.by.profile === null ? { reply: said.text } : {}), isClosed }
+      return { question: message.text, isClosed, ...(unanswered === undefined ? {} : { unanswered }) }
     },
     ask: async (text) => ((await board.fileTask(stuckPoster, 'questions', { text, labels: {} })) as { readonly task: { readonly id: string } }).task.id,
-    reply: (thread, text) => (board.implementation['reply'] as (as: string, id: string, input: string) => Promise<unknown>)(stuckPoster, thread, text),
+    reply: (post, text) => (board.implementation['reply'] as (as: string, id: string, input: string) => Promise<unknown>)(stuckPoster, post, text),
     close: (thread, result) => (board.implementation['tasksComplete'] as (as: string, id: string, proof: undefined, result: string) => Promise<unknown>)(stuckPoster, thread, undefined, result),
     answer: (session, answer) => routing.call(session, 'answer', answer),
     report: (error) => report('asked no question on the Board', error, 'warning'),

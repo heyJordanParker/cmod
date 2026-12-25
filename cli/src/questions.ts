@@ -25,6 +25,7 @@ export function openQuestions(placeOf: (session: SessionId, listed?: Listed) => 
 
   return {
     of: (session: SessionId) => open.get(session),
+    look: lookAt,
     forget: (session: SessionId) => void open.delete(session),
     async read(session: SessionId, listed?: Listed): Promise<void> {
       await lookAt(session, listed).catch((error: unknown) => {
