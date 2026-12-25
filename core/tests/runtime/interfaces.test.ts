@@ -3728,13 +3728,13 @@ function withoutProcess(id: string) {
 }
 
 function lostSessions() {
-  const state = { isBackground: true, said: [] as { readonly type: string; readonly at: string; readonly text: string }[] }
+  const state = { isBackground: true, status: 'ready' as 'ready' | 'running', said: [] as { readonly type: string; readonly at: string; readonly text: string }[] }
   const watched = watchedMail()
   const computer: Computer = {
     ...noSessions,
     ...watched.mailbox,
     session: (session) => sessionNamed(session, true),
-    status: (session) => ({ process: { ...sessionNamed(session, true).process!, status: 'ready' as const, hasBackgroundWork: state.isBackground, isOwned: false } }),
+    status: (session) => ({ process: { ...sessionNamed(session, true).process!, status: state.status, hasBackgroundWork: state.isBackground, isOwned: false } }),
     read: () => state.said,
   }
   const served = servedComputer({}, {}, { computer })
@@ -3803,6 +3803,19 @@ test('a hook gets nothing where the cmod plugin reaches its session, and a newer
   expect(await newer).toEqual({ text: null })
   expect(await take()).toEqual({ text: null })
   await plugin.close()
+  await app.close()
+  serve.close()
+})
+
+test('a lost session in a turn with no background work is handed its waiting message by the hook that asks after a tool call', async () => {
+  const { serve, app, send, take, states, lose, state } = lostSessions()
+  state.isBackground = false
+  state.status = 'running'
+  await send('Build it.')
+  lose()
+
+  expect((await take()).text).toBe(fromBoss(1, 'Build it.'))
+  expect(await states()).toEqual(['held'])
   await app.close()
   serve.close()
 })

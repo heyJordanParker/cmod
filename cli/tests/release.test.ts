@@ -1,13 +1,13 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { readFile, rm } from 'node:fs/promises'
+import { readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { HarnessId, nativeOf, SessionId } from '@cmodjs/core/src/ids.js'
 import { releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { SessionEnd } from '@cmodjs/core/src/session/session.js'
-import { releaseIdle, restartLost, unreachedGraceMs, watchUnreached, type ReleaseWatch, type RestartWatch } from '../src/serve.js'
+import { markLost, releaseIdle, restartLost, unreachedGraceMs, watchUnreached, type ReleaseWatch, type RestartWatch } from '../src/serve.js'
 import type { Launch } from '../src/session-records.js'
 import type { Running } from '../src/running.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
@@ -463,6 +463,19 @@ test("a session whose process runs but whose cmod plugin has reached no cmod ser
   expect(told).toEqual([{ lost: [], fresh: [] }, { lost: [], fresh: [] }, { lost: [owned], fresh: [owned] }, { lost: [owned], fresh: [] }])
   expect(back).toEqual({ lost: [], fresh: [] })
   expect(lostAgain).toEqual([{ lost: [], fresh: [] }, { lost: [owned], fresh: [owned] }])
+})
+
+test('cmod serve keeps a file for each lost session, and removes it once that session is lost no more', async () => {
+  const store = await temporaryHome()
+  const marked = async () => (await readdir(join(store, 'lost'))).toSorted()
+
+  await markLost(store, [owned, person])
+  const both = await marked()
+  await markLost(store, [person])
+  const one = await marked()
+  await markLost(store, [])
+
+  expect([both, one, await marked()]).toEqual([[owned, person].toSorted(), [person], []])
 })
 
 function restarting(options: { readonly isWaiting?: boolean; readonly status?: 'ready' | 'running' | 'waiting'; readonly shownAt?: number; readonly hasBackgroundWork?: boolean }) {
