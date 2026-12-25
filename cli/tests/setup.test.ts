@@ -301,6 +301,20 @@ test('setup of a published copy a session loaded sets up the linked checkout ins
   expect(await readRecord(readText, join(home, '.local/share/cmod'), 'demo')).toMatchObject({ version: '0.1.0', root })
 })
 
+test('cmod update of a released copy that a linked checkout replaces keeps the checkout set up, as cmod serve runs it beside a setup', async () => {
+  const home = await temporaryHome()
+  const root = await createMod(home)
+  await writeLinked(home, root)
+  const published = await createMod(join(home, 'published'))
+  await writeFiles(published, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0' }) })
+  await writeFiles(home, { 'bin/claude': claudeAnswering([...cmodPluginListed, listedCopy('demo@demo', published, '0.2.0', false), listedCopy(`demo@${basename(home)}-linked`, '/cache/demo/0.1.0', '0.1.0')]) })
+
+  const result = await cmod(home, 'update', 'demo')
+
+  expect(result.exitCode).toBe(0)
+  expect(await readRecord(readText, join(home, '.local/share/cmod'), 'demo')).toMatchObject({ version: '0.1.0', root })
+})
+
 for (const { linkedVersion, releasedVersion, kept } of [
   { linkedVersion: '0.2.0', releasedVersion: '0.2.0', kept: 'checkout' },
   { linkedVersion: '0.3.0', releasedVersion: '0.2.0', kept: 'checkout' },
