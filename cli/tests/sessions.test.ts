@@ -1,5 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { chmod, mkdir, readFile, realpath, symlink } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
@@ -926,8 +926,11 @@ esac
   })
   expect(await startCmodWith(home, {}, 'serve').firstLine()).toBe(`unix:${join(store, 'serve.sock')}`)
 
+  const changed = await serveChanges(home).listen('cmod/Sessions', { part: 'running' })
+
   const started = await cmodWith(home, outside, 'sessions', 'start', 'hi', '--plugin-dir', folder, '--cwd', join(home, 'work'), '--json')
   const { id } = JSON.parse(started.stdout) as { readonly id: string }
+  while (!existsSync(join(home, 'hc-args'))) await changed()
   const args = (await readFile(join(home, 'hc-args'), 'utf8')).trimEnd().split('\n')
 
   expect(started.stderr).toBe('')

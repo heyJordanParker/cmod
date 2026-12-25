@@ -178,7 +178,7 @@ export function launch(intent: LaunchIntent, now: Date = new Date()): LaunchSpec
     ...(intent.args ?? []),
     ...(intent.prompt === undefined ? [] : ['--', intent.prompt]),
   ]
-  if (intent.isBackground === true) return { program: 'cmod-claude-code', args: ['detach', '--', ...(intent.kind === 'resume' ? ['--resume', intent.native] : []), ...owned], env: telemetryEnvironment(intent), cwd: intent.cwd, isDetached: true }
+  if (intent.isBackground === true) return { program: 'cmod-claude-code', args: ['detach', '--', intent.kind === 'start' ? '--session-id' : '--resume', intent.native, ...owned], env: telemetryEnvironment(intent), cwd: intent.cwd, isDetached: true }
   return { program: claudeCode(), args: [intent.kind === 'start' ? '--session-id' : '--resume', intent.native, ...owned], env: telemetryEnvironment(intent), cwd: intent.cwd }
 }
 
@@ -249,9 +249,22 @@ export async function trustFolder(given: string): Promise<void> {
   await writeAtomically(path, `${JSON.stringify({ ...config, projects: { ...projects, [cwd]: { ...(isObject(project) ? project : {}), hasTrustDialogAccepted: true } } }, null, 2)}\n`, { mode: mode & 0o777 })
 }
 
+// claude --bg ignores --session-id and resumes only a transcript that holds a row with a uuid, so a new session's transcript starts with an empty one.
+async function openTranscript(native: string, given: string): Promise<string> {
+  const cwd = realpathSync(given)
+  const path = join(folderOf(cwd), `${native}.jsonl`)
+  const row = { parentUuid: null, isSidechain: false, userType: 'external', cwd, sessionId: native, type: 'system', subtype: 'informational', content: '', isMeta: true, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' }
+  mkdirSync(dirname(path), { recursive: true })
+  await writeFile(path, `${JSON.stringify(row)}\n`, { flag: 'wx', mode: 0o600 })
+  return path
+}
+
 export async function detach(args: readonly string[], cwd: string): Promise<string> {
-  const { exitCode, stdout, stderr } = await capture([claudeCode(), '--bg', ...args], { cwd, env: sessionEnvironment() })
+  const [flag, native = '', ...rest] = args
+  const opened = flag === '--session-id' ? await openTranscript(native, cwd) : undefined
+  const { exitCode, stdout, stderr } = await capture([claudeCode(), '--bg', ...(opened === undefined ? args : ['--resume', native, ...rest])], { cwd, env: sessionEnvironment() })
   const printed = `${stdout}${stderr}`.trim()
+  if (exitCode !== 0 && opened !== undefined) await rm(opened, { force: true })
   if (exitCode !== 0) throw new Error(`claude --bg exited ${exitCode}${printed === '' ? '' : `:\n${printed.split('\n').slice(-5).join('\n')}`}`)
   const short = /backgrounded · (\S+)/.exec(printed)?.[1]
   if (short === undefined) throw new Error(`claude --bg printed no session id:\n${printed}`)

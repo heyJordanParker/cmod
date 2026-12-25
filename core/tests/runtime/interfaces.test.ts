@@ -6810,7 +6810,7 @@ test("an agent's message to a session with no process waits past an hour and fil
   expect(filed).toEqual([])
 })
 
-test("cmod serve ends a call to a harness provider after 30 s, and a call to changePlugin, link, unlink, test, or types after 600 s", async () => {
+test("cmod serve ends a call to a harness provider after 30 s, and a call to changePlugin, link, unlink, test, types, or fork after 600 s", async () => {
   const computer = servedComputer()
   const provider = connectRpc({
     call: addressCall(computer.fetch, 'unix:/store/serve.sock'),
@@ -6825,7 +6825,7 @@ test("cmod serve ends a call to a harness provider after 30 s, and a call to cha
       () => void outcomes.set(method, 'resolved'),
       (error: unknown) => void outcomes.set(method, (error as Error).message),
     )
-  const methods = ['capabilities', 'launch', 'changePlugin', 'link', 'unlink', 'test', 'types']
+  const methods = ['capabilities', 'launch', 'changePlugin', 'link', 'unlink', 'test', 'types', 'fork']
   for (const method of methods) ask(method)
   await isDoneWithin(() => false)
   computer.clock.pass(30_000)

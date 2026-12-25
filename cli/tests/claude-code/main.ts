@@ -34,7 +34,11 @@ await provideHarness(claudeCodeHarness, {
     if (intent.kind === 'resume') await openFromLastCompaction(NativeId.parse(intent.native), intent.cwd)
     return { ...spec, env: { ...spec.env, ...login } }
   },
-  fork: (source, options) => fork(NativeId.parse(source), options ?? {}),
+  fork: async (source, options) => {
+    const refusal = await heldBy('fork-held')
+    if (refusal !== '') throw new Error(refusal)
+    return fork(NativeId.parse(source), options ?? {})
+  },
   end: ({ id }) => end(NativeId.parse(id)),
   list: (...asked: Parameters<typeof list>) => (appendFileSync(join(process.env['HOME'] ?? '', 'list-calls'), 'x'), list(...asked)),
   exportSession: (native, to, signal) => exportSession(NativeId.parse(native), to, undefined, signal),
@@ -58,10 +62,14 @@ await provideHarness(claudeCodeHarness, {
 })
 
 async function askedForPlugins(): Promise<void> {
-  const home = process.env['HOME'] ?? ''
-  appendFileSync(join(home, 'plugins-calls'), 'x')
-  const held = join(home, 'plugins-held')
-  if (statSync(held, { throwIfNoEntry: false })?.isFIFO()) await readFile(held)
+  appendFileSync(join(process.env['HOME'] ?? '', 'plugins-calls'), 'x')
+  await heldBy('plugins-held')
+}
+
+// A test holds a call by making this file a pipe, and what it writes into the pipe lets the call go on.
+async function heldBy(name: string): Promise<string> {
+  const held = join(process.env['HOME'] ?? '', name)
+  return statSync(held, { throwIfNoEntry: false })?.isFIFO() ? readFile(held, 'utf8') : ''
 }
 
 function pluginsFile(): string {

@@ -172,11 +172,6 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
     releasesOwed: (): readonly (readonly [SessionId, SessionEnd])[] => [...records].flatMap(([session, record]) => (isHome(record) && record.releaseOnceIdle !== undefined ? [[session, record.releaseOnceIdle] as const] : [])),
     keepRelease: (session: SessionId, releaseOnceIdle: SessionEnd): void => void change(session, (record) => ({ ...record, releaseOnceIdle })),
     dropRelease: (session: SessionId): void => void change(session, (record) => (record.releaseOnceIdle === undefined ? record : without(record, 'releaseOnceIdle'))),
-    moveLaunch(from: SessionId, to: SessionId): void {
-      const moved = recordOf(from)
-      change(to, (record) => ({ ...record, ...moved }))
-      this.forget(from)
-    },
     boardListenersOf: (session: SessionId): readonly BoardListener[] => recordOf(session).boardListeners ?? [],
     keepBoardListeners: (session: SessionId, boardListeners: readonly BoardListener[]): void => void change(session, (record) => ({ ...record, boardListeners })),
     startedOf: (session: SessionId): SessionData | undefined => recordOf(session).data,
