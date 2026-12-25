@@ -13,7 +13,7 @@ import { permissionRoutes } from './runtime/permission-check.js'
 import type { RoutedEvent } from './runtime/hooks.js'
 import { keepClaudeCode, keepStore, type ClaudeCode } from './testing/claude-code.js'
 import { inDispatch } from './testing/dispatch.js'
-import { createRouter } from './runtime/router.js'
+import { createRouter, unaborted } from './runtime/router.js'
 import { toolInputOf } from './runtime/tool-calls.js'
 import { createLifecycle, type ServeCmodPlugin } from './runtime/lifecycle.js'
 import { cmodStore } from './runtime/programs.js'
@@ -381,6 +381,7 @@ export function testMod<State extends object, Declared extends Options = Options
   const sessionMods = new Map<string, Providers>()
   const served = fake.serve.connect({
     tell: (_caller, heard, signal) => replies.ask(name, interfaceMethods.heard, longestMs + callDeadline.ms, signal, (replyTo) => new Promise((resolve) => fake.claude.clock.after(0, () => resolve(asCmodPlugin(() => callMod(interfaceMethods.heard, { ...heard, replyTo })))))),
+    listened: async (mod, event) => (mod === name ? callMod(interfaceMethods.listened, event) : sessionMods.get(mod)?.answer(interfaceMethods.listened, event, cmodPluginName, unaborted)),
     sessionCode: (named) => [...(provides.includes(named) ? [name] : []), ...[...sessionMods].filter(([, each]) => each.provided().includes(named)).map(([mod]) => mod)],
     device: async () => {
       const { id, name: deviceName } = await fake.claude.device.read()

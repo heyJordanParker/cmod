@@ -19,6 +19,7 @@ import { permissionRoutes } from '../../src/runtime/permission-check.js'
 import { installFix, oldestCmodVersion, readSteps, scriptsSha256, secretFix, sessionStatePath } from '../../src/records.js'
 import { runCmod } from '../../src/runtime/programs.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
+import { interfaceMethods } from '../../src/runtime/interfaces.js'
 import { createToaster } from '../../src/runtime/toaster.js'
 import { Heading } from '../../src/ui/markdown.js'
 import type { ShownToast } from '../../src/testing.js'
@@ -304,6 +305,26 @@ test("a call to a mod still installing at the start limit fails with when to ret
 
   expect(await answer).toEqual({ deny: "demo is installing. Try again when it's ready." })
   expect(await fire(lifecycle, 'cmod.call', { to: 'other', method: 'signatures', input: { path: 'a.ts' } }, below)).toBe(below)
+})
+
+test("a mod still installing takes cmod's news of a listener at once, so cmod answers the listener's registration without waiting for the install", async () => {
+  const fake = fakeClaude({ name: 'demo', root })
+  installCmod(fake)
+  fake.fakes.process.spawn = () => controlledStream().stream
+  const timers: { ms: number; fire: () => void }[] = []
+  fake.fakes.clock.after = (ms, fire) => {
+    timers.push({ ms, fire })
+    return { cancel: () => undefined }
+  }
+  const lifecycle = createLifecycle(trackedMod().definition)
+  await lifecycle.start(fake.claude, given(pending))
+  await fake.settle()
+
+  const answer = fire(lifecycle, 'cmod.call', { to: 'demo', method: interfaceMethods.listened, input: { interface: 'demo/Rules', event: 'Check' }, caller: 'cmod' }, { deny: 'demo is not installed. Install it in Plugins.' })
+  await fake.settle()
+  timers.find((made) => made.ms === 5_000)?.fire()
+
+  expect(await answer).toEqual({ value: null })
 })
 
 test("a mod's call to the cmod plugin while it downloads the cmod program answers before the download ends", async () => {

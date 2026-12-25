@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type BoardCall, type Provided, type Session } from '../../src/mod.js'
-import { stillInstalling } from '../../src/runtime/dependencies.js'
+import { noMethod, stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, startedMethod, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals, type TerminalRecord, NotTaken } from '../../src/runtime/interfaces.js'
 import { changeGapMs, deviceRestMs, deviceWaitMs, listenerMs, longestMs } from '../../src/runtime/deadline.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
@@ -14,7 +14,7 @@ import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 import { program, type Program } from '../../src/jobs/program.js'
 import { testDevice } from '../../src/claude-code/testing/fake-claude.js'
-import { memoryMail, retriesAtOnce, type Mailbox } from '../../src/testing/fake-serve.js'
+import { memoryMail, retriesAtOnce, stoppedClock, type Mailbox } from '../../src/testing/fake-serve.js'
 import { NotHeld } from '../../src/rpc.js'
 import { computerViews } from '../../src/runtime/computer.js'
 import { Box, Button, Text } from '../../src/ui/elements.js'
@@ -127,17 +127,19 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
       listeners,
       ...(provider === undefined ? {} : { provider }),
       tell: async (caller, heard, signal) => mods.get(caller)?.answer(interfaceMethods.heard, heard, 'cmod', signal),
+      listened: async (mod, told) => mods.get(mod)?.answer(interfaceMethods.listened, told, 'cmod', new AbortController().signal),
       sessionCode: (named) => [...mods].filter(([, each]) => each.provided().includes(named)).map(([each]) => each),
       after: clock.after,
       report,
     })
     const answering = served
-    const join = (named: string) => {
-      const made = createProviders({ held: (_label, run) => run(), sessionOf: async (id) => id, name: named, call: async (_to, method, input) => answering.answer(method, input, named), changed: () => undefined, after: clock.after, report })
+    const sent: string[] = []
+    const join = (named: string, through: (method: string, answer: Promise<unknown>) => Promise<unknown> = (_method, answer) => answer) => {
+      const made = createProviders({ held: (_label, run) => run(), sessionOf: async (id) => id, name: named, call: async (_to, method, input) => (sent.push(method), through(method, Promise.resolve(answering.answer(method, input, named)))), changed: () => undefined, after: clock.after, report })
       mods.set(named, made)
       return made
     }
-    return { client, listeners, served: answering, mod: join(name), join }
+    return { client, listeners, served: answering, mod: join(name), join, sent }
   }
   return { serve, connect, reported, noted, reportedTimes, fetch, clock, computer }
 }
@@ -744,6 +746,102 @@ test("a mod's providers call from inside its own beforeToolCall listener, which 
 
   expect(listsWhileHeld).toBe(0)
   expect(lists()).toBe(1)
+})
+
+type Checked = Rules & { beforeCheck(matcher: unknown, listener: () => unknown): unknown }
+
+const asksSent = (sent: readonly string[]) => sent.filter((method) => method === interfaceMethods.ask).length
+
+async function checkedBy(mod: ReturnType<typeof createProviders>, matcher?: unknown) {
+  const [found] = (await mod.providers('demo/Rules')) as unknown as readonly (Checked & { beforeCheck(listener: () => unknown): unknown })[]
+  const listening = (matcher === undefined ? found?.beforeCheck(() => ({ rules: { a: 'off' } })) : found?.beforeCheck(matcher, () => ({ rules: { a: 'off' } }))) as { readonly ready: Promise<void> }
+  await listening.ready
+}
+
+test('a mod that asked about an event nobody listens to answers its next ask itself, and sends cmod nothing', async () => {
+  const { serve, connect } = servedComputer()
+  const session = connect('rulebook')
+  const rules = session.mod.provide('demo/Rules', {})
+
+  const answers = [await rules.ask('Check', { tool: 'Bash' }), await rules.ask('Check', { tool: 'Bash' })]
+
+  expect([answers, asksSent(session.sent)]).toEqual([[[], []], 1])
+  await session.client.close()
+  serve.close()
+})
+
+test('a before listener added after nobody listened is asked the next time, also when it registers while the ask is on its way', async () => {
+  const { serve, connect } = servedComputer()
+  const session = connect('one')
+  let deliver: () => void = () => undefined
+  const delivered = new Promise<void>((resolve) => (deliver = resolve))
+  let isHeldBack = false
+  const held = session.join('rulebook', async (method, answer) => {
+    const value = await answer
+    if (method === interfaceMethods.ask && isHeldBack) await delivered
+    return value
+  })
+  const rules = held.provide('demo/Rules', {})
+  await rules.ask('Check', { tool: 'Bash' })
+  await checkedBy(session.mod)
+  const afterAnswer = await rules.ask('Check', { tool: 'Bash' })
+
+  const other = connect('two')
+  let lateDeliver: () => void = () => undefined
+  const lateDelivered = new Promise<void>((resolve) => (lateDeliver = resolve))
+  const late = other.join('rulebook', async (method, answer) => {
+    const value = await answer
+    if (method === interfaceMethods.ask) await lateDelivered
+    return value
+  })
+  const lateRules = late.provide('demo/Rules', {})
+  const onItsWay = lateRules.ask('Check', { tool: 'Bash' })
+  await checkedBy(other.mod)
+  lateDeliver()
+  const whileOnItsWay = [await onItsWay, await lateRules.ask('Check', { tool: 'Bash' })]
+  isHeldBack = false
+  deliver()
+
+  expect(afterAnswer).toEqual([{ rules: { a: 'off' } }])
+  expect(whileOnItsWay).toEqual([[], [{ rules: { a: 'off' } }]])
+  for (const each of [session, other]) await each.client.close()
+  serve.close()
+})
+
+test('a listener whose matcher leaves a payload out still counts, so the mod asks cmod again each time', async () => {
+  const { serve, connect } = servedComputer()
+  const session = connect('one')
+  const rules = session.join('rulebook').provide('demo/Rules', {})
+  await checkedBy(session.mod, { tool: 'Read' })
+
+  const answers = [await rules.ask('Check', { tool: 'Bash' }), await rules.ask('Check', { tool: 'Bash' })]
+
+  expect([answers, asksSent(session.sent)]).toEqual([[[], []], 2])
+  await session.client.close()
+  serve.close()
+})
+
+test('a mod whose ask an older cmod answered with a list sends the next ask again', async () => {
+  const sent: string[] = []
+  const made = createProviders({ held: (_label, run) => run(), sessionOf: async (id) => id, name: 'rulebook', call: async (_to, method) => (sent.push(method), []), changed: () => undefined, after: firesAtOnce, report: () => undefined })
+  const rules = made.provide('demo/Rules', {})
+
+  await rules.ask('Check', { tool: 'Bash' })
+  await rules.ask('Check', { tool: 'Bash' })
+
+  expect(asksSent(sent)).toBe(2)
+})
+
+test("an older mod's ask gets a list, and a listener on its interface registers though the mod does not take the news of it", async () => {
+  const reported: unknown[] = []
+  const served = serveProviders({ serve: { request: async () => null as never, notify: () => undefined }, listeners: interfaceListeners({ report: () => undefined, clock: stoppedClock }), tell: async () => ({ rules: {} }), sessionCode: () => ['old'], listened: async () => Promise.reject(new Error(noMethod('old', interfaceMethods.listened))), after: () => ({ cancel: () => undefined }), report: (error) => void reported.push(error) })
+  const asked = { interface: 'demo/Rules', event: 'Check', payload: {} }
+
+  const before = await served.answer(interfaceMethods.ask, asked, 'old')
+  const listening = await served.answer(interfaceMethods.listen, { id: 'demo/Rules#1', interface: 'demo/Rules', kind: 'before', event: 'Check', mod: 'old' }, 'boss')
+  const after = await served.answer(interfaceMethods.ask, asked, 'old')
+
+  expect([before, listening, after, reported]).toEqual([[], null, [{ rules: {} }], []])
 })
 
 test("a program provider's ask reaches a session mod's beforeCheck listener through cmod serve, and one past its timeoutMs refuses as its onFailure says", async () => {

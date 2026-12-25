@@ -7,7 +7,7 @@ import type { BoardListener } from '../runtime/board-calls.js'
 import type { HttpInit, HttpResponse } from '../harness.js'
 import type { ModSession } from '../harness.js'
 import { callDeadline } from '../runtime/deadline.js'
-import { agentsInterface, devicesInterface, filesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type ForwardedRequest, type Implementation, type KeptClaim, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
+import { agentsInterface, devicesInterface, filesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type ProvidedEvent, type ForwardedRequest, type Implementation, type KeptClaim, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
 import { bunYaml } from '../runtime/bun.js'
 import { serveFiles, type FileSystem } from '../runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '../runtime/watched-files.js'
@@ -19,6 +19,7 @@ type Here = Pick<Device, 'id' | 'name'>
 export type ServeConnection = {
   readonly provider?: ProviderIdentity
   readonly tell?: (caller: string, heard: ProvidedHeard, signal: AbortSignal) => Promise<unknown>
+  readonly listened?: (mod: string, event: ProvidedEvent) => Promise<unknown>
   readonly sessionCode?: (name: string) => readonly string[]
   readonly device?: () => Promise<Here>
   readonly after: ModSession['clock']['after']
@@ -540,7 +541,7 @@ export function fakeServe(
   return serve
 }
 
-function connectTo(serve: Pick<FakeServe, 'fetch'>, { provider, tell = async () => null, sessionCode = () => [], device, after, report }: ServeConnection): { readonly client: RpcClient; readonly served: ServedProviders } {
+function connectTo(serve: Pick<FakeServe, 'fetch'>, { provider, tell = async () => null, listened, sessionCode = () => [], device, after, report }: ServeConnection): { readonly client: RpcClient; readonly served: ServedProviders } {
   const listeners = interfaceListeners({ report })
   const client = connectRpc({
     call: addressCall((url, init) => serve.fetch(url, init), 'unix:/test/serve.sock'),
@@ -557,6 +558,6 @@ function connectTo(serve: Pick<FakeServe, 'fetch'>, { provider, tell = async () 
     },
     clock: timers,
   })
-  const served = serveProviders({ serve: client, listeners, ...(provider === undefined ? {} : { provider }), tell, sessionCode, ...(device === undefined ? {} : { device }), after, report })
+  const served = serveProviders({ serve: client, listeners, ...(provider === undefined ? {} : { provider }), tell, ...(listened === undefined ? {} : { listened }), sessionCode, ...(device === undefined ? {} : { device }), after, report })
   return { client, served }
 }

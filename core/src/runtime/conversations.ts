@@ -698,11 +698,27 @@ export function serveConversations({
     },
   }
 
+  const waiting: (() => void)[] = []
+  let wake: () => void = () => undefined
+  const runWaiting = async () => {
+    for (;;) {
+      while (waiting.length > 0) waiting.shift()?.()
+      await new Promise<void>((resolve) => (wake = resolve))
+    }
+  }
+  void runWaiting()
+  const outsideThisCall = <Answer>(ask: () => Promise<Answer>) =>
+    new Promise<Answer>((resolve, reject) => {
+      waiting.push(() => void ask().then(resolve, reject))
+      wake()
+    })
+
   const served = serveProviders({
     serve: local.client,
     listeners: listened,
     ...(provider === undefined ? {} : { provider }),
     tell,
+    listened: (mod, event) => outsideThisCall(() => askMod(mod, interfaceMethods.listened, event)),
     sessionCode,
     session: () => (session === noSession ? undefined : session),
     device: async () => {

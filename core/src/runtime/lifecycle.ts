@@ -38,7 +38,7 @@ import { createToaster, type Failure, type ShownToast, type Toaster } from './to
 import { createRedraw, restMs, type Pace, type Redraw } from './redraw.js'
 import { toolCalls } from './tool-calls.js'
 import { createHotkeys } from './hotkeys.js'
-import { agentsInterface, boardInterface, createProviders, devicesInterface, filesInterface, sessionsInterface, telemetryInterface, type Registering, type SequencedChange } from './interfaces.js'
+import { agentsInterface, boardInterface, createProviders, devicesInterface, filesInterface, interfaceMethods, sessionsInterface, telemetryInterface, type Providers, type Registering, type SequencedChange } from './interfaces.js'
 import { drawnParts, type DrawnParts, type Parts } from './parts.js'
 import { createWatches, type FilesWatcher } from './watches.js'
 import { createUi, openLink, partMethods, stalePress, styledAt, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
@@ -111,6 +111,7 @@ type ModRuntime = {
   readonly installer: Pick<Installer, 'changed'>
   readonly serveCmodPlugin: ServeCmodPlugin | undefined
   readonly isInstalledCopy: () => Promise<boolean>
+  readonly providing: (providers: Providers) => void
 }
 
 type ActiveMod<State extends object, Declared extends Options> = {
@@ -270,6 +271,7 @@ export function createLifecycle<State extends object, Declared extends Options =
   let plugin: Plugin | undefined
   let activation: Promise<void> | undefined
   let mod: Mod<State> | undefined
+  let providing: Providers | undefined
   const openSettings = async () => {
     await claude().cmod.call({ to: cmodPluginName, method: partMethods.changed, input: { requests: [{ settings: true }], isAsked: true } })
   }
@@ -478,7 +480,7 @@ export function createLifecycle<State extends object, Declared extends Options =
     if (runtime === undefined || plugin === undefined) return
     const activeRouter = createRouter()
     startingRouter = activeRouter
-    const active = await createMod(definition, { ...runtime, router: activeRouter, dataFolder: dataFolder(plugin.store, plugin.name), store: plugin.store, permissionRoutes, options: pluginOptions, nextDraw, installer, serveCmodPlugin, isInstalledCopy })
+    const active = await createMod(definition, { ...runtime, providing: (made) => (providing = made), router: activeRouter, dataFolder: dataFolder(plugin.store, plugin.name), store: plugin.store, permissionRoutes, options: pluginOptions, nextDraw, installer, serveCmodPlugin, isInstalledCopy })
       .catch(async (error: unknown) => {
         if (error instanceof MissingOptions && (await askOptions(error))) return undefined
         await installer.close()
@@ -769,6 +771,7 @@ export function createLifecycle<State extends object, Declared extends Options =
         installer.hear(asked.input as ShownParts)
         runtime?.redraw.tell(paceOf(asked.input as ShownParts))
       }
+      if (asked.method === interfaceMethods.listened) return { value: (await providing?.answer(asked.method, asked.input, cmodPluginName, unaborted)) ?? null } as EventAnswer<N>
       const answered = installer.answer(asked.method, asked.input)
       if (answered !== undefined) return (await answered.catch((error: unknown) => ({ deny: `${definition.name}: ${messageOf(error)}` }))) as EventAnswer<N>
       if (asked.method === partMethods.shown && phase !== 'active') return { value: null } as EventAnswer<N>
@@ -940,6 +943,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     held: (label, run) => heldFor(claude.ui, definition.name, label, run),
     sessionOf: (id) => client.sessions.get(id),
   })
+  runtime.providing(provided)
   const area = createUi<State>({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided(), drawnIn: runtime.drawnIn, rest: runtime.redraw })
   leavePress = area.leavePress
   const files = createModFiles({ name: definition.name, served: () => provided.serveProvider(filesInterface) as InterfaceProvider<typeof filesInterface>, places, report })
