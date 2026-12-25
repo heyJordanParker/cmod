@@ -278,7 +278,7 @@ cmod board --board scratch post probe "hello"
 cmod board --board scratch read probe
 ```
 
-A test user sees the whole Board and changes none of it, as Stripe's test mode changes no real charge. `cmod board accounts create <name>` makes `test+<name>`, which starts with a copy of the person's inbox, or with `--empty` sees an empty Board, and `--as test+<name>` runs a command as it. What it writes stays in the cmod store under `test-users/<name>/` on that computer, so it wakes no agent and reaches no person. `cmod board accounts list` names every person, agent, app, and test user, and `accounts delete <name>` removes a test user with all it wrote.
+A test user sees the whole Board and changes none of it, as Stripe's test mode changes no real charge. `cmod board accounts create <name>` makes `test+<name>`, which starts with a copy of the person's inbox, or with `--empty` sees an empty Board, and `--as test+<name>` runs a command as it. What it writes stays in the cmod store under `test-users/<name>/` on that computer, so it wakes no agent and reaches no person. Its Board closes 30 seconds after the last call, so a schedule of its own that comes due later fires when it is next called. `cmod board accounts list` names every person, agent, app, and test user, and `accounts delete <name>` removes a test user with all it wrote.
 
 ```sh
 cmod board accounts create probe

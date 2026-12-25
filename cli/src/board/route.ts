@@ -13,7 +13,8 @@ import { attachmentShape, createLocalBoard, type BoardSource, type LocalBoard } 
 export type { BoardRepository } from './pictures.js'
 import type { BoardRepository } from './pictures.js'
 import { byOf, callerOf, isActor, namedAccountOf, person, sessionOfActor } from './identity.js'
-import { createTestUser, deleteTestUser, pullBoard, recordAccount, recordedAccounts, testUserNamed, testUsers, type Account, type TestUser } from './accounts.js'
+import { createTestUser, deleteTestUser, recordAccount, recordedAccounts, testUserNamed, testUsers, type Account } from './accounts.js'
+import { startTestBoard, type TestBoard } from '../test-user.js'
 import { createInbox, type Inbox, type Arrival } from './inbox.js'
 import { isModChannel, isThreadId, type Holder } from './ids.js'
 import { directoryOf, type Directory, type KnownAgent } from './directory.js'
@@ -83,7 +84,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly posterOf: (post: string) => string | undefined; readonly channelOf: (post: string) => string | undefined; readonly fileTask: (as: string, channel: string, input: { readonly text: string; readonly labels: Readonly<Record<string, string>> }) => Promise<unknown>; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly mailChanged: (post: string) => void; readonly turnChanged: (session: string) => void; readonly refreshed: (session: string) => void; readonly close: () => Promise<void> }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly posterOf: (post: string) => string | undefined; readonly channelOf: (post: string) => string | undefined; readonly fileTask: (as: string, channel: string, input: { readonly text: string; readonly labels: Readonly<Record<string, string>> }) => Promise<unknown>; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly mailChanged: (post: string) => void; readonly turnChanged: (session: string) => void; readonly refreshed: (session: string) => void; readonly testUsersOpen: () => readonly string[]; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -98,6 +99,8 @@ const waitOf = (value: unknown) => (typeof value === 'number' && value > 0 ? Mat
 const authorFreshMs = 30_000
 
 const directoryFreshMs = 2000
+
+const testIdleMs = 30_000
 
 const queuedSeq = 'board-queued'
 
@@ -812,8 +815,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     },
     accountsDelete: async (_as, name) => {
       const user = await testUserNamed(options.store, name as string)
-      await (await testBoards.get(user.name))?.close()
-      testBoards.delete(user.name)
+      await closeTestBoard(user.name)
       await deleteTestUser(user)
       return { ok: true }
     },
@@ -839,46 +841,33 @@ export function openBoard(options: BoardOptions): ServedBoard {
     recordAccount(options.database, id, new Date(now()).toISOString())
   }
 
-  type TestBoard = { readonly served: ServedBoard; readonly pull: () => void; readonly close: () => Promise<void> }
-  const testBoards = new Map<string, Promise<TestBoard>>()
+  const testBoards = new Map<string, { readonly board: TestBoard; calls: number; uses: number }>()
 
-  async function openTestBoard(user: TestUser): Promise<TestBoard> {
-    const store = openStore(join(user.folder, 'cmod.sqlite'))
-    const database = store.create({ name: boardDatabase, isReplicated: false })
-    const pull = user.isEmpty ? () => undefined : () => pullBoard(options.database, database, user.copied)
-    pull()
-    const served = openBoard({
-      store: user.folder,
-      database,
-      device: Promise.resolve(user.device),
-      now,
-      after,
-      report: options.report,
-      sessions: { ...sessions, wake: async () => undefined, replied: () => undefined, holds: async () => false, forbids: async () => null, reword: async () => false },
-      ...(options.run === undefined ? {} : { run: options.run }),
-      fetchFull: async (_device, id) => {
-        const file = (await methods['download']?.(null, id)) as { readonly data: string } | undefined
-        return file === undefined ? undefined : Buffer.from(file.data, 'base64')
-      },
-    })
-    await served.opened
-    return {
-      served,
-      pull,
-      close: async () => {
-        await served.close()
-        store.close()
-      },
-    }
+  const closeTestBoard = async (name: string) => {
+    const held = testBoards.get(name)
+    testBoards.delete(name)
+    await held?.board.close()
   }
 
   async function asTestUser(name: string, method: string, given: readonly unknown[]): Promise<unknown> {
     const user = await testUserNamed(options.store, name)
-    let opening = testBoards.get(user.name)
-    if (opening === undefined) testBoards.set(user.name, (opening = openTestBoard(user)))
-    const tested = await opening
-    tested.pull()
-    return (tested.served.implementation as Methods)[method]?.(null, ...given)
+    let held = testBoards.get(user.name)
+    if (held === undefined) {
+      const fetchFull = async (id: string) => {
+        const file = (await methods['download']?.(null, id)) as { readonly data: string } | undefined
+        return file === undefined ? undefined : Buffer.from(file.data, 'base64')
+      }
+      testBoards.set(user.name, (held = { board: startTestBoard({ real: options.store, user, sessions, fetchFull, report: options.report }), calls: 0, uses: 0 }))
+    }
+    const used = held
+    used.calls += 1
+    try {
+      return await used.board.ask(method, given)
+    } finally {
+      used.calls -= 1
+      const use = ++used.uses
+      after(testIdleMs, () => (testBoards.get(user.name) === used && used.calls === 0 && used.uses === use ? closeTestBoard(user.name) : undefined))
+    }
   }
 
   async function claimWithin(as: unknown, target: unknown, given: unknown, until: number): Promise<unknown> {
@@ -935,6 +924,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   return {
     implementation,
     opened,
+    testUsersOpen: () => [...testBoards.keys()],
     sessionHere: (session) => hasScheduler && scheduler.sessionHere(session),
     titled,
     posterOf: (post) => {
@@ -978,7 +968,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     refreshed: (session) => statuses.refresh(session),
     close: async () => {
       closing.abort()
-      await Promise.all([...testBoards.values()].map(async (tested) => (await tested).close()))
+      await Promise.all([...testBoards.keys()].map(closeTestBoard))
       if (hasScheduler) {
         checks.close()
         await scheduler.close()
