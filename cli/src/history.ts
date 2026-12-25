@@ -15,6 +15,7 @@ import { Command } from '@cmodjs/core/src/session/context/turn/message/command.j
 import { Reply } from '@cmodjs/core/src/session/context/turn/message/reply.js'
 import { Subagent } from '@cmodjs/core/src/session/subagent.js'
 import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-call.js'
+import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart } from '@cmodjs/core/src/session/context/turn/turn.js'
 import { SubagentEnd, SubagentStart, type SubagentStatus } from '@cmodjs/core/src/session/subagent.js'
 import type { ChangePage, Usage } from '@cmodjs/core/src/session/session.js'
@@ -28,7 +29,7 @@ import { cachedRepository, isGuarded, type Repository } from './repository.js'
 import { storePath } from './store.js'
 import { stepNotes, type StepNote } from './worklog.js'
 
-type Place = { readonly week: string; readonly row: number; readonly id: string; readonly session: string; readonly task: string; readonly context: number; readonly turn: string | null; readonly agent_type: string | null; readonly seq: number; readonly place: string }
+type Place = { readonly week: string; readonly row: number; readonly id: string; readonly session: string; readonly task: string; readonly context: number; readonly turn: string | null; readonly agent_type: string | null; readonly seq: number; readonly place: string; readonly source?: Uint8Array }
 
 export type Scope = { readonly project: string; readonly everyProject: boolean; readonly repository?: string; readonly since: string | undefined; readonly running?: boolean; readonly metadata?: Metadata; readonly held?: readonly string[]; readonly harnessRunning?: readonly string[] }
 
@@ -169,7 +170,7 @@ type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] exte
 
 type SessionAsk = (request: Parameters<IndexReads['getSession']>[1] & { readonly by?: string }) => Promise<ReturnType<IndexReads['getSession']>>
 
-export type HistoryIndex = Omit<Asked<Omit<IndexReads, 'isIndexed'>>, 'getSession' | 'titlesOf'> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories'> & { getSession: SessionAsk; findSession: SessionAsk; titles(sessions: readonly string[]): Promise<readonly { readonly id: string; readonly title: string }[]>; indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+export type HistoryIndex = Omit<Asked<Omit<IndexReads, 'isIndexed' | 'isMoving'>>, 'getSession' | 'titlesOf'> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories'> & { getSession: SessionAsk; findSession: SessionAsk; titles(sessions: readonly string[]): Promise<readonly { readonly id: string; readonly title: string }[]>; indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
 export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number; readonly toWorkerMs?: number; readonly backMs?: number; readonly peak?: number; readonly by?: Readonly<Record<string, number>> }
 
@@ -294,6 +295,7 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
     return started
   }
   const refresh = async (session: SessionId) => {
+    if ((await reads.ask('isMoving', [session])) as boolean) return
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))
     const { isHeld, refreshed } = refreshOf(session)
@@ -459,6 +461,11 @@ export function titlesOf(history: History, sessions: readonly string[]): readonl
     for (const row of history.catalog.query<{ id: string; title: string }, string[]>(`select id, title from sessions where id in (${chunk.map(() => '?').join(', ')})`).all(...chunk)) found.push(row)
   }
   return found
+}
+
+// Whether a week of the session has not moved, so a refresh would wait for that move and does nothing before it.
+export function isMoving(history: History, session: SessionId): boolean {
+  return history.shards.hasUnmoved(sessionWeeks(history.catalog, session))
 }
 
 export function isIndexed(history: History, session: SessionId): boolean {
@@ -665,10 +672,10 @@ export function sweepSessions(history: History, budgetMs: number): { readonly ch
   return { changed: [...sweep.changed, ...checkForks(history)], isDone: true }
 }
 
-// The week files an index of the 35.4.0 cmod holds move one by one, newest first, in a worker of their own that ends with the last, so no read and no sweep waits for one. A write into a week that has not moved moves it first. The index over the replies takes 10 s to build over a long index, so it is built after the last week, where the first list would wait for it.
+// The week files an index of the 35.4.0 cmod holds move one by one, oldest first, so a recent week keeps the old rows of a rewritten session the longest, in a worker of their own that ends with the last, so no read and no sweep waits for one. A write into a week that has not moved moves it first. The index over the replies takes 10 s to build over a long index, so it is built after the last week, where the first list would wait for it.
 export function moveWeeks(history: History): number {
   let count = 0
-  for (const week of history.shards.weeks().toReversed()) {
+  for (const week of history.shards.weeks()) {
     if (history.shards.hasUnmoved([week])) count += 1
     history.shards.shard(week)
   }
@@ -954,10 +961,11 @@ function placesOf(history: History, session: SessionId, task: string, where: str
   const found = sessionWeeks(history.catalog, session).flatMap((week) => {
     const shard = history.shards.existing(week)
     // A week of version 1 reads through a view, which orders by its index only when asked in the order of its columns.
-    const by = history.shards.isViewed(week) ? `m."offset" ${order}, m.part ${order}` : `m.seq ${order}`
+    const isViewed = history.shards.isViewed(week)
+    const by = isViewed ? `m."offset" ${order}, m.part ${order}` : `m.seq ${order}`
     return (
       shard
-        ?.query<Omit<Place, 'week'>, [Params]>(`select ${placeColumns} from messages m ${placeNames} where ${named('session', '$session', isOrdered)} and ${named('task', '$task', isOrdered)} ${where} order by ${by}${limit === undefined ? '' : ` limit ${limit}`}`)
+        ?.query<Omit<Place, 'week'>, [Params]>(`select ${placeColumns}${isViewed ? ', m.source' : ''} from messages m ${placeNames} where ${named('session', '$session', isOrdered)} and ${named('task', '$task', isOrdered)} ${where} order by ${by}${limit === undefined ? '' : ` limit ${limit}`}`)
         .all({ ...params, $session: session, $task: task }) ?? []
     ).map((place) => ({ ...place, week }))
   })
@@ -1285,7 +1293,7 @@ function messagesAt(history: History, places: readonly Place[]): SessionMessage[
   const messages: SessionMessage[] = []
   const stale = new Map<string, Set<string>>()
   for (const place of places) {
-    const unplaced = read.get(place)
+    const unplaced = readOrKept(read.get(place), place)
     if (unplaced === null || unplaced === undefined || unplaced.id !== place.id) stale.set(place.session, (stale.get(place.session) ?? new Set()).add(place.task))
     else messages.push({ ...unplaced, session: SessionId.parse(place.session), context: place.context, ...(place.turn === null ? {} : { turn: MessageId.parse(place.turn) }), ...(place.task === '' ? {} : { task: SubagentId.parse(place.task) }), ...(place.agent_type === null ? {} : { agentType: place.agent_type }) })
   }
@@ -1293,11 +1301,19 @@ function messagesAt(history: History, places: readonly Place[]): SessionMessage[
   return messages
 }
 
+// A message the adapter no longer finds at its place, in a week that has not moved, is the message its old row kept. The old row keeps no output of a tool result, so that stays empty until the session is read again.
+function readOrKept(read: Unplaced | null | undefined, place: Place): Unplaced | null | undefined {
+  if ((read !== null && read !== undefined && read.id === place.id) || place.source === undefined) return read
+  const { session: _session, context: _context, turn: _turn, task: _task, agentType: _agentType, ...kept } = JSON.parse(Buffer.from(Bun.zstdDecompressSync(place.source)).toString()) as Record<string, unknown>
+  return (kept['type'] === ToolResult ? { input: {}, output: '', images: [], ...kept } : kept) as unknown as Unplaced
+}
+
+// A session with a week that has not moved keeps its rows until that move ends, so no read waits for it.
 export function forgetStale(history: History, stale: Stale): void {
   const writes = shardWrites(history)
   history.catalog.exec('begin immediate')
   try {
-    for (const session of Object.keys(stale)) forgetSession(history, SessionId.parse(session), writes)
+    for (const session of Object.keys(stale)) if (!history.shards.hasUnmoved(sessionWeeks(history.catalog, SessionId.parse(session)))) forgetSession(history, SessionId.parse(session), writes)
     writes.commit()
     history.catalog.exec('commit')
   } catch (error) {
