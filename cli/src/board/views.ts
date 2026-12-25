@@ -8,7 +8,7 @@ import type { BoardEntry, Log, Message } from './record.js'
 
 export type PlacedArtifact = { readonly id: string; readonly title: string; readonly type: ArtifactType; readonly version: number }
 
-export type AuthorOf = ((actor: string) => Author) & { readonly agentOfShort?: ((short: string) => string | undefined) | undefined; readonly artifactOf?: ((id: string) => PlacedArtifact | undefined) | undefined; readonly artifactTextOf?: ((id: string) => string | undefined) | undefined }
+export type AuthorOf = ((actor: string) => Author) & { readonly agentOfShort?: ((short: string) => string | undefined) | undefined; readonly artifactOf?: ((id: string) => PlacedArtifact | undefined) | undefined }
 
 export type Author = { readonly kind: string; readonly handle: string; readonly name: string; readonly avatar: string | null }
 
@@ -44,30 +44,20 @@ export function parseCursor(text: string | undefined): Cursor {
 
 export type Titles = (id: string) => string | undefined
 
-const titlesHeld = new WeakMap<Message, { readonly text: string; readonly title: string }>()
-
-function heldTitle(root: Message): string {
-  const held = titlesHeld.get(root)
-  if (held !== undefined && held.text === root.text) return held.title
-  const title = titleOf(root.text)
-  titlesHeld.set(root, { text: root.text, title })
-  return title
-}
-
 export function titlesIn(logs: () => Iterable<Log>): Titles {
   return (id) => {
     for (const log of logs()) {
       const found = log.messages.get(id)
       if (found !== undefined) {
         const root = log.messages.get(found.re ?? found.id)
-        return root === undefined ? undefined : heldTitle(root)
+        return root?.title
       }
     }
     const aliased = /^(th_[a-z2-7]{12})(?:-[0-9a-z]+)?$/.exec(id)?.[1]
     if (aliased === undefined) return undefined
     for (const log of logs()) {
       const root = log.aliases.get(aliased)
-      if (root !== undefined) return heldTitle(log.messages.get(root) as Message)
+      if (root !== undefined) return log.messages.get(root)?.title
     }
     return undefined
   }
@@ -102,11 +92,11 @@ function placedArtifacts(text: string, authorOf: AuthorOf): { readonly artifacts
   return found.length === 0 ? {} : { artifacts: found }
 }
 
-export function messageView(message: Message, authorOf: AuthorOf, titles: Titles): BoardMessage {
+export function messageView(message: Message, text: string, authorOf: AuthorOf, titles: Titles): BoardMessage {
   return {
     id: message.id,
     channel: message.channel,
-    text: message.text,
+    text,
     re: message.re,
     replyTo: message.replyTo,
     thread: message.re ?? message.id,
@@ -122,9 +112,9 @@ export function messageView(message: Message, authorOf: AuthorOf, titles: Titles
     version: message.version,
     revision: message.revision,
     author: authorOf(message.by.actor),
-    references: referencesOf(message.text, authorOf, titles),
-    title: titles(message.re ?? message.id) ?? titleOf(message.text),
-    ...placedArtifacts(message.text, authorOf),
+    references: referencesOf(text, authorOf, titles),
+    title: titles(message.re ?? message.id) ?? titleOf(text),
+    ...placedArtifacts(text, authorOf),
     ...(message.schedule === undefined ? {} : { schedule: { ...message.schedule } }),
     ...(message.closed === undefined || message.deleted ? {} : { closed: { ...message.closed } }),
     ...(message.task === undefined || message.deleted ? {} : { task: { ...message.task, blockedBy: message.task.blockedBy.map((blocker) => viewOf(blocker, authorOf)), needs: message.task.blockedBy.flatMap((blocker) => (blocker.kind === 'thread' ? [blocker.thread] : [])), claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, closed: message.task.closed ?? null, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
@@ -273,7 +263,7 @@ export function mentionsOf(text: string): Set<string> {
   return found
 }
 
-export function matches(message: Message, root: Message, filters: Filters, caller: { readonly actor: string; readonly handle: string }, authorOf: AuthorOf, rooted?: Words): boolean {
+export function matches(message: Message, root: Message, filters: Filters, caller: { readonly actor: string; readonly handle: string }, authorOf: AuthorOf, rooted?: Words, holdsText?: (message: Message) => boolean): boolean {
   if (filters.channel !== undefined && !inChannel(root.channel, filters.channel)) return false
   if (filters.re !== undefined && root.id !== filters.re && message.id !== filters.re) return false
   if (filters.by !== undefined) {
@@ -283,10 +273,9 @@ export function matches(message: Message, root: Message, filters: Filters, calle
     if (!(message.by.actor === wanted || author.handle.toLowerCase() === wanted || author.name.toLowerCase() === wanted || message.by.principal === wanted || (under !== undefined && (message.by.actor.startsWith(under.slice(0, -1)) || author.handle.toLowerCase().startsWith(under))))) return false
   }
   if (filters.mentions !== undefined) {
-    const mentioned = mentionsOf(message.text)
     const wanted = filters.mentions === 'me' ? [caller.actor, caller.handle.toLowerCase()] : [filters.mentions.replace(/^@/, '').toLowerCase()]
-    if (!wanted.some((each) => mentioned.has(each))) return false
+    if (!wanted.some((each) => message.mentions.includes(each))) return false
   }
-  if (filters.text !== undefined && ![message.text, ...artifactsIn(message.text).map((id) => authorOf.artifactTextOf?.(id) ?? '')].some((each) => each.toLowerCase().includes((filters.text as string).toLowerCase()))) return false
+  if (filters.text !== undefined && holdsText?.(message) !== true) return false
   return labelsHold(filters.label ?? [], message, root, rooted)
 }

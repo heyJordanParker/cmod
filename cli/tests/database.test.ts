@@ -180,3 +180,18 @@ test('compact gives the file back the space of a body that a newer revision drop
 
   expect([afterLittle === beforeLittle, beforeBig > 24_000_000, bytesOf() < 2_000_000]).toEqual([true, true, true])
 })
+
+test('a text index answers the sequences that can hold a text, also of documents written before it once it stepped over them', () => {
+  const board = newStore().create({ name: 'board', isReplicated: true })
+  const textOf = (body: unknown) => (body as { readonly text?: string }).text
+  board.put({ id: 'a', body: { text: 'Checkout times out' }, base: null })
+  board.put({ id: 'b', body: {}, base: null })
+  const index = board.index(textOf)
+
+  const before = index.search('TIMES')
+  board.put({ id: 'c', body: { text: 'It "times" out' }, base: null })
+  while (!index.step());
+  board.put({ id: 'd', body: { text: 'No timing' }, base: null })
+
+  expect([before, index.search('TIMES'), index.search('"times"'), index.search('ti'), index.search('nothing')]).toEqual([undefined, [1, 3], [3], undefined, []])
+})

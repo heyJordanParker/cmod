@@ -38,6 +38,11 @@ The redraws of a long conversation, revision 4's part 4, left this design. In re
 before the first listener and the time between the listeners and the post entering. They return when a real lone
 post to a session at rest shows over 1 s in `askedAt` to `heardAt` or in `turnAt` to `deliveredAt`.
 
+They stay out. A copy of a long conversation, 2,008 rows, took a post at rest in 0.73 to 0.94 s from `turnAt` to
+`deliveredAt` on a quiet Mac Studio, and a new session with the same mods in 0.18 to 0.26 s. One shell hook that reads
+the whole conversation, already fixed in dotfiles, took 0.42 to 0.48 s of the long one. Neither the redraws nor the
+worker the mods share holds a post for seconds there, so the 7 to 11 s posts on the MacBook come with its load.
+
 This design does not start a new copy sooner: that is #th_f5aziemhgbtm. Source: #th_3knsmjd2x6br.
 
 ## The cmod program, `cli/`
@@ -148,6 +153,21 @@ after another, until it reloads, so `askMails` stays in this release.
 A post then waits for the slowest listeners among it and the posts ahead of it, never for their sum, and posts
 always enter in the order they were sent.
 
+## The rules check before each prompt
+
+Before each prompt enters, the cmod plugin asks for the time of every file and folder that can change a rule, 32 of
+them on this Mac. It runs `cmod rules sync` when one changed, and asks all 32 again. In a traced session, with every
+core of the Mac busy, the first round took 0.36 s, the sync 0.37 s, and the second round 0.14 s.
+
+`cmod serve` already tells the plugin when a plugin is installed, updated, linked, or turned on or off, and Claude Code
+tells it when a settings file changed. So the check becomes a mark: each of these sets it, for the project's settings
+too, and the next prompt runs the sync only when it is set. A prompt with nothing changed asks for no file. An edit of
+a rule in a linked checkout reaches the plugin as `cmod watch`'s change of that checkout. The first prompt of a session
+runs the sync, as today.
+
+A watcher of the rules inside `cmod serve` is refused. It would be a second way to hear the same changes. In 50 quiet
+seconds none of the 32 changed.
+
 ## Verification
 
 1. **The Board.** `cli/tests/board.test.ts`, red first: a second computer's older reply, label, and reaction arrive
@@ -161,7 +181,10 @@ always enter in the order they were sent.
    The message's record shows the 31 s.
 5. **Live.** 5 lone posts each to the long copy at rest, answering, and in a Bash call, with every time on every
    one.
-6. `bun run --cwd cli check` and `bun run --cwd core check` pass.
+6. **The rules check.** Tests, red first: a second prompt with nothing changed asks for no file and runs no sync. One
+   after an update, after a turn of a plugin on or off in the project's settings, and after an edit of a linked
+   checkout's rule runs it once, and the agent is told the new rule.
+7. `bun run --cwd cli check` and `bun run --cwd core check` pass.
 
 ## Done when
 
@@ -180,3 +203,5 @@ The thread stays open until Jordan's posts arrive within 0.25 s, measured after 
 5. Drops the redraws. Adds what a session at rest, answering, and running a Bash call does with a post.
 6. Times every stretch, keeps the times through a dropped call, and asks side by side only a plugin that takes
    the posts in order.
+7. Reads no file for the rules before a prompt when nothing changed.
+8. Measures a long conversation on a quiet Mac, and leaves its redraws out.

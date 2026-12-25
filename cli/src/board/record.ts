@@ -1,8 +1,11 @@
-import { asks, isTag, questionsOf, taggedQuestionsOf, type Question } from './asks.js'
+import { asks, isTag, isToAgent, linksIn, questionsOf, taggedQuestionsOf, type Question } from './asks.js'
 import { isFinished, keyOf } from './blockers.js'
 import { person } from './identity.js'
 import { mappedActors } from './canon.js'
 import { aliasOfRoot } from './aliases.js'
+import { mentionsOf } from './views.js'
+import type { Stream, Streamed } from './stream.js'
+import { titleOf } from '@cmodjs/core/src/references.js'
 import type { BoardLabelChange } from '@cmodjs/core/src/mod.js'
 export const taskLabel = 'board.task'
 
@@ -42,7 +45,11 @@ export type Message = {
   key: string | null
   taskKey?: string
   channel: string
-  text: string
+  textAt: number
+  title: string
+  mentions: readonly string[]
+  links: readonly string[]
+  isToAgent: boolean
   re: string | null
   replyTo: string | null
   labels: Labels
@@ -138,7 +145,7 @@ export type Log = {
   readonly messages: Map<string, Message>
   readonly threads: Map<string, string[]>
   readonly threadSequences: Map<string, number[]>
-  readonly edits: Map<string, readonly { readonly text: string; readonly at: string; readonly actor: string }[]>
+  readonly edits: Map<string, readonly { readonly textAt: number; readonly at: string; readonly actor: string }[]>
   readonly adopted: Map<string, number>
   readonly labelChanges: Map<string, BoardLabelChange[]>
   readonly aliases: Map<string, string>
@@ -153,6 +160,26 @@ export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts
 
 // threadOfEntry is the thread an entry belongs to. An entry of a channel belongs to no thread, and changes the posts of every thread in it.
 export const threadOfEntry = (entry: BoardEntry): string | undefined => (!isThreadEntry(entry) ? undefined : entry.type === 'message.posted' ? (entry.payload.re ?? entry.payload.id) : entry.payload.thread)
+
+export const textOfEntry = (entry: BoardEntry): string | undefined => (entry.type === 'message.posted' || entry.type === 'message.edited' ? entry.payload.text : undefined)
+
+export type TextOf = (post: { readonly textAt: number }) => string
+
+export function textsIn(entries: readonly Streamed<BoardEntry>[]): TextOf {
+  const texts = new Map(entries.map(({ sequence, entry }) => [sequence, textOfEntry(entry)]))
+  return (post) => texts.get(post.textAt) ?? ''
+}
+
+export const textsOf = (stream: Stream, posts: readonly { readonly textAt: number }[]): TextOf => textsIn(stream.get<BoardEntry>([...new Set(posts.flatMap(({ textAt }) => (textAt === 0 ? [] : [textAt])))]))
+
+// A slice of a string keeps the whole string in memory, so what a post keeps of its text is a copy.
+const copied = <Value>(value: Value): Value => JSON.parse(JSON.stringify(value)) as Value
+
+const none: readonly string[] = []
+
+const kept = (found: readonly string[]) => (found.length === 0 ? none : copied(found))
+
+const readOf = (text: string, isRoot: boolean) => ({ title: isRoot && text !== '' ? copied(titleOf(text)) : '', mentions: kept([...mentionsOf(text)]), links: kept(linksIn(text)), isToAgent: isToAgent(text) })
 
 export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
   const thread = threadOfEntry(raw) ?? ''
@@ -267,7 +294,8 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
       id: payload.id,
       key: payload.key,
       channel: payload.channel,
-      text: payload.text,
+      textAt: entry.seq,
+      ...readOf(payload.text, payload.re === null),
       re: payload.re,
       replyTo: payload.replyTo,
       labels: { ...payload.labels },
@@ -300,14 +328,14 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
       return message
     case 'message.deleted':
       message.deleted = true
-      message.text = ''
+      Object.assign(message, { textAt: 0 }, readOf('', false))
       message.labels = {}
       message.reactions = {}
       message.attachments = []
       return message
     case 'message.edited':
-      log.edits.set(message.id, [...(log.edits.get(message.id) ?? [{ text: message.text, at: message.createdAt, actor: message.by.actor }]), { text: entry.payload.text, at: entry.at, actor: entry.payload.by.actor }])
-      message.text = entry.payload.text
+      log.edits.set(message.id, [...(log.edits.get(message.id) ?? [{ textAt: message.textAt, at: message.createdAt, actor: message.by.actor }]), { textAt: entry.seq, at: entry.at, actor: entry.payload.by.actor }])
+      Object.assign(message, { textAt: entry.seq }, readOf(entry.payload.text, message.re === null))
       message.editedAt = entry.at
       return message
     case 'reaction.added': {
@@ -479,7 +507,7 @@ export function foldChannel(log: Log, entry: ChannelEntry, upTo = Number.POSITIV
       log.channels.delete(channel)
       for (const message of own()) {
         message.deleted = true
-        message.text = ''
+        Object.assign(message, { textAt: 0 }, readOf('', false))
         message.labels = {}
         message.reactions = {}
         message.attachments = []

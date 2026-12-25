@@ -48,7 +48,7 @@ IF the work is done with the change:
 
 ## 5. Run the end gate
 
-The shell's `bun` is a function that turns `bun test` into `bun run test`. `env -C <folder> bun …` runs Bun itself. The root and `cli/` `test` scripts build this machine's `cmod` first, which their tests run. `cmod check` fetches `tsc` and `oxlint` into the cmod store under `HOME`, so it runs with a scratch `HOME`.
+The shell's `bun` is a function that turns `bun test` into `bun run test`. `env -C <folder> bun …` runs Bun itself. The root and `cli/` `test` scripts build this machine's `cmod` first, which their tests run.
 
 From the repository root, every command passes:
     bun run --cwd core check
@@ -57,15 +57,17 @@ From the repository root, every command passes:
     env OXLINT_TSGOLINT_PATH=lint/node_modules/.bin/tsgolint lint/node_modules/.bin/oxlint --type-aware --deny-warnings src hooks setup tests
     env -C core bun test
     env -C <folder> bun test <each other test file the change touched>
-    env HOME=<scratch home> bun run cli/src/main.ts check <mod>      (a mod on the tarball)
+    env -C <mod> bun test                                            (a mod on the tarball)
+    env -C <mod> HOME=<scratch home> claude plugin validate --strict .
 
 ### Leave the whole lint, cli, and root suites to CI
 The release workflow runs every suite on GitHub's runner before it publishes, and publishes nothing when one fails. The whole cli suite saturates the computer the person works on for minutes, and every session on it stalls meanwhile.
 The core suite runs whole here, because it finishes in about a minute and every mod runs that package.
 Never: the lint, cli, or root suite whole on the person's machine as a release step.
 
-### Count `cmod check` as the gate's only run of Claude Code's validator
-`cmod check` runs `claude plugin validate --strict`, which nothing else in the gate runs. It is also the only way a build-mode Agent reaches the validator, because the Harness refuses `claude` itself in build mode.
+### Count `claude plugin validate --strict` as the gate's only run of Claude Code's validator
+Nothing else in the gate runs it. The release workflow validates the built cmod plugin on GitHub.
+Never: `cmod check` here. In a scratch home it finds no harness, and in the person's home it updates their installed cmod plugin when a copy is older.
 
-### Run `cmod check` on a mod whose `@cmodjs/core` is the tarball
-`cmod check` runs `bun install` first, which puts the npm version back over an unpacked tarball. So in a scratch folder outside the clone, run `env CMOD_CORE=file:<clone>/core/cmodjs-core-<version>.tgz bun run <clone>/cli/src/main.ts new <name>`, use the changed API in its `src/mod.tsx`, and check that mod.
+### Validate a mod whose `@cmodjs/core` is the tarball
+In a scratch folder outside the clone, run `env CMOD_CORE=file:<clone>/core/cmodjs-core-<version>.tgz bun run <clone>/cli/src/main.ts new <name>`, use the changed API in its `src/mod.tsx`, and run both commands in that mod.

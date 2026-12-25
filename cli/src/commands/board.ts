@@ -489,7 +489,12 @@ export async function run(argv: string[]): Promise<number> {
     const isRead = command === 'read' || command === 'schedules' || (command === 'tasks' && (verb === undefined || verb === 'list')) || (command === 'inbox' && verb === undefined)
     if (!isRead) throw new Error(`--store reads a Board's files, so ${named} takes no --store.`)
     if (values.device === undefined) throw new Error("--store reads another computer's Board, so name that computer with --device <id>.")
-    return reading(await readBoard({ store: resolve(values.store), device: values.device }) as Served)
+    const { close, ...read } = await readBoard({ store: resolve(values.store), device: values.device })
+    try {
+      return await reading(read as Served)
+    } finally {
+      await close()
+    }
   }
   return withScript('board', process.cwd(), (script) => reading(script.serve(boardInterface) as Served))
 

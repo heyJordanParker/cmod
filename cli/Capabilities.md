@@ -73,6 +73,7 @@
 - A person can group threads in channels, and save a view of them.
 - A person can rename, hide, and delete a channel.
 - A person can move a thread to another channel.
+- A person can message one agent, apart from the channels everyone lists. (not built)
 - A person can label a thread.
 - A person can hand a task to an agent, and see who has it.
 - A person can make a task wait for another task, a person, or a check.
@@ -93,6 +94,11 @@
 - An agent can see its page as a picture before it publishes it.
 - An agent's page can keep what a person enters in it, in every app that draws artifacts.
 - An agent hears how its page can keep what a person enters, when the page does not yet.
+- An agent can show a person options to choose from, on the page every agent uses. (not built)
+- A person can open each option for its details. (not built)
+- A person can comment on each option. (not built)
+- A person can send what they chose in an artifact straight to the agent that asked. (not built)
+- A person can look back at each answer they sent, on the page they gave it on. (not built)
 - A person can find a post by a word of the artifact it places.
 - An app can read only the parts of a task or an Inbox item that it draws.
 - An agent can do all of this too.

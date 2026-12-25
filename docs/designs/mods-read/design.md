@@ -110,7 +110,7 @@ cmod plugin, in each session
 
 **Setup steps** are code of the mod, with its own `isDone`, so only a session that runs the mod can answer. The two calls go from mod to mod, as `mods.isLoaded` does.
 
-**The switch.** `cmod:screens` answers inside the session, with no `cmod serve` between. A cmod that does not know it still draws. It goes with cmod's screens.
+**The switch.** `cmod:screens` answers inside the session, with no `cmod serve` between. A cmod that does not know it still draws. The release without cmod's screens still answers it, with `isDrawn: false`, the open `tabs`, and `shown`, so each open session keeps its tabs. It goes in the release after that. `widgets.json` stays on disk, because cmod-claude-code reads each widget's place from it.
 
 1. **One Precedent?** Yes, VS Code. `extensions.all` and `extensions.onDidChange` are `mods.list` and `mods.onChange`, and `code --list-extensions` is `cmod list`.
 2. **Do the Modules' Precedents still hold?** Yes. The shared process holds what every window reads.

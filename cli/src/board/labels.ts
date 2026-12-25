@@ -1,4 +1,4 @@
-import { threadLabel } from '@cmodjs/core/src/references.js'
+import { cutTitle, threadLabel } from '@cmodjs/core/src/references.js'
 import type { BoardEvent, BoardLabels } from '@cmodjs/core/src/mod.js'
 import type { Directory } from './directory.js'
 import { person, sessionOfActor } from './identity.js'
@@ -31,7 +31,7 @@ export function labelsOf(sources: readonly LabelSource[], alias: (id: string) =>
       labels.channels[message.channel] = message.channel
       const id = alias(message.id)
       if (message.re === null) {
-        labels.threads[id] = threadLabel(message.text)
+        labels.threads[id] = cutTitle(message.title)
         labels.threads[message.id] = labels.threads[id]
       } else if (!message.id.startsWith(message.re)) labels.messages[message.id] = alias(message.re)
     }
