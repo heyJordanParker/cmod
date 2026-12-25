@@ -27,8 +27,10 @@ async function typedIn(home: string) {
   })
 }
 
-async function served() {
-  const running = spawned(['sleep', '60'])
+const exitingAfterSigterm = ['sh', '-c', "trap 'sleep 1; kill $!; exit' TERM; sleep 60 & echo listens; wait"]
+
+async function served(command = ['sleep', '60']) {
+  const running = spawned(command)
   const home = await temporaryHome()
   await writeFiles(home, terminalOf(running.pid))
   let serving = startCmodWith(home, fakeOnly, 'serve')
@@ -46,7 +48,7 @@ async function served() {
     serving.child.kill()
   }
   const typed = () => typedIn(home)
-  return { home, cwd: join(home, 'work'), pid: running.pid, typed, stop, restart, ...serveChanges(home) }
+  return { home, cwd: join(home, 'work'), running, pid: running.pid, typed, stop, restart, ...serveChanges(home) }
 }
 
 async function waitingSession() {
@@ -92,7 +94,8 @@ test.concurrent('answer in words declines the question, and the session gets the
 })
 
 test.concurrent('end stops a session at a question at once, and a message another session handed on to it goes back to that session', async () => {
-  const { home, cwd, pid, request, listen, stop } = await served()
+  const { home, cwd, running, pid, request, listen, stop } = await served(exitingAfterSigterm)
+  await running.stdout.getReader().read()
   const plugin = async (session: string, settings: object, act: (action: string, input: unknown) => unknown) => {
     const client = connected(home, async (method, params) => (method === '$/act' ? act((params as { readonly action: string }).action, (params as { readonly input: unknown }).input) : null))
     await client.request('$/registerSession', { session, project: home, cwd, acceptsMail: true, ...settings })
