@@ -113,7 +113,7 @@ export function heardBoard({
       let isAgain = false
       for (const listener of live()) {
         const isWanted = wanted.some(({ caller }) => caller === listener.caller)
-        const canRest = !isWanted && listener.onFailure !== 'refuse'
+        const canRest = listener.onFailure !== 'refuse'
         if (canRest && (restingUntil.get(listener.connection)?.get(listener.id) ?? 0) > now()) continue
         const ms = isWanted ? Math.min(listener.timeoutMs ?? listenerMs, Math.max(until - now(), 0)) : (listener.timeoutMs ?? listenerMs)
         const heard = await asked(listener, payloadOf(args), ms)

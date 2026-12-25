@@ -213,7 +213,7 @@ A session started with `asAgent: true` keeps the methods its agent's mods heard 
 - The mod registered a listener that hears the call: that listener decides it, and it never waits for the agent's own session.
 - The mod registered none: the call goes through, and a mod that names its agent's own session to decide only that session's calls works as before.
 - The mod failed to start: the call is refused, as `<mod> did not start in this session: <why>`.
-- The listener answers too late, or fails: the call is refused with its own reason, and nothing is written.
+- The listener answers too late, or fails: its `onFailure` decides, as in every session. With `'refuse'` the call is refused with that reason, and nothing is written.
 
 A listener a mod must have in a session's first call is registered in `setup`, which is when the library tells cmod serve that the mod started. After a restart of cmod serve the library sends its listeners again and then each start report, on the same connection, so a call right after the restart waits for both. A call of a method a listener of the agent's own session decides, with no session in its matcher, waits up to 10 seconds for that session to be back, and is then refused with `<title> is starting. Run it again.`
 

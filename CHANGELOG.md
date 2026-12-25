@@ -9,6 +9,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A session moved to this computer opens here. Before, cmod refused to open it, because its record still named the computer it left. A late write from that computer no longer moves the session's record back.
 - A second post in a thread reaches a session at work at once, so the agent reads both together. It waited until the session had read the first.
 - A message enters a session sooner. Before cmod hands it over, it reads the end of the conversation, and it now decodes what it read about twenty times faster.
+- A branch of an agent gets its Board inbox when the mod that filters it answers late. The listener's `onFailure` now decides in a branch as in every session, so a mod that must stop a late write there registers with `'refuse'`.
 
 ## [36.0.0] - 2026-12-25
 
