@@ -3,7 +3,7 @@ import type { AgentDefinition, AgentRecord, File, Folder, Hook as HarnessHook, L
 import type { Artifact, ArtifactRead, ArtifactVersion, BoardAttachment, BoardBlockedBy, BoardCall, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Contact, SessionMetadata } from '../records.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
-import type { BoundKey, LinkedRules, Plugin, PluginChange, Release, SettingChange, TextFile } from '../plugins.js'
+import type { BoundKey, LinkedRules, ModRow, Plugin, PluginChange, Release, SettingChange, TextFile } from '../plugins.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, HarnessQuestion, QuestionAnswer, HeldSession, ChangePage, ProcessStatus, Refusal } from '../session/session.js'
 import type { Unplaced } from '../session/context/turn/message/message.js'
@@ -163,8 +163,12 @@ declare module 'claude-code' {
       }
     }
     'cmod/Store': {
-      methods: { changed(part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff'): void }
-      events: { Change: { readonly part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff' } }
+      methods: { changed(part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff' | 'mods'): void }
+      events: { Change: { readonly part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff' | 'mods' } }
+    }
+    'cmod/Mods': {
+      methods: { list(folder: string): readonly ModRow[] }
+      events: { Change: { readonly folder: string } }
     }
     'cmod/Telemetry': {
       methods: {

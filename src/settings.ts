@@ -1,9 +1,8 @@
-import { AbovePrompt, BelowPrompt, clipboard, Dashboard, fs, longestMs, messageOf, process, SessionId, TurnEnd, Working, type Area, type ConfigRow, type Mod, type Pane, type Surface } from '../node_modules/@cmodjs/core/mod.js'
-import { countedLog, finishStepsMethod,hotkeyCommand, isLogEntry, isLogMidWrite, isObject, logEntriesOf, logFolder, loggedFailures, logReport, marketplaceOf, newestLog, parseLog, parsePreferences, parseTailnetRecord, pendingStepsMethod, preferencesPath, readRecord, readSteps, serviceFolder, storeChangedPath, tailnetFolder, versionsLine, type LogEntry, type LogLevel, type LogVersions, type Preferences } from '../node_modules/@cmodjs/core/records.js'
+import { AbovePrompt, BelowPrompt, clipboard, Dashboard, fs, longestMs, messageOf, mods, process, SessionId, TurnEnd, Working, type Area, type ConfigRow, type Mod, type ModRow, type Pane, type Surface } from '../node_modules/@cmodjs/core/mod.js'
+import { countedLog, finishStepsMethod, isLogEntry, isLogMidWrite, isObject, logEntriesOf, logFolder, loggedFailures, logReport, marketplaceOf, newestLog, parseLog, parsePreferences, pendingStepsMethod, preferencesPath, readRecord, storeChangedPath, versionsLine, type LogEntry, type LogLevel, type LogVersions, type Preferences } from '../node_modules/@cmodjs/core/records.js'
 import { filledButton } from '../node_modules/@cmodjs/core/runtime/buttons.js'
 import { isNotInstalled, isStillInstalling } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
-import { readCombos } from '../node_modules/@cmodjs/core/runtime/hotkeys.js'
 import { cmodError, cmodStore, newestCmodVersion } from '../node_modules/@cmodjs/core/runtime/programs.js'
 import { failedMethod, reportLink, reportPrompt, type LoggedFailure } from '../node_modules/@cmodjs/core/runtime/toaster.js'
 import { builtInWidgets, moved, placedIn, toggled, type Move, type PlacedWidget, type Widgets } from '../node_modules/@cmodjs/core/runtime/widgets.js'
@@ -39,22 +38,18 @@ const moves: readonly { readonly move: Move; readonly hotkey: string; readonly l
   { move: 'right', hotkey: 'l', label: '→ right' },
 ]
 
-type HotkeyView = { readonly name: string; readonly title: string; readonly combo: string | undefined }
-
 export type ModView = {
   readonly name: string
   readonly version: string
   readonly description: string | undefined
   readonly isOn: boolean
-  readonly hotkeys: readonly HotkeyView[]
+  readonly hotkeys: ModRow['hotkeys']
   readonly options: readonly ConfigRow[]
   readonly pendingSteps: readonly string[]
   readonly changelog: readonly ChangelogSection[]
   readonly isService: boolean
-  readonly webApps: readonly WebAppView[]
+  readonly webApps: ModRow['webApps']
 }
-
-type WebAppView = { readonly name: string; readonly url: string | null; readonly reason: string | null }
 
 const logPageSize = 10
 
@@ -227,24 +222,21 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
 
     const roots = new Map<string, string | undefined>()
 
-    const viewOf = async (store: string, name: string, root: string | undefined, version: string, isOn: boolean, rows: readonly ConfigRow[], combos: ReadonlyMap<string, string>): Promise<ModView> => {
-      const readIn = async (file: string) => (root === undefined ? undefined : read(`${root}/${file}`))
-      const manifest: unknown = await readIn('package.json').then((text) => (text === undefined ? undefined : JSON.parse(text)))
-      const plugin: unknown = await readIn('.claude-plugin/plugin.json').then((text) => (text === undefined ? undefined : JSON.parse(text)))
-      const steps = isObject(manifest) ? readSteps(manifest) : undefined
+    const viewOf = async (name: string, root: string | undefined, version: string, row: ModRow | undefined, options: readonly ConfigRow[]): Promise<ModView> => {
+      const plugin: unknown = root === undefined ? undefined : await read(`${root}/.claude-plugin/plugin.json`).then((text) => (text === undefined ? undefined : JSON.parse(text)))
       const known = mod.state.memory.views.find((each) => each.name === name)
       roots.set(name, root)
       return {
         name,
         version,
         description: isObject(plugin) && typeof plugin['description'] === 'string' ? plugin['description'] : undefined,
-        isOn,
-        hotkeys: Object.entries(steps?.hotkeys ?? {}).map(([hotkey, { title }]) => ({ name: hotkey, title, combo: combos.get(hotkeyCommand(name, hotkey)) })),
-        options: rows.filter((row) => row.key.startsWith(`${name}.`)),
+        isOn: name === mod.name || (row?.isEnabled ?? true),
+        hotkeys: row?.hotkeys ?? [],
+        options: options.filter((option) => option.key.startsWith(`${name}.`)),
         pendingSteps: known?.pendingSteps ?? [],
         changelog: known?.changelog ?? [],
-        isService: (await fs.list(serviceFolder(store, name)).catch(ifMissing([]))).some((entry) => entry.name.endsWith('.json')),
-        webApps: await webAppsOf(store, name),
+        isService: (row?.services?.length ?? 0) > 0,
+        webApps: row?.webApps ?? [],
       }
     }
 
@@ -263,26 +255,16 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
       mod.state.memory.views = mod.state.memory.views.map((each) => (each.name === view.name ? { ...each, pendingSteps, changelog: changelogSections(changelog ?? '') } : each))
     }
 
-    const webAppsOf = async (store: string, name: string): Promise<WebAppView[]> => {
-      const folder = tailnetFolder(store, name)
-      const files = (await fs.list(folder).catch(ifMissing([]))).filter((entry) => entry.name.endsWith('.json'))
-      const views = await Promise.all(files.map(async (file) => ({ name: file.name.slice(0, -'.json'.length), record: parseTailnetRecord(await readJson(`${folder}/${file.name}`), `${folder}/${file.name}`) })))
-      return views.flatMap(({ name: program, record }) => (record === undefined ? [] : [{ name: program, url: record.url, reason: record.reason }]))
-    }
-
     const load = async (): Promise<readonly ModView[]> => {
       const store = await storeOf(mod)
-      const rows = await claude.config.list()
-      const combos = await readCombos(claude, await configRootOf(mod))
-      const enabledPlugins = (await claude.settings.read())['enabledPlugins']
-      const enabled = Object.entries(isObject(enabledPlugins) ? enabledPlugins : {}).map(([id, isEnabled]) => ({ name: id.replace(/@[^@]*$/, ''), isEnabled }))
-      const turnedOff = enabled.filter(({ name, isEnabled }) => isEnabled === false && !enabled.some((each) => each.name === name && each.isEnabled === true)).map(({ name }) => name)
+      const options = await claude.config.list()
+      const listed = new Map((await mods.list()).toSorted((left, right) => Number(left.isEnabled) - Number(right.isEnabled)).map((row) => [row.name.replace(/@[^@]*$/, ''), row]))
       const records = (await Promise.all((await setUpMods(mod)).map((name) => readRecord(read, store, name)))).filter((record) => record !== undefined)
       const own = JSON.parse((await read(`${mod.folder}/.claude-plugin/plugin.json`)) ?? '{}') as { readonly version?: string }
-      const cmod = await viewOf(store, mod.name, mod.folder, own.version ?? '', true, [], combos)
+      const cmod = await viewOf(mod.name, mod.folder, own.version ?? '', listed.get(mod.name), [])
       const told = parts.declared().filter((each) => each.mod !== mod.name && !records.some((record) => record.name === each.mod))
       const loaded = [...records, ...told.map((each) => ({ name: each.mod, root: undefined, version: '' }))]
-      const views = await Promise.all(loaded.map(({ name, root, version }) => viewOf(store, name, root, version, !turnedOff.includes(name), rows, combos)))
+      const views = await Promise.all(loaded.map(({ name, root, version }) => viewOf(name, root, version, listed.get(name), options)))
       return [cmod, ...views.sort((left, right) => left.name.localeCompare(right.name))]
     }
 
@@ -331,7 +313,7 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
 
     const setOption = (name: string, row: ConfigRow, text: string) => act(() => runCmod(['options', 'set', name, row.key.slice(name.length + 1), text.split(',').map((item) => item.trim()).join(',')], `Saved ${row.label}. ${name} reads it at its next start.`))
 
-    const bind = (name: string, hotkey: HotkeyView, combo: string) => act(() => runCmod(['hotkeys', 'set', name, hotkey.name, combo.trim()], `Bound ${combo.trim()} to ${hotkey.title}.`))
+    const bind = (name: string, hotkey: ModRow['hotkeys'][number], combo: string) => act(() => runCmod(['hotkeys', 'set', name, hotkey.name, combo.trim()], `Bound ${combo.trim()} to ${hotkey.title}.`))
 
     const settingsViewsOf = (view: ModView) => parts.declared().find((each) => each.mod === view.name)?.views.filter((settingsView) => settingsView.place === 'settings') ?? []
 
@@ -451,7 +433,7 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
       const { notice, viewParams } = mod.state.session
       const isCmod = view.name === mod.name
       const actions = isCmod || removing === view.name ? undefined : [filledButton({ key: 'turn', label: view.isOn ? 'Turn off' : 'Turn on', onPress: () => turn(view.name, !view.isOn) }), filledButton({ key: 'remove', label: 'Remove', onPress: () => void (mod.state.memory.removing = view.name) })]
-      const facts = [...(view.isService ? ['Runs as a service of this computer'] : []), ...view.webApps.flatMap((app) => (app.url !== null ? [`${app.name} opens from your other devices at ${app.url}`] : app.reason !== null ? [`${app.name} is not on your tailnet: ${app.reason}`] : []))]
+      const facts = [...(view.isService ? ['Runs as a service of this computer'] : []), ...view.webApps.flatMap((app) => (app.url !== null ? [`${app.program} opens from your other devices at ${app.url}`] : app.reason !== null ? [`${app.program} is not on your tailnet: ${app.reason}`] : []))]
       const removal = removing === view.name ? [Banner({ tone: 'warning', children: `Remove ${view.name}? Its uninstall step runs, and Claude Code deletes it.`, actions: [filledButton({ key: 'keep', variant: 'primary', label: 'Keep', onPress: () => void (mod.state.memory.removing = null) }), filledButton({ key: 'remove-confirmed', label: 'Remove', onPress: () => remove(view.name) })] })] : []
       const attention = [
         ...(view.isOn ? [] : [Banner({ tone: 'warning', children: 'Off: Claude Code does not load it.' })]),

@@ -14,6 +14,7 @@ import { claudeCodeHarness, sessionMetadataOf } from '../node_modules/@cmodjs/co
 import { register } from '../hooks/register.js'
 import { cmodPlugin } from '../src/mod.js'
 import type { Cmod } from '../types/index.js'
+import type { ModRow } from '../node_modules/@cmodjs/core/mod.js'
 
 declare const Bun: { sleep(ms: number): Promise<void>; Glob: new (pattern: string) => { scanSync(options: { readonly cwd: string }): Iterable<string> }; file(path: string): { text(): Promise<string> } }
 
@@ -625,9 +626,13 @@ const store = '/test/home/.local/share/cmod'
 
 const bound = { global: { installedPlugins: [], boundHotkeys: allHotkeys } }
 
-function testSettings(files: Readonly<Record<string, string>> = {}, projectRoot?: string) {
+const demoRow = (facts: Partial<ModRow> = {}): ModRow => ({ name: 'demo@demo', version: '0.2.0', state: 'ready', unsatisfied: [], isEnabled: true, isLinked: false, isRemoved: false, hotkeys: [{ name: 'runs', title: 'Show the runs', combo: 'ctrl+l', default: 'ctrl+l' }], webApps: [], changedAt: null, buildError: null, needsCmod: null, uninstallError: null, ...facts })
+
+function testSettings(files: Readonly<Record<string, string>> = {}, projectRoot?: string, rows: readonly ModRow[] = [demoRow()]) {
+  const listed = { rows, asks: 0 }
   const tested = testMod(cmodPlugin, {
     state: bound,
+    providers: [{ name: 'cmod/Mods', mod: 'cmod', program: 'cmod', methods: { list: () => (listed.asks++, listed.rows) } }],
     ...(projectRoot === undefined ? {} : { projectRoot }),
     files: {
       [`${store}/records/demo.json`]: JSON.stringify({ name: 'demo', version: '0.2.0', root: '/plugins/demo', installedAt: '', scriptsSha256: '', uninstall: null, program: null, keys: { 'ctrl+l': 'demo--runs' } }),
@@ -637,7 +642,6 @@ function testSettings(files: Readonly<Record<string, string>> = {}, projectRoot?
       ...files,
     },
   })
-  tested.fakes.settings.read = async () => ({ enabledPlugins: { 'demo@demo': true } })
   const ran: string[] = []
   tested.fakes.process.run = async (argv) => {
     ran.push(argv.join(' '))
@@ -653,7 +657,7 @@ function testSettings(files: Readonly<Record<string, string>> = {}, projectRoot?
   }
   const declare = (pages: readonly unknown[]) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages } }, caller: 'demo' })
   const shown = async () => (await tested.shown.pane.lines()).join('\n')
-  return { tested, ran, called, declare, shown }
+  return { tested, ran, called, declare, shown, listed }
 }
 
 test("Settings opens a mod as one page: its version and description, its actions, then its views in Settings, Options, and Hotkeys as sections", async () => {
@@ -679,24 +683,21 @@ test("Settings opens a mod as one page: its version and description, its actions
 })
 
 test("Settings reads no mod's folders while it is hidden, however often mods tell their parts, and reads them again when the person opens it", async () => {
-  const { tested, declare, shown } = testSettings()
+  const { tested, declare, shown, listed } = testSettings()
   await tested.start()
   await tested.settle()
-  const listed: string[] = []
-  const { list } = tested.fakes.fs
-  if (list === undefined) throw new Error('the test kit has no fs.list')
-  tested.fakes.fs.list = async (path) => (listed.push(String(path)), list(path))
+  const atStart = listed.asks
 
   for (const title of ['Runs', 'Builds', 'Logs']) await declare([{ id: title.toLowerCase(), title, place: 'settings' }])
   await tested.settle()
-  const whileHidden = listed.filter((path) => path === `${store}/services/demo`).length
+  const whileHidden = listed.asks - atStart
   await tested.type('/mods demo')
   await tested.settle()
   await shown()
   await tested.settle()
 
   expect(whileHidden).toBe(0)
-  expect(listed.filter((path) => path === `${store}/services/demo`).length).toBeGreaterThan(0)
+  expect(listed.asks).toBeGreaterThan(atStart)
   expect(await shown()).toContain('Logs')
 })
 
@@ -792,7 +793,8 @@ test('an option saves through cmod options set, and a combo binds through cmod h
 })
 
 test('Settings lists a hotkey without a default as unbound, and a combo binds it through cmod hotkeys set', async () => {
-  const { tested, ran, shown } = testSettings({ '/plugins/demo/package.json': JSON.stringify({ cmod: { hotkeys: { runs: { title: 'Show the runs', default: 'ctrl+l' }, next: { title: 'Open the next run' } } } }) })
+  const { tested, ran, shown } = testSettings({}, undefined, [demoRow({ hotkeys: [{ name: 'runs', title: 'Show the runs', combo: 'ctrl+l', default: 'ctrl+l' }, { name: 'next', title: 'Open the next run', combo: null, default: null }] })])
+
   await tested.type('/mods demo')
   await tested.settle()
 
@@ -806,8 +808,7 @@ test('Settings lists a hotkey without a default as unbound, and a combo binds it
 })
 
 test('Settings marks a mod turned off in Claude Code, and Turn on runs cmod enable', async () => {
-  const { tested, ran, shown } = testSettings()
-  tested.fakes.settings.read = async () => ({ enabledPlugins: { 'demo@demo': false } })
+  const { tested, ran, shown } = testSettings({}, undefined, [demoRow({ isEnabled: false })])
 
   await tested.type('/mods demo')
   await tested.settle()
@@ -822,7 +823,7 @@ test('Settings marks a mod turned off in Claude Code, and Turn on runs cmod enab
 })
 
 test('Settings says a mod runs as a service of this computer only when cmod made one of its programs a service', async () => {
-  const service = testSettings({ [`${store}/services/demo/server.json`]: JSON.stringify({ label: 'com.claudemodmanager.demo.server', unit: '/test/home/Library/LaunchAgents/com.claudemodmanager.demo.server.plist' }) })
+  const service = testSettings({}, undefined, [demoRow({ services: ['server'] })])
   const plain = testSettings()
 
   await service.tested.type('/mods demo')
@@ -835,14 +836,28 @@ test('Settings says a mod runs as a service of this computer only when cmod made
 })
 
 test('Settings shows a linked mod on while the copy cmod link turned off stays off', async () => {
-  const { tested, shown } = testSettings()
-  tested.fakes.settings.read = async () => ({ enabledPlugins: { 'demo@inline': false, 'demo@Developer-linked': true } })
+  const { tested, shown } = testSettings({}, undefined, [demoRow({ name: 'demo@inline', isEnabled: false }), demoRow({ name: 'demo@Developer-linked', isLinked: true })])
 
   await tested.type('/mods demo')
   await tested.settle()
   const lines = await shown()
 
   expect(lines).not.toContain('Off: Claude Code does not load it.')
+})
+
+test('Settings draws the new state of a mod once the list of mods changes', async () => {
+  const { tested, shown, listed } = testSettings()
+  await tested.type('/mods demo')
+  await tested.settle()
+  const before = await shown()
+
+  listed.rows = [demoRow({ isEnabled: false, webApps: [{ program: 'server', url: 'https://mac.tail.ts.net:8444/', reason: null }] })]
+  tested.providers[0].tell('Change', { folder: '/test/plugins/cmod' })
+  await tested.settle()
+
+  expect(before).not.toContain('Off: Claude Code does not load it.')
+  expect(await shown()).toContain('Off: Claude Code does not load it.')
+  expect((await shown()).replace(/\s+/g, ' ')).toContain('server opens from your other devices')
 })
 
 test('Turn off runs cmod disable on a mod that is on', async () => {

@@ -8,7 +8,7 @@ import type { SocketAddress } from './activation.js'
 import { home, ifMissing, readJson, readText, tilde, writeAtomically } from './files.js'
 import { capture, run } from './process.js'
 import { programsFolder } from './program.js'
-import { modLock, takeLock } from './store.js'
+import { markStoreChanged, modLock, takeLock } from './store.js'
 
 type Service = { readonly label: string; readonly unit: string; readonly environment?: Readonly<Record<string, string>> }
 
@@ -55,6 +55,7 @@ export async function startService(mod: string, command: readonly string[], vari
     if (isChanged) await writeAtomically(unit, textOf(environment), { mode: 0o600 })
     if (isChanged && companion !== undefined) await writeAtomically(companion.path, companion.text, { mode: 0o600 })
     await manager.start(label, unit, isChanged, sockets.length === 0 ? undefined : { isChanged: isSocketChanged })
+    if (isChanged || written === undefined) await markStoreChanged('mods')
     return { label, status: manager.status(label, log) }
   } catch (error) {
     if (await manager.hasTaken(label)) {
@@ -127,6 +128,7 @@ export async function removeService(mod: string, program: string, { keepsLog = f
   await manager.remove(service.label, service.unit)
   if (!keepsLog) await rm(serviceLogPath(storeFolder(process.env), mod, program), { force: true })
   await removeRecord(record)
+  await markStoreChanged('mods')
 }
 
 export async function removeServices(mod: string): Promise<void> {

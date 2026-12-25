@@ -1,5 +1,5 @@
 import { withHarness } from '../harness-client.js'
-import { listRows } from './list.js'
+import { listRows } from '../mods.js'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'

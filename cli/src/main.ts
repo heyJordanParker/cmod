@@ -53,6 +53,8 @@ const changesRules: readonly string[] = ['install', 'update', 'remove', 'enable'
 
 const changesPlugins: readonly string[] = ['install', 'update', 'remove', 'enable', 'disable', 'link', 'unlink', 'try']
 
+const changesMods: readonly string[] = ['setup', 'teardown', 'hotkeys']
+
 async function overview(): Promise<string> {
   const lines = await Promise.all(Object.entries(commands).map(async ([name, load]) => `  ${name.padEnd(12)}${(await load()).summary}`))
   return `Usage: cmod <command> [arguments]
@@ -105,6 +107,7 @@ if (name === '--version' || name === '-v') {
         const { markPluginsChanged } = await import('./store.js')
         await markPluginsChanged()
       }
+      if (changesMods.includes(name)) await (await import('./store.js')).markStoreChanged('mods')
     }
   }
 }

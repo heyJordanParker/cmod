@@ -16,6 +16,7 @@ export type InstallRecord = {
   permissions: readonly string[] | null
   grantedOnUpdate: readonly string[]
   installedBy: InstalledBy | null
+  uninstallError?: string
 }
 
 export type InstalledBy = { readonly session: SessionId | null; readonly pid: number }
@@ -195,7 +196,10 @@ export function parseRecord(text: string, path: string): InstallRecord {
   if (!isTextList(grantedOnUpdate)) throw new Error(`${path} has a "grantedOnUpdate" that is not a list of permissions. ${fix}`)
   const installedBy = value['installedBy'] ?? null
   if (installedBy !== null && !(isObject(installedBy) && (installedBy['session'] === null || typeof installedBy['session'] === 'string') && typeof installedBy['pid'] === 'number')) throw new Error(`${path} has an "installedBy" that names no session and process. ${fix}`)
+  const uninstallError = value['uninstallError']
+  if (uninstallError !== undefined && typeof uninstallError !== 'string') throw new Error(`${path} has an "uninstallError" that is not text. ${fix}`)
   return {
+    ...(uninstallError === undefined ? {} : { uninstallError }),
     name: value['name'] as string,
     version: value['version'] as string,
     root: value['root'] as string,

@@ -1,4 +1,5 @@
 import { appendFileSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { NativeId } from '@cmodjs/core/src/ids.js'
 import { providers } from '@cmodjs/core/src/mod.js'
@@ -43,8 +44,15 @@ await provideHarness(claudeCodeHarness, {
     const watched = watchPlugins(report)
     return { close: () => (followed.close(), watched.close()) }
   },
-  plugins: { plugins: (folder) => plugins(folder ?? undefined), changePlugin, configurePlugin, link, unlink, validate, test, types, changeSettings, hotkeys, bindKeys, linkRules, configRoot },
+  plugins: { plugins: async (folder) => (await askedForPlugins(), plugins(folder ?? undefined)), changePlugin, configurePlugin, link, unlink, validate, test, types, changeSettings, hotkeys, bindKeys, linkRules, configRoot },
 })
+
+async function askedForPlugins(): Promise<void> {
+  const home = process.env['HOME'] ?? ''
+  appendFileSync(join(home, 'plugins-calls'), 'x')
+  const held = join(home, 'plugins-held')
+  if (statSync(held, { throwIfNoEntry: false })?.isFIFO()) await readFile(held)
+}
 
 function pluginsFile(): string {
   return join(claudeRoot(), 'plugins', 'installed_plugins.json')

@@ -1,10 +1,10 @@
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { instanceFolder, readRecord, recordPath, storeFolder, type InstallRecord, type RunnerEvent } from '@cmodjs/core/src/records.js'
+import { instanceFolder, readRecord, recordPath, storeFolder, writeRecord, type InstallRecord, type RunnerEvent } from '@cmodjs/core/src/records.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { formatExit } from '@cmodjs/core/src/utils/text.js'
-import { readText, tilde } from '../files.js'
+import { readText, tilde, writeAtomically } from '../files.js'
 import { removeHerdrMod } from '../herdr.js'
 import { runStep } from '../process.js'
 import { removeData, removeProgram } from '../program.js'
@@ -98,7 +98,9 @@ async function removeSetup(record: InstallRecord, emit: (event: RunnerEvent) => 
   if (record.uninstall !== null) {
     const { exitCode, lastError } = await runStep(uninterruptible(['sh', record.uninstall]), folder, await stepEnvironment(join(folder, 'root'), record.name, record.version), emit)
     if (exitCode !== 0) {
-      emit({ type: 'failed', code: exitCode, message: `The uninstall step of ${record.name} ${formatExit(exitCode, lastError)}. Fix ${tilde(record.uninstall)}, then run cmod teardown ${record.name}.` })
+      const message = `The uninstall step of ${record.name} ${formatExit(exitCode, lastError)}. Fix ${tilde(record.uninstall)}, then run cmod teardown ${record.name}.`
+      await writeRecord(writeAtomically, store, { ...record, uninstallError: message })
+      emit({ type: 'failed', code: exitCode, message })
       return 1
     }
   }
