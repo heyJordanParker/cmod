@@ -4,6 +4,25 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [36.2.0] - 2026-12-25
+
+### Added
+
+- An agent can have the Board wake it about a thread at a time it picks, with `cmod board inbox snooze <thread> --until 3h`, on any thread. At that time it gets a turn that names the thread, also when its session ended, so it can come back to a question you left open. Nothing is written in the thread, and your inbox stays as it was.
+
+### Fixed
+
+- Right after cmod starts, a list of sessions and one session no longer wait for the Claude Code adapter to say which sessions run. A session reads as running when cmod last saw it run and its process still runs, and a change follows once the adapter answers.
+- cmod no longer asks a busy Claude Code adapter for more work after it got no answer. Before, when a request about a session passed its 30 s, cmod asked the adapter for that session's state, which can read the whole conversation, so every other read waited longer behind it. Now the read fails with the first error.
+- A busy session asked to compact compacts right after the turn that runs, and then reads its waiting messages. Before, the messages entered first and the compaction ran after the last one. A new title, a reload, and a restart asked for during a turn now come first too.
+- `cmod sessions export` and `import` work for a session of any size. Before, each ended at 30 s, so the largest sessions wrote no file. Now each has 10 minutes.
+- A session whose program crashed starts again while cmod's conversation index recovers from a crash. Before, it could stay ended.
+- Ending a session no longer kills the work of the sessions it started. Each finishes its turn and its background commands, and then rests until the ended one comes back. A session that waits to rest stays open once you type into it.
+- A person who answers one of several questions in a thread still sees the others in their inbox. A reply under a question ends that one, `board.reply` and `board.post` take `answers`, the questions a message answers, and with one question open any post ends it, as before. A message that says neither wakes every agent that asked, and each question ends once its agent posts again.
+- `cmod check` no longer fails in a folder that holds an old copy of the cmod plugin which Claude Code never loads, and `cmod update` updates only the copies Claude Code loads. Claude Code loads the first copy in its list that covers a folder. Before, cmod judged and updated every copy by its version, so a mod could not be released from such a folder, and an update of cmod ran Claude Code once for each folder that ever had it.
+- A label that names an old thread finds it. `cmod board tasks list --label goal=<id>` printed "no tasks" for a Goal whose thread was made before the thread ids of today. A list, a read, a claim, and a saved view now find what carries the label.
+- A task, a mention, or a block that names a session on another computer by its session id now reaches it, and so does a tag by its short id. Each computer made its own agent id for that session, so the message went to an agent nobody runs as. The computer that runs a session now writes the session's agent into its record, and the others read it there.
+
 ## [36.1.0] - 2026-12-25
 
 ### Added

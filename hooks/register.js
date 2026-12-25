@@ -610,7 +610,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "36.1.0";
+var coreVersion = "36.2.0";
 var oldestCmodVersion = "36.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -6304,7 +6304,7 @@ var syncedMethod = "$/synced";
 var sessionsInterface = "cmod/Sessions";
 var harnessInterface = "cmod/Harness";
 var harnessSessionInterface = "cmod/HarnessSession";
-var longHarnessCalls = new Set(["changePlugin", "link", "unlink", "validate", "test", "types", "fork"]);
+var longHarnessCalls = new Set(["changePlugin", "link", "unlink", "validate", "test", "types", "fork", "exportSession", "importSession"]);
 var providerDeadline = (named, method) => named === harnessInterface && longHarnessCalls.has(method) ? { ms: longestMs } : callDeadline;
 var devicesInterface = "cmod/Devices";
 var styleInterface = "cmod/Style";
@@ -12232,6 +12232,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     reportedJobs = reportedJobs.filter((job) => job.id !== id);
     tellStatus();
   };
+  let askedTimes = 0;
   const tellStatus = () => {
     if (session === "")
       return;
@@ -12240,7 +12241,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const jobs = jobsNow();
     const lag = { ...posts };
     Object.assign(posts, { waitedMs: 0, hopMs: 0, fetchMs: 0 });
-    local.client.notify(sessionActs.status, { session, sentAt: new Date().getTime(), lag, status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", hasBackgroundWork: jobs.length > 0, jobs, ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall }, ...permissionMode === undefined ? {} : { permissionMode }, ...repositoryUrl === undefined ? {} : { repositoryUrl }, ...repositoryRoot === undefined ? {} : { repositoryRoot } });
+    local.client.notify(sessionActs.status, { session, sentAt: new Date().getTime(), lag, status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", hasBackgroundWork: jobs.length > 0, jobs, ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall }, ...permissionMode === undefined ? {} : { permissionMode }, ...askedTimes === 0 ? {} : { askedTimes }, ...repositoryUrl === undefined ? {} : { repositoryUrl }, ...repositoryRoot === undefined ? {} : { repositoryRoot } });
   };
   let repositoryUrl;
   let repositoryRoot;
@@ -12348,8 +12349,11 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     if (engineTurns.has(""))
       endTurn({ reason: "stopped" })({}, true);
     const unseen = handed.splice(0).filter(({ mail: id }) => id !== undefined && !mail.isSeen(id));
-    for (const message of [...unseen, ...intoTurn.splice(0)])
-      promptWith(message);
+    intoTurn.unshift(...unseen);
+    if (endWork === undefined)
+      enterWaiting();
+    else
+      endWork.then(enterWaiting);
     return completed;
   });
   router.add("tool.call", async (e, next) => {
@@ -12362,9 +12366,12 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       tellStatus();
     try {
       const result = await next(e);
-      if (result.deny !== undefined || intoTurn.length === 0)
+      if (result.deny !== undefined || endWork !== undefined)
         return result;
-      const taken = intoTurn.splice(0);
+      const taken = intoTurn.filter(({ as }) => as !== Person);
+      if (taken.length === 0)
+        return result;
+      intoTurn.splice(0, intoTurn.length, ...intoTurn.filter(({ as }) => as === Person));
       handed.push(...taken);
       return { ...result, context: [...result.context ?? [], ...taken.map(({ text }) => text)] };
     } finally {
@@ -12391,13 +12398,21 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       dispatch(conversation.endTurn(new Date().toISOString(), ending, task));
     if (task === undefined && endsAfterTurn)
       endSoon();
-    if (task === undefined && compactsAfterTurn !== undefined && !isInterrupted)
-      claude.clock.after(1, () => void compactNow());
-    if (task === undefined && commandsAfterTurn.size > 0 && !isInterrupted)
-      claude.clock.after(1, () => void runAfterTurn());
-    if (task === undefined && settingsAfterTurn.size > 0 && !isInterrupted)
-      claude.clock.after(1, () => void changeSettings());
+    if (task === undefined && hasAskedForEnd() && !isInterrupted)
+      endWork = new Promise((done) => claude.clock.after(1, () => void runAskedForEnd().finally(done))).finally(() => endWork = undefined);
     return below;
+  };
+  let endWork;
+  const hasAskedForEnd = () => compactsAfterTurn !== undefined || settingsAfterTurn.size > 0 || commandsAfterTurn.size > 0;
+  const runAskedForEnd = async () => {
+    await compactNow();
+    await changeSettings();
+    await runAfterTurn();
+  };
+  const enterWaiting = () => {
+    if (!isRestarting)
+      for (const message of intoTurn.splice(0))
+        promptWith(message);
   };
   const compaction = { refused: undefined };
   const refusedBy = () => compaction.refused;
@@ -13214,6 +13229,11 @@ ${target}`;
   router.add("prompt.submit", async (e, next) => {
     if (e.origin.kind === "peer" && session !== "" && !await mail.arrive(e.text))
       return { drop: "cmod already gave this session the message." };
+    const sender = senderOf(e.origin, false).type;
+    if (sender === Person || sender === "session") {
+      askedTimes += 1;
+      tellStatus();
+    }
     return whileEntering(() => next(e));
   });
   router.add("session.receive", async (e, next) => {
@@ -13360,9 +13380,9 @@ ${target}`;
         whileEntering(() => claude.command.run(typed)).catch(undelivered);
         if (id !== undefined)
           await mail.mark([id]);
-      } else if (as === Person)
+      } else if (as === Person && endWork === undefined && !(engineTurns.has("") && hasAskedForEnd()))
         promptWith(entering);
-      else if (engineTurns.has("") || intoTurn.length > 0)
+      else if (engineTurns.has("") || intoTurn.length > 0 || endWork !== undefined)
         intoTurn.push({ ...entering, ...id === undefined ? {} : { mail: id } });
       else
         whileEntering(() => isReady.then(async () => modsStarted(await mailDeciders())).then(() => promptWith(entering), undelivered));
@@ -14612,7 +14632,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7VSt96/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-nEH3F2/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: null, reporting: null, preferences: [] };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -15014,7 +15034,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7VSt96/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-nEH3F2/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -15204,7 +15224,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7VSt96/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-nEH3F2/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15555,7 +15575,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7VSt96/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-nEH3F2/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ruleFolders: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -16323,7 +16343,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-7VSt96/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-nEH3F2/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
