@@ -2510,7 +2510,10 @@ export function routeSessions({
     }
     if (end.by === undefined || mail.post !== undefined || isPersons(mail)) return false
     const why = 'the session was ended before it took this message'
-    if (mail.task === undefined && mail.caller !== serveCaller) await refuseMail(mail, why)
+    const returnPath = mail.sender ?? mail.from
+    const senderEnd = returnPath === undefined ? undefined : (await computer.keptSessions(returnPath))[0]?.end
+    const isNoted = mail.task === undefined && mail.caller !== serveCaller && !(senderEnd?.reason === 'end' && senderEnd.by !== undefined)
+    if (isNoted) await refuseMail(mail, why)
     else await failMail(mail, why)
     return true
   }
