@@ -18,6 +18,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod check` no longer fails in a folder that holds an old copy of the cmod plugin which Claude Code never loads, and `cmod update` updates only the copies Claude Code loads. Claude Code loads the first copy in its list that covers a folder. Before, cmod judged and updated every copy by its version, so a mod could not be released from such a folder, and an update of cmod ran Claude Code once for each folder that ever had it.
 - A list of sessions comes within a second while the Claude Code adapter starts or is busy. Before, cmod asked the adapter for the last reply of each session with no cmod plugin and did nothing else until it answered, up to 30 seconds, so every name and session waited behind it. A reply that comes late shows in the next list.
 - A page of a long conversation no longer holds a list back while the adapter reads it. cmod reads messages apart from sessions and names, and asks for a session once for each change of it, where it asked each time it checked whether to release or restart it.
+- A label that names an old thread finds it. `cmod board tasks list --label goal=<id>` printed "no tasks" for a Goal whose thread was made before the thread ids of today. A list, a read, a claim, and a saved view now find what carries the label.
 
 ## [36.0.1] - 2026-12-25
 
