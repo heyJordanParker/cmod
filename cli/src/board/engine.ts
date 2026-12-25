@@ -10,6 +10,7 @@ import { ifMissing } from '../files.js'
 import type { Database } from '../database.js'
 import { createStream, timeOfKey, type Streamed } from './stream.js'
 import { artifactText } from '@cmodjs/core/src/artifacts.js'
+import { references } from '@cmodjs/core/src/references.js'
 import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newArtifactId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
 import { emptyLog, foldEntry, isThreadEntry, rootOf, threadOf, threadOfEntry, type ArtifactState, type ArtifactType, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
@@ -323,32 +324,26 @@ export function createLocalBoard(options: BoardOptions) {
 
   const sessionMention = /@\[person\+person\]\+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|(?<![\w@.-])@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w-])/gi
 
-  const bracketMention = /@\[person\+([^\]\s/]+)(\/[^\]\s]+)?\]/g
+  /** `#th_…`, `#channel:…`, `#project:…`, and `#time:…` become their `@` forms, because a `#` only starts a hashtag. */
+  const atted = (part: string): string => references(part).reduceRight((text, { start }) => (text[start] === '#' ? `${text.slice(0, start)}@${text.slice(start + 1)}` : text), part)
 
-  const settled = (log: Log, text: string, refusesNobody = true): string => {
+  const settled = (log: Log, text: string): string => {
     const known = new Map<string, string[]>()
     for (const message of log.messages.values()) {
       const handle = authorOf(message.by.actor).handle.toLowerCase()
       const ids = known.get(handle) ?? []
       if (!ids.includes(message.by.actor)) known.set(handle, [...ids, message.by.actor])
     }
-    const posters = new Set([...known.values()].flat())
-    const bracketed = (whole: string, name: string, behind = ''): string => {
-      if (agentIdShape.test(name) || posters.has(`${person}+${name}`)) return whole
-      const ids = known.get(name.toLowerCase())
-      const target = ids?.length === 1 ? ids[0] : options.resolve?.(name)
-      return target !== undefined ? `@[${target}${behind}]` : refusesNobody ? nobody(whole) : whole
-    }
     const parts = text.split(/(```[\s\S]*?```|`[^`]*`)/)
     const out = parts.map((part, index) =>
       index % 2 === 1
         ? part
-        : part.replace(sessionMention, (_whole, typed: string | undefined, bare: string | undefined) => `@[person+${(typed ?? bare) as string}]`).replace(bracketMention, bracketed).replace(/(?<![\w@.-])@([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)*)(?![a-z0-9_/-]|\.[a-z0-9]|:\S)/gi, (whole, handle: string) => {
+        : atted(part.replace(sessionMention, (_whole, typed: string | undefined, bare: string | undefined) => `@[person+${(typed ?? bare) as string}]`).replace(/(?<![\w@.-])@([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)*)(?![a-z0-9_/-]|\.[a-z0-9]|:\S)/gi, (whole, handle: string) => {
             const ids = known.get(handle.toLowerCase())
             if (ids !== undefined) return ids.length === 1 ? `@[${ids[0] as string}]` : whole
             const target = handle.includes('/') ? undefined : options.resolve?.(handle)
             return target === undefined ? whole : `@[${target}]`
-          }),
+          })),
     )
     const result = out.join('')
     return result.length > textMax ? text : result
@@ -508,8 +503,6 @@ export function createLocalBoard(options: BoardOptions) {
 
   const agentIdShape = /^(?:ag_[a-z0-9]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/.+)?$/
 
-  const nobody = (typed: string) => refuse('invalid_request', 400, `${typed}: no agent of that id, short id, or name has posted on the Board. Name its id, such as person+ag_...`)
-
   // What a caller typed to name an agent: its whole id, even before its first post, or its short id or its name, in any case, as the agents that posted here hold it. A poster that is no agent, such as the cmod program, answers to its id after that.
   const agentNamed = (typed: string): string => {
     const wanted = (typed.startsWith(`${person}+`) ? typed.slice(person.length + 1) : typed).trim().toLowerCase()
@@ -521,8 +514,7 @@ export function createLocalBoard(options: BoardOptions) {
     if (found.length === 1) return found[0] as string
     if (found.length === 0 && posters.includes(`${person}+${wanted}`)) return `${person}+${wanted}`
     if (found.length === 0 && agentIdShape.test(wanted)) return namedActor(wanted)
-    if (found.length === 0) return nobody(typed)
-    return refuse('invalid_request', 400, `${typed}: ${found.length} agents have that name. Name one by its id: ${found.join(', ')}`)
+    return refuse('invalid_request', 400, found.length === 0 ? `${typed}: no agent of that id, short id, or name has posted on the Board. Name its id, such as person+ag_...` : `${typed}: ${found.length} agents have that name. Name one by its id: ${found.join(', ')}`)
   }
 
   const actorIdOf = (value: string | null): string | null => (value === null ? null : agentNamed(value))
@@ -812,10 +804,7 @@ export function createLocalBoard(options: BoardOptions) {
 
     holders: () => [place.holder],
 
-    settle: async (_holder: Holder, text: string, refusesNobody?: boolean) => {
-      await options.ready?.(text)
-      return settled(place.log, text, refusesNobody)
-    },
+    settle: (_holder: Holder, text: string) => settled(place.log, text),
 
     cursor: headCursor,
 
