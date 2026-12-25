@@ -18,6 +18,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A version pinned with `cmod install <mod>@<version>` stays pinned, where `cmod serve` removed the pin as soon as it was set.
 - A mod's method that returns a `mod.state` value answers the mod that called it, where the call failed with `did not answer in time`. A mod has to be built again on this release to get it.
 - A command that changes what cmod holds, such as removing cmod's own service, no longer waits 30 s, or fails, when no `cmod serve` runs.
+- Starting cmod's service no longer waits 30 s when the service takes the socket of a `cmod serve` already running.
+- `cmod sessions restart` right after a change of model, effort, or agent no longer starts the session twice, which could fail the restart or drop its terminal's labels.
 
 ## [35.4.0] - 2026-12-25
 
