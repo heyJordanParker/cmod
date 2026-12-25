@@ -20,7 +20,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Changed
 
-- **Breaking:** cmod reads every conversation through the adapter of its harness. The conversation index starts again from the adapter's pages at its first start, so a computer with many sessions takes some minutes to read them again, and cmod needs cmod-claude-code 0.6.0 or newer, which `cmod update cmod-claude-code` installs. An older adapter is named, with that command, in the Log.
+- **Breaking:** cmod reads every conversation through the adapter of its harness. The conversation index starts again from the adapter's pages at its first start, so a computer with many sessions takes some minutes to read them again, and cmod needs cmod-claude-code 0.7.2 or newer, which `cmod update cmod-claude-code` installs. An adapter that lacks a call cmod needs is named, with that command, in the Log.
 - `cmod sessions index` and `cmod sessions follow` ask cmod serve's adapters for the sessions, so they need cmod serve, as every other `cmod sessions` command does.
 - `cmod sessions read state` and the start of a session id work through cmod serve, with no copy of the conversation read in the command itself.
 - `cmod serve` runs the adapter of each mod whose record names a harness, and no program it finds by the name `cmod-claude-code`. A `cmod sessions start` and a `cmod task start` with no `--harness` use the one harness a computer has, and ask for `--harness` when it has several. `CMOD_HARNESSES` is gone.
