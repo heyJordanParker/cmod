@@ -527,6 +527,12 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       agentsNewest: () => mail.computer.agentsNewest(),
       loadTitles,
       agentOfShort: (short) => mail.computer.agentOfShort(short),
+      agentOfType: async (agentType, cwd) => {
+        const named = resolveAgent(catalogFor(cwd), agentType).settings['cmod']?.['singleInstance'] === true ? agentIdOfName(agentType) : undefined
+        if (named !== undefined && mail.computer.agentSessions(named).some((session) => runs(session))) return named
+        const started = await startOn(device.device ?? { name: 'this computer' }, { agentType }, cwd)
+        return named ?? mail.computer.agentOf(SessionId.parse(started.id))
+      },
       isRunning: (session) => runs(session),
       actingAs: (session) => (SessionId.is(session) ? routing.agentOf(session) : session),
       mailsOf: (post) => mail.computer.postMails(post),

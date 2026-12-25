@@ -322,7 +322,7 @@ export type BoardChannels = { channels: BoardChannel[]; cursor: string | null; u
 
 export type BoardChannelsQuery = { prefix?: string; limit?: number; after?: string }
 
-export type BoardDirect = { agent: string }
+export type BoardDirect = { agent: string } | { agentType: string; cwd: string }
 
 export type BoardChannelOptions = { rules?: BoardChannelRule[] }
 

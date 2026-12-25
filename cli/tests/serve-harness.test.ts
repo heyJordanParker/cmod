@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openStore } from '../src/database.js'
 import { claudeCodeHarness, sessionMetadataOf, settingsRow } from '@cmodjs/core/src/records.js'
+import { agentIdOfName } from '@cmodjs/core/src/ids.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { capture } from '../src/process.js'
@@ -189,6 +190,34 @@ esac
 
   expect(ended).toMatchObject({ ends: 'now' })
   expect(readFileSync(join(home, 'hc-asked'), 'utf8').split('\n').filter((line) => line.includes('terminal.kill'))).toEqual([expect.stringContaining('"terminal":"t9"')])
+})
+
+test.concurrent('openDirect with an agent type starts it with no prompt and answers the direct message of its agent, a post there reaches its session, and a single-instance type answers the agent of its name', async () => {
+  const { home, client, stop } = await servedHome()
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  get) echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+    'work/app/.git/HEAD': 'ref: refs/heads/main\n',
+    'work/app/.agents/agents/planner.md': '---\ndescription: Plans\n---\nPlan it.\n',
+    'work/app/.agents/agents/watcher.md': '---\ndescription: Watches\nsingleInstance: true\n---\nWatch it.\n',
+  })
+
+  const planner = await client.request<{ readonly path: string }>('cmod/Board.openDirect', [null, { agentType: 'planner', cwd: project(home) }])
+  const watcher = await client.request<{ readonly path: string }>('cmod/Board.openDirect', [null, { agentType: 'watcher', cwd: project(home) }])
+  const again = await client.request<{ readonly path: string }>('cmod/Board.openDirect', [null, { agentType: 'watcher', cwd: project(home) }])
+  const listed = await client.request<{ readonly channels: readonly { readonly path: string }[] }>('cmod/Board.channels', [null])
+  await cmodWith(home, {}, 'board', 'post', planner.path, 'start with the plan')
+  const mail = await cmodWith(home, {}, 'sessions', 'read', 'mail', planner.path.slice('dm/'.length), '--json')
+  stop()
+
+  expect([planner.path, watcher.path === `dm/${agentIdOfName('watcher')}`, again.path === watcher.path, listed.channels.map((each) => each.path).sort()]).toEqual([expect.stringMatching(/^dm\/ag_[a-z2-7]{12}$/), true, true, [planner.path, watcher.path].sort()])
+  expect(JSON.parse(mail.stdout)).toMatchObject([{ type: 'prompt', text: expect.stringContaining('start with the plan') }])
 })
 
 test.concurrent('a restart or a reload of a session whose program still waits on a startup dialog is refused with its terminal and the dialog, never answered as asleep', async () => {
