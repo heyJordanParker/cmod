@@ -16,11 +16,11 @@ import type { SettingsView } from './sidebar.js'
 type Preference = { readonly name: string; readonly title: string; readonly value: boolean }
 
 export type SettingsState = {
-  readonly memory: { removing: string | null; views: readonly ModView[]; log: readonly LogEntry[]; reporting: string | null; preferences: readonly Preference[] }
+  readonly memory: { removing: string | null; views: readonly ModView[]; log: readonly LogEntry[] | null; reporting: string | null; preferences: readonly Preference[] }
   readonly session: { selected: string | null; viewParams: unknown; notice: string | null; widget: string | null; logPage: number }
 }
 
-export const settingsMemory: SettingsState['memory'] = { removing: null, views: [], log: [], reporting: null, preferences: [] }
+export const settingsMemory: SettingsState['memory'] = { removing: null, views: [], log: null, reporting: null, preferences: [] }
 
 export const settingsSession: SettingsState['session'] = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 }
 
@@ -131,7 +131,8 @@ export function failureLog<State extends SettingsState>(mod: Mod<State>): (failu
     const kept = countedLog(logEntriesOf(await fs.read(path).catch(ifMissing(undefined))), entry)
     await fs.write(path, `${JSON.stringify(kept, null, 2)}\n`)
     const [counted] = kept as [LogEntry]
-    mod.state.memory.log = [counted, ...mod.state.memory.log.filter((each) => !sameFailure(entry)(each))].slice(0, loggedFailures)
+    const { log } = mod.state.memory
+    if (log !== null) mod.state.memory.log = [counted, ...log.filter((each) => !sameFailure(entry)(each))].slice(0, loggedFailures)
   }
   return async (failure) => {
     if (!isLogEntry(failure) || !isText(failure.root) || typeof failure.isCritical !== 'boolean') throw new Error(`${failedMethod} takes the failure's mod, id, message, details, at, and root as text, and isCritical as true or false.`)
@@ -261,9 +262,9 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
       isStale = false
       const failed = (what: string) => (error: unknown) => void (mod.state.session.notice = `${what} did not load: ${messageOf(error)}`)
       await load().then((views) => void (mod.state.memory.views = views), failed('The mods'))
-      await readLog(mod).then((log) => void (mod.state.memory.log = log), failed('The Log'))
       isFilled = isShown()
-      if (isFilled) await Promise.all([readPreferenceRows().catch(failed('The preferences')), ...mod.state.memory.views.map(fill)])
+      if (!isFilled) return
+      await Promise.all([readLog(mod).then((log) => void (mod.state.memory.log = log), failed('The Log')), readPreferenceRows().catch(failed('The preferences')), ...mod.state.memory.views.map(fill)])
     }
 
     const refresh = async () => {
@@ -312,6 +313,7 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
 
     const failuresLog = (): JSX.Element => {
       const { log, reporting } = mod.state.memory
+      if (log === null) return Box({ flexDirection: 'column' })
       if (log.length === 0) return Text({ dimColor: true, children: 'No mod has failed.' })
       const copy = (entry: LogEntry) =>
         act(async () => {
