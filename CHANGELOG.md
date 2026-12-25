@@ -10,7 +10,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod preferences` lists what cmod itself does for all your mods, and `cmod preferences set` turns one on or off.
 - `mods.pendingSteps` and `mods.finishSteps` read a running mod's open setup steps and open the first of them.
 - A mod in a session calls `cmod:screens` to read that cmod draws its screens, where you put each widget, and the tabs that session's Sidebar has open.
-- A question that stops a session for a minute is asked on the Board, in the channel `questions`. A reply that is one of its choices, by its words or its number, answers it, and any other reply declines it and reaches the session as your message. A Claude Code session needs cmod-claude-code 0.7.0.
+
+### Fixed
+
+- Opening a session whose conversation is gone from the computer it last ran on says so, where the error named that computer as if the session ran there.
+- `cmod sessions release` answers at once and releases each session on its own, so an idle session no longer waits behind a busy one that owes its release, and neither does a move to a new model.
+- A version pinned with `cmod install <mod>@<version>` stays pinned, where `cmod serve` removed the pin as soon as it was set.
+- A mod's method that returns a `mod.state` value answers the mod that called it, where the call failed with `did not answer in time`. A mod has to be built again on this release to get it.
+- A command that changes what cmod holds, such as removing cmod's own service, no longer waits 30 s, or fails, when no `cmod serve` runs.
+
+## [35.4.0] - 2026-12-25
+
+### Added
+
+- A question that stops a session for a minute is asked on the Board, in the channel `questions`. A reply that is one of its choices, by its words or its number, answers it, and any other reply declines it and reaches the session as your message. You can reply from any of your computers. A Claude Code session needs cmod-claude-code 0.7.0.
 
 ### Changed
 
@@ -18,12 +31,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
-- Opening a session whose conversation is gone from the computer it last ran on says so, where the error named that computer as if the session ran there.
-- `cmod sessions release` answers at once and releases each session on its own, so an idle session no longer waits behind a busy one that owes its release, and neither does a move to a new model.
-- A version pinned with `cmod install <mod>@<version>` stays pinned, where `cmod serve` removed the pin as soon as it was set.
 - A session whose cmod plugin stopped takes its waiting messages after its next tool call, instead of only once its turn ends.
-- A mod's method that returns a `mod.state` value answers the mod that called it, where the call failed with `did not answer in time`. A mod has to be built again on this release to get it.
-- A command that changes what cmod holds, such as removing cmod's own service, no longer waits 30 s, or fails, when no `cmod serve` runs.
 
 ## [35.3.1] - 2026-12-25
 
