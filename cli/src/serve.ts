@@ -662,6 +662,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     return { ...found, ...(title === undefined ? {} : { title }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...profileFor(found.id) }
   }
   const carriedLabels = new Map<SessionId, Readonly<Record<string, string>>>()
+  const ranHere = (session: SessionId) => records.ranOn(session)?.id === (device.device?.id ?? noDevice)
   const openSteps = async (...[session, context, registeredSession, prompt]: Parameters<SessionComputer['open']>) => {
     if (rolls.has(session)) await passOf(session)()
     await Promise.allSettled([stopping.get(session)])
@@ -671,7 +672,10 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     if (!runs(session)) {
       await index.indexSessions([session])
       const found = await index.getSession({ session, held: [], harnessRunning: runningSessions(), by: 'open' })
-      if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+      if (found === undefined) {
+        if (ranHere(session)) throw new Error(`Session ${session} has no conversation on this computer, where it last ran, so it cannot open.`)
+        throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+      }
       const owner = mail.parentOf(session)
       const cwd = records.rootOf(session) || sessionRootOf(found) || project || process.cwd()
       const checkouts = await checkoutsOf(found)
@@ -987,8 +991,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         }
         if (runs(session)) throw runsUnreached(session, action)
         const project = projectOf(session, context, registeredSession)
-        const ranHere = async () => records.ranOn(session)?.id === (device.device?.id ?? noDevice)
-        if (action === 'end' && (await ranHere())) return null
+        if (action === 'end' && ranHere(session)) return null
         const starting = records.launchOf(session)
         if ((action === 'reload' || action === 'restart') && starting?.terminal !== undefined && starting.listedAt === undefined) throw new Error(`Session ${session} still starts in the herdr-core terminal ${starting.terminal}, so it takes no ${action} yet. Answer what its screen asks there with hc attach ${starting.terminal}. Its screen shows:\n\n${await outputOfTerminal(starting.terminal)}`)
         if (!(await holdsConversation(session))) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)

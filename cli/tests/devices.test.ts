@@ -127,6 +127,22 @@ test("a background task that names another device starts through that device's c
   expect(existsSync(join(devbox.home, 'starter-started'))).toBe(false)
 })
 
+test('a person who opens a session that ran here and has no conversation file is told the conversation is missing', async () => {
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
+  await listsDevices(mac, devbox)
+  const session = sessionOn(mac.home)
+  await session.start()
+  await claudeCodeOf(session).fire('SessionStart', { source: 'startup' })
+  await session.settle()
+  await claudeCodeOf(session).fire('SessionEnd', { reason: 'prompt_input_exit' })
+  await session.settle()
+
+  const opened = await startCmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'open', 'test-session').done
+
+  expect([opened.exitCode, opened.stderr]).toEqual([1, 'cmod sessions: Session test-session has no conversation on this computer, where it last ran, so it cannot open.\n'])
+})
+
 test('two devices that list each other carry a call one hop, because each offers the other only its own providers', async () => {
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
   const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
