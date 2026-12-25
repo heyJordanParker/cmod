@@ -433,6 +433,7 @@ export type Imports = {
     pendingSteps(name: string): Promise<readonly string[]>
     finishSteps(name: string): Promise<void>
     openSteps(): Promise<readonly string[]>
+    needsReload(): Promise<readonly string[]>
     onAsk(listener: (asked: ModAsk) => unknown): Subscription
     drawStep(name: string, props: ViewProps<undefined>): Promise<JSX.Element>
     closeStep(name: string): Promise<void>
@@ -698,6 +699,7 @@ export const mods: Imports['mods'] = {
   pendingSteps: (name) => bound().mods.pendingSteps(name),
   finishSteps: (name) => bound().mods.finishSteps(name),
   openSteps: () => bound().mods.openSteps(),
+  needsReload: () => bound().mods.needsReload(),
   onAsk: (listener) => bound().mods.onAsk(listener),
   drawStep: (name, props) => bound().mods.drawStep(name, props),
   closeStep: (name) => bound().mods.closeStep(name),
@@ -788,6 +790,7 @@ export type { ModRow } from './plugins.js'
 export type ModAsk =
   | { readonly mod: string; readonly asks: 'settings' }
   | { readonly mod: string; readonly asks: 'step'; readonly is: 'opened' | 'changed' | 'closed' }
+  | { readonly mod: string; readonly asks: 'reload'; readonly is: 'opened' | 'closed' }
 export type { Combo, Hotkey, HotkeyInit, Key } from './hotkeys.js'
 export type { AppViewInit, DrawnViewInit } from './ui/panes.js'
 export type { Resource, ResourceContents, ResourceInit, ResourceRead } from './ui/resources.js'

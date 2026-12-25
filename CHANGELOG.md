@@ -11,6 +11,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod preferences` lists what cmod itself does for all your mods, and `cmod preferences set` turns one on or off.
 - `mods.pendingSteps` reads a running mod's open setup steps, and `mods.finishSteps` makes the mod ask the first of them.
 - A mod can draw the setup steps of every other mod. `mods.onAsk` hears a step open, change, or close, and a mod that asks for Settings, `mods.openSteps` lists the open ones, `mods.drawStep` draws one, and `mods.closeStep` closes it as "Not now". Installed mods need no new build.
+- `mods.needsReload` names each linked mod whose new build the session has not loaded, and `mods.onAsk` hears one begin and end, so a mod that draws the screens can offer Reload.
 - A mod in a session calls `cmod:screens` to read that cmod draws its screens, where you put each widget, and the tabs that session's Sidebar has open.
 - `cmod board accounts create <name>` makes a test user, which sees your Board with a copy of your inbox. `cmod board --as test+<name>` runs a command as it, and nothing it writes reaches you, your agents, or another computer.
 - A `cmod/Board` or `cmod/Sessions` call can name who makes it, and for you the press or the typing that made it.

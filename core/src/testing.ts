@@ -7,7 +7,7 @@ import type { Options, OptionValues } from './options.js'
 import { hotkeyCommand, isObject, readSteps, type Steps } from './records.js'
 import type { ModSession } from './harness.js'
 import { heldInput } from './runtime/held.js'
-import { answerCall, cmodPluginName, didNotAnswer, loadedMethod, closeStepMethod, drawStepMethod, modFinishStepsMethod, modPendingStepsMethod, noMethod, notInstalled, openStepsMethod, pressStepMethod } from './runtime/dependencies.js'
+import { answerCall, cmodPluginName, didNotAnswer, loadedMethod, closeStepMethod, drawStepMethod, modFinishStepsMethod, modPendingStepsMethod, needsReloadMethod, noMethod, notInstalled, openStepsMethod, pressStepMethod } from './runtime/dependencies.js'
 import { closingContext, foldBefore, installBefore, withAnswer, type Answers, type Decide } from './runtime/before.js'
 import { permissionRoutes } from './runtime/permission-check.js'
 import type { RoutedEvent } from './runtime/hooks.js'
@@ -1090,6 +1090,7 @@ function fakeDependencies(caller: string, dependencies: NonNullable<TestOptions<
     [modPendingStepsMethod]: () => [],
     [modFinishStepsMethod]: () => [],
     [openStepsMethod]: () => [],
+    [needsReloadMethod]: () => [],
     [drawStepMethod]: ({ name }: { readonly name: string }) => ({ draw: 0, tree: elementData(Text({ dimColor: true, children: `${name} needs nothing from you now.` }), () => 0) }),
     [pressStepMethod]: () => [],
     [closeStepMethod]: () => [],

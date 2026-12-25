@@ -326,6 +326,11 @@ export const cmodPlugin = defineMod({
     const changedLinked = ({ linked }: typeof loadedState) => [...linked].filter(([name, at]) => loadedState.linked.get(name) !== at && at > (startedAt.get(name) ?? -Infinity))
     let isLinkedCheckDue = false
     let linkedWait: Timer | undefined
+    let needingReload: readonly string[] = []
+    const needReload = (names: readonly string[]) => {
+      needingReload = names
+      parts?.needsReload(names)
+    }
     let isReloadDue = false
     let reloadWait: Timer | undefined
     const reloadAfter = (ms: number, readsRecord = false) => {
@@ -393,18 +398,21 @@ export const cmodPlugin = defineMod({
     const checkChanges = async () => {
       const state = await pluginsState()
       if ((await claude.session.surfaces()).length === 0) return
-      const linked = changedLinked(state)
+      const linked = changedLinked(state).map(([name, at]) => ({ name, at }))
+      needReload(needingReload.filter((name) => linked.some((each) => each.name === name)))
       if (state.plugins === loadedState.plugins) {
         if (linked.length === 0) return withdrawOffer()
         if (isWorking) return void (isLinkedCheckDue = true)
-        const waitMs = Math.max(...linked.map(([, at]) => at)) + linkedWaitMs - (await claude.clock.now())
+        const waitMs = Math.max(...linked.map(({ at }) => at)) + linkedWaitMs - (await claude.clock.now())
         if (waitMs > 0) {
           linkedWait?.stop()
           linkedWait = mod.after(waitMs, checkChanges)
           return
         }
       }
-      if (!isReloadDue) await offerReload(linked.map(([name]) => name))
+      const names = linked.map(({ name }) => name)
+      needReload(names)
+      if (!isReloadDue) await offerReload(names)
     }
     parts?.onStart((name) => {
       settled(name)
@@ -422,6 +430,7 @@ export const cmodPlugin = defineMod({
     mods.onChange(() => void shown.refreshSettings())
     const reloaded = (state: typeof loadedState) => {
       loadedState = state
+      needReload([])
       loading = keepLoaded().then(() => widgets.recheck(new Set(unloaded)))
     }
     const reloadNow = async () => {

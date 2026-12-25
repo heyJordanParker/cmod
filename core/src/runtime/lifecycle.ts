@@ -15,7 +15,7 @@ import { announcementMs, announcementOf } from './announce.js'
 import { bind } from './bound.js'
 import type { Conversations, Replies } from './conversations.js'
 import { hookTimes } from './hook-times.js'
-import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, closeStepMethod, drawStepMethod, modFinishStepsMethod, modPendingStepsMethod, openStepsMethod, pressStepMethod, noMethod, overranHook, stillInstalling, timingCalls, whileCmodInstalls, withBareRefusals } from './dependencies.js'
+import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, closeStepMethod, drawStepMethod, modFinishStepsMethod, needsReloadMethod, modPendingStepsMethod, openStepsMethod, pressStepMethod, noMethod, overranHook, stillInstalling, timingCalls, whileCmodInstalls, withBareRefusals } from './dependencies.js'
 import type { Device } from '../session/context/turn/device.js'
 import { engineOf, keepEngine } from './engine.js'
 import { classicFailure, classicHook, userSkillHook, type Hook, type HookFields, type HookListener, type RoutedEvent } from './hooks.js'
@@ -1168,6 +1168,7 @@ async function createMod<State extends object, Declared extends Options>(definit
       pendingSteps: async (name) => (await claude.cmod.call({ to: cmodPluginName, method: modPendingStepsMethod, input: { name } })) as readonly string[],
       finishSteps: async (name) => area.heard((await claude.cmod.call({ to: cmodPluginName, method: modFinishStepsMethod, input: { name } })) as readonly ModAsk[]),
       openSteps: async () => (await claude.cmod.call({ to: cmodPluginName, method: openStepsMethod, input: { hearsAsks: area.hearsAsks() } })) as readonly string[],
+      needsReload: async () => (await claude.cmod.call({ to: cmodPluginName, method: needsReloadMethod, input: { hearsAsks: area.hearsAsks() } })) as readonly string[],
       onAsk: (listener) => area.onAsk((asked) => {
         bind(imports)
         return listener(asked)

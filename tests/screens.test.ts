@@ -5,7 +5,7 @@ import { createLifecycle } from '../node_modules/@cmodjs/core-35.4.0/runtime/lif
 import { Button } from '../node_modules/@cmodjs/core-35.4.0/ui/elements.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { fakeClaude as currentClaude } from '../node_modules/@cmodjs/core/claude-code/testing/fake-claude.js'
-import { defineMod as currentMod } from '../node_modules/@cmodjs/core/mod.js'
+import { defineMod as currentMod, mods } from '../node_modules/@cmodjs/core/mod.js'
 import { createLifecycle as currentLifecycle } from '../node_modules/@cmodjs/core/runtime/lifecycle.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { Button as CurrentButton } from '../node_modules/@cmodjs/core/ui/elements.js'
@@ -15,10 +15,33 @@ import { cmodPlugin } from '../src/mod.js'
 type Answer = { readonly value?: unknown; readonly deny?: string }
 type Drawn = { readonly draw: number; readonly tree: unknown }
 
-type Library = { readonly fakeClaude: typeof currentClaude; readonly createLifecycle: typeof currentLifecycle; readonly defineMod: typeof currentMod; readonly Button: typeof CurrentButton }
+type Call = { readonly to: string; readonly method: string; readonly input: unknown; readonly caller?: string }
+type Mod = {
+  readonly fakes: { readonly cmod: { call?(call: Call): Promise<unknown> } }
+  readonly toasts: readonly { readonly message: string }[]
+  settle(): Promise<void>
+  route(call: Call): Promise<Answer>
+  start(): Promise<void>
+}
+type Library = (isDone: () => boolean, onPress: () => void) => Mod
 
-const current: Library = { fakeClaude: currentClaude, createLifecycle: currentLifecycle, defineMod: currentMod, Button: CurrentButton }
-const released: Library = { fakeClaude, createLifecycle, defineMod, Button }
+const demo = { name: 'demo', root: '/plugins/demo' }
+const signIn = { id: 'sign-in', title: 'Sign in' }
+const signButton = { key: 'sign', label: 'Sign in with GitHub' }
+const noMethod = async () => ({ deny: 'demo has no such method.' })
+const located = async () => ({ ...demo, version: '0.1.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} })
+
+const current: Library = (isDone, onPress) => {
+  const claude = currentClaude(demo)
+  const owner = currentLifecycle(currentMod({ name: 'demo', installer: [{ ...signIn, isDone, render: () => CurrentButton({ ...signButton, onPress }) }], setup() {} }))
+  return { fakes: claude.fakes, get toasts() { return owner.toasts }, settle: claude.settle, route: (input) => owner.route('cmod.call', input, noMethod), start: () => owner.start(claude.claude, located) }
+}
+
+const released: Library = (isDone, onPress) => {
+  const claude = fakeClaude(demo)
+  const owner = createLifecycle(defineMod({ name: 'demo', installer: [{ ...signIn, isDone, render: () => Button({ ...signButton, onPress }) }], setup() {} }))
+  return { fakes: claude.fakes, get toasts() { return owner.toasts }, settle: claude.settle, route: (input) => owner.route('cmod.call', input, noMethod), start: () => owner.start(claude.claude, located) }
+}
 
 const notice = { type: 'warning', message: 'Needs one more step', description: 'Starting with Sign in.' }
 
@@ -31,17 +54,12 @@ function handlerOf(tree: unknown, key: string): number | undefined {
   return Object.values(tree).reduce<number | undefined>((found, each) => found ?? handlerOf(each, key), undefined)
 }
 
-function screens({ fakeClaude, createLifecycle, defineMod, Button }: Library = released) {
+function screens(library: Library = released) {
   let isSignedIn = false
-  const claude = fakeClaude({ name: 'demo', root: '/plugins/demo' })
-  const owner = createLifecycle(
-    defineMod({
-      name: 'demo',
-      installer: [{ id: 'sign-in', title: 'Sign in', isDone: () => isSignedIn, render: () => Button({ key: 'sign', label: 'Sign in with GitHub', onPress: () => void (isSignedIn = true) }) }],
-      setup() {},
-    }),
+  const owner = library(
+    () => isSignedIn,
+    () => void (isSignedIn = true),
   )
-  const callOwner = (input: object) => owner.route('cmod.call', { ...input, caller: 'cmod' } as never, async () => ({ deny: 'demo has no such method.' })) as Promise<Answer>
   const plugin = testMod(cmodPlugin, { state: { global: { installedPlugins: [], boundHotkeys: Object.keys(cmodPlugin.hotkeys ?? {}) } } })
   const told: ModAsk[] = []
   const toldDuringOwnCall: ModAsk[] = []
@@ -53,11 +71,11 @@ function screens({ fakeClaude, createLifecycle, defineMod, Button }: Library = r
       return null
     }
     if (call.to !== 'demo') return toPlugin?.(call)
-    const answered = await callOwner(call)
+    const answered = await owner.route({ ...call, caller: 'cmod' })
     if (answered.deny !== undefined) throw new Error(answered.deny)
     return answered.value
   }
-  claude.fakes.cmod.call = async (call) => {
+  owner.fakes.cmod.call = async (call) => {
     if (call.to !== 'cmod') return null
     const answered = await plugin.fire('cmod.call', { ...call, caller: 'demo' })
     if (answered.deny !== undefined) throw new Error(answered.deny)
@@ -65,7 +83,7 @@ function screens({ fakeClaude, createLifecycle, defineMod, Button }: Library = r
   }
   const settled = async () => {
     for (let round = 0; round < 3; round++) {
-      await claude.settle()
+      await owner.settle()
       await plugin.settle()
     }
   }
@@ -94,7 +112,7 @@ function screens({ fakeClaude, createLifecycle, defineMod, Button }: Library = r
   }
   const start = async () => {
     await startPlugin()
-    await owner.start(claude.claude, async () => ({ name: 'demo', root: '/plugins/demo', version: '0.1.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
+    await owner.start()
     await settled()
   }
   return { owner, plugin, startPlugin, told, toldDuringOwnCall, settled, ask, openSteps, text, press, start }
@@ -172,4 +190,44 @@ test('a screen hears a mod ask for Settings, until it listens no more', async ()
   await asksSettings()
   await settled()
   expect(told).toHaveLength(1)
+})
+
+test('a mod in a session reads the name of a linked mod after its save, and none once that mod runs the new build', async () => {
+  const plugin = testMod(cmodPlugin, { state: { global: { installedPlugins: [], boundHotkeys: Object.keys(cmodPlugin.hotkeys ?? {}) } } })
+  const claude = currentClaude({ name: 'screen', root: '/plugins/screen' })
+  const read: (readonly string[])[] = []
+  const screen = currentLifecycle(
+    currentMod({
+      name: 'screen',
+      setup() {
+        mods.onAsk(async ({ asks }) => void (asks === 'reload' && read.push(await mods.needsReload())))
+      },
+    }),
+  )
+  const toPlugin = plugin.fakes.cmod.call
+  plugin.fakes.cmod.call = async (call) => (call.to === 'screen' ? (await screen.route('cmod.call', { ...call, caller: 'cmod' }, async () => ({ deny: 'screen has no such method.' }))).value : toPlugin?.(call))
+  claude.fakes.cmod.call = async (call) => (call.to === 'cmod' ? (await plugin.fire('cmod.call', { ...call, caller: 'screen' })).value : null)
+  const settled = async () => {
+    for (let round = 0; round < 5; round++) {
+      await claude.settle()
+      await plugin.settle()
+    }
+  }
+  await claudeCodeOf(plugin).fire('SessionStart', { source: 'startup' })
+  await screen.start(claude.claude, async () => ({ name: 'screen', root: '/plugins/screen', version: '0.1.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
+  await settled()
+  const prompted = async () => {
+    await claudeCodeOf(plugin).fire('prompt.submit', { text: 'go', origin: { kind: 'composer' } } as never)
+    const row = { uuid: 'prompt-go', door: 'user', origin: { kind: 'composer' }, message: { type: 'user', content: [{ type: 'text', text: 'go' }] } }
+    await claudeCodeOf(plugin).fire('session.append', row as never, row as never)
+    await settled()
+  }
+
+  await plugin.fakes.fs.write?.('/test/home/.local/share/cmod/plugins-changed', '\n1000 probe\n')
+  plugin.fakes.clock.now = async () => 100_000
+  await prompted()
+  await plugin.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] }, isStart: true }, caller: 'probe' })
+  await settled()
+
+  expect(read).toEqual([['probe'], []])
 })

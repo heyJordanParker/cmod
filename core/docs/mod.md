@@ -769,6 +769,7 @@ mods.onChange(listener: () => unknown): Subscription
 mods.pendingSteps(name: string): Promise<readonly string[]>
 mods.finishSteps(name: string): Promise<void>
 mods.openSteps(): Promise<readonly string[]>
+mods.needsReload(): Promise<readonly string[]>
 mods.onAsk(listener: (asked: ModAsk) => unknown): Subscription
 mods.drawStep(name: string, props: ViewProps<undefined>): Promise<JSX.Element>
 mods.closeStep(name: string): Promise<void>
@@ -776,6 +777,7 @@ mods.closeStep(name: string): Promise<void>
 type ModAsk =
   | { readonly mod: string; readonly asks: 'settings' }
   | { readonly mod: string; readonly asks: 'step'; readonly is: 'opened' | 'changed' | 'closed' }
+  | { readonly mod: string; readonly asks: 'reload'; readonly is: 'opened' | 'closed' }
 ```
 
 `isLoaded` answers whether a mod runs in this Claude Code process, so a mod calls another mod it does not list only when the person has it ([dependencies.md](dependencies.md#call-a-mod-only-when-it-runs-mods-isloaded)).
@@ -817,7 +819,9 @@ mods.onAsk(async (asked) => {
 for (const name of await mods.openSteps()) await draw(name)
 ```
 
-In a test, a mod has no open step unless the test fakes the call to cmod.
+A linked mod that was saved usually loads its new build by itself. `needsReload` names each one this session still runs old 35 s after its save, once no turn runs, for a Reload button. `onAsk` hears `asks: 'reload'`, `opened` when a mod joins that list and `closed` once it starts again or the session reloads. Call `onAsk` first and then `needsReload`.
+
+In a test, a mod has no open step and no mod to reload unless the test fakes the call to cmod.
 
 ## provide and providers: the mods that answer an interface
 

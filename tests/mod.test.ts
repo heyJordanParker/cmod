@@ -14,7 +14,7 @@ import { claudeCodeHarness, parsePreferences, sessionMetadataOf } from '../node_
 import { register } from '../hooks/register.js'
 import { cmodPlugin } from '../src/mod.js'
 import type { Cmod } from '../types/index.js'
-import type { ModRow } from '../node_modules/@cmodjs/core/mod.js'
+import type { ModAsk, ModRow } from '../node_modules/@cmodjs/core/mod.js'
 
 declare const Bun: { sleep(ms: number): Promise<void>; Glob: new (pattern: string) => { scanSync(options: { readonly cwd: string }): Iterable<string> }; file(path: string): { text(): Promise<string> } }
 
@@ -3523,4 +3523,73 @@ test("a SendMessage to a name with Claude Code's [ref] reaches the one session o
   const unlisted = await sent('Orchestrator')
 
   expect([withRef, shared, unlisted]).toEqual([{ result: { success: true, message: 'Sent mail 1 to session recipient through cmod.', msg_id: '1' } }, { result: 'Claude Code delivered it.' }, { result: 'Claude Code delivered it.' }])
+})
+
+const reloadAsk = (is: 'opened' | 'closed'): ModAsk => ({ mod: 'probe', asks: 'reload', is })
+
+async function reloadScreen() {
+  const session = await idleSession()
+  const told: ModAsk[] = []
+  const toPlugin = session.tested.fakes.cmod.call
+  session.tested.fakes.cmod.call = async (call) => (call.to === 'screen' && call.method === 'cmod:asked' ? (told.push(call.input as ModAsk), null) : toPlugin?.(call))
+  const needsReload = async () => (await session.tested.fire('cmod.call', { to: 'cmod', method: 'cmod:needsReload', input: { hearsAsks: true }, caller: 'screen' })).value
+  await needsReload()
+  await startedMod(session.tested, 'probe')
+  const save = (at: number) => writeStoreFile(session.tested, `${store}/plugins-changed`, `\n${at} probe\n`)
+  return { ...session, told, needsReload, save }
+}
+
+test('a linked mod needs a reload once 35 seconds passed since its save, a second save tells nothing new, and its start ends that', async () => {
+  const { tested, advance, told, needsReload, save } = await reloadScreen()
+
+  await save(3000)
+  await advance(30_000)
+  const early = await needsReload()
+  await advance(10_000)
+  const due = await needsReload()
+  await save(45_000)
+  await advance(40_000)
+  const savedAgain = [...told]
+  await startedMod(tested, 'probe')
+  await advance(1000)
+
+  expect({ early, due, savedAgain, started: await needsReload(), told }).toEqual({ early: [], due: ['probe'], savedAgain: [reloadAsk('opened')], started: [], told: [reloadAsk('opened'), reloadAsk('closed')] })
+})
+
+test('a linked mod that starts again within 35 seconds of its save tells no listener', async () => {
+  const { tested, advance, told, needsReload, save } = await reloadScreen()
+
+  await save(3000)
+  await advance(10_000)
+  await startedMod(tested, 'probe')
+  await advance(40_000)
+
+  expect({ told, needing: await needsReload() }).toEqual({ told: [], needing: [] })
+})
+
+test('a save during a turn needs a reload only once the turn ends, and a Reload of the session ends that', async () => {
+  const { tested, advance, told, needsReload, save } = await reloadScreen()
+  await prompt(tested, 'Rename the parser')
+
+  await save(3000)
+  await advance(60_000)
+  const during = await needsReload()
+  await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
+  await advance(6000)
+  const after = await needsReload()
+  await pressInBand(tested, 'Reload')
+  await advance(2500)
+
+  expect({ during, after, reloaded: await needsReload(), told }).toEqual({ during: [], after: ['probe'], reloaded: [], told: [reloadAsk('opened'), reloadAsk('closed')] })
+})
+
+test("a person's own /reload-plugins ends each linked mod's need for a reload", async () => {
+  const { tested, advance, told, needsReload, save } = await reloadScreen()
+  await save(3000)
+  await advance(40_000)
+
+  await appendedRow(tested, 'reload-echo', { kind: 'composer' }, 'user', reloadEcho)
+  await advance(1000)
+
+  expect({ needing: await needsReload(), told }).toEqual({ needing: [], told: [reloadAsk('opened'), reloadAsk('closed')] })
 })
