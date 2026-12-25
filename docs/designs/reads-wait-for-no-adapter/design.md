@@ -223,6 +223,7 @@ No line changes.
   - An agent can script sessions in TypeScript.
   - An agent on another computer of the person can read and drive the sessions here.
   - An app can keep a copy of a session, and bring it back.
+  - An app can read the first prompt of a session that did not start, with the reason.
   - An app can keep its own facts on a session.
   - A person can post, reply, react, and send files.
   - A person can delete a post, and read each earlier version of one.
@@ -262,6 +263,7 @@ No line changes.
   - An agent can do all of this too.
   - A person can correct a post they sent, and the agent that got it hears the correction.
   - An agent can ask a person, and is woken by the answer.
+  - An agent can have the Board wake it about a thread at a time it picks.
   - An agent can take a task, so no other agent does the same work.
   - An agent can follow what happens on the Board.
   - An agent can try a check on a Board of its own.
