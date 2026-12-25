@@ -4005,6 +4005,65 @@ function appOn(fetch: HttpFetch) {
   return { app, send: (session: string, message: object, context: object = {}) => app.request('cmod/Sessions.send', [session, message, context]) }
 }
 
+// endedSleeper is a session that waits with mail queued at 1 s, ended at 18 s. A prompt sent at 60 s makes cmod serve deliver, and started is the text of the first message it starts the session for.
+async function endedSleeper(queued: Readonly<Record<string, unknown>>[], by: string | null = 'sessions') {
+  const watched = watchedMail()
+  let start: (text: string) => void = () => undefined
+  const started = new Promise<string>((resolve) => (start = resolve))
+  const { serve, fetch, clock, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'sleeper' ? sessionNamed('sleeper', false) : undefined), unheld: async (_session: unknown, _action: string, input: unknown) => start((input as { text: string }).text) } })
+  const { app, send } = appOn(fetch)
+  const sleeper = SessionId.parse('sleeper')
+  for (const { via, ...mail } of queued) {
+    const id = await computer.queue({ session: sleeper, from: planner.session, asUser: false, sentAt: '1970-01-01T00:00:01.000Z', type: 'prompt', ...mail } as never)
+    if (via !== undefined) await computer.amend(id, { session: sleeper, via: via as readonly SessionId[] })
+  }
+  await computer.keepSession(sleeper, '1970-01-01T00:00:00.000Z')
+  await computer.endSession(sleeper, { reason: 'end', ...(by === null ? {} : { by }), at: '1970-01-01T00:00:18.000Z', exitCode: null, signal: null })
+  clock.pass(60_000)
+  await send('sleeper', { type: 'prompt', text: 'One more thing', from: planner })
+  const first = await started
+  const mail = await computer.mail(sleeper, {})
+  const told = (await computer.mail(planner.session, {})).filter(({ session }) => session === planner.session).map(({ text }) => text)
+  await app.close()
+  serve.close()
+  return { first, mail, told }
+}
+
+test('a message another session sent before an end somebody asked for fails and its sender is told, and one sent after the end starts the session', async () => {
+  const { first, mail, told } = await endedSleeper([{ type: 'note', text: 'Validated' }, { text: 'Rerun the deploy' }])
+
+  expect(first).toContain('One more thing')
+  expect(mail.slice(0, 2).map(({ failure }) => failure)).toEqual(['the session was ended before it took this message', 'the session was ended before it took this message'])
+  expect(told).toEqual([`Mail ${mail[0]?.id} to session sleeper was refused: the session was ended before it took this message`, `Mail ${mail[1]?.id} to session sleeper was refused: the session was ended before it took this message`])
+})
+
+test("a Board post and a person's message sent before an end still start the session", async () => {
+  const posted = await endedSleeper([{ text: 'A post for you', post: 'th_abc-1' }])
+  const typed = await endedSleeper([{ text: 'Are you there?', asUser: true }])
+
+  expect([posted.first, posted.mail[0]?.failure, posted.told]).toEqual([expect.stringContaining('A post for you'), undefined, []])
+  expect([typed.first, typed.mail[0]?.failure, typed.told]).toEqual([expect.stringContaining('Are you there?'), undefined, []])
+})
+
+test('a session that ended itself still takes the message that waits for it', async () => {
+  const { first, told } = await endedSleeper([{ text: 'Rerun the deploy' }], null)
+
+  expect([first, told]).toEqual([expect.stringContaining('Rerun the deploy'), []])
+})
+
+test("an answer cmod serve queued for a session before its end fails, and the session it tells about gets no note", async () => {
+  const answered = await endedSleeper([{ text: 'Task done', task: SessionId.parse('child') }])
+  const noted = await endedSleeper([{ type: 'note', text: 'Session child reached ended.', caller: 'cmod serve' }])
+
+  for (const { first, mail, told } of [answered, noted]) expect([first, mail[0]?.failure, told]).toEqual([expect.stringContaining('One more thing'), 'the session was ended before it took this message', []])
+})
+
+test('a handed-on message goes back to the session that handed it on when the session was ended before it took it', async () => {
+  const { first, mail, told } = await endedSleeper([{ text: 'Rerun the deploy', via: [planner.session] }])
+
+  expect([first, mail.map(({ text }) => text), told]).toEqual([expect.stringContaining('One more thing'), ['Rerun the deploy', 'One more thing'], ['Rerun the deploy']])
+})
+
 test('a send to a session a cmod plugin holds stores the mail, answers queued, and delivers it labelled with its sender through the act that cmod plugin answers', async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
