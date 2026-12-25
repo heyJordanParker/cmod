@@ -87,6 +87,13 @@ jobs:
           mkdir node_modules/@cmodjs/core
           tar -xzf "$RUNNER_TEMP/cmodjs-core-${{ needs.version.outputs.version }}.tgz" -C node_modules/@cmodjs/core --strip-components=1
 
+      - name: Install the Claude Code adapter, which cmod publish asks to validate the release
+        if: needs.version.outputs.release != 'done'
+        run: |
+          claude plugin marketplace add heyJordanParker/cmod-claude-code
+          claude plugin install cmod-claude-code@cmod-claude-code
+          bun cli/src/main.ts setup "$(claude plugin list --json | jq -r '.[] | select(.id == "cmod-claude-code@cmod-claude-code") | .installPath')"
+
       - name: Check the release before npm gets any of it
         if: needs.version.outputs.release != 'done'
         run: bun cli/src/main.ts publish --dry-run
