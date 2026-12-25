@@ -2,6 +2,7 @@ import type { BoardEvent, BoardMessage, BoardReference } from '@cmodjs/core/src/
 import { artifactsIn, type ArtifactType } from '@cmodjs/core/src/artifacts.js'
 import { cutTitle, fallbackOf, references, titleOf, type FoundReference } from '@cmodjs/core/src/references.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
+import { canonicalId } from './aliases.js'
 import { keyOf, viewOf } from './blockers.js'
 import { person } from './identity.js'
 import type { Answered, BoardEntry, Log, Message } from './record.js'
@@ -236,7 +237,9 @@ type Words = Readonly<Record<string, string | readonly string[]>>
 
 const labelHolds = (words: Words, { key, values }: LabelFilter) => {
   const held = words[key]
-  return held !== undefined && (values === null || (typeof held === 'string' ? values.includes(held) : held.some((each) => values.includes(each))))
+  if (held === undefined || values === null) return held !== undefined
+  const wanted = values.map(canonicalId)
+  return (typeof held === 'string' ? [held] : held).some((each) => wanted.includes(canonicalId(each)))
 }
 
 export const wordsOf = (message: Message): Words => {

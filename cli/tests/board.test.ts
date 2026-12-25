@@ -595,6 +595,30 @@ test("a reply to a reply works by the id the Board lists, in a thread whose root
   expect((await board.thread(null, aliasOfRoot(root))).replies.map((reply) => reply.text)).toEqual(['on it', 'found it'])
 })
 
+test('a label that names a thread stored under an old id by its th_ id finds what carries it, in a list, a read, a claim, and a saved view', async () => {
+  const first = await boardOn()
+  const made = await first.board.post(worker, 'goals', 'Ship the parser')
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-old-'))
+  folders.push(store)
+  await mkdir(join(store, 'board', 'goals'), { recursive: true })
+  await writeFile(join(store, 'board', 'goals', '6649fe37-1.jsonl'), linesOf(first.database).replaceAll(made.id, '6649fe37-1'))
+  const { board } = await boardOn({ store })
+  const goal = aliasOfRoot('6649fe37-1')
+  const serving = (await board.tasksCreate(lead, 'work', { text: 'Parse the labels', labels: { goal } })).task.id
+  const other = (await board.tasksCreate(lead, 'work', { text: 'Parse the titles', labels: { goal: 'other' } })).task.id
+  await board.createChannel(lead, 'parser', { rules: [{ channels: ['work'], labels: [`goal=${goal}`] }] })
+  const tasks = async (label: string) => (await board.tasksList(null, { label })).tasks.map((each) => each.id).toSorted()
+
+  const listed = await tasks(`goal=${goal}`)
+  const read = (await board.threads(null, { label: `goal=${goal}` })).threads.map((each) => each.message.id)
+  const viewed = (await board.threads(null, { channel: 'parser' })).threads.map((each) => each.message.id)
+  const claimed = await board.tasksClaim(worker, { channel: 'work', label: `goal=${goal}` })
+
+  expect([listed, read, viewed, claimed?.task.id]).toEqual([[serving], [serving], [serving], serving])
+  expect(await tasks(`goal!=${goal}`)).toEqual([other])
+  expect(await tasks(`goal=${goal}|other`)).toEqual([serving, other].toSorted())
+})
+
 test("a post that names a thread stored under an old id by its th_ id labels the reference with that thread's first line", async () => {
   const first = await boardOn()
   const made = await first.board.post(worker, 'dev', 'Checkout times out\nit takes 40 s')
