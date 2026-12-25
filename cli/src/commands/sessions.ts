@@ -486,6 +486,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
       .filter((message) => !isSearchCall(message))
       .slice(0, limit)
     reportSkipped(skipped, values['timeout'], values['json'] === true)
+    const nothing = values['every-project'] === true || values['all'] === true || record['session'] !== undefined ? 'No message matches.\n' : `No message of ${resolve(typeof values['project'] === 'string' ? values['project'] : process.cwd())} matches. --every-project searches all of them.\n`
     const budget = values['max-tokens'] === undefined ? Number.POSITIVE_INFINITY : countOf('--max-tokens', String(values['max-tokens'])) * charsPerToken
     if (values['sessions'] === true) {
       const bySession = [...new Set(found.map((message) => message.session))].map((session) => {
@@ -493,11 +494,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
         return { session, matches: matches.length, lastAt: matches.map((message) => message.at).toSorted().at(-1) ?? '' }
       })
       const kept = withinBudget(bySession, budget, (each) => (values['json'] === true ? JSON.stringify(each) : sessionMatchLine(each)))
-      print(kept, () => kept.map(sessionMatchLine).join(''))
+      print(kept, () => kept.map(sessionMatchLine).join('') || nothing)
       return 0
     }
     const kept = withinBudget(found, budget, (message) => (values['json'] === true ? JSON.stringify(message) : foundLine(message, words)))
-    print(kept, () => kept.map((message) => foundLine(message, words)).join(''))
+    print(kept, () => kept.map((message) => foundLine(message, words)).join('') || nothing)
     return 0
   }
   if (command === 'export' && rest.length <= 1) {
