@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { appendFile, chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -497,6 +497,18 @@ export async function fakeRunning(home: string, sessions: Readonly<Record<string
   const changed = await serveChanges(home).listen('cmod/Sessions', { part })
   for (const [native, fields] of Object.entries(sessions)) await fakeSession(home, native, fields)
   for (let each = 0; each < Object.keys(sessions).length; each += 1) await changed()
+}
+
+export function changedTo(folder: string, isDone: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const check = () => {
+      if (!isDone()) return
+      watcher.close()
+      resolve()
+    }
+    const watcher = watch(folder, { recursive: true }, check)
+    check()
+  })
 }
 
 export async function until(isDone: () => boolean): Promise<void> {
