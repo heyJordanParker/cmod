@@ -149,23 +149,20 @@ test.concurrent('30 calls made at once while the service restarts cmod serve are
   expect(calls.map(({ exitCode, stderr }) => [exitCode, stderr])).toEqual(Array.from({ length: 30 }, () => [0, '']))
 })
 
-test.concurrent("a cmod serve the service starts while a cmod serve started by hand serves the store exits and names that one's process, as a second postgres refuses a data folder whose postmaster.pid is live", async () => {
+test.concurrent('a cmod serve the service starts ends the one a command started, takes its place, and answers the calls on serve.sock', async () => {
   const home = await temporaryHome()
   const byHand = startCmod(home, 'serve')
   await byHand.waitForOutput('unix:')
-  const logged = () => serviceLog(home)
-  const refusal = `cmod serve: process ${byHand.child.pid} already serves ${storeOf(home)}, and one cmod serve serves every session of this computer.`
 
   await writeFiles(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
   await chmod(join(storeOf(home), 'programs', 'cmod'), 0o755)
   const askedAt = Date.now()
   expect((await cmod(home, 'program', 'cmod', '--service', '--socket', join(storeOf(home), 'serve.sock'), '--', 'cmod', 'serve')).stdout).toBe('held\n')
   expect(Date.now() - askedAt).toBeLessThan(10_000)
-  await Promise.race([until(() => logged().includes(refusal)), Bun.sleep(20_000)])
-  const log = logged()
-  byHand.child.kill()
+  await byHand.done
+  const listed = await cmod(home, 'sessions', 'list')
 
-  expect(log).toContain(refusal)
+  expect([listed.exitCode, listed.stderr, copyOf(home) !== undefined]).toEqual([0, '', true])
 })
 
 test.concurrent('a cmod serve started by hand while the service holds the socket exits without binding, and serve.sock still reaches the service', async () => {
