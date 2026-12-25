@@ -8,7 +8,6 @@
 - A person can try a mod before they install it.
 - A person can change a mod's options and hotkeys, and give it a secret.
 - A person can change what cmod itself does for all their mods.
-- A person can update cmod together with the mod that connects it to their harness.
 - A person can see every failure of their mods.
 - A mod author can create a mod.
 - A mod author can work on a mod in the sessions of its own folder.

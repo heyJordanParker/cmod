@@ -54,7 +54,7 @@ The cmod plugin draws Settings in each session from cmod's files.
 
 ## User's perspective
 
-`cmod list` answers sooner, and `cmod update cmod` also updates the mod that connects cmod to their harness. No screen changes until cmod-claude-code draws, and a person gives up nothing.
+`cmod list` answers sooner. No screen changes until cmod-claude-code draws, and a person gives up nothing.
 
 ## UX
 
@@ -69,15 +69,7 @@ $ cmod preferences set servesTailnet false
 
 It prints all four, with the titles Settings shows today.
 
-`cmod update cmod`, typed or pressed in a notice, updates cmod alone today:
-
-```diff
- $ cmod update cmod
- Updated cmod@cmod through Claude Code
-+Updated cmod-claude-code@cmod-claude-code through Claude Code
-```
-
-Jordan asked for the release in which cmod stops drawing. Without the second line, it takes Settings and the Sidebar away from a person who updates cmod alone. A linked copy is skipped, and a failed update is named with exit 1, as for every plugin today.
+`cmod update cmod`, typed or pressed in a notice, updates cmod alone, as today. The release in which cmod stops drawing waits until cmod-claude-code draws every screen on each computer.
 
 Today's four notices keep their words and buttons, and each goes once its field of the row is empty: `buildError`, `needsCmod`, `isRemoved`, and `uninstallError`.
 
@@ -143,7 +135,6 @@ none
  - A person can try a mod before they install it.
  - A person can change a mod's options and hotkeys, and give it a secret.
 +- A person can change what cmod itself does for all their mods.
-+- A person can update cmod together with the mod that connects it to their harness.
  - A person can see every failure of their mods.
  - A mod author can create a mod.
  - A mod author can work on a mod in the sessions of its own folder.
@@ -239,8 +230,6 @@ Every command stays. These change:
 + cmod preferences [--json]              { name, title, value }[]
 + cmod preferences set <name> <true|false>
   cmod enable, disable, install, remove, update   end once the new list stands
-  cmod update cmod
-+   also updates the mod of each registered harness, unless it is linked
 ```
 
 ### Depends on
@@ -360,7 +349,7 @@ VS Code's workbench, until its screens go.
 
 1. `cmod/Mods`, `mods.list`, `mods.onChange`, and the new fields. `cmod list` and today's Settings read them.
 2. `cmod preferences`, `mods.pendingSteps`, and `mods.finishSteps`. Today's Settings uses all three.
-3. `cmod:screens`, and `cmod update cmod` with the harness's mod. cmod-claude-code can draw everything now.
+3. `cmod:screens`. cmod-claude-code can draw everything now.
 4. A build of cmod that draws nothing, on a branch and never released, for Jordan's try of the new screens.
 
 ## Verification
@@ -372,7 +361,6 @@ Each red first:
 - A plugin is turned off while the harness holds `plugins`: 40 reads answer at once, it hears `plugins` once, and `cmod disable` ends with the new list.
 - `cmod preferences set servesTailnet false`: the holder takes its web app off the tailnet.
 - A mod with two open steps: `pendingSteps` names both, and `finishSteps` opens the first.
-- A home with cmod 35.2.0 and an older adapter runs `cmod update cmod`: both are new after it.
 
 `cmod check` and both suites pass, in no more time than before.
 
@@ -386,6 +374,7 @@ On an installed cmod, in a test session:
 
 ## Revisions
 
-- 3: names the cause of the 2 seconds and takes it away, where revision 2 cached it. Adds `needsCmod`, and says what `cmod update cmod` adds.
+- 4: `cmod update cmod` updates cmod alone, because cmod knows no mod that is built on it.
+- 3: names the cause of the 2 seconds and takes it away, where revision 2 cached it. Adds `needsCmod`.
 - 2: a row says whether the mod is on, linked, or removed.
 - 1: the first.
