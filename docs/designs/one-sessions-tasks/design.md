@@ -75,7 +75,54 @@ cli/src/serve.ts
 
 none
 
-## The mod library, `core`, and the cmod program, `cli`
+## The mod library, `core`
+
+### Capabilities
+
+No line changes:
+
+- A mod author can define a mod with its state, options, hotkeys, setup, and listeners.
+- A mod author can keep values for a session, a project, and a computer.
+- A mod author can keep a mod's secrets out of its files.
+- A mod author can give a person options to set.
+- A mod author can draw views, pages, and widgets that every app shows.
+- A mod author can show an HTML page.
+- A mod author can change how a reply is drawn.
+- A mod author can add a command, a tool, permission rules, a schedule, and a program.
+- A mod author can read, search, and follow every session.
+- A mod author can start a session, wait for one, and end one.
+- A mod author can keep a list of sessions current.
+- A mod author can keep something moving for as long as a person can see it.
+- A mod author can reach the agent behind a session, whichever session it runs in now.
+- A mod author can keep a tool, a Skill, or an agent type from an agent.
+- A mod author can see what started a session.
+- A mod author can use files, programs, the network, and a model.
+- A mod author can do everything on the Board that a person can.
+- A mod author can hear and change what an agent does on the Board.
+- A mod author can draw a file of the Board where a text names it.
+- A mod author can publish, read, follow, and delete artifacts.
+- A mod author can draw the artifacts of a post or a reply, and redraw one when it changes.
+- A mod author can offer an interface to other mods, and call theirs.
+- A mod author can read every mod on the computer, and hear when one changes.
+- A mod author can find what a text names, such as an agent or a thread, and open it.
+- A mod author can show a time as every app shows it.
+- A mod author can reach the mod's program on another computer.
+- A mod author can draw a view with no session running, and notify the person.
+- A mod author can test a mod without Claude Code.
+
+### Precedent
+
+VS Code's shared process, unchanged.
+
+### API
+
+No call changes.
+
+### Depends on
+
+As today.
+
+## The cmod program, `cli`
 
 ### Capabilities
 
@@ -170,7 +217,7 @@ No call changes.
 
 ### Depends on
 
-As today.
+`@cmodjs/core`, as today.
 
 ## Related work
 
