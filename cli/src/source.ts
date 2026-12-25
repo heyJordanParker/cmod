@@ -16,7 +16,7 @@ export type AsyncSource = { readonly [Method in keyof Source]: (...args: Paramet
 // The index in cmod serve also asks whether an adapter holds one session, from a list it keeps for a moment.
 export type HeldSource = AsyncSource & { holds(native: string): Promise<boolean> }
 
-type Call = { readonly id: number; readonly method: keyof Source; readonly args: readonly unknown[] }
+type Call = { readonly id: number; readonly method: string; readonly args: readonly unknown[] }
 
 type Answer = { readonly id: number; readonly value?: unknown; readonly error?: string; readonly isNotHeld?: boolean }
 
@@ -27,10 +27,10 @@ export type Bridge = { readonly port: MessagePort; readonly flag: SharedArrayBuf
 
 // A worker thread reads synchronously and the adapter answers asynchronously in the thread that holds its connection, as a
 // file read blocks a worker while the disk answers. The worker posts its call, sleeps on `flag`, and wakes to the answer.
-export function bridgedSource(bridge: Bridge): Source {
+export function bridgedCall(bridge: Bridge): (method: string, args: readonly unknown[]) => unknown {
   const cell = new Int32Array(bridge.flag)
   let last = 0
-  const ask = (method: keyof Source, args: readonly unknown[]): unknown => {
+  return (method, args) => {
     last += 1
     Atomics.store(cell, 0, 0)
     bridge.port.postMessage({ id: last, method, args } satisfies Call)
@@ -44,6 +44,10 @@ export function bridgedSource(bridge: Bridge): Source {
       return answer.value
     }
   }
+}
+
+export function bridgedSource(bridge: Bridge): Source {
+  const ask = bridgedCall(bridge)
   return {
     sessions: () => ask('sessions', []) as HeldSession[],
     changes: (native, after) => ask('changes', [native, after]) as ChangePage,
@@ -52,12 +56,12 @@ export function bridgedSource(bridge: Bridge): Source {
 }
 
 // The thread that holds the adapter's connection answers each call a worker posts.
-export function bridgeTo(source: AsyncSource): { readonly worker: Bridge; close(): void } {
+export function bridgeTo(target: object): { readonly worker: Bridge; close(): void } {
   const { port1, port2 } = new MessageChannel()
   const flag = new SharedArrayBuffer(4)
   const cell = new Int32Array(flag)
   port1.on('message', (call: Call) => {
-    const run = source[call.method] as (...args: readonly unknown[]) => Promise<unknown>
+    const run = (target as Readonly<Record<string, (...args: readonly unknown[]) => Promise<unknown>>>)[call.method] as (...args: readonly unknown[]) => Promise<unknown>
     void run(...call.args).then(
       (value) => ({ id: call.id, value }) satisfies Answer,
       (error: unknown) => ({ id: call.id, error: messageOf(error), ...(error instanceof NotHeld ? { isNotHeld: true } : {}) }) satisfies Answer,

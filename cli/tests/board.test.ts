@@ -303,6 +303,22 @@ test("a test user sees the Board with a copy of the person's inbox, and nothing 
   expect(await messageOf(board.threads(probe))).toContain('no test user named probe')
 })
 
+test('a test user closes when nobody calls it, and its next call opens it again with all it wrote', async () => {
+  const clock = fakeClock()
+  const served = await boardOn({ clock })
+  const board = served.board as Accounts
+  await board.accountsCreate(worker, 'probe', { empty: true })
+  const posted = await board.post(accountOf('test+probe'), 'dev', 'kept')
+
+  const openBefore = served.served.testUsersOpen()
+  await clock.advance(60_000)
+
+  expect([openBefore, served.served.testUsersOpen()]).toEqual([['probe'], []])
+  expect((await board.thread(accountOf('test+probe'), posted.id)).message.text).toBe('kept')
+  await board.accountsDelete(worker, 'probe')
+  expect(served.served.testUsersOpen()).toEqual([])
+})
+
 test('an empty test user starts with nothing, and accounts list names every person, agent, app, and test user', async () => {
   const served = await boardOn()
   const board = served.board as Accounts
