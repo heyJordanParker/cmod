@@ -135,7 +135,7 @@ function loaded(stored?: Record<string, string>) {
   })
   runInContext('var window = globalThis', frame)
   const page = artifactPage('<p>hi</p>', { appearance: 'light', colors: {} }, stored)
-  runInContext(/<script>([\s\S]*?)<\/script>/.exec(page)![1]!, frame)
+  for (const [, script] of page.matchAll(/<script>([\s\S]*?)<\/script>/g)) runInContext(script!, frame)
   return { sent, parent, listeners, properties, run: (code: string): unknown => runInContext(code, frame) }
 }
 
@@ -162,7 +162,7 @@ test('stored text that holds </script> comes back whole, and never ends the scri
   const text = '</script><script>x</script>'
   const html = artifactPage('<p>hi</p>', { appearance: 'light', colors: {} }, { vote: text })
 
-  expect(html.match(/<\/script>/gi)).toHaveLength(1)
+  expect(html.match(/<\/script>/gi)).toHaveLength(2)
   expect(loaded({ vote: text }).run("localStorage.getItem('vote')")).toBe(text)
 })
 

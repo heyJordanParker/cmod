@@ -59,3 +59,27 @@ test('artifactPage keeps stored text that reads like a replacement pattern whole
     expect(page.endsWith(html.slice(html.indexOf('</head>') < 0 ? 0 : html.indexOf('</head>')))).toBe(true)
   }
 })
+
+test("artifactPage puts the storage and the reply function ahead of the scripts in a page's own head, and keeps its colors after the page's styles", () => {
+  const theme = { appearance: 'light', colors: {} } as const
+  const head = '<script>own()</script><style>body{color:red}</style></head>'
+
+  for (const html of [`<html><head>${head}<body>x</body></html>`, `<!doctype html>\n<!-- votes -->\n<html lang="en">\n<head data-page="votes">${head}x`]) {
+    const page = artifactPage(html, theme)
+    expect(page.indexOf("'localStorage'")).toBeGreaterThan(-1)
+    expect(page.indexOf("'localStorage'")).toBeLessThan(page.indexOf('own()'))
+    expect(page.indexOf('window.artifact=')).toBeLessThan(page.indexOf('own()'))
+    expect(page.indexOf('body{background:var(--background)')).toBeGreaterThan(page.indexOf('body{color:red}'))
+  }
+})
+
+test('artifactPage gives a page with no <head> its script after the doctype, ahead of a script in its <header>, and leaves a <head> the page writes in a script alone', () => {
+  const theme = { appearance: 'light', colors: {} } as const
+  const html = '<!doctype html><header><script>own("<head>")</script></header>'
+
+  const page = artifactPage(html, theme)
+
+  expect(page.startsWith('<!doctype html><')).toBe(true)
+  expect(page.indexOf('window.artifact=')).toBeLessThan(page.indexOf('<header>'))
+  expect(page.endsWith(html.slice('<!doctype html>'.length))).toBe(true)
+})
