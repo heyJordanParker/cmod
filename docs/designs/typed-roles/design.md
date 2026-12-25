@@ -121,9 +121,7 @@ It deviates twice. NixOS stops at two different texts, and here the agent still 
 
 ### Decision
 
-A new one, `roles-join-as-nixos-modules-do`:
-
-> An agent holds several roles, and joining them as Ansible does lost a value with no word. Roles join as NixOS modules do: each field has a type, the type says how the roles' values join, and the agent's own line overrides them. It rejects Ansible's rule that a later role replaces an earlier one, because each role is part of what the agent is.
+[0014](/Users/jordan/Developer/cmod/docs/architecture/decisions/0014-roles-join-as-nixos-modules-do.md), on `main`: roles join as NixOS modules do.
 
 ## The mod library, `core`
 
@@ -215,6 +213,9 @@ none
   - A person can start a session from another one's conversation.
   - A person can have every agent of a session run on the profile that session runs on.
   - A person can set once, in a role, what every agent with that role does.
+- - A person can give an agent several roles, and it gets what each of them sets. (not built)
+- - A person can change in an agent's own file what its roles set. (not built)
+- - A person can see which value in a role or an agent file has the wrong type. (not built)
 + - A person can give an agent several roles, and it gets what each of them sets.
 + - A person can change in an agent's own file what its roles set.
 + - A person can see which value in a role or an agent file has the wrong type.
@@ -305,7 +306,7 @@ No command changes. `cmod roles --help` says how roles join, and that a role tak
 
 ## Related work
 
-- Decisions: none.
+- Decisions: 0014, above.
 - Designs: [role-settings](/Users/jordan/Developer/cmod/docs/designs/role-settings/design.md). This replaces its Precedent and its line "Two roles set the same key: the later one in the agent's list wins."
 - [agents-and-roles](/Users/jordan/Developer/cmod/docs/plans/systems/agents-and-roles.md), the system's own file, takes the new Precedent.
 
@@ -342,5 +343,6 @@ No command changes. `cmod roles --help` says how roles join, and that a role tak
 
 ## Revisions
 
+- 4: Jordan approved it. The Decision and the Capabilities stand on `main`.
 - 2: a field with no declared type keeps both texts, as in his example. A wrong value reaches its mod, where revision 1 dropped it. The one agent that changes is named.
 - 1: the first.
