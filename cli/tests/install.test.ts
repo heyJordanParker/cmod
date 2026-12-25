@@ -56,7 +56,7 @@ case "$*" in
   "plugin enable "*" --json"|"plugin disable "*" --json") echo '{"command":"'"$2"'","outcome":"ok"}' ;;
   "plugin configure "*" --values-stdin --json") cat > "$HOME/configured-$3" && echo '{"outcome":"ok"}' ;;
   "plugin update "*" --json")
-    if [ -e "$HOME/claude-update-hangs" ]; then echo "$PPID" > "$HOME/claude-update-parent"; exec sleep 30; fi
+    if [ -e "$HOME/claude-update-hangs" ]; then echo "$$" > "$HOME/claude-update-pid"; echo "$PPID" > "$HOME/claude-update-parent"; exec sleep 30; fi
     if cp "$HOME/available/$3" "$HOME/installed/$3" 2>/dev/null; then echo '{"outcome":"ok"}'; else echo '{"outcome":"error","message":"'"$3"' is in no marketplace Claude Code has"}'; exit 1; fi ;;
   *) exit 1 ;;
 esac
@@ -468,6 +468,8 @@ test('a cmod serve that stops while it updates a plugin for the mods that need i
 
   const updater = Number(readFileSync(join(home, 'claude-update-parent'), 'utf8'))
   const isUpdaterRunning = Bun.spawnSync(['/bin/kill', '-0', String(updater)]).exitCode === 0
+
+  Bun.spawnSync(['/bin/kill', readFileSync(join(home, 'claude-update-pid'), 'utf8').trim()])
 
   expect([exitCode, Date.now() - stoppedAt < 8000, isUpdaterRunning]).toEqual([0, true, false])
   expect(stderr).not.toContain('did not update plain')
