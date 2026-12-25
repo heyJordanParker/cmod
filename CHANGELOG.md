@@ -4,6 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [35.4.0] - 2026-12-25
+
+### Added
+
+- A question that stops a session for a minute is asked on the Board, in the channel `questions`. A reply that is one of its choices, by its words or its number, answers it, and any other reply declines it and reaches the session as your message. You can reply from any of your computers. A Claude Code session needs cmod-claude-code 0.7.0.
+
+### Changed
+
+- `cmod serve` holds each Board post once, so it takes less memory, and `cmod board tail --last` answers faster.
+
+### Fixed
+
+- A session whose cmod plugin stopped takes its waiting messages after its next tool call, instead of only once its turn ends.
+
 ## [35.3.1] - 2026-12-25
 
 ### Fixed
