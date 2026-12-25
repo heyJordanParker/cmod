@@ -125,7 +125,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
 
   const store = openStore(join(storeFolder(process.env), 'cmod.sqlite'))
   const records = sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), device.device)
-  const mail = openMail(join(storeFolder(process.env), 'mail.sqlite'), join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks'), records)
+  const mail = openMail(join(storeFolder(process.env), 'mail.sqlite'), join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks'), records, (session) => routing.changed({ session, part: 'mail' }))
   const telemetry = openTelemetry(join(storeFolder(process.env), 'telemetry.sqlite'))
 
   const { catalogFor, withRoles, withAgent: withKnownAgent } = agentCatalogs({ registered: () => mail.registered(), definedFor: (session) => mail.definedAgent(session) })
@@ -333,6 +333,10 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const withDeadTasks = (tasks: readonly TaskData[], died: string | undefined): TaskData[] =>
     tasks.map((task) => (died === undefined || task.closedAt !== undefined || task.isBackground === true || task.openedAt > died ? task : { ...task, closedAt: died, status: 'killed' }))
 
+  const refuseOtherPrompt = (session: SessionId, prompt: string | undefined) => {
+    const first = mail.firstPrompt(session)
+    if (first?.failure === null && prompt !== undefined && prompt !== first.text) throw new RpcError(rpcCodes.refused, `session ${session} started with another first message, so this one was not sent. session.send sends it.`)
+  }
   const startOn = async (here: { readonly name: string }, task: SessionStartWire & { readonly startedBy?: SessionId }, cwd: string | undefined, parent?: SessionId, id?: SessionId) => {
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
@@ -348,7 +352,11 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     if (task.profile !== undefined) records.keepProfile(session, task.profile)
     const start = await startSession(localHarnesses, { harness, ...(task.profile === undefined ? {} : { profile: task.profile }), ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, id: session, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(fork === undefined ? {} : { fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.asAgent === true ? { isBranch: true } : {}), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled, withAgent)
     const started: TaskData = { id: session, title: task.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom: SessionId.parse(forkedFrom) }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt, isBackground: true }
-    if (!claimLaunch(session, { harness, cwd }, data, task, { ...(task.startedBy === undefined ? {} : { by: task.startedBy }), ...(parent === undefined ? {} : { parent }) })) return started
+    if (!claimLaunch(session, { harness, cwd }, data, task, { ...(task.startedBy === undefined ? {} : { by: task.startedBy }), ...(parent === undefined ? {} : { parent }) })) {
+      refuseOtherPrompt(session, task.prompt)
+      return started
+    }
+    mail.keepFirstPrompt(session, task.prompt, task.startedBy === undefined)
     if (fields['agentType'] !== undefined) records.chooseAgentType(session, fields['agentType'])
     const underway: Promise<void> = openStarted(session, start).catch((error: unknown) => report('told no session that the one it started did not start', error)).finally(() => void (opening.get(session) === underway && opening.delete(session)))
     opening.set(session, underway)
@@ -940,6 +948,10 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         if (found === undefined) return undefined
         return sessionsData([withChoice({ ...(held?.agentType === undefined ? {} : { agentType: held.agentType }), ...found })], device, visits, listed, told)[0]
       },
+      unstarted: (session) => {
+        const data = records.stateOf(session)?.end?.reason === 'lost' ? records.startedOf(session) : undefined
+        return data === undefined ? undefined : { ...data, isRunning: false }
+      },
       launchedAt: (session) => {
         const launch = liveLaunch(session)
         return launch === undefined ? undefined : Date.parse(launch.openedAt)
@@ -1051,7 +1063,8 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       stop: stopped,
       restart,
       start: async (task) => {
-        if (task.id !== undefined && (runs(task.id) || (await holdsConversation(task.id)))) return { id: task.id, title: task.title ?? '', openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
+        if (task.id !== undefined) refuseOtherPrompt(task.id, task.prompt)
+        if (task.id !== undefined && typeof mail.firstPrompt(task.id)?.failure !== 'string' && (runs(task.id) || (await holdsConversation(task.id)))) return { id: task.id, title: task.title ?? '', openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
         const started = await startOn(device.device ?? { name: 'this computer' }, task, task.cwd, task.parent, task.id)
         if (typeof task.agent === 'string' && (task.claims?.length ?? 0) > 0) mail.computer.adoptAgent(SessionId.parse(started.id), task.agent)
         for (const claimed of task.claims ?? []) {
@@ -1438,9 +1451,16 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       void refreshRunning().catch((error: unknown) => report('missed the sessions a harness started or ended', error))
     }, runningBatchMs)
   }
+  const takeOpenedFirstPrompt = async (session: SessionId) => {
+    const first = mail.firstPrompt(session)
+    if (first === undefined || first.deliveredAt !== null || first.failure !== null) return
+    const [last] = await index.readTurns({ session, last: 1 })
+    if (last !== undefined && last.openedAt >= first.sentAt) mail.takeFirstPrompt(session)
+  }
   const stopHearingIndex = index.onIndexed((sessions) => {
     for (const session of sessions) {
       routing.changed({ session, part: 'indexed' })
+      void takeOpenedFirstPrompt(session).catch((error: unknown) => report('did not read whether a session took its first message', error))
       void seeded.then(() => discover(session)).catch((error: unknown) => report('read the repository of a folder', error))
     }
   })
@@ -1992,6 +2012,7 @@ type MailRow = { id: number; session: string; from: string | null; fromTitle: st
 
 type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null; held: string | null; isForeground: number | null }
 
+type FirstPrompt = { text: string; sentAt: string; deliveredAt: string | null; failure: string | null }
 type SessionRow = { session: string; isTurnOpen: number; pausedWith: string | null; continuations: number; continuedAt: string | null; at: string; endedAt: string | null; endReason: EndReason | null; endedBy: string | null; endMessage: string | null; exitCode: number | null; exitSignal: string | null }
 
 const mailSchema = `create table mail (
@@ -2297,7 +2318,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-export function openMail(path: string, tasksFolder: string, records: SessionRecords): { readonly computer: Pick<SessionComputer, 'queue' | 'queuedAs' | 'amend' | 'startedBy' | 'keepStart' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'> & { postMails(post: string): readonly { readonly id: number; readonly session: string; readonly state: string; readonly at: string }[]; heldPosts(session: string, since: string): readonly string[]; hasMailWaiting(session: string, since: string): boolean } & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[]; agentsNewest(): readonly { readonly agent: string; readonly session: string; readonly at: number }[]; agentOfShort(short: string): string | undefined }; contextOfMail(id: number): MailContext | undefined; handedMails: CostSources['handedMails']; startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }; taskParents(): readonly (readonly [SessionId, SessionId])[]; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; keptFor(sessions: readonly SessionId[]): { readonly started: ReadonlyMap<SessionId, Pick<SessionData, 'parent' | 'startedBy' | 'openedBy'>>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
+export function openMail(path: string, tasksFolder: string, records: SessionRecords, onFirstPrompt: (session: SessionId) => void = () => undefined): { firstPrompt(session: SessionId): FirstPrompt | undefined; keepFirstPrompt(session: SessionId, text: string | undefined, isPersons: boolean): void; takeFirstPrompt(session: SessionId): void; readonly computer: Pick<SessionComputer, 'queue' | 'queuedAs' | 'amend' | 'startedBy' | 'keepStart' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'forgetParent' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'> & { postMails(post: string): readonly { readonly id: number; readonly session: string; readonly state: string; readonly at: string }[]; heldPosts(session: string, since: string): readonly string[]; hasMailWaiting(session: string, since: string): boolean } & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[]; agentsNewest(): readonly { readonly agent: string; readonly session: string; readonly at: number }[]; agentOfShort(short: string): string | undefined }; contextOfMail(id: number): MailContext | undefined; handedMails: CostSources['handedMails']; startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }; taskParents(): readonly (readonly [SessionId, SessionId])[]; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; keptFor(sessions: readonly SessionId[]): { readonly started: ReadonlyMap<SessionId, Pick<SessionData, 'parent' | 'startedBy' | 'openedBy'>>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; register(registered: Registered): boolean; registered(): readonly Registered[]; defineAgent(session: SessionId, agent: AgentDefinition): void; definedAgent(session: SessionId): AgentDefinition | undefined; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   let parsedRegistered: Registered[] | undefined
@@ -2440,6 +2461,24 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
     )
   }
   const isQueued = (mail: MailId) => db.query('select 1 from queue where id = ? and deliveredAt is null and failure is null').get(mail) !== null
+  const firstKey = (session: SessionId) => `start:${session}`
+  const firstPrompt = (session: SessionId): FirstPrompt | undefined => db.query<FirstPrompt, [string]>('select text, sentAt, deliveredAt, failure from queue where key = ?').get(firstKey(session)) ?? undefined
+  const keepFirstPrompt = (session: SessionId, text: string | undefined, isPersons: boolean) => {
+    db.query('update sessions set isKept = 0, endedAt = null, endReason = null, endedBy = null, endMessage = null, exitCode = null, exitSignal = null where session = ? and endReason is not null').run(session)
+    if (text === undefined || text.trim() === '') db.query('delete from queue where key = ? and failure is not null').run(firstKey(session))
+    else
+      db.query(`insert into queue (session, type, text, asUser, sentAt, stateAt, state, key) values (?1, ?2, ?3, ?4, ?5, ?5, 'sent', ?6) on conflict (key) where key is not null do update set text = excluded.text, asUser = excluded.asUser, sentAt = excluded.sentAt, stateAt = excluded.stateAt, state = 'sent', failure = null where failure is not null`)
+        .run(session, Prompt, text, isPersons ? 1 : 0, new Date().toISOString(), firstKey(session))
+    onFirstPrompt(session)
+  }
+  const takeFirstPrompt = (session: SessionId) => {
+    const { changes } = db.query("update queue set deliveredAt = ?1, state = 'taken', stateAt = ?1 where key = ?2 and deliveredAt is null and failure is null").run(new Date().toISOString(), firstKey(session))
+    if (changes > 0) onFirstPrompt(session)
+  }
+  const failFirstPrompt = (session: SessionId, failure: string) => {
+    const { changes } = db.query("update queue set failure = ?1, state = 'failed', stateAt = ?2 where key = ?3 and deliveredAt is null and failure is null").run(failure, new Date().toISOString(), firstKey(session))
+    if (changes > 0) onFirstPrompt(session)
+  }
   const isJoinable = (mail: MailId) => db.query('select 1 from queue where id = ? and deliveredAt is null and failure is null and handedAt is null').get(mail) !== null
   const render = (mail: MailId) => {
     const texts = db.query<{ wakeText: string }, [number]>('select wakeText from sessions where wake = ? and wakeText is not null order by taskAt, rowid').all(mail).map((row) => row.wakeText)
@@ -2497,6 +2536,9 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
     }
   }
   return {
+    firstPrompt,
+    keepFirstPrompt,
+    takeFirstPrompt,
     computer: {
       agentOf,
       joinAgent,
@@ -2572,18 +2614,22 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
       },
       pauseTask: async (child, pausedWith) => void db.query('update sessions set taskPausedWith = ? where session = ? and parent is not null').run(pausedWith, child),
       keepSession: async (session, at) => void db.query('insert into sessions (session, isTurnOpen, at) values (?, 0, ?) on conflict (session) do update set isKept = 1, at = excluded.at, endedAt = null, endReason = null, endedBy = null, endMessage = null, exitCode = null, exitSignal = null').run(session, at),
-      moveSession: async (session, change) =>
+      moveSession: async (session, change) => {
+        if (change.isTurnOpen === true) takeFirstPrompt(session)
         db.transaction(() => {
           const row = db.query<SessionRow, [string]>('select * from sessions where session = ? and isKept = 1').get(session)
           if (row === null) return
           db.query('update sessions set isTurnOpen = ?, pausedWith = ?, continuations = ?, continuedAt = ? where session = ?').run(change.isTurnOpen === undefined ? row.isTurnOpen : change.isTurnOpen ? 1 : 0, change.pausedWith === undefined ? row.pausedWith : change.pausedWith, change.continuations ?? row.continuations, change.continuedAt ?? row.continuedAt, session)
-        })(),
-      endSession: async (session, end) =>
-        void db
+        })()
+      },
+      endSession: async (session, end) => {
+        db
           .query(
             'insert into sessions (session, isTurnOpen, at, endedAt, endReason, endedBy, endMessage, exitCode, exitSignal) values (?, 0, ?, ?, ?, ?, ?, ?, ?) on conflict (session) do update set isKept = 1, endedAt = coalesce(endedAt, excluded.endedAt), endReason = coalesce(endReason, excluded.endReason), endedBy = coalesce(endedBy, excluded.endedBy), endMessage = coalesce(endMessage, excluded.endMessage), exitCode = coalesce(exitCode, excluded.exitCode), exitSignal = coalesce(exitSignal, excluded.exitSignal)',
           )
-          .run(session, end.at, end.at, end.reason, end.by ?? null, end.message ?? null, end.exitCode, end.signal),
+          .run(session, end.at, end.at, end.reason, end.by ?? null, end.message ?? null, end.exitCode, end.signal)
+        failFirstPrompt(session, end.message ?? `the session ended with ${end.reason} before it took this message`)
+      },
       keptSessions: async (session) => (session === undefined ? db.query<SessionRow, []>('select * from sessions where isKept = 1 order by rowid').all() : db.query<SessionRow, [string]>('select * from sessions where isKept = 1 and session = ?').all(session)).map(keptSessionOf),
       keepClaim: async ({ session, task, claim, leaseMs }) =>
         void db
@@ -2610,11 +2656,11 @@ export function openMail(path: string, tasksFolder: string, records: SessionReco
                 ? db.query<TaskRow, [string]>(`select ${taskSelect}, wakeDeliveredAt from (select sessions.rowid as owing, iif(count(queue.deliveredAt) = count(*), max(queue.deliveredAt), null) as wakeDeliveredAt from sessions join queue on queue.id = sessions.wake where parent is not null and wake is not null and taskStatus in ('answered', 'failed', 'stopped', 'ended') and parent = ? and queue.failure is null group by parent) join sessions on sessions.rowid = owing`).all(scope.of)
                 : db.query<TaskRow, []>(`select ${taskSelect} from sessions where parent is not null and device is not null and taskStatus != 'ended'`).all()
         ).map(keptTaskOf),
-      queued: async (session) => db.query<MailRow, [string]>('select * from queue where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
+      queued: async (session) => db.query<MailRow, [string]>("select * from queue where session = ? and deliveredAt is null and failure is null and (key is null or key not glob 'start:*') order by id").all(session).map(mailOf),
       postMails: (post: string) => db.query<{ id: number; session: string; state: string; stateAt: string | null }, [string]>('select id, session, state, stateAt from queue where post = ?').all(post).flatMap((row) => (row.stateAt === null ? [] : [{ id: row.id, session: row.session, state: row.state, at: row.stateAt }])),
       heldPosts: (session: string, since: string) => db.query<{ post: string }, [string, string]>("select distinct post from queue where session = ? and post is not null and state in ('queued', 'sent', 'held', 'starting', 'taken') and stateAt > ?").all(session, since).map((row) => row.post),
       hasMailWaiting: (session: string, since: string) => db.query<{ found: number }, [string, string]>("select 1 as found from queue where session = ? and deliveredAt is null and post is not null and state in ('queued', 'sent', 'held', 'starting') and stateAt > ? limit 1").get(session, since) !== null,
-      queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from queue where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),
+      queuedSessions: async () => db.query<{ session: string }, []>("select distinct session from queue where deliveredAt is null and failure is null and (key is null or key not glob 'start:*')").all().map((row) => SessionId.parse(row.session)),
       stated: async (id, { state, at, handedTo, tries, nextAt, alarmedAt, askedAt, heardAt, beforeMail, turnAt }) =>
         void db
           .query("update queue set history = iif(?2 is null, history, coalesce(history, '') || ?3 || ' ' || ?2 || ' ' || session || char(10)), state = coalesce(?2, state), stateAt = iif(?2 is null, stateAt, ?3), handedAt = iif(?2 = 'held', coalesce(handedAt, ?3), handedAt), handedTo = coalesce(?4, handedTo), tries = coalesce(?5, tries), nextAt = coalesce(?6, nextAt), alarmedAt = coalesce(?7, alarmedAt), askedAt = coalesce(askedAt, ?8), heardAt = coalesce(?9, heardAt), beforeMail = coalesce(?10, beforeMail), turnAt = coalesce(?11, turnAt) where id = ?1")

@@ -62,6 +62,7 @@
 - An agent can script sessions in TypeScript.
 - An agent on another computer of the person can read and drive the sessions here.
 - An app can keep a copy of a session, and bring it back.
+- An app can read the first prompt of a session that did not start, with the reason.
 - An app can keep its own facts on a session.
 
 ## The Board

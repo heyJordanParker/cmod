@@ -760,6 +760,7 @@ export type SessionComputer = {
   sessions(scope: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf, told: ToldAt): readonly SessionData[] | Promise<readonly SessionData[]>
   session(session: SessionId, registeredSession: RegisteredSessionOf, told: ToldAt, by?: string): SessionData | undefined | Promise<SessionData | undefined>
   launchedAt?(session: SessionId): number | undefined
+  unstarted?(session: SessionId): SessionData | undefined
   status(session: SessionId, told: ToldAt): Pick<SessionData, 'process' | 'waitingFor'> | Promise<Pick<SessionData, 'process' | 'waitingFor'>>
   asks(session: SessionId): Pick<NonNullable<SessionData['waitingFor']>, 'question' | 'choices'> | undefined
   readQuestion(session: SessionId): Promise<void>
@@ -2026,7 +2027,7 @@ export function routeSessions({
     try {
       return await startClaimed(task)
     } catch (error) {
-      if (isObject(task) && SessionId.is(task['id'])) await didNotStart(task['id'])
+      if (isObject(task) && SessionId.is(task['id']) && !isRefused(error)) await didNotStart(task['id'])
       throw error
     }
   }
@@ -2044,7 +2045,7 @@ export function routeSessions({
     } catch (error) {
       const current = held.get(session)
       const claim = current?.claim
-      if (current !== undefined && claim !== undefined) await settleWith(session, { ...current, claim }, () => askBoard('tasksFail', session, claim.task.id, proofOf(claim), `The session did not start: ${messageOf(error)}`)).catch(report)
+      if (current !== undefined && claim !== undefined && !isRefused(error)) await settleWith(session, { ...current, claim }, () => askBoard('tasksFail', session, claim.task.id, proofOf(claim), `The session did not start: ${messageOf(error)}`)).catch(report)
       throw error
     }
   }
@@ -2900,7 +2901,7 @@ export function routeSessions({
     const elsewhere = agentIdPattern.test(asked) ? await agentElsewhere(asked) : undefined
     if (elsewhere !== undefined) return elsewhere.session
     const session = resolvedSession(asked)
-    const found = await computer.session(session, registeredSession, toldAt(), 'listSessions')
+    const found = (await computer.session(session, registeredSession, toldAt(), 'listSessions')) ?? computer.unstarted?.(session)
     if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
     return viewOf(found)
   }

@@ -3179,6 +3179,34 @@ test('a session that ends without answering fails its task with the end reason, 
   expect(none).toEqual([])
 })
 
+test('a start that is refused, because the session started with another first message, fails no task and delays no mail of the running session', async () => {
+  const calls: unknown[][] = []
+  const watched = watchedMail()
+  let isRunning = false
+  const start = async (task: unknown) => {
+    if (isRunning) throw new RpcError(rpcCodes.refused, 'session worker started with another first message, so this one was not sent. session.send sends it.')
+    isRunning = true
+    return startsWorker(task)
+  }
+  const { serve, fetch, computer } = servedComputer({}, {}, {
+    board: boardOf(calls).board,
+    computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? workerRecord(true) : undefined), start } as never,
+  })
+  const { app, send } = appOn(fetch)
+  const asked = { title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', id: 'worker', task: 'task-1' }
+  await app.request(methodName(sessionsInterface, 'start'), [asked])
+  await send('worker', { type: 'note', text: 'The key rotated.' })
+
+  const refusal = await app.request(methodName(sessionsInterface, 'start'), [{ ...asked, prompt: 'Stop.' }]).catch((error: unknown) => (error as RpcError).message)
+  const mail = await computer.mail(SessionId.parse('worker'), {})
+
+  expect(refusal).toContain('started with another first message')
+  expect(calls.filter(([kind]) => kind === 'fail')).toEqual([])
+  expect(mail.map(({ tries }) => tries)).toEqual([undefined])
+  await app.close()
+  serve.close()
+})
+
 test('a claim another session released or lost is renewed no more, since Board no longer holds it for the session that started with the task', async () => {
   const calls: unknown[][] = []
   const { board, called } = boardOf(calls)

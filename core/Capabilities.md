@@ -10,6 +10,8 @@
 - A mod author can add a command, a tool, permission rules, a schedule, and a program.
 - A mod author can read, search, and follow every session.
 - A mod author can start a session, wait for one, and end one.
+- A mod author can send a message or start a session again after a lost answer, and it happens once.
+- A mod author can read the first prompt of a session that did not start, with the reason.
 - A mod author can keep a list of sessions current.
 - A mod author can keep something moving for as long as a person can see it.
 - A mod author can reach the agent behind a session, whichever session it runs in now.

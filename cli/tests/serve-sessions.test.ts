@@ -1,18 +1,20 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { copyFile, mkdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
 import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
 import { DeviceId, SessionId } from '@cmodjs/core/src/ids.js'
+import type { Mail } from '@cmodjs/core/src/mod.js'
+import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { cmodBinary } from './cmod-binary.js'
 import { cmod, cmodWith, serveChanges, startCmod, startCmodWith, environment, spawned, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
 import { coreSource } from './interfaces-kit.js'
-import { clients, programPids, programServedHome, runningProgram, project, servedFiles, servedHome, closeClients } from './serving.js'
+import { clients, connected, programPids, programServedHome, runningProgram, project, projectFolder, servedFiles, servedHome, closeClients } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 
@@ -47,6 +49,154 @@ test('a message sent again with its id after cmod serve was killed is one messag
 
   expect(again).toEqual(sent)
   expect(mail).toHaveLength(1)
+})
+
+const programExitsAtOnce = `printf ',"reason":"exited","exit_code":1,"signal":null' > "$HOME/hc-finished-t9"\n`
+
+const promptedStart = async (effect = '') => {
+  const id = SessionId.parse('7d8e9f00-0000-4000-8000-000000000013')
+  const home = await servedFiles(await temporaryHome())
+  await writeFiles(home, { 'hc-run-effect': effect })
+  await writeFiles(home, { '.claude.json': JSON.stringify({ projects: { [realpathSync(project(home))]: { hasTrustDialogAccepted: true } } }) })
+  const launched = () => (existsSync(join(home, 'hc-args')) ? readFileSync(join(home, 'hc-args'), 'utf8').split('\n') : [])
+  const startsIn = async () => {
+    const serving = await servedHome({}, home)
+    const start = (asked: object = {}) => serving.client.request('cmod/Sessions.start', [{ id, cwd: project(home), title: 'Fix the login', prompt: 'Why does it loop?', model: 'haiku', ...asked }]) as Promise<SessionData>
+    const read = () => serving.client.request('cmod/Sessions.session', [id]) as Promise<SessionData>
+    const mail = async () => ((await serving.client.request('cmod/Sessions.read', [id, 'mail'])) as readonly Mail[]).map(({ text, state, failure }) => ({ text, state, failure }))
+    const failed = async () => {
+      const changed = await serving.mailChanges(id)
+      while ((await mail())[0]?.state !== 'failed') await changed()
+    }
+    const launches = async () => {
+      const changed = await serveChanges(home).listen('cmod/Sessions', { session: id, part: 'running' })
+      while (launched().length === 0) await changed()
+    }
+    return { ...serving, start, read, mail, failed, launches }
+  }
+  return { id, startsIn, launched, ...(await startsIn()) }
+}
+
+test('a start whose program exits at once stays readable, with why, and its first message failed with the prompt', async () => {
+  const { start, read, mail, failed, stop } = await promptedStart(programExitsAtOnce)
+
+  await start()
+  await failed()
+  const session = await read()
+  const kept = await mail()
+  stop()
+
+  expect([session.title, session.cwd.endsWith('work/app'), session.isRunning, session.end?.reason]).toEqual(['Fix the login', true, false, 'lost'])
+  expect(session.end?.message).toContain('did not start')
+  expect(kept).toEqual([{ text: 'Why does it loop?', state: 'failed', failure: session.end?.message }])
+})
+
+test('a start whose program is gone when cmod serve is back fails its first message with why', async () => {
+  const first = await promptedStart()
+  await first.start()
+  await first.launches()
+  first.stop('SIGKILL')
+  await first.exited
+  await writeFiles(first.home, { 'hc-finished-t9': ',"reason":"exited","exit_code":1,"signal":null' })
+
+  const next = await first.startsIn()
+  await next.failed()
+  const session = await next.read()
+  const kept = await next.mail()
+  next.stop()
+
+  expect(kept).toEqual([{ text: 'Why does it loop?', state: 'failed', failure: session.end?.message }])
+})
+
+test('a failed start sent again with another prompt and model starts with them, and its first message holds them', async () => {
+  const { id, home, start, read, mail, launched, failed, launches, stop } = await promptedStart(programExitsAtOnce)
+  await start()
+  await failed()
+  await rm(join(home, 'hc-args'))
+  await rm(join(home, 'hc-finished-t9'))
+  await writeFiles(home, { 'hc-run-effect': '' })
+
+  const again = await start({ prompt: 'Try SQL instead.', model: 'opus' })
+  await launches()
+  const session = await read()
+  const kept = await mail()
+  stop()
+
+  expect([again.id, session.end]).toEqual([id, undefined])
+  expect([launched().includes('Try SQL instead.'), launched().includes('opus'), launched().includes('Why does it loop?')]).toEqual([true, true, false])
+  expect(kept).toEqual([{ text: 'Try SQL instead.', state: 'sent', failure: undefined }])
+})
+
+test('a failed start sent again with no prompt starts with none, and shows nothing of the failed one', async () => {
+  const { home, start, read, mail, failed, launches, stop } = await promptedStart(programExitsAtOnce)
+  await start()
+  await failed()
+  await rm(join(home, 'hc-args'))
+  await rm(join(home, 'hc-finished-t9'))
+  await writeFiles(home, { 'hc-run-effect': '' })
+
+  await start({ prompt: undefined })
+  await launches()
+  const session = await read()
+  const kept = await mail()
+  stop()
+
+  expect([session.end, kept]).toEqual([undefined, []])
+})
+
+test('a start sent again while the session starts is that session, and one with another prompt is refused', async () => {
+  const { id, start, mail, launched, launches, stop } = await promptedStart()
+
+  const first = await start()
+  await launches()
+  const again = await start()
+  const bare = await start({ prompt: undefined })
+  const other = await start({ prompt: 'Try SQL instead.' }).catch((error: unknown) => error)
+  const kept = await mail()
+  stop()
+
+  expect([first.id, again.id, bare.id]).toEqual([id, id, id])
+  expect(String(other)).toContain(`session ${id} started with another first message, so this one was not sent. session.send sends it.`)
+  expect(launched().filter((arg) => arg === 'Why does it loop?')).toHaveLength(1)
+  expect(launched()).not.toContain('Try SQL instead.')
+  expect(kept).toEqual([{ text: 'Why does it loop?', state: 'sent', failure: undefined }])
+})
+
+test('of two starts of one id sent at once with two prompts, one starts the session and the other is refused', async () => {
+  const { id, start, mail, launched, launches, stop } = await promptedStart()
+
+  const answers = await Promise.allSettled([start(), start({ prompt: 'Try SQL instead.' })])
+  await launches()
+  const kept = await mail()
+  stop()
+
+  expect(answers.map((each) => (each.status === 'rejected' ? (each.reason as Error).message.replace(/^.*?session/, 'session') : 'started')).toSorted()).toEqual([`session ${id} started with another first message, so this one was not sent. session.send sends it.`, 'started'])
+  expect(launched().filter((arg) => arg === 'Why does it loop?' || arg === 'Try SQL instead.')).toEqual<string[]>(kept.map(({ text }) => text))
+})
+
+test('the first message is taken once the cmod plugin of the session reports its first turn, and is not sent to it', async () => {
+  const { id, home, start, mail, stop } = await promptedStart()
+  await start()
+  const sent: unknown[] = []
+  const plugin = connected(home, async (method, params) => void (method === '$/act' && sent.push(params)))
+
+  await plugin.request('$/registerSession', { session: id, project: project(home), cwd: project(home) })
+  await plugin.request('$/status', { session: id, status: 'busy' })
+  const kept = await mail()
+  stop()
+
+  expect(kept).toEqual([{ text: 'Why does it loop?', state: 'taken', failure: undefined }])
+  expect(JSON.stringify(sent)).not.toContain('Why does it loop?')
+})
+
+test('the first message of a session with no cmod plugin is taken once the index hears its first turn', async () => {
+  const { id, home, start, mail, mailChanges, stop } = await promptedStart()
+  await start()
+  const changed = await mailChanges(id)
+
+  await writeFiles(home, { [`${projectFolder(home)}/${id}.jsonl`]: `${JSON.stringify({ type: 'user', uuid: `${id}-u`, sessionId: id, timestamp: new Date().toISOString(), cwd: project(home), message: { role: 'user', content: 'Why does it loop?' } })}\n` })
+  while ((await mail())[0]?.state !== 'taken') await changed()
+  stop()
 })
 
 test('cmod serve starts a session again by itself after its program crashed, and leaves one the person quit asleep', async () => {
@@ -175,11 +325,12 @@ test.concurrent('a model chosen before a session is restarted with no conversati
 })
 
 test('a session that crashed before its first answer starts again with its prompt and settings, and one the person quit is answered for no longer', async () => {
-  const { home, end, read, startedWith, argumentsOfRuns, stop, endPrograms } = await startedSession()
+  const { id, home, act, end, read, startedWith, argumentsOfRuns, stop, endPrograms } = await startedSession()
 
   await end(',"reason":"exited","exit_code":1,"signal":null')
   await until(() => programPids(home).length === 2)
   const startedAgainWith = argumentsOfRuns()
+  await act('open', id)
   await rm(join(home, 'hc-removed'), { force: true })
   await end(',"reason":"exited","exit_code":0,"signal":null')
   await until(() => existsSync(join(home, 'hc-removed')))
