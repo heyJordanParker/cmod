@@ -353,6 +353,23 @@ test('a rewritten transcript is read again beside the rows it had, so a read bet
   })
 })
 
+test('a transcript rewritten in the middle of its first read leaves no row of the pass the read left', async () => {
+  const home = await temporaryHome()
+  const project = await writeLongHistory(home)
+  await withHistory(
+    home,
+    async (history) => {
+      readSession(history, s1, Date.now())
+      await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines(conversation(project)) })
+      while (!readSession(history, s1, Date.now()).isDone) continue
+
+      const saved = storedIds(join(home, '.local/share'), 's1')
+      expect([saved.includes('u1'), saved.includes('f0'), new Set(saved).size === saved.length]).toEqual([true, false, true])
+    },
+    { isInMemory: false },
+  )
+})
+
 test('the cost of a finished session holds each request once at its final count, also when the last row holds the final count and when a reply makes no message', async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')

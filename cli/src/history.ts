@@ -468,6 +468,10 @@ function applyPage(history: History, session: SessionId, page: ChangePage, revis
     const isRebuilding = before.is_rebuilding === 1 || page.isRestart
     const generation = before.built + (isRebuilding ? 1 : 0)
     if (isRebuilding && before.is_rebuilding === 0) catalog.query('update sessions set is_rebuilding = 1 where id = ?').run(session)
+    if (page.isRestart && before.is_rebuilding === 1) {
+      for (const week of sessionWeeks(catalog, session)) writes.forget(week, session, `m.built = ${generation}`)
+      for (const table of ['turns', 'contexts', 'tasks']) catalog.query(`delete from ${table} where session = ? and built = ?`).run(session, generation)
+    }
     let seq = before.seq
     let startedAt = ''
     let lastAt = ''
