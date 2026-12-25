@@ -2,40 +2,23 @@
 
 ## Request
 
-Jordan, on 25 December, to the Proposal that put the question in the thread of the work:
+Jordan, on 25 December, to the two Proposals before this:
 
 > No. THis is absurd. Why is cmod f*cking orchestrating.
 
-cmod no longer posts, tags, or closes anything on the Board.
-
-> Two completely different things are getting mixed up here.
-
-Decision 0012 keeps them apart: running agents, and the Board.
-
 > Subagent orchestration & pauses & whatnot should reach their orchestrator. That very likely doesn't need or use the board.
-
-The question goes to the agent that started the session, as a message in its conversation.
 
 > T3 code was the precedent for how we run subagents & subagents need to directly notify & talk to their parent as they go idle or need stuff.
 
-This copies T3 Code's `DelegatedTaskQuestionReactor`. Going idle already reaches the starter today, with the last reply.
+> The BOARD is used proactively from agents. It's not an automatic info dump.
 
-> The BOARD is used proactively from agents. It's not an automatic info dump. Agents who need ME, specifically to answer a question, post on the board.  Agents post their updates to the board. Agents work on teh board like a HUMAN TEAM would work on the board.
+> I do not say yes to f*cking permissions. The permission system should be off & I shouldn't be bothering with permissions.
 
-Both posts cmod writes by itself go: the question, and the task about a message that reached nobody.
+> but yeah, we don't want that dependency; it's stupid.
+
+The question goes to the agent that started the session, as T3 Code's `DelegatedTaskQuestionReactor` sends it. Going idle already reaches the starter, with the last reply. cmod's own posts on the Board go, and no question waits for him, a permission included.
 
 ## Related requests
-
-On 25 December, about the first question cmod asked him:
-
-> Why the f*ck is f*cking CMOD handlin this and not the f*cking agent's ORCHESTRATOR???
-
-On 24 December, about such questions:
-
-> One, most of the time those are bullshit.
-> Two, those need to be on the board.
-
-His later words say who puts one there: the agent that needs him.
 
 On 23 December, about cmod's tasks for undelivered messages:
 
@@ -83,16 +66,15 @@ Jordan gives up the channel `questions` and cmod's tasks about undelivered messa
 Task 83c100ac (cmod builder 2) [waiting]:
 It is stopped at a question, and goes on once that is answered:
 
-Bash command
-touch /tmp/ask/made.txt
-Do you want to proceed?
-1. Yes
-2. No
+Allow external CLAUDE.md file imports?
+/srv/shared/rules.md
+1. Yes, allow external imports
+2. No, disable external imports
 
 Answer with cmod sessions answer 83c100ac <number>, or with your own words, which decline it.
 ```
 
-2. It runs `cmod sessions answer 83c100ac 2`, or `cmod sessions answer 83c100ac "Write the path out instead."` The builder goes on.
+2. It runs `cmod sessions answer 83c100ac 1`, or `cmod sessions answer 83c100ac "Copy the rules into the project instead."` The builder goes on.
 3. When only Jordan can say, the orchestrator posts its own question in its thread, as for any other work, and then answers the builder.
 
 No `UX.md` changes.
@@ -119,14 +101,14 @@ a person's message reaches no session for an hour
 - **The fault today:** one part of cmod tells the starter and forbids it to act, and another asks the person. Running agents belongs to the starter, and the Board to whoever writes there.
 - **`answer` reads the screen again** before it presses, as today. With no question there, it presses nothing and says so.
 - **A number is the one on the screen,** so the first choice is 1.
-- **The command prints the question it answered,** with the choice, so the agent sees what it said yes or no to.
+- **The command prints the question it answered,** with the choice, so the agent sees what it answered.
 - **Words decline the question,** and reach the builder as a message from the agent that wrote them, as `cmod sessions send` signs one.
 - **On another computer:** the message and `answer` already cross to the device that runs the session.
-- **Who may allow what** is not cmod's, by decision 0002, so the message says how to answer and never who may. The roles say that a permission waits for a person. So an orchestrator declines one, or asks Jordan and then says yes.
+- **A permission question** is Claude Code's own, and by decision 0013 the adapter settles it, so it reaches neither the starter nor a person. Until the adapter does, the starter answers one with this command, as any other question.
 - **The message waits on nothing new:** it leaves with the change to `waiting`, as today. The sweep that ran each minute goes.
 - **The Log's failure** names the message, its writer, and its reader. `cmod sessions read mail` shows it as undelivered, as today.
 
-1. **One Precedent?** Yes, T3 Code's delegated tasks. A blocked task wakes its parent, which reads the question and answers it with one call. T3 Code's message also says when the parent may answer. cmod leaves that line out, because the roles hold it.
+1. **One Precedent?** Yes, T3 Code's delegated tasks. A blocked task wakes its parent, which reads the question and answers it with one call. T3 Code's message also says when the parent may answer. cmod leaves that line out, because the starter answers every question.
 2. **Do the Modules' Precedents still hold?** Yes. The Board stays Slack, where people write the posts. A session stays a systemd unit.
 3. **First principles:** the open question, held once in the session's record, and who started the session, held once too.
 4. **Does today's code support it?** Yes. The message, the choices, and `answer` are there, and the rest is deleted.
@@ -135,6 +117,8 @@ a person's message reaches no session for an hour
 ### Decision
 
 [0012](/Users/jordan/Developer/cmod/docs/architecture/decisions/0012-cmod-posts-nothing-on-the-board-by-itself.md), already on `main`: cmod posts nothing on the Board by itself.
+
+[0013](/Users/jordan/Developer/cmod/docs/architecture/decisions/0013-claude-codes-permissions-are-off.md): Claude Code's permissions are off, and no permission question reaches a person.
 
 ## The cmod program, `cli`
 
@@ -169,6 +153,9 @@ a person's message reaches no session for an hour
   - A person can start a session from another one's conversation.
   - A person can have every agent of a session run on the profile that session runs on.
   - A person can set once, in a role, what every agent with that role does.
+  - A person can give an agent several roles, and it gets what each of them sets. (not built)
+  - A person can change in an agent's own file what its roles set. (not built)
+  - A person can see which value in a role or an agent file has the wrong type. (not built)
   - A person can see which roles and agents a session in a folder runs with.
   - A person can send a session a message.
   - A person can send a message that enters its session once, also when the session restarts, crashes, or ends. (not built)
@@ -340,12 +327,13 @@ With the fake Harness, which holds a session at a question:
 
 On a build of it, in a home of its own:
 
-- a session starts another, which stops at a permission question. The starter gets the question, answers with the command, and the other goes on
+- a session starts another, which stops at a question. The starter gets the question, answers with the command, and the other goes on
 - the Board of that home holds no thread that cmod wrote
 
 After the release, the channel `questions` is gone.
 
 ## Revisions
 
+- 3: no permission waits for a person, by decision 0013, and the example is a question that is no permission.
 - 2: the message no longer says who may answer, which revision 1 wrote into cmod against decision 0002.
 - 1: replaces the design that put the question in the thread of the work, which Jordan refused.
