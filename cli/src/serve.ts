@@ -172,7 +172,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     const cwd = records.rootOf(session) || (found === undefined ? '' : sessionRootOf(found)) || project || process.cwd()
     const checkouts = await checkoutsOf(found)
     const started = unwrittenStart(session, found)
-    if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...chosenFor(session, found), ...(started === undefined ? {} : { unwritten: startedAs(started) }), ...(owner === undefined ? {} : { owner }), ...(mail.computer.isBranch(session) ? { isBranch: true } : {}) }, pidSettled, withAgent), started))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
+    if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...chosenFor(session, found), ...(started === undefined ? {} : { unwritten: startedAs(started) }), ...(owner === undefined ? {} : { owner }), ...(mail.computer.isBranch(session) ? { isBranch: true } : {}) }, pidSettled, withAgent, report), started))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
     return { session }
   }
 
@@ -696,7 +696,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
           ...(started === undefined ? {} : { unwritten: startedAs(started) }),
           ...(mail.computer.isBranch(session) ? { isBranch: true } : {}),
           ...(prompt === undefined ? {} : { prompt }),
-        }, pidSettled, withAgent)
+        }, pidSettled, withAgent, report)
         const carried = carriedLabels.get(session)
         carriedLabels.delete(session)
         if (terminal !== undefined && carried !== undefined) await labelTerminal(terminal, carried)

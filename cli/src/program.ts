@@ -202,7 +202,11 @@ export async function installDevelopmentProgram(plugin: Plugin, session: string)
 export async function removeDevelopment(session: string): Promise<void> {
   const store = storeFolder(process.env)
   await rm(developmentPath(store, session), { force: true })
-  await rm(dirname(dirname(developmentProgramPath(store, session, 'program'))), { recursive: true, force: true })
+  await rm(developmentFolder(session), { recursive: true, force: true })
+}
+
+export function developmentFolder(session: string): string {
+  return dirname(dirname(developmentProgramPath(storeFolder(process.env), session, 'program')))
 }
 
 async function storeBuild(program: Program, target: string, progress: Progress, environment: Readonly<Record<string, string | undefined>>): Promise<{ target: string; isChanged: boolean }> {

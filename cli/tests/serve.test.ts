@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync, watch } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, watch, writeFileSync } from 'node:fs'
 import { appendFile, copyFile, mkdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
@@ -305,10 +305,12 @@ test.concurrent('cmod serve answers the cmod/SessionStore and cmod/Session names
   expect(listener).toBe('cmod/Session tells only Change, because a mod hears only the session it runs in.')
 })
 
-test.concurrent('cmod serve tears down a mod that only a --plugin-dir session set up once that session has ended, and keeps one a running development session loaded, one set up with no development session, and one Claude Code also lists in another scope', async () => {
+test.concurrent('cmod serve deletes the program of a --plugin-dir session that ended over 10 minutes after its last start, keeping its development/<session>.json, tears down a mod that only such a session set up once it has ended, and keeps one a running development session loaded, one set up with no development session, and one Claude Code also lists in another scope', async () => {
   const home = await servedFiles(await temporaryHome())
   const store = join(home, '.local/share/cmod')
   const ended = 'a1b2c3d4-0000-4000-8000-000000000001'
+  const starting = 'a1b2c3d4-0000-4000-8000-000000000003'
+  const development = join(store, 'development')
   const record = (name: string, session: string) => JSON.stringify({ name, version: '0.1.0', root: join(home, 'dev', name), installedAt: '2026-12-19T10:00:00.000Z', scriptsSha256: '', uninstall: null, program: null, keys: {}, permissions: [], grantedOnUpdate: [], installedBy: { session, pid: 1 } })
   await writeFiles(home, {
     'bin/claude': backgroundClaude.replace('  *) exit 1 ;;', `  plugin) echo '${JSON.stringify([{ id: 'listed@market', version: '0.1.0', scope: 'user', enabled: true, installPath: join(home, 'dev', 'listed') }])}' ;;\n  *) exit 1 ;;`),
@@ -322,13 +324,70 @@ test.concurrent('cmod serve tears down a mod that only a --plugin-dir session se
     'dev/listed/.claude-plugin/plugin.json': JSON.stringify({ name: 'listed', version: '0.1.0' }),
     'dev/running/.keep': '',
     'dev/plain/.keep': '',
+    [`.local/share/cmod/development/${starting}.json`]: JSON.stringify({ pluginDirs: [join(home, 'dev', 'plain')] }),
+    ...Object.fromEntries([ended, 'older', starting].map((session) => [`.local/share/cmod/development/${session}/programs/hello`, 'built'])),
   })
+  const longAgo = new Date(Date.now() - 11 * 60_000)
+  for (const session of [ended, 'older']) utimesSync(join(development, `${session}.json`), longAgo, longAgo)
   const { stop } = await servedHome({}, home)
 
   for (let waited = 0; existsSync(join(store, 'records/tried.json')) && waited < 5000; waited += 50) await Bun.sleep(50)
   stop()
 
   expect([existsSync(join(store, 'records/tried.json')), existsSync(join(store, 'records/listed.json')), existsSync(join(store, 'records/running.json')), existsSync(join(store, 'records/plain.json'))]).toEqual([false, true, true, true])
+  expect([ended, 'older', starting].map((session) => [existsSync(join(development, `${session}.json`)), existsSync(join(development, session, 'programs/hello'))])).toEqual([[true, false], [true, true], [true, true]])
+})
+
+const developedMod = {
+  'dev-mod/.claude-plugin/plugin.json': JSON.stringify({ name: 'dev-mod', version: '0.1.0' }),
+  'dev-mod/package.json': JSON.stringify({ name: 'dev-mod' }),
+  'dev-mod/cli/package.json': JSON.stringify({ name: 'hello', version: '0.1.0', bin: { hello: 'hello.sh' }, cmod: { build: `mkdir -p out && printf '#!/bin/sh\\necho developed\\n' > out/hello-${process.platform}-${process.arch} && chmod +x out/hello-${process.platform}-${process.arch}`, output: 'out' } }),
+}
+
+async function endedDevelopmentHome(folder: string): Promise<string> {
+  const home = await servedFiles(await temporaryHome())
+  await writeFiles(home, { ...developedMod, '.local/share/cmod/development/ended.json': JSON.stringify({ pluginDirs: [join(home, folder)] }) })
+  return home
+}
+
+async function wokenByMessage(home: string): Promise<void> {
+  const { act, mailChanges, stop } = await servedHome({}, home)
+  const nextMailChange = await mailChanges('ended')
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  stop()
+}
+
+test.concurrent('an ended --plugin-dir session whose program is gone builds it again from its folder when it opens', async () => {
+  const home = await endedDevelopmentHome('dev-mod')
+
+  await wokenByMessage(home)
+
+  expect(readFileSync(join(home, '.local/share/cmod/development/ended/programs/hello'), 'utf8')).toBe('#!/bin/sh\necho developed\n')
+  expect(woken(home).claude).toContain(join(home, 'dev-mod'))
+})
+
+test.concurrent('an ended --plugin-dir session opened again with its program still there builds nothing, and writes its development/<session>.json again, so the program stays while it starts', async () => {
+  const home = await endedDevelopmentHome('dev-mod')
+  const written = join(home, '.local/share/cmod/development/ended.json')
+  await writeFiles(home, { '.local/share/cmod/development/ended/programs/hello': 'kept' })
+  const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000)
+  utimesSync(written, fiveMinutesAgo, fiveMinutesAgo)
+
+  await wokenByMessage(home)
+
+  expect(readFileSync(join(home, '.local/share/cmod/development/ended/programs/hello'), 'utf8')).toBe('kept')
+  expect(Date.now() - statSync(written).mtimeMs).toBeLessThan(60_000)
+})
+
+test.concurrent('an ended --plugin-dir session whose folder is gone still opens, and the Log names the folder it built no program from', async () => {
+  const home = await endedDevelopmentHome('gone-mod')
+
+  await wokenByMessage(home)
+
+  expect(woken(home).claude).toContain('--resume')
+  expect((await cmod(home, 'log')).stdout).toContain(`could not build the program of ${join(home, 'gone-mod')}`)
 })
 
 test.concurrent('cmod serve labels each supervised runner terminal with its session once at its start, and leaves a labeled one and a plain one alone', async () => {
