@@ -367,15 +367,33 @@ test("a task assigned before another computer's record of the session came wakes
   expect((JSON.parse(listed.stdout) as { readonly tasks: readonly { readonly id: string }[] }).tasks.map(({ id }) => id)).toEqual([first, second])
 })
 
+const madeAWrongAgent = (home: string, session: string): void => {
+  const mail = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  mail.query("insert into agents (id, createdAt) values ('ag_aaaaaaaaaaaa', '2026-12-01T00:00:00.000Z')").run()
+  mail.query("insert into agent_sessions (session, agent, at) values (?, 'ag_aaaaaaaaaaaa', '2026-12-01T00:00:00.000Z')").run(session)
+  mail.close()
+}
+
+test('a tag by the short id of a session on another computer names its agent, not one this computer made for it before', async () => {
+  const { devbox, mac, copyRecords, namedThere } = await twoComputers()
+  const session = uuid()
+  await toldSession(devbox.home, session)
+  const actor = await namedThere(session)
+  madeAWrongAgent(mac.home, session)
+  await copyRecords()
+
+  const posted = await cmodWith(mac.home, fakeOnly, 'board', 'post', 'how-we-work', `hello @${session.slice(0, 8)}`, '--json')
+  const read = await cmodWith(mac.home, fakeOnly, 'board', 'read', (JSON.parse(posted.stdout) as { id: string }).id, '--json')
+
+  expect((JSON.parse(read.stdout) as { message: { text: string } }).message.text).toBe(`hello @[${actor}]`)
+})
+
 test("the record of a session on another computer corrects the agent this computer made for it before", async () => {
   const { devbox, mac, copyRecords, namedThere, assignsHere, assigneeHere } = await twoComputers()
   const session = uuid()
   const there = await toldSession(devbox.home, session)
   const actor = await namedThere(session)
-  const mail = new Database(join(mac.home, '.local/share/cmod/mail.sqlite'))
-  mail.query("insert into agents (id, createdAt) values ('ag_aaaaaaaaaaaa', '2026-12-01T00:00:00.000Z')").run()
-  mail.query("insert into agent_sessions (session, agent, at) values (?, 'ag_aaaaaaaaaaaa', '2026-12-01T00:00:00.000Z')").run(session)
-  mail.close()
+  madeAWrongAgent(mac.home, session)
   await copyRecords()
 
   const task = await assignsHere(session)
