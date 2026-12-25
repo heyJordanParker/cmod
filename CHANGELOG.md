@@ -14,8 +14,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `cmod sessions release` answers at once and releases each session on its own, so an idle session no longer waits behind a busy one that owes its release, and neither does a move to a new model.
 - A version pinned with `cmod install <mod>@<version>` stays pinned, where `cmod serve` removed the pin as soon as it was set.
-- A session draws its conversation far fewer times while its mods start, so a reopened one takes its first message sooner. A mod that draws nothing there stops redrawing it once it is released on this `@cmodjs/core`.
 - A session whose cmod plugin stopped takes its waiting messages after its next tool call, instead of only once its turn ends.
+
+## [35.3.1] - 2026-12-25
+
+### Fixed
+
+- A session draws its conversation far fewer times while its mods start, so a reopened one takes its first message sooner. A mod that draws nothing there stops redrawing it once it is released on this `@cmodjs/core`.
 
 ## [35.3.0] - 2026-12-25
 
