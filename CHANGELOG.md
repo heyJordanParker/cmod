@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [35.3.1] - 2026-12-25
+
+### Fixed
+
+- A session draws its conversation far fewer times while its mods start, so a reopened one takes its first message sooner. A mod that draws nothing there stops redrawing it once it is released on this `@cmodjs/core`.
+
 ## [35.3.0] - 2026-12-25
 
 ### Added
