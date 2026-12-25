@@ -21,8 +21,5 @@
   "files": ["cli/bin/cmod", "cli/package.json", "hooks", "rules", "setup", "skills", "src", "types/index.d.ts"],
   "dependencies": {
     "@cmodjs/core": "^20.20.1"
-  },
-  "devDependencies": {
-    "@cmodjs/core-35.4.0": "npm:@cmodjs/core@35.4.0"
   }
 }
