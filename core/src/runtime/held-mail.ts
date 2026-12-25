@@ -81,7 +81,7 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
     let carry = new Uint8Array()
     while (end > floor) {
       const start = Math.max(floor, end - chunkBytes)
-      const chunk = Uint8Array.from(atob((await claude.fs.read(path, { as: 'bytes', offset: start, length: end - start })).base64), (char) => char.charCodeAt(0))
+      const chunk = Uint8Array.fromBase64((await claude.fs.read(path, { as: 'bytes', offset: start, length: end - start })).base64)
       const bytes = new Uint8Array(chunk.length + carry.length)
       bytes.set(chunk)
       bytes.set(carry, chunk.length)
