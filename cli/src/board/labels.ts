@@ -1,7 +1,7 @@
 import { threadLabel } from '@cmodjs/core/src/references.js'
 import type { BoardEvent, BoardLabels } from '@cmodjs/core/src/mod.js'
 import type { Directory } from './directory.js'
-import { sessionOfActor } from './identity.js'
+import { person, sessionOfActor } from './identity.js'
 import type { Log } from './record.js'
 import type { Author } from './views.js'
 
@@ -37,7 +37,7 @@ export function labelsOf(sources: readonly LabelSource[], alias: (id: string) =>
     }
   }
   Object.assign(labels.agents, directory.agents)
-  for (const [actor, name] of agents) labels.agents[agentKeyOf(actor)] = name
+  for (const [actor, name] of agents) if (agentKeyOf(actor) !== person) labels.agents[agentKeyOf(actor)] = name
   for (const [session, agent] of sessions) {
     const name = labels.agents[agent]
     if (name !== undefined) labels.agents[session] = name
@@ -53,9 +53,10 @@ export function changesOf(event: BoardEvent): LabelChange[] {
     case 'message.edited':
     case 'message.deleted': {
       if (message === undefined) return []
-      const agent = { kind: 'agent' as const, id: agentKeyOf(message.by.actor), label: message.author.name }
-      if (message.re === null) return [{ kind: 'thread', id: message.id, label: message.deleted ? null : threadLabel(message.text) }, { kind: 'channel', id: message.channel, label: message.channel }, agent]
-      return [...(!message.id.startsWith(message.re) && event.type !== 'message.edited' ? [{ kind: 'message' as const, id: message.id, label: message.deleted ? null : message.re }] : []), agent]
+      const key = agentKeyOf(message.by.actor)
+      const agent = key === person ? [] : [{ kind: 'agent' as const, id: key, label: message.author.name }]
+      if (message.re === null) return [{ kind: 'thread', id: message.id, label: message.deleted ? null : threadLabel(message.text) }, { kind: 'channel', id: message.channel, label: message.channel }, ...agent]
+      return [...(!message.id.startsWith(message.re) && event.type !== 'message.edited' ? [{ kind: 'message' as const, id: message.id, label: message.deleted ? null : message.re }] : []), ...agent]
     }
     case 'channel.created':
       return typeof payload['channel'] === 'string' ? [{ kind: 'channel', id: payload['channel'], label: payload['channel'] }] : []

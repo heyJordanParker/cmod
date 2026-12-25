@@ -25,10 +25,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod sessions read state` and the start of a session id work through cmod serve, with no copy of the conversation read in the command itself.
 - `cmod serve` runs the adapter of each mod whose record names a harness, and no program it finds by the name `cmod-claude-code`. A `cmod sessions start` and a `cmod task start` with no `--harness` use the one harness a computer has, and ask for `--harness` when it has several. `CMOD_HARNESSES` is gone.
 - Changing a session's title, model, effort, agent, or metadata, and deleting a session, go through the adapter.
+- The Board stores a new post's references with `@`, also one typed with `#`: `@th_…`, `@channel:…`, `@project:…`, and `@time:…`. `references` still reads the `#` form of older posts, and the cmod plugin's reply rules teach the `@` form.
 
 ### Removed
 
 - **Breaking:** `cmod sessions read ... --transcripts <folder>`. `--exports <file>...` reads the same copied conversations.
+- **Breaking:** `board.labels().agents` holds no `person` key. `board.labels().people` holds the person, and a `label.changed` event of kind `agent` no longer names the person.
 
 ## [35.3.1] - 2026-12-25
 
