@@ -22,7 +22,12 @@ A plugin of a few lines shows the rule. The times are from the end of the turn t
 - A `$.http.stream` left open: 0.1 s.
 - No open call: 0.0 s.
 
-On cmod 35.4.0, nine runs took 15.7 to 60 s. With only the poll moved to `$.http.stream`, 14 of 18 runs took under 3 s, and the longest took 10.0 s. The four slower ones have a second cause that is not known yet.
+On cmod 35.4.0, nine runs took 15.7 to 60 s. With only the poll moved to `$.http.stream`, 14 of 18 runs took under 3 s, and the longest took 10.0 s. The four slower ones have the second cause.
+
+**The second cause is the Log.** The cmod plugin lists the whole Log folder when a session starts, also when nobody looks at the Log. It holds 17,259 files on Jordan's Mac, and Claude Code waits for that `$.fs.list` at the end too. In 9 of 10 traced slow runs the list was still open at the end of the turn, for 7 to 24 s. In the tenth the session was reading a file it had just listed.
+
+- With the Log not read, on a copy of 35.4.0 with the poll moved: 10 runs took 0.7 to 2.3 s.
+- With it read, in turn with those: 1.9 to 17.4 s.
 
 ## Why
 
@@ -39,6 +44,8 @@ Every `claude -p` with cmod on waits, unless a message for the session happens t
 ## Solution
 
 The poll goes through `$.http.stream`, which Claude Code does not wait for. Every other request to `cmod serve` stays a `$.http.fetch`, because it is short and Claude Code should wait for it.
+
+A session reads the Log only while its Settings are on screen, as it already reads the preferences and each mod's views.
 
 ## User's perspective
 
@@ -61,6 +68,7 @@ core/src
 └── runtime/conversations.ts   ~ call: a GET reads $.http.stream to its end,
                                  with the poll's signal and time limit
 cli/src/script.ts              + stream, for a script's connection
+src/settings.ts                ~ reload: the Log is read once Settings show
 ```
 
 - **What the poll answers is the same.** The pieces are joined and then parsed, and a character never spans two pieces.
@@ -68,7 +76,9 @@ cli/src/script.ts              + stream, for a script's connection
 - **Closing the connection now cancels the poll,** because `$.http.stream` takes a `signal`.
 - **A failed stream loses the link as a failed fetch does,** and the session connects again.
 - **`cmod serve` does not change.** It sees the same request.
-- **Load:** one request open for each session, as today.
+- **Load:** one request open for each session, as today, and no list of 17,000 files at each session's start.
+- **Opening Settings reads the Log then,** and shows its rows once they are read, as the preferences do. Until then the section is empty, and never says that no mod has failed. A failure while Settings are closed is still written to its file and still shows its notice.
+- **How many files the Log keeps** is not changed here. That belongs to the Log's own work.
 
 1. **One Precedent?** Yes, a Kubernetes watch: a client holds one streaming response open, and closes it when it leaves.
 2. **Do the Modules' Precedents still hold?** Yes.
@@ -230,7 +240,8 @@ Designs: [messages-in-order](/Users/jordan/Developer/cmod/docs/designs/messages-
 2. `http.stream` in `ModSession`, `register.ts`, the test kit's Claude Code, and `script.ts`.
 3. The poll reads the stream.
 4. The 20 runs, on a build of it.
-5. When a run still takes over 3 s, find what it waits for, starting from Claude Code's own debug log of that run.
+5. The Log is read once Settings show.
+6. The 20 runs again.
 
 ## Verification
 
@@ -241,6 +252,12 @@ Designs: [messages-in-order](/Users/jordan/Developer/cmod/docs/designs/messages-
 - Closing the connection cancels the open poll. Red today.
 - A stream that fails makes the session connect again.
 
+`tests/mod.test.ts` passes, with these tests:
+
+- A session starts with no Settings on screen: the Log folder is not listed. Red today.
+- Settings open: the Log shows its failures, and says nothing of them until they are read.
+- A mod fails while Settings are closed: the failure is in its file, and stands in the Log once Settings open.
+
 Then 20 runs of `claude -p` with only cmod on, each timed from its answer to its exit.
 
 ## Done when
@@ -250,4 +267,5 @@ Then 20 runs of `claude -p` with only cmod on, each timed from its answer to its
 
 ## Revisions
 
+- 2: the Log is the second cause, and a session reads it only when Settings show.
 - 1: the first.
