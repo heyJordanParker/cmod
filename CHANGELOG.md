@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [35.3.0] - 2026-12-25
+
 ### Added
 
 - `cmod/Sessions` `answer` answers the question a session waits at, with one of its choices or with words, and `waitingFor.choices` lists the choices. A harness reads the question from the screen with the new `cmod/Harness` `question`, and a session that asks before its first turn is `waiting`.
