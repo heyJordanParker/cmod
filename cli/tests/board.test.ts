@@ -9,6 +9,7 @@ import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEve
 import { aliasOfRoot } from '../src/board/aliases.js'
 import { claimFile } from '../src/board/claims.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
+import { deviceKeyOf } from '../src/board/ids.js'
 import { runInShell, sessionShells } from '../src/board/schedules.js'
 import { openStore, type Database, type Store } from '../src/database.js'
 import { boardDatabase, createStream, deviceOfKey } from '../src/board/stream.js'
@@ -122,7 +123,7 @@ type Board = {
   deleteChannel(as: string | null, path: string): Promise<{ ok: true }>
 }
 
-async function boardOn(options: { readonly deviceName?: string; readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly compact?: () => void; readonly watched?: (database: Database) => Database; readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
+async function boardOn(options: { readonly sources?: BoardOptions['sources']; readonly deviceName?: string; readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly compact?: () => void; readonly watched?: (database: Database) => Database; readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
   const store = options.store ?? (await mkdtemp(join(tmpdir(), 'cmod-board-')))
   if (options.store === undefined) folders.push(store)
   const clock = options.clock ?? fakeClock()
@@ -151,6 +152,7 @@ async function boardOn(options: { readonly deviceName?: string; readonly reposit
     },
     ...(options.run === undefined ? {} : { run: options.run }),
     ...(options.peers === undefined ? {} : { peers: options.peers }),
+    ...(options.sources === undefined ? {} : { sources: options.sources }),
     ...(options.changed === undefined ? {} : { changed: options.changed }),
     ...(options.told === undefined ? {} : { told: options.told }),
     ...(options.ask === undefined ? {} : { ask: options.ask }),
@@ -1378,6 +1380,84 @@ test("a claim renews itself while its holder's session works, and lapses once it
   expect(whileWorking).toEqual(['task_claimed', 'task_claimed'])
   expect(await board.tasksClaim(lead, task.id)).toMatchObject({ task: { id: task.id } })
   expect(await board.tasksClaim(lead, made.task.id)).toMatchObject({ task: { id: made.task.id } })
+})
+
+async function claimedOnAnotherComputer() {
+  const mac = await boardOn()
+  const done = await mac.board.tasksCreate(lead, 'work', { text: 'fix CVE-123', for: worker })
+  const open = await mac.board.tasksCreate(lead, 'work', { text: 'migrate the schema', for: worker })
+  const claim = (await mac.board.tasksClaim(worker, done.task.id, { lease: 30 })) as BoardClaim
+  await mac.board.tasksClaim(worker, open.task.id, { lease: 30 })
+  const halfway = new Set(mac.database.changes().map(({ document }) => document.id))
+  await mac.board.tasksComplete(worker, done.task.id, { epoch: claim.epoch, token: claim.token }, 'shipped')
+  const reached = [mac.database]
+  const sources = async () => reached.map((database) => ({ info: async () => database.info(), changes: async (options: { since: number; prefix: string }) => database.changes(options) }))
+  const join = (store?: string) => boardOn({ clock: fakeClock(Date.parse('2026-12-12T09:00:00Z')), device: devboxDevice, sources, ...(store === undefined ? {} : { store }) })
+  const pull = async (into: Awaited<ReturnType<typeof join>>, only?: (id: string) => boolean) => {
+    replicate(mac.database, into.database, only)
+    await settled()
+    await into.clock.advance(10 * 60_000)
+  }
+  const written = (on: Awaited<ReturnType<typeof join>>) =>
+    on.database
+      .changes({ prefix: 'e/' })
+      .filter(({ document }) => deviceOfKey(document.id) === deviceKeyOf(devboxDevice))
+      .map(({ document }) => document.body as { type: string; payload: { id: string } })
+      .map(({ type, payload }) => [type, payload.id])
+  const freedOnce = [['task.expired', open.task.id], ['task.ready', open.task.id]]
+  return { mac, halfway, reached, join, pull, written, freedOnce }
+}
+
+test("a computer that joins writes nothing and wakes nobody for another computer's lapsed claim until its copy of the Board holds what that computer holds, and then frees the claim still open once", async () => {
+  const { halfway, join, pull, written, freedOnce } = await claimedOnAnotherComputer()
+  const joined = await join()
+
+  await pull(joined, (id) => halfway.has(id))
+  const beforeWhole = [written(joined), joined.wakes.length]
+  await pull(joined)
+
+  expect(beforeWhole).toEqual([[], 0])
+  expect(written(joined)).toEqual(freedOnce)
+})
+
+test('a computer that starts with a half-pulled Board on its disk writes nothing and wakes nobody until the pull is whole', async () => {
+  const { mac, halfway, join: joinOn, pull, written, freedOnce } = await claimedOnAnotherComputer()
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-'))
+  folders.push(store)
+  const onDisk = openStore(join(store, 'cmod.sqlite'))
+  replicate(mac.database, onDisk.create({ name: boardDatabase, isReplicated: true }), (id) => halfway.has(id))
+  onDisk.close()
+
+  const started = await joinOn(store)
+  await started.clock.advance(10 * 60_000)
+  const beforeWhole = [written(started), started.wakes.length]
+  await pull(started)
+
+  expect(beforeWhole).toEqual([[], 0])
+  expect(written(started)).toEqual(freedOnce)
+})
+
+test("a computer that reaches no other computer frees no other computer's claim", async () => {
+  const { reached, join, pull, written } = await claimedOnAnotherComputer()
+  const joined = await join()
+  reached.length = 0
+
+  await pull(joined)
+
+  expect(written(joined)).toEqual([])
+})
+
+test('a computer with no other computer to pull from still frees its own lapsed claim after a restart', async () => {
+  const sources = async () => []
+  const { board, store } = await boardOn({ sources })
+  const task = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123', for: worker })
+  await board.tasksClaim(worker, task.task.id, { lease: 30 })
+  const clock = fakeClock(Date.parse('2026-12-12T09:00:00Z'))
+  const restarted = await boardOn({ clock, store, sources })
+
+  await clock.advance(10 * 60_000)
+
+  expect(restarted.database.changes({ prefix: 'e/' }).map(({ document }) => (document.body as { type: string }).type).slice(-2)).toEqual(['task.expired', 'task.ready'])
 })
 
 test('the claim of a session that is open and stopped working lapses, and its assignee hears that the task is ready', async () => {

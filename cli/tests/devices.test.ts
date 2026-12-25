@@ -221,6 +221,27 @@ test("any other error a connect() program's cmod/Sessions method throws ends the
   expect(failed).toBe('offline cannot reach s2')
 })
 
+test("a computer frees a linked computer's lapsed claim once cmod serve reads that it holds what that computer holds", async () => {
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
+  await listsDevices(mac, devbox)
+  const person = { CLAUDE_CODE_SESSION_ID: '' }
+  const from = connect(devbox.address).client
+  const to = connect(mac.address).client
+  const made = JSON.parse((await cmodWith(devbox.home, person, 'board', 'tasks', 'create', 'dev', 'fix the login', '--json')).stdout) as { readonly task: { readonly id: string } }
+  expect((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '99999999-8888-4777-8666-555555555555' }, 'board', 'tasks', 'claim', made.task.id, '--lease', '1h')).stderr).toBe('')
+  const nextExpiry = await serveChanges(mac.home).listen('cmod/Board', { type: 'task.expired' }, 'Event')
+  const changes = await from.request<readonly { readonly document: Document }[]>('cmod/Database.changes', ['board', { since: 0 }])
+  const lapsed = changes.map(({ document }) => {
+    const body = document.body as { readonly type?: string; readonly payload?: object }
+    return body.type === 'task.claimed' ? { ...document, body: { ...body, payload: { ...body.payload, until: '2020-01-01T00:00:00.000Z' } } } : document
+  })
+
+  await to.request('cmod/Database.bulkDocs', ['board', lapsed])
+
+  expect(await nextExpiry()).toMatchObject({ type: 'task.expired', payload: { id: made.task.id } })
+})
+
 test("a replicator that copies the board database through each cmod serve's cmod/Database brings one device's threads, replies, and references to the other", async () => {
   const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')

@@ -20,6 +20,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A person's own rules folder is no longer told as a mod whose rules no longer apply.
 - A program of cmod whose parent ended as it started no longer stays running for good.
 - A read of a whole long session no longer holds up other reads of sessions until it ends, takes far less memory, and prints the first messages at once.
+- A computer that joins no longer tells agents that old finished tasks are ready again.
 
 ### Removed
 
