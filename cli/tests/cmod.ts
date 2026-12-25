@@ -9,7 +9,7 @@ import { beforeMethod, listenMethod, methodName, onMethod, type Heard } from '@c
 import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { ifMissing, listFiles, readText, writeAtomically } from '../src/files.js'
 import { capture, type Captured, type RunOptions } from '../src/process.js'
-import { cmodBinary } from './cmod-binary.js'
+import { cmodBinary, fakeAdapter } from './cmod-binary.js'
 import { fakePrograms } from './fake-programs.js'
 
 export const spawningTestLimitMs = 60_000
@@ -128,7 +128,7 @@ async function removeTemporary(folder: string): Promise<void> {
 }
 
 
-export const claudeCodeProgram = `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dir, 'claude-code', 'main.ts')}" "$@"\n`
+export const claudeCodeProgram = `#!/bin/sh\nexec "${process.execPath}" "${fakeAdapter}" "$@"\n`
 
 const cleansUpEndedRun = `cat > /dev/null
 while running=$(ps axeww -o pid=,command=); pids=$(printf '%s\\n' "$running" | grep -F -f "$1" | awk '{ print $1 }'); [ -n "$pids" ]; do
