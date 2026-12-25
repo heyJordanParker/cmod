@@ -14,7 +14,7 @@ A role's file takes every field an agent's file takes, `model`, `effort`, `color
 
 > ie. role 1 defines field 1 as test, role 2 defines files 1 as test 2, agent gets both
 
-Two roles that set different fields: the agent has both. Two roles that set the same field: the agent has both values when the field is a list.
+As he typed it, one role says `field: test` and the other `field: test 2`, and the agent gets `[test, test 2]`. Two different fields reach it both, as today. Only a field declared to hold one value, such as `model`, can't hold both.
 
 > fields should have types.
 
@@ -38,7 +38,7 @@ Jordan sets how agents behave once, in a role, and gives an agent several roles.
 - A role sets `model`: its agents get none.
 - A field has a wrong value, such as `history: 12`: the mod gets 12.
 
-No role file on his computers sets such a field yet, because it does not work.
+One case he has today: in parkerlabs, the role `context-engineer` sets `model: opus`, `effort: high`, and `color: purple`. Its agent has the role and sets none of them, and `cmod roles --json` prints null for all three. So that agent does not run on the model he wrote.
 
 ### Cause
 
@@ -66,9 +66,9 @@ Every field has a type, and the type says how several roles' values join. The ag
 
 | Type | Two roles set it | The agent sets it too |
 | --- | --- | --- |
-| a list | every value, in the order of the roles, each once | the agent's list alone |
+| a list, or a field with no declared type | every value, in the order of the roles, each once | the agent's value alone |
 | a map | joined key by key, each key by these rules | the agent's keys replace theirs |
-| text, a number, true or false | the later role's value, and `cmod roles` names both files | the agent's value, and no error |
+| declared as text, a number, or true or false | the later role's value, and `cmod roles` names both files | the agent's value, and no error |
 
 A field declared as a list also takes one value: `keep: 30d` reads as a list of one.
 
@@ -76,7 +76,7 @@ A field declared as a list also takes one value: `keep: 30d` reads as a list of 
 
 A person sets `model: opus` once in the role `orchestrator`. An agent with that role runs on it, and one line in its own file changes it.
 
-They give up nothing. Every file they have today reads the same, because no two roles of one agent set the same field.
+One agent he has changes: `context-engineer` in parkerlabs starts to run on `opus` at `high` effort, with a purple badge, as its role already says. No other agent on his Mac changes, because no other role file sets such a field.
 
 ## UX
 
@@ -104,9 +104,9 @@ package.json, each mod  ┘    + check each value against its field's type
 
 - **The fault today:** a value joins only where a mod reads its settings, so every other reader of an agent sees its own file alone. The join moves to where the agent is read, and there is one.
 - **A field's types** are JSON Schema's, as `agentSettings` declares them already: `string`, `number`, `boolean`, `array`, and `object`, with `enum`. cmod's own fields get theirs beside them: `model`, `effort`, and `color` are text, and `tools` is a list.
-- **A value of the wrong type** is left out and named. The agent runs without it.
-- **A field no mod declares** joins by the type of its value, as it is written.
-- **`description` and `color` of a role** still describe the role where roles are shown. An agent without its own gets them like any field, and the two are never reported as a conflict, because each role has one.
+- **A value of the wrong type** reaches the mod as it is written, as today, and is named with its file. A mod decides what an unknown value means. anyhost reads one as `forever`, so a typing mistake deletes no session from the backup.
+- **A field no mod declares** can hold several values, so two roles' texts become a list, and nothing is lost. Two maps join by key. From one role it stays as it is written.
+- **`description` and `color` of a role** still describe the role where roles are shown. An agent without its own gets the later role's, and the two are never reported as a conflict, because each role has one.
 - **`permissions`** join as today. Every role's `deny` and `ask` holds, and an agent's file has no such field.
 - **A role holds no `roles`.** Nobody asked for a role of a role.
 - **Load:** the join runs once for each read of the files, as the check of roles does today.
@@ -311,7 +311,7 @@ No command changes. `cmod roles --help` says how roles join, and that a role tak
 
 ## Overlaps
 
-- anyhost decides that the longest of two roles' `keep` holds. It declares `keep` as a list, gets both values, and picks. An agent's own line leaves it one.
+- anyhost decides that the longest of two roles' `keep` holds. It declares `keep` as a list, gets both values, and picks. An agent's own line leaves it one. `keep: 30` or `backup: forever` reaches it as written, and it reads both as `forever`.
 - The format of all project files is a design of its own, and takes these rules.
 
 ## Plan
@@ -330,15 +330,17 @@ No command changes. `cmod roles --help` says how roles join, and that a role tak
 - Two maps join by key, and the agent changes one key.
 - A role's `model: sonnet` is its agent's model, and the agent's own `opus` wins.
 - Two roles with a different `effort`: the later one, and one error that names both. With one in the agent's file there is no error.
-- `history: 12`: left out, and named with its file and the allowed values.
+- `field: test` and `field: test 2`, which no mod declares: the agent has both, in that order.
+- `history: 12`: the mod gets 12, and `cmod roles` names the file and the allowed values.
 - One value for a list field reads as a list of one.
 
 ## Done when
 
 - Those tests pass on GitHub.
 - In a scratch project, `cmod roles --json` prints an agent with both roles' values, and names a wrong type with its file.
-- `cmod roles --json` in every project prints the same agents as before.
+- `cmod roles --json` in every project prints the same agents as before, but for `context-engineer` in parkerlabs, which has `opus`, `high`, and `purple`.
 
 ## Revisions
 
+- 2: a field with no declared type keeps both texts, as in his example. A wrong value reaches its mod, where revision 1 dropped it. The one agent that changes is named.
 - 1: the first.
