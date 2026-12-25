@@ -15,6 +15,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A person's own rules folder is no longer told as a mod whose rules no longer apply.
 - A program of cmod whose parent ended as it started no longer stays running for good.
 
+### Removed
+
+- cmod's rules for replies no longer tell an agent to write icons into its text.
+
 ## [35.2.0] - 2026-12-24
 
 ### Added

@@ -89,7 +89,7 @@ A prompt the mod delivers with `sessions.current.send({ type: Prompt, text })` d
 { "cmod": { "icon": "check", "color": "cyan" } }
 ```
 
-`icon` names one of the icons an `<icon>` tag takes in a reply, such as `check`, `bolt`, or `rocket`, drawn with the terminal's Nerd Font or as its plain symbol. `color` is a color a `Badge` takes. A mod that declares neither draws its name in a plain badge.
+`icon` names an icon, such as `check`, `bolt`, or `rocket`, drawn with the terminal's Nerd Font or as its plain symbol. `color` is a color a `Badge` takes. A mod that declares neither draws its name in a plain badge.
 
 ## Release notes
 
