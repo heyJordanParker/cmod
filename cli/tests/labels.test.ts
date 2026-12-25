@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
+import { titleOf } from '@cmodjs/core/src/references.js'
 import { labelsOf } from '../src/board/labels.js'
 import { emptyLog, type Message } from '../src/board/record.js'
 
 const by = { actor: 'person+ag_one', principal: 'person', profile: 'ag_one' }
-const message = (id: string, re: string | null, text: string, deleted = false) => ({ id, re, text, deleted, channel: 'dev', by }) as unknown as Message
+const message = (id: string, re: string | null, text: string, deleted = false) => ({ id, re, title: titleOf(text), deleted, channel: 'dev', by }) as unknown as Message
 
 const aliased = (id: string) => (id === '6649fe37-7f8' ? 'th_aaaa' : id.startsWith('6649fe37-') ? `th_aaaa-${id.slice(9)}` : id)
 
