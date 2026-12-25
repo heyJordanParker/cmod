@@ -20,7 +20,7 @@ export function byOf(as: string | null): By {
   return { actor: `${person}+${as}`, principal: person, profile: as }
 }
 
-const reads: readonly string[] = ['thread', 'threads', 'channels', 'poll', 'tasksList', 'inboxItems', 'inboxSettings', 'labels', 'schedules', 'attachment', 'download', 'artifacts', 'artifactRead', 'artifactVersions']
+const reads: readonly string[] = ['thread', 'threads', 'channels', 'poll', 'tasksList', 'inboxItems', 'inboxSettings', 'labels', 'schedules', 'attachment', 'download', 'artifacts', 'artifactRead', 'artifactVersions', 'artifactAnswers']
 
 const unsaid = () => refuse('unsaid_caller', 400, 'Say who does this: name the account, and for a person the act, as {"account":"person","by":"press"}')
 

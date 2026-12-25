@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { artifactViewportHeight } from '@cmodjs/core/src/artifact-height.js'
-import { artifactColors, artifactHeightScript, artifactPage, artifactStoreLimit, artifactText, type ArtifactTheme } from '@cmodjs/core/src/artifacts.js'
+import { artifactColors, artifactHeightScript, artifactPage, artifactStoreLimit, artifactText, optionsOf, type ArtifactTheme } from '@cmodjs/core/src/artifacts.js'
+import { timeLabel } from '@cmodjs/core/src/references.js'
 import type { Artifact, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { commandAccount, capture } from '../process.js'
 import { withScript } from '../script.js'
 
-export const summary = "Publish a page or a Markdown document as an artifact, read its versions, and see a page before it is published."
+export const summary = "Publish a page, a Markdown document, or a file of options as an artifact, read its versions and answers, and see a page before it is published."
 
 export const help = `Usage: cmod artifacts <command> [arguments] [--json]
 
@@ -23,12 +24,17 @@ ${summary}
   publish <file> [--to <id>] [--from <n>] [--title <text>]
                                            a new artifact, or version n+1 of <id>. --from <n> refuses the publish
                                            when <id> is already past version n
-  read <id> [--version <n>]                the page's text, the newest version or version n
+  read <id> [--version <n>]                the page's text, the newest version or version n, and each answer given
   list                                     every artifact, newest first
   delete <id>                              as its author or the person
 
-A file is .html or .md. Place an artifact in a post or a reply with ![title](artifact:<id>) on a line of its own.
-A page is drawn in the app's colors as var(--name), and the page may call artifact.reply(text) to fill the message box.
+A file is .html, .md, or .json. Place an artifact in a post or a reply with ![title](artifact:<id>) on a line of its own.
+A .json file holds options to choose from, which each app draws itself:
+  {"questions": [{"question": "Which chart should we draw?", "header": "Chart", "multiSelect": false,
+    "options": [{"label": "The flow", "description": "Left to right", "preview": "Markdown, as in a post"}]}]}
+Each question needs its text, a short header, and options with a label. The rest is optional.
+A page is drawn in the app's colors as var(--name), and the page may call artifact.reply(text) to answer you, which the app sends.
+An answer reaches the agent whose post placed the artifact, as a <board-event> artifact.answered.
 A page keeps what a person enters with localStorage, up to ${artifactStoreLimit.toLocaleString('en-US')} characters.
 The colors: ${artifactColors.join(', ')}.`
 
@@ -81,7 +87,7 @@ export async function withPictures(html: string, folder: string): Promise<string
 }
 
 export async function fileOf(path: string | undefined) {
-  if (path === undefined) throw new Error('cmod artifacts takes the path of an .html or .md file.')
+  if (path === undefined) throw new Error('cmod artifacts takes the path of an .html, .md, or .json file.')
   const bytes = await readFile(path)
   const isHtml = /\.html?$/i.test(path)
   const found = isHtml ? artifactViewportHeight(bytes.toString('utf8')) : undefined
@@ -131,7 +137,9 @@ export async function run(argv: string[]): Promise<number> {
         if (first === undefined) throw new Error('cmod artifacts read takes the id of an artifact.')
         const version = count(values.version, 'version')
         const read = (await board.artifactRead(as, first, version === undefined ? {} : { version }))
-        out(read, read.text)
+        const answers = (await board.artifactAnswers(as, first))
+        const answered = answers.map((each) => `\n\nanswered  version ${each.version} · ${each.by.name} · ${timeLabel(each.createdAt)} · ${'post' in each.on ? `on #${each.on.post}` : `in session ${each.on.session}`}\n${each.text}`)
+        out({ ...read, answers }, `${read.text}${answered.join('')}`)
         return 0
       }
       case 'list': {
@@ -158,7 +166,11 @@ type Preview = { readonly picture: string | null; readonly height: number | null
 async function preview(file: { readonly data: Uint8Array; readonly name: string }, width: number, scale: number, appearance: 'light' | 'dark'): Promise<Preview> {
   const source = Buffer.from(file.data).toString('utf8')
   if (/\.(?:md|markdown)$/i.test(file.name)) return { picture: null, height: null, errors: [], text: `${file.name} is Markdown: a client draws its text, so it has no picture. ${artifactText('text/markdown', source).length} characters.` }
-  if (!/\.html?$/i.test(file.name)) throw new Error(`${file.name} is not an .html or .md file.`)
+  if (/\.json$/i.test(file.name)) {
+    optionsOf(source)
+    return { picture: null, height: null, errors: [], text: `${file.name} is a file of options: a client draws its questions, so it has no picture.` }
+  }
+  if (!/\.html?$/i.test(file.name)) throw new Error(`${file.name} is not an .html, .md, or .json file.`)
   const agentBrowser = Bun.which('agent-browser', { PATH: process.env['PATH'] ?? '' })
   if (agentBrowser === null) throw new Error('cmod artifacts preview needs agent-browser, and finds none on PATH. Install it with npm install -g agent-browser, then agent-browser install.')
   const folder = await mkdtemp(join(tmpdir(), 'cmod-artifact-'))

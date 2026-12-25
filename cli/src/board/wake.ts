@@ -1,7 +1,7 @@
 import { isClosed } from './blockers.js'
 import { namedAccountOf, sessionOfActor } from './identity.js'
 import type { Arrival } from './inbox.js'
-import { rootOf, type BoardEntry, type Log, type TextOf, type ThreadEntry } from './record.js'
+import { isThreadEntry, rootOf, type AnsweredEntry, type BoardEntry, type Log, type TextOf, type ThreadEntry } from './record.js'
 import { eventView, messageView, titlesIn, type Author, type Titles } from './views.js'
 
 export type Wake = { readonly session: string; readonly text: string; readonly post?: string; readonly key?: string; readonly byPerson?: true }
@@ -10,19 +10,21 @@ type Telling = { readonly authorOf: (actor: string) => Author; readonly cursorOf
 
 const resumes = new Set(['mention', 'review', 'task'])
 
-export function wakeOf(log: Log, entry: ThreadEntry, session: string, { authorOf, cursorOf, titleOf, textOf }: Telling): Wake | undefined {
-  const message = log.messages.get(entry.payload.id)
-  if (message === undefined) return undefined
-  const event = eventView(entry, cursorOf(entry), messageView(message, textOf(message), authorOf, titleOf ?? titlesIn(() => [log])), authorOf)
+export function wakeOf(log: Log, entry: ThreadEntry | AnsweredEntry, session: string, { authorOf, cursorOf, titleOf, textOf }: Telling): Wake | undefined {
+  const post = 'id' in entry.payload ? entry.payload.id : undefined
+  const message = post === undefined ? undefined : log.messages.get(post)
+  if (post !== undefined && message === undefined) return undefined
+  const event = eventView(entry, cursorOf(entry), message === undefined ? undefined : messageView(message, textOf(message), authorOf, titleOf ?? titlesIn(() => [log])), authorOf)
   const byPerson = 'by' in entry.payload && entry.payload.by.profile === null
-  return { session, text: `<board-event>${JSON.stringify(event)}</board-event>`, post: entry.payload.id, key: cursorOf(entry), ...(byPerson ? { byPerson } : {}) }
+  return { session, text: `<board-event>${JSON.stringify(event)}</board-event>`, ...(post === undefined ? {} : { post }), key: cursorOf(entry), ...(byPerson ? { byPerson } : {}) }
 }
 
-export function wakesOf(log: Log, entries: readonly ThreadEntry[], arrivals: readonly Arrival[], isRunning: (session: string) => boolean, telling: Telling): Wake[] {
+export function wakesOf(log: Log, written: readonly BoardEntry[], arrivals: readonly Arrival[], isRunning: (session: string) => boolean, telling: Telling): Wake[] {
+  const entries = written.filter(isThreadEntry)
   const woken = new Set<string>()
   const wakes: Wake[] = []
-  const wake = (entry: ThreadEntry, session: string) => {
-    const key = `${entry.payload.id}\n${telling.agentOf(session)}`
+  const wake = (entry: ThreadEntry | AnsweredEntry, session: string) => {
+    const key = `${entry.type === 'artifact.answered' ? entry.payload.answer.id : entry.payload.id}\n${telling.agentOf(session)}`
     const made = woken.has(key) ? undefined : wakeOf(log, entry, session, telling)
     if (made === undefined) return
     woken.add(key)
@@ -38,6 +40,13 @@ export function wakesOf(log: Log, entries: readonly ThreadEntry[], arrivals: rea
     const poster = entry.payload.by.profile
     if (session === undefined || (poster !== null && telling.agentOf(poster) === telling.agentOf(session) && entry.payload.schedule === undefined)) continue
     wake(entry, session)
+  }
+  for (const entry of written) {
+    if (entry.type !== 'artifact.answered') continue
+    const root = 'session' in entry.payload ? undefined : rootOf(log, entry.payload.id)
+    const askers = 'session' in entry.payload ? [entry.payload.session] : [sessionOfActor(log.messages.get(entry.payload.id)?.by.actor ?? ''), root !== undefined && !isClosed(root) ? root.labels['wake'] : undefined]
+    const answerer = entry.payload.by.profile
+    for (const session of askers) if (session !== undefined && (answerer === null || telling.agentOf(answerer) !== telling.agentOf(session))) wake(entry, session)
   }
   for (const { actor, entry, reasons, isAsked } of arrivals) {
     const session = sessionOfActor(actor)

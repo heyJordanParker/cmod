@@ -4,7 +4,7 @@ import { cutTitle, fallbackOf, references, titleOf, type FoundReference } from '
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { keyOf, viewOf } from './blockers.js'
 import { person } from './identity.js'
-import type { BoardEntry, Log, Message } from './record.js'
+import type { Answered, BoardEntry, Log, Message } from './record.js'
 
 export type PlacedArtifact = { readonly id: string; readonly title: string; readonly type: ArtifactType; readonly version: number }
 
@@ -92,6 +92,8 @@ function placedArtifacts(text: string, authorOf: AuthorOf): { readonly artifacts
   return found.length === 0 ? {} : { artifacts: found }
 }
 
+export const answerView = (answered: Omit<Answered, 'seq'>, authorOf: AuthorOf) => ({ id: answered.id, artifact: answered.artifact, version: answered.version, text: answered.text, on: { ...answered.on }, by: authorOf(answered.by.actor), createdAt: answered.createdAt })
+
 export function messageView(message: Message, text: string, authorOf: AuthorOf, titles: Titles): BoardMessage {
   return {
     id: message.id,
@@ -115,6 +117,7 @@ export function messageView(message: Message, text: string, authorOf: AuthorOf, 
     references: referencesOf(text, authorOf, titles),
     title: titles(message.re ?? message.id) ?? titleOf(text),
     ...placedArtifacts(text, authorOf),
+    ...(message.answers === undefined ? {} : { answers: message.answers.map((answered) => answerView(answered, authorOf)) }),
     ...(message.schedule === undefined ? {} : { schedule: { ...message.schedule } }),
     ...(message.closed === undefined || message.deleted ? {} : { closed: { ...message.closed } }),
     ...(message.task === undefined || message.deleted ? {} : { task: { ...message.task, blockedBy: message.task.blockedBy.map((blocker) => viewOf(blocker, authorOf)), needs: message.task.blockedBy.flatMap((blocker) => (blocker.kind === 'thread' ? [blocker.thread] : [])), claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, closed: message.task.closed ?? null, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
@@ -124,11 +127,12 @@ export function messageView(message: Message, text: string, authorOf: AuthorOf, 
 export function eventView(entry: BoardEntry, cursor: string, message: BoardMessage | undefined, authorOf: (actor: string) => Author): BoardEvent {
   const payload = Object.fromEntries(Object.entries(entry.payload).filter(([key]) => key !== 'token' && !(entry.type === 'artifact.published' && (key === 'text' || key === 'file' || key === 'on'))))
   const by = 'by' in entry.payload ? entry.payload.by : undefined
+  const answered = entry.type === 'artifact.answered' ? { answer: answerView({ ...entry.payload.answer, on: 'session' in entry.payload ? { session: entry.payload.session } : { post: entry.payload.id }, by: entry.payload.by, createdAt: entry.at }, authorOf) } : {}
   return {
     cursor,
     type: entry.type,
     createdAt: entry.at,
-    payload,
+    payload: { ...payload, ...answered },
     ...(message === undefined ? {} : { message }),
     actor: by === undefined ? boardActor : { id: by.actor, ...authorOf(by.actor) },
   }
@@ -173,6 +177,7 @@ export const taskFields: readonly string[] = Object.keys({
   references: true,
   title: true,
   artifacts: true,
+  answers: true,
   schedule: true,
   task: true,
   closed: true,

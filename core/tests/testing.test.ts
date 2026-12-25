@@ -598,6 +598,42 @@ test('artifacts.publish and get().read reach the Board as the session, and a per
   expect(text).toBe('<p>hi</p>')
 })
 
+test("a person's answer from an artifact reaches the Board as theirs, and the mod reads each answer and hears a new one", async () => {
+  const calls: unknown[] = []
+  const heard: unknown[] = []
+  let isHeard: () => void = () => undefined
+  const told = new Promise<void>((resolve) => void (isHeard = resolve))
+  const given = { id: 'first', version: 1, text: '- Picked: The machine', items: { 'pick 0 1': '1' }, on: { post: 'th_abcdefghijkl' } }
+  const by = { kind: 'person', handle: 'ada', name: 'Ada', avatar: null }
+  const answer = { id: 'first', artifact: 'ar_abcdefghijkl', version: 1, text: '- Picked: The machine', on: { post: 'th_abcdefghijkl' }, by, createdAt: '2026-12-25T12:00:00.000Z' }
+  const answering = defineMod({
+    name: 'demo',
+    setup(mod) {
+      artifacts.onAnswer((each) => (heard.push(each), isHeard()))
+      void mod.views.add({ id: 'answer', title: 'Answer', render: () => Button({ label: 'Submit', onPress: async () => void (await artifacts.get('ar_abcdefghijkl').answer(given)) }) }).open()
+    },
+  })
+  const methods = {
+    artifactAnswer: (as: unknown, id: unknown, input: unknown) => (calls.push([as, id, input]), { ...answer, items: given.items } as never),
+    artifactAnswers: (as: unknown, id: unknown) => (calls.push([as, id]), [{ ...answer, items: given.items }] as never),
+  }
+  const tested = testMod(answering, { providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods }] })
+  await tested.start()
+  await tested.settle()
+
+  await tested.shown.view.press('Submit')
+  const read = await artifacts.get('ar_abcdefghijkl').answers()
+  tested.providers[0].tell('Event', { cursor: '1', type: 'artifact.answered', createdAt: answer.createdAt, payload: { id: 'th_abcdefghijkl', thread: 'th_abcdefghijkl', answer }, actor: { id: 'person', ...by } })
+  await told
+
+  expect(calls).toEqual([
+    [{ account: 'person', by: 'press' }, 'ar_abcdefghijkl', given],
+    [{ account: 'person+test-session' }, 'ar_abcdefghijkl'],
+  ])
+  expect(read).toEqual([{ ...answer, items: given.items }])
+  expect(heard).toEqual([answer])
+})
+
 test('input, select, and a link press refuse an element the pane does not draw', async () => {
   const tested = testMod(search)
 

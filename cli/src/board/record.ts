@@ -7,6 +7,7 @@ import { mentionsOf } from './views.js'
 import type { Stream, Streamed } from './stream.js'
 import { titleOf } from '@cmodjs/core/src/references.js'
 import type { BoardLabelChange } from '@cmodjs/core/src/mod.js'
+import type { ArtifactType } from '@cmodjs/core/src/artifacts.js'
 export const taskLabel = 'board.task'
 
 export type TaskState = 'waiting' | 'ready' | 'claimed' | 'blocked' | 'completed' | 'failed' | 'canceled'
@@ -72,7 +73,14 @@ export type Message = {
   reacts?: { by: string; at: string; emoji: string }[]
   asks?: Ask[]
   answered?: readonly string[]
+  answers?: Answered[]
 }
+
+type AnswerData = { readonly id: string; readonly artifact: string; readonly version: number; readonly text: string; readonly items: Readonly<Record<string, string>> }
+
+export type AnsweredOn = { readonly post: string } | { readonly session: string }
+
+export type Answered = Omit<AnswerData, 'items'> & { readonly on: AnsweredOn; readonly by: By; readonly createdAt: string; readonly seq: number }
 
 export type Ask = Question & { endedAt?: string }
 
@@ -88,6 +96,7 @@ export type ThreadEntry =
   | Of<'message.deleted', OnMessage & ByWhom>
   | Of<'thread.moved', OnMessage & ByWhom & { readonly from: string; readonly to: string }>
   | Of<'reaction.added' | 'reaction.removed', OnMessage & ByWhom & { readonly emoji: string }>
+  | Of<'artifact.answered', OnMessage & ByWhom & { readonly answer: AnswerData }>
   | Of<'labels.changed', OnMessage & ByWhom & { readonly set: Labels; readonly unset: readonly string[] }>
   | Of<'task.created', OnTask & ByWhom & { readonly needs: readonly string[]; readonly for: string | null; readonly key?: string }>
   | Of<'task.assigned', OnTask & ByWhom & { readonly for: string | null }>
@@ -119,15 +128,16 @@ export type ChannelEntry =
 
 export type PersonEntry = Of<'person.named', ByWhom & { readonly name: string }>
 
-export type ArtifactType = 'text/markdown' | 'text/html'
-
 export type ArtifactEntry =
+  | Of<'artifact.answered', ByWhom & { readonly session: string; readonly answer: AnswerData }>
   | Of<'artifact.published', ByWhom & { readonly id: string; readonly version: number; readonly title: string; readonly type: ArtifactType; readonly file: string; readonly on: string; readonly text: string }>
   | Of<'artifact.deleted', ByWhom & { readonly id: string }>
 
 export type BoardEntry = ThreadEntry | ChannelEntry | PersonEntry | ArtifactEntry
 
-export const isThreadEntry = (entry: BoardEntry): entry is ThreadEntry => !entry.type.startsWith('channel.') && !entry.type.startsWith('artifact.') && entry.type !== 'person.named'
+export type AnsweredEntry = Extract<BoardEntry, { readonly type: 'artifact.answered' }>
+
+export const isThreadEntry = (entry: BoardEntry): entry is ThreadEntry => !entry.type.startsWith('channel.') && entry.type !== 'person.named' && (!entry.type.startsWith('artifact.') || 'thread' in entry.payload)
 
 export const isChannelEntry = (entry: BoardEntry): entry is ChannelEntry => entry.type.startsWith('channel.')
 
@@ -141,6 +151,7 @@ export type ArtifactState = { readonly id: string; title: string; kind: Artifact
 
 export type Log = {
   readonly artifacts: Map<string, ArtifactState>
+  readonly answers: Map<string, Answered>
   readonly channels: Map<string, ChannelState>
   readonly messages: Map<string, Message>
   readonly threads: Map<string, string[]>
@@ -156,7 +167,7 @@ export type Log = {
   seq: number
 }
 
-export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts: new Map(), channels: new Map(), messages: new Map(), threads: new Map(), threadSequences: new Map(), edits: new Map(), adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), person: null, ...(canon === undefined ? {} : { canon }), seq: 0 })
+export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts: new Map(), answers: new Map(), channels: new Map(), messages: new Map(), threads: new Map(), threadSequences: new Map(), edits: new Map(), adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), person: null, ...(canon === undefined ? {} : { canon }), seq: 0 })
 
 // threadOfEntry is the thread an entry belongs to. An entry of a channel belongs to no thread, and changes the posts of every thread in it.
 export const threadOfEntry = (entry: BoardEntry): string | undefined => (!isThreadEntry(entry) ? undefined : entry.type === 'message.posted' ? (entry.payload.re ?? entry.payload.id) : entry.payload.thread)
@@ -212,6 +223,13 @@ export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
     if (held !== undefined) held.isDeleted = true
     return undefined
   }
+  if (entry.type === 'artifact.answered') {
+    const { answer, by } = entry.payload
+    if (log.answers.has(answer.id)) return undefined
+    const on = 'session' in entry.payload ? { session: entry.payload.session } : { post: entry.payload.id }
+    log.answers.set(answer.id, copied({ id: answer.id, artifact: answer.artifact, version: answer.version, text: answer.text, on, by, createdAt: entry.at, seq: entry.seq }))
+    if (!isThreadEntry(entry)) return undefined
+  }
   if (entry.type === 'thread.adopted') {
     log.adopted.set(entry.payload.thread, entry.payload.epoch)
     return undefined
@@ -251,7 +269,7 @@ function noteActs(log: Log, changed: Message, entry: Exclude<ThreadEntry, { read
       root.hasAsked = true
     }
   }
-  if ((entry.type === 'message.posted' || entry.type === 'reaction.added') && entry.payload.by.actor === person) (root.acted ??= []).push(entry.at)
+  if ((entry.type === 'message.posted' || entry.type === 'reaction.added' || entry.type === 'artifact.answered') && entry.payload.by.actor === person) (root.acted ??= []).push(entry.at)
   if (entry.type === 'reaction.added' && entry.payload.by.actor !== person) (root.reacts ??= []).push({ by: entry.payload.by.actor, at: entry.at, emoji: entry.payload.emoji })
   noteAsks(log, root, entry.at)
   if (holdAsked(log, root)) root.version = entry.seq
@@ -332,11 +350,15 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
       message.labels = {}
       message.reactions = {}
       message.attachments = []
+      delete message.answers
       return message
     case 'message.edited':
       log.edits.set(message.id, [...(log.edits.get(message.id) ?? [{ textAt: message.textAt, at: message.createdAt, actor: message.by.actor }]), { textAt: entry.seq, at: entry.at, actor: entry.payload.by.actor }])
       Object.assign(message, { textAt: entry.seq }, readOf(entry.payload.text, message.re === null))
       message.editedAt = entry.at
+      return message
+    case 'artifact.answered':
+      message.answers = [...(message.answers ?? []), log.answers.get(entry.payload.answer.id) as Answered]
       return message
     case 'reaction.added': {
       const actors = message.reactions[entry.payload.emoji]
@@ -511,6 +533,7 @@ export function foldChannel(log: Log, entry: ChannelEntry, upTo = Number.POSITIV
         message.labels = {}
         message.reactions = {}
         message.attachments = []
+        delete message.answers
         log.touched.set(message.re ?? message.id, entry.seq)
       }
   }
