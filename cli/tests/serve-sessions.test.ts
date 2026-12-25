@@ -125,7 +125,7 @@ const startedSession = async () => {
   return { ...served, ...serving, id, read, startedWith, argumentsOfRuns }
 }
 
-test('a session restarted before its first answer starts again with its prompt and settings, and is answered for at every moment of the restart', async () => {
+test.concurrent('a session restarted before its first answer starts again with its prompt and settings, and is answered for at every moment of the restart', async () => {
   const { id, act, read, startedWith, argumentsOfRuns, stop, endPrograms } = await startedSession()
 
   const restarting = act('restart', id).then(() => 'restarted')
@@ -139,6 +139,20 @@ test('a session restarted before its first answer starts again with its prompt a
   expect(startedWith).toContain('haiku')
   expect(startedAgainWith).toBe(startedWith)
   expect(answers.filter((answer) => answer === undefined || answer === null)).toEqual([])
+})
+
+test.concurrent('a model chosen before a session is restarted with no conversation is the one its new process runs', async () => {
+  const { id, act, argumentsOfRuns, stop, endPrograms } = await startedSession()
+
+  await act('update', id, { model: 'sonnet' })
+  await act('restart', id)
+  const startedAgainWith = argumentsOfRuns()
+  stop()
+  await endPrograms()
+
+  expect(startedAgainWith).toContain('sonnet')
+  expect(startedAgainWith).not.toContain('haiku')
+  expect(startedAgainWith).toContain('Why does it loop?')
 })
 
 test('a session that crashed before its first answer starts again with its prompt and settings, and one the person quit is answered for no longer', async () => {
@@ -156,20 +170,6 @@ test('a session that crashed before its first answer starts again with its promp
 
   expect(startedAgainWith).toBe(startedWith)
   expect(quit).toContain('No session')
-})
-
-test('a model chosen before a session is restarted with no conversation is the one its new process runs', async () => {
-  const { id, act, argumentsOfRuns, stop, endPrograms } = await startedSession()
-
-  await act('update', id, { model: 'sonnet' })
-  await act('restart', id)
-  const startedAgainWith = argumentsOfRuns()
-  stop()
-  await endPrograms()
-
-  expect(startedAgainWith).toContain('sonnet')
-  expect(startedAgainWith).not.toContain('haiku')
-  expect(startedAgainWith).toContain('Why does it loop?')
 })
 
 test('a session whose program crashed while cmod serve was down starts again once cmod serve runs', async () => {
