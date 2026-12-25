@@ -51,7 +51,7 @@ import { tearDownEndedDevelopmentMods } from './development-mods.js'
 import { hasExited, programsFolder, stopCopy } from './program.js'
 import { heldCmodVersion, startTime } from './store.js'
 import { harnessSource } from './harness-source.js'
-import type { AsyncSource } from './source.js'
+import type { HeldSource } from './source.js'
 import { count, sessionRootOf, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
 import { cachedRepository, checkoutRootOf, isGuarded, lookupRepository, repositoryOf, type Repository } from './repository.js'
 import { serveWorkspace } from './workspace/serve.js'
@@ -93,7 +93,7 @@ export async function readHere(report: (doing: string, error: unknown) => void):
   }
 }
 
-export function serveSessions({ device, index, useIndexSource, report: reportOpen, otlpFd }: { readonly device: Pick<SessionData, 'device'>; readonly otlpFd: number | undefined; readonly index: HistoryIndex; readonly useIndexSource: (source: AsyncSource) => void; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
+export function serveSessions({ device, index, useIndexSource, report: reportOpen, otlpFd }: { readonly device: Pick<SessionData, 'device'>; readonly otlpFd: number | undefined; readonly index: HistoryIndex; readonly useIndexSource: (source: HeldSource) => void; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
   let isClosed = false
   const report = (doing: string, error: unknown, level?: LogLevel) => (isClosed ? undefined : reportOpen(doing, error, level))
   const visitsPath = join(storeFolder(process.env), 'visited.json')

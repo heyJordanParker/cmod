@@ -6,11 +6,14 @@ import { join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { openStore } from '../src/database.js'
-import { getSession, indexSessions, listSessions, openHistory, readReplies, readSession, readTasks, searchMessages, type History } from '../src/history.js'
+import { harnessSource } from '../src/harness-source.js'
+import { getSession, indexSessions, listSessions, openHistory, openIndex, readReplies, readSession, readTasks, searchMessages, type History } from '../src/history.js'
+import type { Harness } from '../src/launch.js'
 import { weekOf } from '../src/shards.js'
 import { NotConnected, type Source } from '../src/source.js'
 import { deleteTemporaryHomes, serveChanges, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
-import { adapterSource, at, cmod, conversation, ids, indexed, json, lines, projectFolder, s1, s2, stopServes, storedIds, withHistory, withIndex, writeHistory, writeLockOn } from './history-kit.js'
+import { changes, messages, sessions, state } from './claude-code/reads.js'
+import { adapterSource, at, cmod, conversation, ids, indexed, inHome, json, lines, projectFolder, s1, s2, stopServes, storedIds, withHistory, withIndex, writeHistory, writeLockOn } from './history-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -726,3 +729,74 @@ test("a search of one project reads each week's ranked matches once, however man
     { isInMemory: false },
   )
 })
+
+const countedAdapter = (home: string) => {
+  const adapter: { lists: number; isConnected: boolean; failure?: Error } = { lists: 0, isConnected: true }
+  const harness = {
+    sessions: async () => ((adapter.lists += 1), sessions()),
+    changes: async (native: string, { after }: { readonly after: string | null }) => {
+      if (adapter.failure !== undefined) throw adapter.failure
+      return changes(native, { after }, join(home, 'reads'))
+    },
+    messages: async (native: string, places: readonly string[]) => messages(native, places),
+    state: async (native: string) => state(native),
+  } as unknown as Harness
+  return { adapter, source: harnessSource(async () => [harness], async () => adapter.isConnected) }
+}
+
+const withCounted = async (run: (index: ReturnType<typeof openIndex>, adapter: ReturnType<typeof countedAdapter>['adapter'], home: string, project: string) => Promise<void>) => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const { adapter, source } = countedAdapter(home)
+  await inHome(home, async () => {
+    const index = openIndex({ source })
+    try {
+      await run(index, adapter, home, project)
+    } finally {
+      await index.close()
+    }
+  })
+}
+
+const readOne = async (index: ReturnType<typeof openIndex>, session: SessionId) => (await index.getSession({ session, held: [], harnessRunning: [], by: 'test' }))?.id
+
+test('a question about a session no adapter holds lists no conversation', () =>
+  withCounted(async (index, adapter) => {
+    const answers: unknown[] = []
+    for (let asked = 0; asked < 25; asked += 1) answers.push(await readOne(index, SessionId.parse(crypto.randomUUID())), ...(await index.titles([crypto.randomUUID()])))
+
+    expect([answers.filter(Boolean), adapter.lists]).toEqual([[], 0])
+  }))
+
+test('a session that started after the last list is read and titled, with no list', () =>
+  withCounted(async (index, adapter, home, project) => {
+    await index.indexSessions()
+    const [read, titled] = [crypto.randomUUID(), crypto.randomUUID()]
+    for (const session of [read, titled]) await writeFiles(home, { [`${projectFolder(project)}/${session}.jsonl`]: lines([...conversation(project).slice(0, -1), { type: 'custom-title', customTitle: 'Upgrade', sessionId: session }]) })
+
+    expect([await readOne(index, SessionId.parse(read)), await index.titles([titled]), adapter.lists]).toEqual([SessionId.parse(read), [{ id: titled, title: 'Upgrade' }], 1])
+  }))
+
+test('a read of one session that fails gives its own error, with no list', () =>
+  withCounted(async (index, adapter) => {
+    adapter.failure = new Error('The adapter cannot read its files.')
+    const failed = await readOne(index, s1).then(() => 'answered', (error: unknown) => (error as Error).message)
+
+    expect([failed, adapter.lists]).toEqual(['The adapter cannot read its files.', 0])
+  }))
+
+test('a session deleted since the last list leaves the index, with no list', () =>
+  withCounted(async (index, adapter, home, project) => {
+    await index.indexSessions()
+    await rm(join(home, `${projectFolder(project)}/s1.jsonl`))
+    await index.indexSessions([s1])
+
+    expect([await readOne(index, s1), adapter.lists]).toEqual([undefined, 1])
+  }))
+
+test('with an adapter not yet connected, a read of one session takes no adapter at its word, and lists nothing', () =>
+  withCounted(async (index, adapter) => {
+    adapter.isConnected = false
+
+    expect([await readOne(index, s1), adapter.lists]).toEqual([undefined, 0])
+  }))
