@@ -14,12 +14,12 @@
         ]
       }
     ],
-    "PostToolUse": [
+    "FileChanged": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"${XDG_DATA_HOME:-$HOME/.local/share}/cmod\"; [ -f \"$d/lost/$CLAUDE_CODE_SESSION_ID\" ] || exit 0; input=$(cat); case \"$input\" in *'\"agent_id\"'*) exit 0;; esac; printf %s \"$input\" | \"$d/programs/cmod\" sessions take",
+            "command": "d=\"${XDG_DATA_HOME:-$HOME/.local/share}/cmod\"; [ -f \"$d/lost/$CLAUDE_CODE_SESSION_ID\" ] && [ -x \"$d/programs/cmod\" ] || exit 0; exec \"$d/programs/cmod\" sessions take",
             "asyncRewake": true,
             "timeout": 14400
           }
