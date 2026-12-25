@@ -530,7 +530,7 @@ test('two isService programs with one executable in a mod throw at mod.use, so t
 
 test('an isService program with socket asks cmod program --service --socket, so the service manager holds that socket for every restart of its copy', async () => {
   const spawned: (readonly string[])[] = []
-  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void mod.use(program({ command: ['preview-server', '--port', '0'], isService: true, socket: '/srv/preview.sock' })) }))
+  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void mod.use(program({ command: ['preview-server', '--port', '0'], isService: true, socket: '/srv/preview.sock' })) }), { files: heldCopy })
   tested.fakes.process.spawn = (request) => {
     spawned.push(request.argv)
     return written([{ stream: 'stdout', text: 'held\n' }], true)
