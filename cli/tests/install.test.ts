@@ -51,13 +51,13 @@ case "$*" in
     echo ']' ;;
   "plugin marketplace list --json") echo '${JSON.stringify([{ name: 'market', source: 'directory', path: market, repo: 'owner/market', installLocation: market }, { name: 'cmod', source: 'github', repo: 'heyJordanParker/cmod', installLocation: join(home, 'cmod-market') }])}' ;;
   "plugin marketplace add "*) ;;
-  "plugin install "*" --json") cp "$HOME/available/$3" "$HOME/installed/$3" && echo '{"outcome":"ok","message":"${claudeCodeLine}"}' ;;
+  "plugin install "*" --json") cp "$HOME/available/$3" "$HOME/installing-$$" && mv "$HOME/installing-$$" "$HOME/installed/$3" && echo '{"outcome":"ok","message":"${claudeCodeLine}"}' ;;
   "plugin uninstall "*" --json") rm "$HOME/installed/$3" && echo '{"outcome":"ok"}' ;;
   "plugin enable "*" --json"|"plugin disable "*" --json") echo '{"command":"'"$2"'","outcome":"ok"}' ;;
   "plugin configure "*" --values-stdin --json") cat > "$HOME/configured-$3" && echo '{"outcome":"ok"}' ;;
   "plugin update "*" --json")
     if [ -e "$HOME/claude-update-hangs" ]; then echo "$$" > "$HOME/claude-update-pid"; echo "$PPID" > "$HOME/claude-update-parent"; exec sleep 30; fi
-    if cp "$HOME/available/$3" "$HOME/installed/$3" 2>/dev/null; then echo '{"outcome":"ok"}'; else echo '{"outcome":"error","message":"'"$3"' is in no marketplace Claude Code has"}'; exit 1; fi ;;
+    if cp "$HOME/available/$3" "$HOME/installing-$$" 2>/dev/null && mv "$HOME/installing-$$" "$HOME/installed/$3"; then echo '{"outcome":"ok"}'; else echo '{"outcome":"error","message":"'"$3"' is in no marketplace Claude Code has"}'; exit 1; fi ;;
   *) exit 1 ;;
 esac
 `
