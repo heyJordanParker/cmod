@@ -25,6 +25,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Removed
 
 - cmod's rules for replies no longer tell an agent to write icons into its text.
+- A session whose cmod plugin stopped takes its waiting messages after its next tool call, instead of only once its turn ends.
 
 ## [35.2.0] - 2026-12-24
 

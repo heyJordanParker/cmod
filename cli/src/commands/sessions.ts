@@ -412,7 +412,7 @@ export async function run(given: string[]): Promise<number> {
 
 async function takeForHook(): Promise<number> {
   const input: unknown = JSON.parse(await Bun.stdin.text())
-  if (!isObject(input) || !SessionId.is(input['session_id'])) throw new Error('cmod sessions take reads the input of a Stop hook on stdin, which names a session_id.')
+  if (!isObject(input) || !SessionId.is(input['session_id'])) throw new Error('cmod sessions take reads the input of a hook on stdin, which names a session_id.')
   const session = input['session_id']
   for (let waitMs = 0; (await waitForServe(serveRetryMs, () => undefined, waitMs)) === undefined; waitMs = callDeadline.ms) {
     try {
