@@ -4,13 +4,16 @@ import { join } from 'node:path'
 
 export const shardVersion = 2
 
+const messagesTable = 'create table messages (row integer primary key, id text not null, session integer not null, task integer not null, type integer not null, context integer not null, turn integer, agent_type integer, at integer not null, seq integer not null, place text not null, built integer not null, unique (session, task, seq));\n'
+
+const messageIndexes = `create index messages_by_id on messages (id);
+create index messages_by_turn on messages (turn, type);
+`
+
 const shardSchema = `
 create table names (id integer primary key, name text not null unique);
 insert into names (id, name) values (0, '');
-create table messages (row integer primary key, id text not null, session integer not null, task integer not null, type integer not null, context integer not null, turn integer, agent_type integer, at integer not null, seq integer not null, place text not null, built integer not null, unique (session, task, seq));
-create index messages_by_id on messages (id);
-create index messages_by_turn on messages (turn, type);
-create virtual table message_text using fts5 (said, note, call, other, tokenize = 'unicode61 remove_diacritics 2', content = '', contentless_delete = 1);
+${messagesTable}${messageIndexes}create virtual table message_text using fts5 (said, note, call, other, tokenize = 'unicode61 remove_diacritics 2', content = '', contentless_delete = 1);
 `
 
 const weekFile = /^(\d{4}-W\d{2})\.sqlite$/
@@ -71,8 +74,10 @@ function openShard(path: string, isReadOnly: boolean): Database | undefined {
     switchToWal(db)
     db.exec('pragma synchronous = normal')
     db.exec(`pragma journal_size_limit = ${walLimitBytes}`)
+    const versionOf = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version ?? 0
+    if (versionOf() === shardVersion - 1) db.transaction(() => (versionOf() === shardVersion - 1 ? moveShard(db) : undefined)).immediate()
     const built = () => {
-      const version = db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version ?? 0
+      const version = versionOf()
       if (version > shardVersion) throw new Error(`A newer cmod wrote ${path} at version ${version}, and this cmod reads version ${shardVersion}. Run cmod update cmod.`)
       return version === shardVersion
     }
@@ -92,6 +97,32 @@ function openShard(path: string, isReadOnly: boolean): Database | undefined {
     db.close()
     throw error
   }
+}
+
+// A week file of version 1 names each message by its line in a file of the conversation and keeps the message's text beside it. Version 2 names it by the adapter's place, which that line gives again, and takes the text from the adapter. A tool result's place ends in the offset of its call.
+function moveShard(db: Database): void {
+  db.exec('alter table messages rename to moved; drop index messages_by_id; drop index messages_by_turn;')
+  db.exec(messagesTable)
+  db.exec(`insert into messages (row, id, session, task, type, context, turn, agent_type, at, seq, place, built)
+    select row, id, session, task, type, context, turn, agent_type, at, offset * 1024 + part, (select name from names where id = moved.task) || ':' || offset || ':' || length || ':' || part, built from moved`)
+  const typed = (name: string) => db.query<{ id: number }, [string]>('select id from names where name = ?').get(name)?.id ?? -1
+  const callId = (source: Uint8Array) => /"callId":"([^"]*)"/.exec(Buffer.from(Bun.zstdDecompressSync(source).subarray(0, 512)).toString())?.[1]
+  const callKey = (row: { session: number; task: number; source: Uint8Array }) => {
+    const call = callId(row.source)
+    return call === undefined ? undefined : `${row.session}:${row.task}:${call}`
+  }
+  const calls = new Map<string, number>()
+  for (const row of db.query<{ session: number; task: number; offset: number; source: Uint8Array }, [number]>('select session, task, offset, source from moved where type = ?').iterate(typed('toolCall'))) {
+    const key = callKey(row)
+    if (key !== undefined) calls.set(key, row.offset)
+  }
+  const named = db.query('update messages set place = place || \':\' || ? where row = ?')
+  for (const row of db.query<{ row: number; session: number; task: number; source: Uint8Array }, [number]>('select row, session, task, source from moved where type = ?').iterate(typed('toolResult'))) {
+    const key = callKey(row)
+    const offset = key === undefined ? undefined : calls.get(key)
+    if (offset !== undefined) named.run(offset, row.row)
+  }
+  db.exec(`drop table moved; ${messageIndexes} pragma user_version = ${shardVersion};`)
 }
 
 export function switchToWal(db: Database): void {
