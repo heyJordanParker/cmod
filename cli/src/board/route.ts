@@ -47,6 +47,8 @@ export type BoardSessions = {
   readonly agentsNewest?: () => readonly KnownAgent[]
   readonly loadTitles?: (agents: readonly string[]) => Promise<void>
   readonly agentOfShort?: (short: string) => string | undefined
+  // The id of the agent of this type in this folder, which starts with no prompt when it does not run, as `sessions.start` does.
+  readonly agentOfType?: (agentType: string, cwd: string) => Promise<string>
   readonly isRunning?: (session: string) => boolean
   readonly agentRecords?: (sinceMs: number) => readonly (readonly [session: string, agent: string, atMs: number])[]
   readonly actingAs?: (session: string) => string
@@ -516,7 +518,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
     renameChannel: (as, path, to) => engine.renameChannel(as as string | null, path as string, to as string),
     archiveChannel: (as, path) => engine.archiveChannel(as as string | null, path as string),
     unarchiveChannel: (as, path) => engine.unarchiveChannel(as as string | null, path as string),
-    openDirect: (as, direct) => engine.openDirect(as as string | null, direct),
+    openDirect: async (as, direct) => {
+      const given = typeof direct === 'object' && direct !== null ? (direct as Record<string, unknown>) : {}
+      if (typeof given['agentType'] !== 'string') return engine.openDirect(as as string | null, direct)
+      if (typeof given['cwd'] !== 'string' || sessions.agentOfType === undefined) return refuse('invalid_request', 400, 'agentType: name the folder it runs in too, as { agentType, cwd }')
+      return engine.openDirect(as as string | null, { agent: await sessions.agentOfType(given['agentType'], given['cwd']) })
+    },
     deleteChannel: (as, path) => engine.deleteChannel(as as string | null, path as string),
     tasksCreate: (as, target, input) => engine.tasksCreate(as as string | null, target as string | { readonly re: string }, input).finally(() => checks.look()),
     tasksList: (as, query) => own.tasksList(as as string | null, query as Readonly<Record<string, unknown>>),

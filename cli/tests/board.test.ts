@@ -123,7 +123,7 @@ type Board = {
   renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel>
   archiveChannel(as: string | null, path: string): Promise<BoardChannel>
   unarchiveChannel(as: string | null, path: string): Promise<BoardChannel>
-  openDirect(as: string | null, direct: { readonly agent: string }): Promise<BoardChannel>
+  openDirect(as: string | null, direct: { readonly agent: string } | { readonly agentType: string; readonly cwd?: string }): Promise<BoardChannel>
   deleteChannel(as: string | null, path: string): Promise<{ ok: true }>
 }
 
@@ -3386,6 +3386,17 @@ test("a direct message lists for its two members alone, a search finds it, and a
   expect([await events(null), await events(talker), await events(bystander)]).toEqual([true, true, false])
   await expect(board.openDirect(bystander, { agent: talker })).rejects.toMatchObject({ data: { code: 'forbidden', status: 403 } })
   await expect(board.openDirect(null, { agent: 'cmod' })).rejects.toMatchObject({ data: { code: 'invalid_request' } })
+})
+
+test('openDirect with an agent type and a folder answers the direct message of the agent that type starts, and the first post wakes it', async () => {
+  const started: string[] = []
+  const { board, wakes } = await boardOn({ sessions: { agentOfType: async (agentType, cwd) => (started.push(`${agentType} in ${cwd}`), talker) } })
+
+  const opened = await board.openDirect(null, { agentType: 'planner', cwd: '/work/app' })
+  await board.post(null, opened.path, 'start with the plan')
+
+  expect({ path: opened.path, started, woken: wokenBy(wakes) }).toEqual({ path: direct, started: ['planner in /work/app'], woken: [talker] })
+  await expect(board.openDirect(null, { agentType: 'planner' })).rejects.toMatchObject({ data: { code: 'invalid_request' } })
 })
 
 test('a post lists an archived direct message again', async () => {
