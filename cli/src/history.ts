@@ -23,7 +23,7 @@ import { metadataOf, searchLimit, type ContextData, type GoalData, type SessionD
 import { firstLine, leadingJson, messageOf } from '@cmodjs/core/src/utils/text.js'
 import { DeviceId, MessageId, noSession, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import type { IndexReads, IndexWrites } from './history-worker.js'
-import { bridgeTo, NotConnected, NotHeld, type AsyncSource, type Source } from './source.js'
+import { bridgeTo, NotConnected, NotHeld, type AsyncSource, type HeldSource, type Source } from './source.js'
 import { boundWal, busyTimeoutMs, forgetNames, nameId, openShards, switchToWal, walLimitBytes, weekEndMs, weekOf, type Shards } from './shards.js'
 import { cachedRepository, isGuarded, type Repository } from './repository.js'
 import { storePath } from './store.js'
@@ -232,7 +232,7 @@ const refreshWaitMs = 2000
 
 const movesStartMs = 10_000
 
-export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?: AsyncSource; readonly waitMs?: number } = {}): HistoryIndex {
+export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?: HeldSource; readonly waitMs?: number } = {}): HistoryIndex {
   let work = new Map<string, IndexWork>()
   const inFlight = new Map<string, number>()
   const noting = (method: string, by: string | undefined) => {
@@ -371,10 +371,9 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
   const readTitles = read('titlesOf', reads)
   const readIndexedOpenings = read('readOpenings', scans, fresh)
   const readGetSession = sharing(read('getSession', reads))
-  // Only what an adapter lists is read for a title, asked once for all of them, so a name no adapter holds costs no read of its own.
-  const listedNatives = async (): Promise<ReadonlySet<string> | undefined> => {
+  const isHeld = async (session: string): Promise<boolean | undefined> => {
     try {
-      return new Set(((await source?.sessions()) ?? []).map(({ native }) => native))
+      return (await source?.holds(session)) ?? false
     } catch (error) {
       if (error instanceof NotConnected) return undefined
       throw error
@@ -407,15 +406,11 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
       const found = await readTitles(sessions)
       const held = new Set(found.map((row) => row.id))
       const missing = sessions.filter((session) => !held.has(session) && !untranscribed.has(session) && SessionId.is(session))
-      const listed = missing.length === 0 ? undefined : await listedNatives()
-      const unread = missing.filter((session) => {
-        if (listed === undefined) return false
-        if (listed.has(session)) return true
-        untranscribed.add(session)
-        return false
-      })
       const indexed = await Promise.all(
-        unread.map(async (session) => {
+        missing.map(async (session) => {
+          const held = await isHeld(session)
+          if (held === false) untranscribed.add(session)
+          if (held !== true) return []
           noting('getSession', 'titleOf')
           const found = await readIndexedSession({ session: SessionId.parse(session), held: [], harnessRunning: [] })
           if (found === undefined) untranscribed.add(session)

@@ -13,7 +13,7 @@ export type Source = {
 
 export type AsyncSource = { readonly [Method in keyof Source]: (...args: Parameters<Source[Method]>) => Promise<ReturnType<Source[Method]>> }
 
-// The index in cmod serve also asks whether an adapter holds one session, from a list it keeps for a moment.
+// The index in cmod serve also asks whether an adapter holds one session.
 export type HeldSource = AsyncSource & { holds(native: string): Promise<boolean> }
 
 type Call = { readonly id: number; readonly method: string; readonly args: readonly unknown[] }
@@ -79,14 +79,14 @@ export function bridgeTo(target: object): { readonly worker: Bridge; close(): vo
 }
 
 // The index opens before cmod serve knows its adapters, so its source answers through the one `use` gives it later.
-export function lateSource(): { readonly source: AsyncSource; use(source: AsyncSource): void } {
-  let used: AsyncSource | undefined
-  const current = (): AsyncSource => {
+export function lateSource(): { readonly source: HeldSource; use(source: HeldSource): void } {
+  let used: HeldSource | undefined
+  const current = (): HeldSource => {
     if (used === undefined) throw new Error('cmod serve has not connected to its adapters yet.')
     return used
   }
   return {
-    source: { sessions: () => current().sessions(), changes: (native, after) => current().changes(native, after), messages: (native, places) => current().messages(native, places) },
+    source: { sessions: () => current().sessions(), changes: (native, after) => current().changes(native, after), messages: (native, places) => current().messages(native, places), holds: (native) => current().holds(native) },
     use: (source) => void (used = source),
   }
 }

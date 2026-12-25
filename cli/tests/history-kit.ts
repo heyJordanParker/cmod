@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { openHistory, openIndex, type History, type HistoryIndex } from '../src/history.js'
-import { NotHeld, type AsyncSource, type Source } from '../src/source.js'
+import { NotHeld, type HeldSource, type Source } from '../src/source.js'
 import { changes, messages, sessions } from './claude-code/reads.js'
 import { openShards } from '../src/shards.js'
 import { cmodWith as cmodWithHere, startCmod, writeFiles } from './cmod.js'
@@ -145,8 +145,9 @@ export function adapterSource(home: string): Source {
   }
 }
 
-const asynchronous = (source: Source): AsyncSource => ({
+const asynchronous = (source: Source): HeldSource => ({
   sessions: async () => source.sessions(),
+  holds: async (session) => source.sessions().some(({ native }) => native === session),
   changes: async (native, after) => source.changes(native, after),
   messages: async (native, places) => source.messages(native, places),
 })
