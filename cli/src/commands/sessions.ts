@@ -120,9 +120,10 @@ folder names the session's repository again.
 search prints the 50 messages that best match the text, as cass ranks them:
 by BM25, which weighs prompts and replies 3, notes 2, tool calls 1, and any
 other message 1.5, the newest first among equals, each with the words around
-the match. Its words are ANDed, and OR, NOT, -word, "a phrase", prefix*, and
-parentheses work. Words that match fewer than 3 messages together match any of
-them instead. Each tool input value is searched in its first 1,024 characters,
+the match. When 5,000 or more messages match, it prints the newest of them,
+prompts and replies before the others. Its words are ANDed, and OR, NOT, -word,
+"a phrase", prefix*, and parentheses work. Words that match fewer than 3
+messages together match any of them instead. Each tool input value is searched in its first 1,024 characters,
 tool results are not searched, and earlier cmod sessions searches are left out.
 The matches of several devices merge by reciprocal rank fusion. --every-project,
 --since, and --running scope it the way they scope list, --limit changes the
