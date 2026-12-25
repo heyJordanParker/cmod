@@ -563,7 +563,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     after: timers,
     changed: (change) => {
       routing.interfaces.emit(workspaceInterface, 'Change', change)
-      void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
+      releasePending()
     },
     report: (error) => report('kept the Workspace as it was, because a change of it failed', error),
   })
@@ -632,7 +632,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     const named = [...(model === undefined ? [] : [`model ${model}`]), ...(effort === undefined ? [] : [`effort ${effort}`]), ...(agentType === undefined ? [] : [`agent ${agentType}`])].join(' and ')
     if (!ownedBy(entry)) return { note: `It runs in a terminal you opened, so cmod leaves it running, and it takes ${named} the next time cmod resumes it.` }
     rolls.set(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined))
-    void releasePending().catch((error: unknown) => report('did not reopen a session on its new model or effort', error))
+    releasePending()
     return null
   }
   for (const [session, { agentType }] of records.chosen()) if (agentType !== undefined && records.agentTypeOf(session) === undefined) records.chooseAgentType(session, agentType)
@@ -666,7 +666,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   }
   const carriedLabels = new Map<SessionId, Readonly<Record<string, string>>>()
   const openSteps = async (...[session, context, registeredSession, prompt]: Parameters<SessionComputer['open']>) => {
-    if (rolls.has(session)) await releasePending()
+    if (rolls.has(session)) await passOf(session)()
     await Promise.allSettled([stopping.get(session)])
     touch(session)
     const project = projectOf(session, context, registeredSession)
@@ -1007,7 +1007,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       release: async (session, end) => {
         if (!runningOfSession(session).some(ownedBy)) throw new Error(`Session ${session} runs in a process cmod did not open, so cmod does not release it. cmod sessions end ${session} ends it.`)
         records.keepRelease(session, end)
-        await releasePending()
+        void passOf(session)()
       },
       repository: async (folder) => {
         if (isGuarded(folder)) return { ...(await index.repositoryAt(folder)), isGuarded: true }
@@ -1265,7 +1265,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     known = read
     for (const look of endings) look()
     for (const listener of runningListeners) listener()
-    void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
+    releasePending()
     for (const wake of readWaiters.splice(0)) wake()
   }
   const bootedAt = Date.now() - uptime() * 1000
@@ -1507,35 +1507,41 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       return false
     }
   }
-  let releasings = Promise.resolve()
   const rolls = new Map<SessionId, SessionEnd>()
-  const rollPass = async () => {
-    for (const [session, end] of rolls) {
-      const data = await routing.read(session)
-      if (rolls.get(session) !== end) continue
-      const process = data === undefined ? undefined : processOf(data)
-      if (process === undefined) rolls.delete(session)
-      if (process?.status !== 'ready' && process?.status !== 'stopped') continue
-      rolls.delete(session)
-      await stopped(session, end)
-      await refreshRunning()
-      routing.changed({ session, part: 'running' })
-      await routing.call(session, 'open', null)
-    }
+  const roll = async (session: SessionId) => {
+    const end = rolls.get(session)
+    if (end === undefined) return
+    const data = await routing.read(session)
+    if (rolls.get(session) !== end) return
+    const process = data === undefined ? undefined : processOf(data)
+    if (process === undefined) rolls.delete(session)
+    if (process?.status !== 'ready' && process?.status !== 'stopped') return
+    rolls.delete(session)
+    await stopped(session, end)
+    await refreshRunning()
+    routing.changed({ session, part: 'running' })
+    await routing.call(session, 'open', null)
   }
-  const releasePass = async () => {
-    await rollPass()
-    for (const [session, end] of records.releasesOwed()) {
-      const data = await routing.read(session)
-      const process = data === undefined ? undefined : processOf(data)
-      if (process === undefined && !records.restartsOwed().includes(session) && !carriedLabels.has(session)) records.dropRelease(session)
-      if (rolls.has(session) || process?.status !== 'ready' || workspace.holds(session) || (routing.registeredSession(session) !== undefined && (await hasDraft(session))) || records.releaseOf(session)?.at !== end.at) continue
-      records.dropRelease(session)
-      await stopped(session, end)
-      routing.changed({ session, part: 'running' })
-    }
+  const release = async (session: SessionId) => {
+    const end = records.releaseOf(session)
+    if (end === undefined) return
+    const data = await routing.read(session)
+    const process = data === undefined ? undefined : processOf(data)
+    if (process === undefined && !records.restartsOwed().includes(session) && !carriedLabels.has(session)) records.dropRelease(session)
+    if (rolls.has(session) || process?.status !== 'ready' || workspace.holds(session) || (routing.registeredSession(session) !== undefined && (await hasDraft(session))) || records.releaseOf(session)?.at !== end.at) return
+    records.dropRelease(session)
+    await stopped(session, end)
+    routing.changed({ session, part: 'running' })
   }
-  const releasePending = () => (releasings = releasings.then(releasePass, releasePass))
+  const passes = new Map<SessionId, () => Promise<void>>()
+  const passOf = (session: SessionId) => {
+    const pass = passes.get(session) ?? sharedPass(() => roll(session).then(() => release(session)).catch((error: unknown) => report(`did not release session ${session}, or reopen it on its new model or effort`, error)))
+    passes.set(session, pass)
+    return pass
+  }
+  const releasePending = () => {
+    for (const session of new Set([...rolls.keys(), ...records.releasesOwed().map(([session]) => session)])) void passOf(session)()
+  }
   const recorded = async (session: SessionId) => {
     const deadline = Date.now() + openWaitMs
     await refreshRunning()
@@ -1585,7 +1591,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const keepLost = (lost: readonly SessionId[]) => void markLost(storeFolder(process.env), lost).catch((error: unknown) => report('did not keep which sessions no cmod plugin reaches', error))
   keepLost([])
   const releasing = setInterval(() => {
-    void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
+    releasePending()
     const { lost, fresh } = unreached(Date.now(), [...new Set(runningSessions())], (each) => routing.registeredSession(each) !== undefined)
     routing.unreached(lost)
     keepLost(lost)
