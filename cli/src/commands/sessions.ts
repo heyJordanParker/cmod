@@ -108,6 +108,9 @@ effort, and agent once its turn ends. One running in a terminal you opened
 keeps running, and takes them the next time cmod resumes it. A /model or
 /effort typed in the session later wins, as the newer choice.
 
+The sessions that the one end names started finish their work, then rest until it
+comes back.
+
 update --repository-url sets the repository of a session that has none, from a
 remote URL such as git@github.com:owner/name.git. Its folder names the
 repository of every other session, so update refuses one that has a repository.

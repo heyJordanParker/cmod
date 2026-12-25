@@ -1081,6 +1081,11 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         records.keepRelease(session, end)
         void passOf(session)()
       },
+      restWithStarter: async (session, end, starter) => {
+        records.keepRelease(session, { ...end, starter })
+        void passOf(session)()
+      },
+      restsWith: (session) => records.releaseOf(session)?.starter,
       repository: async (folder) => {
         if (isGuarded(folder)) return { ...(await index.repositoryAt(folder)), isGuarded: true }
         const hit = cachedRepository(folder)
@@ -1619,13 +1624,19 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const release = async (session: SessionId) => {
     const end = records.releaseOf(session)
     if (end === undefined) return
+    const { starter } = end
+    // The starter came back, so the session no longer rests with it.
+    if (starter !== undefined && (await mail.computer.keptSessions(session))[0]?.pausedWith !== starter) return records.dropRelease(session)
     const data = await routing.read(session)
     const process = data === undefined ? undefined : processOf(data)
     if (process === undefined && !records.restartsOwed().includes(session) && !carriedLabels.has(session)) records.dropRelease(session)
     if (rolls.has(session) || process?.status !== 'ready' || workspace.holds(session) || (routing.registeredSession(session) !== undefined && (await hasDraft(session))) || records.releaseOf(session)?.at !== end.at) return
+    // A starter's end also waits for background work, as long as the release policy holds an idle session for it.
+    if (starter !== undefined && !mayRelease(process, { ...(await currentPolicy()), idleAfterMs: 0 }, Date.now(), {})) return
     records.dropRelease(session)
     await stopped(session, end)
     routing.changed({ session, part: 'running' })
+    if (starter !== undefined) await routing.pauseTasksOf(session, end.by)
   }
   const passes = new Map<SessionId, () => Promise<void>>()
   const passOf = (session: SessionId) => {
