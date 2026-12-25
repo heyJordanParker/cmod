@@ -54,8 +54,8 @@ export async function startService(mod: string, command: readonly string[], vari
     if (isChanged && before !== undefined) await noteService(log, `rewrote ${label}: ${changedLine(before, textOf(environment))}`)
     if (isChanged) await writeAtomically(unit, textOf(environment), { mode: 0o600 })
     if (isChanged && companion !== undefined) await writeAtomically(companion.path, companion.text, { mode: 0o600 })
-    await manager.start(label, unit, isChanged, sockets.length === 0 ? undefined : { isChanged: isSocketChanged })
     if (isChanged || written === undefined) await markStoreChanged('mods')
+    await manager.start(label, unit, isChanged, sockets.length === 0 ? undefined : { isChanged: isSocketChanged })
     return { label, status: manager.status(label, log) }
   } catch (error) {
     if (await manager.hasTaken(label)) {
@@ -64,6 +64,7 @@ export async function startService(mod: string, command: readonly string[], vari
     }
     await rm(unit, { force: true })
     await removeRecord(record)
+    await markStoreChanged('mods')
     process.stderr.write(`cmod program: ${executable} of ${mod} runs only while a session is open, because this computer did not take it as a service: ${messageOf(error)}\n`)
     return undefined
   }
