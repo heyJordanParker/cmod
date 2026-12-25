@@ -2,7 +2,7 @@ import { expect } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { SessionId } from '@cmodjs/core/src/ids.js'
-import { openHistory, openIndex, type History, type HistoryIndex } from '../src/history.js'
+import { openHistory, openIndex, type History, type HistoryIndex, type Steps } from '../src/history.js'
 import { NotHeld, type HeldSource, type Source } from '../src/source.js'
 import { changes, messages, sessions } from './claude-code/reads.js'
 import { openShards } from '../src/shards.js'
@@ -177,7 +177,7 @@ export const withIndex = <Result>(home: string, run: (index: HistoryIndex) => Pr
     }
   })
 
-export const withHistory = <Result>(home: string, run: (history: History) => Promise<Result> | Result, options: { readonly isInMemory?: boolean } = { isInMemory: true }): Promise<Result> =>
+export const withHistory = <Result>(home: string, run: (history: History) => Promise<Result> | Result, options: { readonly isInMemory?: boolean; readonly steps?: Steps } = { isInMemory: true }): Promise<Result> =>
   inHome(home, async () => {
     const history = openHistory({ ...options, source: adapterSource(home) })
     try {

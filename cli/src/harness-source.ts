@@ -3,7 +3,7 @@ import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { HeldSession } from '@cmodjs/core/src/session/session.js'
 import { adapterUpdate } from './adapters.js'
 import type { Harness } from './launch.js'
-import { NotConnected, NotHeld, type HeldSource } from './source.js'
+import { NotConnected, NotHeld, readingAhead, type HeldSource } from './source.js'
 
 async function olderAdapter(harness: Harness): Promise<Error> {
   const { harness: name } = await harness.capabilities()
@@ -64,7 +64,7 @@ export function harnessSource(harnesses: () => Promise<readonly Harness[]>, isCo
     if (found === undefined) throw new NotHeld(`No adapter holds session ${native}.`)
     return found
   }
-  return {
+  return readingAhead({
     sessions: list,
     holds: async (native) => (await holderOf(native)) !== undefined,
     async changes(native, after) {
@@ -80,5 +80,5 @@ export function harnessSource(harnesses: () => Promise<readonly Harness[]>, isCo
       return page
     },
     messages: async (native, places) => (await holder(native)).messages(native, places) as Promise<(Awaited<ReturnType<Harness['messages']>>[number])[]>,
-  }
+  })
 }

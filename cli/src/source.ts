@@ -78,6 +78,24 @@ export function bridgeTo(target: object): { readonly worker: Bridge; close(): vo
   return { worker: { port: port2, flag }, close: () => port1.close() }
 }
 
+// The adapter reads a session's next page while the index writes the one before it, so a read takes the longer of the two and not both. One page ahead is held, for the session read last.
+export function readingAhead(source: HeldSource): HeldSource {
+  type Settled = { readonly page: ChangePage } | { readonly error: unknown }
+  let ahead: { readonly key: string; readonly settled: Promise<Settled> } | undefined
+  return {
+    ...source,
+    async changes(native, after) {
+      const early = ahead?.key === `${native}|${after}` ? await ahead.settled : undefined
+      ahead = undefined
+      // A page read ahead that failed is asked for again, so the index meets the error as a read of its own.
+      const page = early !== undefined && 'page' in early ? early.page : await source.changes(native, after)
+      // A page that starts the conversation again is written over the rows of the one before it, so what follows it is asked for after that write.
+      if (!page.isLast && !page.isRestart) ahead = { key: `${native}|${page.cursor}`, settled: source.changes(native, page.cursor).then((next): Settled => ({ page: next }), (error: unknown): Settled => ({ error })) }
+      return page
+    },
+  }
+}
+
 // The index opens before cmod serve knows its adapters, so its source answers through the one `use` gives it later.
 export function lateSource(): { readonly source: HeldSource; use(source: HeldSource): void } {
   let used: HeldSource | undefined

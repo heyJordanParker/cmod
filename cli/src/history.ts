@@ -63,10 +63,17 @@ create table tasks (session text not null, id text not null, title text not null
 
 const indexFile = 'history.sqlite'
 
-export const indexVersion = 33
+// The 35.4.0 cmod built version 32, and an index of that version or a later one changes in place, so an update leaves every session listed and every position kept.
+const oldestCarried = 32
 
-// The 35.4.0 cmod built version 32, and this cmod moves its rows to its own tables where it can, so an update leaves every session listed.
-const carriedFrom = 32
+export type Steps = Readonly<Record<number, (db: Database) => void>>
+
+// One step for each version number, as a Rails migration is one for each change: the step at 34 moves an index of version 33 to version 34 where it stands. A change of the format adds its step here, with its tables in `schema`, and `indexVersion` is the highest one.
+export const indexSteps: Steps = { 33: carryCatalog }
+
+const versionOf = (steps: Steps): number => Math.max(...Object.keys(steps).map(Number))
+
+export const indexVersion = versionOf(indexSteps)
 
 // Each session keeps its columns, and its rows in the week files stay where they are until a week file is opened. A session whose files the old index read whole is listed with their sizes, so the sweep can give it the adapter's revision and read it only once it changes. A session's old title is the one a person set, when one was.
 function carryCatalog(db: Database): void {
@@ -99,7 +106,7 @@ const noSource: Source = {
   },
 }
 
-export function openHistory({ isInMemory = false, isReadOnly = false, device = localDevice(), source = noSource }: { readonly isInMemory?: boolean; readonly isReadOnly?: boolean; readonly device?: string; readonly source?: Source } = {}): History {
+export function openHistory({ isInMemory = false, isReadOnly = false, device = localDevice(), source = noSource, steps = indexSteps }: { readonly isInMemory?: boolean; readonly isReadOnly?: boolean; readonly device?: string; readonly source?: Source; readonly steps?: Steps } = {}): History {
   if (!isInMemory) {
     mkdirSync(storePath(), { recursive: true })
     for (const numbered of readdirSync(storePath()).filter((name) => numberedIndex.test(name))) rmSync(storePath(numbered), { force: true })
@@ -112,7 +119,7 @@ export function openHistory({ isInMemory = false, isReadOnly = false, device = l
     switchToWal(catalog)
     catalog.exec('pragma synchronous = normal')
     catalog.exec(`pragma journal_size_limit = ${walLimitBytes}`)
-    if (builtVersion(catalog) !== indexVersion) build(catalog, isInMemory ? undefined : storePath('history'), device)
+    if (builtVersion(catalog) !== versionOf(steps)) build(catalog, isInMemory ? undefined : storePath('history'), device, steps)
     catalog.exec(`pragma analysis_limit = ${analysisRows}`)
     if (isReadOnly) catalog.exec('pragma query_only = 1')
   } catch (error) {
@@ -142,16 +149,17 @@ function builtVersion(db: Database): number {
   return db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version ?? 0
 }
 
-// An index of an older version is read again through the adapter, because its rows name places in files and the adapter names its own.
-function build(db: Database, shards: string | undefined, device: string): void {
+// An index older than the oldest carried version is read again through the adapter, because its rows name places in files and the adapter names its own.
+function build(db: Database, shards: string | undefined, device: string, steps: Steps): void {
+  const latest = versionOf(steps)
   const tables = (only = '') => db.query<{ name: string }, []>(`select name from sqlite_schema where type = 'table' and name not like 'sqlite_%' ${only}`).all()
   const hadTables = db.transaction(() => {
     const version = builtVersion(db)
-    if (version > indexVersion) throw new Error(`A newer cmod built the conversation index at version ${version}, and this cmod reads version ${indexVersion}. Run cmod update cmod.`)
-    if (version === indexVersion) return false
-    if (version === carriedFrom) {
-      carryCatalog(db)
-      db.exec(`pragma user_version = ${indexVersion}`)
+    if (version > latest) throw new Error(`A newer cmod built the conversation index at version ${version}, and this cmod reads version ${latest}. Run cmod update cmod.`)
+    if (version === latest) return false
+    if (version >= oldestCarried) {
+      for (let next = version + 1; next <= latest; next += 1) steps[next]?.(db)
+      db.exec(`pragma user_version = ${latest}`)
       return false
     }
     const had = tables().length > 0
@@ -160,7 +168,7 @@ function build(db: Database, shards: string | undefined, device: string): void {
     if (shards !== undefined) rmSync(shards, { recursive: true, force: true })
     db.exec(schema)
     db.query('insert into about (device) values (?)').run(device)
-    db.exec(`pragma user_version = ${indexVersion}`)
+    db.exec(`pragma user_version = ${latest}`)
     return had
   }).immediate()
   if (hadTables) db.exec('vacuum')
