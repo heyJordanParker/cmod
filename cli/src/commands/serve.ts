@@ -190,6 +190,7 @@ export async function serve(): Promise<number> {
   }
   process.env['CMOD_SERVE'] = `${process.pid}:${store}`
   await keepReadMarks(store)
+  await rm(join(store, 'boards'), { recursive: true, force: true })
   await setAsideUnreadableLogs(store, report)
   await removeHerdrMod().catch((error: unknown) => report('removed no Herdr mod', error))
   void labelRunners().catch((error: unknown) => report('labeled no runner terminal', error))

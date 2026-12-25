@@ -248,6 +248,8 @@ cmod sessions follow [<session>...] [--running] [--json]
 cmod sessions index
 ```
 
+A command that changes a session names who does it: the session it runs in, else the app `CMOD_AS=app+<name>` names, else you in a terminal you type in. Any other is refused with `Say who does this`.
+
 Reads every conversation Claude Code saved, as the sessions, contexts, turns, subagents, and messages `sessions` answers a mod ([session.md](session.md)), and acts on them, so a person or an agent reads and drives them in a terminal as a mod does. `list`, `search`, `read`, and each action go through `cmod serve`, as a mod's `sessions` import does, so they reach the sessions of this computer and of each device a sessions provider serves. A `<session>` is the id `list` prints, or any start of it that no other session shares, as git takes a commit, and a start two sessions share fails and lists both. A `<session>` left out is the one the command runs in, which Claude Code names in `CLAUDE_CODE_SESSION_ID`.
 
 - `list` lists the conversations of the current folder's project, or `--project`'s, newest first, each with its time, id, title, whether it runs or waits on a dialog, and its device. `--every-project` lists every project's, `--since` keeps those active in the last `30m`, `6h`, `2d`, or `1w`, or since a date such as `2026-10-01`, and `--running` keeps those open in Claude Code now, in every project unless `--project` names one, as `hc ls` lists every live terminal. `--device <name>` asks only that device's `cmod serve`, by the name or id `cmod device` prints, as `docker -H` asks one daemon, so a list of this computer's sessions sends nothing to other devices. `--timeout 5s` takes `30s`, `5m`, `6h`, `2d`, or `1w`, and a provider on another device that does not answer in that time is left out and named on stderr, as one line, or one `{"skipped":[...]}` line with `--json`. A project is a repository: a folder in a Git checkout with an `origin` remote lists every session of that repository, whatever folder each ran in, a moved or deleted checkout's included, and any other folder lists its own ([session.md](session.md#sessions)). `search` scopes the same way.
@@ -295,6 +297,8 @@ cmod terminal show <session> [focus|peek|tab|right|down|hide]
 ```
 
 Reaches the terminal that runs a session through each program that provides `cmod/Terminal`, such as Herdr. `screen` prints it as the person sees it, `press` types keys into it, such as `"1\\r"` to answer a dialog's first choice, where `\\r` is Enter and `\\e` is Esc, and `show` shows it in a pane of the app, focused unless a place is given. A session `claude --bg` started has no terminal.
+
+`press` types as the account that runs it: the session it runs in, else `CMOD_AS=app+<name>`, else you in a terminal you type in, and any other is refused with `Say who does this`. When a session or an app pressed, what that terminal's session does as the person in the next 10 seconds, on the Board or to a session, is the presser's.
 
 ### cmod workspace
 
@@ -349,15 +353,13 @@ th_osws74wktu3h  $42.94  1.2M  310.4k       61.0M         2.4M       988   1h15m
 ### cmod board
 
 ```text
-cmod board [--board <name>] <command> [arguments] [--json]
+cmod board <command> [arguments] [--json]
 cmod board read|tasks|inbox|schedules --store <folder> --device <id> [--json]
 ```
 
-`cmod board` posts to channels, hands tasks to sessions, reads an inbox, and schedules posts on this computer's Board through `cmod serve`, as the session `CLAUDE_CODE_SESSION_ID` names. `cmod board --help` lists every command, and [board.md](board.md#from-a-shell) shows them.
+`cmod board` posts to channels, hands tasks to sessions, reads an inbox, and schedules posts on this computer's Board through `cmod serve`, as the session `CLAUDE_CODE_SESSION_ID` names, else the account `--as` or `CMOD_AS` names, else you in a terminal you type in. `cmod board --help` lists every command, and [board.md](board.md#from-a-shell) shows them.
 
 `cmod board channels [list] [<prefix>] [--limit n] [--after <path>]` lists the channels by path, each with its last activity, and a saved view with its rules. `channels create <path> [--rules <json>]` makes a channel before anything posts to it, or a query channel with `--rules`, a JSON list such as `[{"channels":[],"labels":["task.blocked=jordan"]}]`, and says `exists` for a path that is taken. `channels rename <path> <to>`, `channels archive <path>`, `channels unarchive <path>`, and `channels delete <path>` change one, and a missing channel exits 1 with `channel not found`. A post to a query channel exits 1 with `<path> shows threads from other channels; post to one of them`, and a post to a message id's path with `<id> is a message; reply to it with cmod board reply <id>`. [board.md](board.md#channels) says what each does to a posted channel and to a query channel.
-
-`--board <name>`, or `CMOD_BOARD=<name>`, runs the command on a Board of that name in this process, kept in the cmod store under `boards/<name>/`, so a probe or a check posts nothing to the person's Board. It never reaches `cmod serve` and syncs to no other computer. The name is lowercase letters, digits, `-`, and `_`. `--store` and `--board` refuse each other.
 
 `--store <folder>` reads another computer's Board from a folder laid out as the cmod store keeps it, as `git --git-dir` reads any repository, and `--device <id>` names that computer's cmod device id, so its own thread ids (`<8 hex>-<n>`) read as `cmod serve` on it named them. `--device` is required with `--store`. `read`, `tasks` (the list), `inbox` (the list), and `schedules` run in this process on the files of every session found under `sessions/`. They reach no `cmod serve`, start no scheduler, fire no schedule, wake no session, and write no file. Every other command, `tail`, and `wait` refuse `--store`.
 

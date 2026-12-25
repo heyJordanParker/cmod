@@ -53,7 +53,7 @@ case "$1" in
 esac
 `
 
-const outside = { CLAUDE_CODE_SESSION_ID: '' }
+const outside = { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
 
 async function worker(status: 'idle' | 'busy' | 'ended', { isOwned, labels, exitRow, chosenAgent }: { readonly chosenAgent?: string; readonly isOwned: boolean; readonly labels?: Readonly<Record<string, string>>; readonly exitRow?: Readonly<Record<string, unknown>> }) {
   const home = await temporaryHome()
@@ -88,8 +88,8 @@ const endProcess = async (home: string, current: ReturnType<typeof spawned>) => 
 test.concurrent('an open that comes while cmod reopens a session for its new model answers with the new process, so a client that opens and then waits never sees the old one end', async () => {
   const { home, next, resumed } = await worker('idle', { isOwned: true })
 
-  await cmod(home, 'sessions', 'update', 'worker', '--model', 'sonnet')
-  const opened = await cmod(home, 'sessions', 'open', 'worker')
+  await cmodWith(home, outside, 'sessions', 'update', 'worker', '--model', 'sonnet')
+  const opened = await cmodWith(home, outside, 'sessions', 'open', 'worker')
   const waited = await cmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'starting,ready,running,waiting', '--timeout', '10s')
   const args = await resumed()
 
@@ -101,7 +101,7 @@ test.concurrent('an open that comes while cmod reopens a session for its new mod
 test.concurrent('an update of an idle session cmod opened reopens it at once on the same conversation with the new model and effort', async () => {
   const { home, current, resumed } = await worker('idle', { isOwned: true })
 
-  const updated = await cmod(home, 'sessions', 'update', 'worker', '--model', 'sonnet', '--effort', 'medium')
+  const updated = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--model', 'sonnet', '--effort', 'medium')
   const args = await resumed()
 
   expect(updated).toEqual({ exitCode: 0, stdout: 'Updated session worker.\n', stderr: '' })
@@ -112,7 +112,7 @@ test.concurrent('an update of an idle session cmod opened reopens it at once on 
 test.concurrent("an update of an idle session's agent type reopens it at once on the same conversation as that agent", async () => {
   const { home, current, resumed } = await worker('idle', { isOwned: true })
 
-  const updated = await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
+  const updated = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
   const args = await resumed()
 
   expect(updated).toEqual({ exitCode: 0, stdout: 'Updated session worker.\n', stderr: '' })
@@ -124,7 +124,7 @@ test.concurrent("an update of an ended session's agent type writes it, and the n
   const { home, resumed } = await worker('ended', { isOwned: false })
   await appendFile(transcriptOf(home), row(home, { type: 'agent-setting', agentSetting: 'cto' }))
 
-  const updated = await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
+  const updated = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
   await cmodWith(home, outside, 'sessions', 'send', 'worker', 'Go on')
   const args = await resumed()
 
@@ -158,7 +158,7 @@ test.concurrent("the list and the next message's resume both take a kept agent c
 test.concurrent("a session resumes as the agent an update chose, though Claude Code wrote its launch agent after the update", async () => {
   const { home, resumed } = await worker('ended', { isOwned: false })
 
-  await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
+  await cmodWith(home, outside, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
   await appendFile(transcriptOf(home), row(home, { type: 'agent-setting', agentSetting: 'cto' }))
   await cmod(home, 'sessions', 'index')
   await cmodWith(home, outside, 'sessions', 'send', 'worker', 'Go on')
@@ -170,7 +170,7 @@ test.concurrent("a session resumes as the agent an update chose, though Claude C
 test.concurrent("a restart of a session the person opened in a herdr-core terminal ends it and resumes it as the agent an update named, though Claude Code writes its old agent as it exits, in a new terminal that carries every label of the old one", async () => {
   const { home, current, resumed } = await worker('idle', { isOwned: false, labels: { 'herdr.tab': 'main' }, exitRow: { type: 'agent-setting', agentSetting: 'engineer' } })
 
-  const updated = await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
+  const updated = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
   const restarted = await cmodWith(home, outside, 'sessions', 'restart', 'worker')
   const args = await resumed()
 
@@ -186,7 +186,7 @@ test.concurrent('a restart asked while an update reopens a session cmod opened j
   await capture(['mkfifo', join(home, 'hc-run-reached'), join(home, 'hc-run-held')])
   const client = connected(home, async () => null)
 
-  const updated = await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
+  const updated = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
   await readFile(join(home, 'hc-run-reached'))
   const restarted = client.request('$/restart', { session: 'worker' }).then(() => 'restarted', (error: Error) => error.message)
   await client.request('cmod/Store.changed', ['mods'])
@@ -203,7 +203,7 @@ test.concurrent('a restart asked while an update reopens a session cmod opened j
 test.concurrent("a session's list answers the agent type, model, and effort its record holds as soon as an update writes them, before its process restarts", async () => {
   const { home } = await worker('idle', { isOwned: false })
 
-  await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis', '--model', 'sonnet', '--effort', 'medium')
+  await cmodWith(home, outside, 'sessions', 'update', 'worker', '--agent-type', 'jarvis', '--model', 'sonnet', '--effort', 'medium')
   const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--json', '--every-project')).stdout) as readonly Record<string, unknown>[]
 
   expect(listed.map(({ id, agentType, model, effort }) => ({ id, agentType, model, effort }))).toEqual([{ id: 'worker', agentType: 'jarvis', model: 'sonnet', effort: 'medium' }])
@@ -212,7 +212,7 @@ test.concurrent("a session's list answers the agent type, model, and effort its 
 test.concurrent('an update of a session cmod opened in the middle of a turn reopens it with the new model once the turn ends, though the turn wrote rows on the old model after the update', async () => {
   const { home, current, resumed } = await worker('busy', { isOwned: true })
 
-  const updated = await cmod(home, 'sessions', 'update', 'worker', '--model', 'sonnet')
+  const updated = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--model', 'sonnet')
   const isRunningAfterUpdate = current.exitCode === null && !existsSync(join(home, 'hc-args'))
   await appendFile(transcriptOf(home), turnOn(home, 'claude-opus-5-5', 'a2') + turnOn(home, 'claude-opus-5-5', 'a3'))
   await writeFile(join(home, '.claude/sessions/1.json'), await recordOf(home, current.pid, 'idle'))
@@ -226,7 +226,7 @@ test.concurrent('an update of a session cmod opened in the middle of a turn reop
 test.concurrent('an update of a session running in a terminal the person opened leaves it running, says when the model applies, and the next message resumes it on that model though the person ran a turn on the old model', async () => {
   const { home, current, resumed } = await worker('idle', { isOwned: false })
 
-  const updated = await cmod(home, 'sessions', 'update', 'worker', '--model', 'sonnet', '--title', 'Parser port')
+  const updated = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--model', 'sonnet', '--title', 'Parser port')
   const isRunningAfterUpdate = current.exitCode === null
   const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--json', '--every-project')).stdout) as { id: string; title: string }[]
   await appendFile(transcriptOf(home), turnOn(home, 'claude-opus-5-5', 'a2'))
@@ -244,7 +244,7 @@ test.concurrent('an update of a session running in a terminal the person opened 
 test.concurrent("a person's /model and /effort in the session after an update win at the next resume, as the newer choice", async () => {
   const { home, current, resumed } = await worker('idle', { isOwned: false })
 
-  await cmod(home, 'sessions', 'update', 'worker', '--model', 'sonnet', '--effort', 'low')
+  await cmodWith(home, outside, 'sessions', 'update', 'worker', '--model', 'sonnet', '--effort', 'low')
   await appendFile(transcriptOf(home), personChose(home, 'model', 'opus') + personChose(home, 'effort', 'high') + turnOn(home, 'claude-opus-5-5', 'a2'))
   await endProcess(home, current)
   await cmodWith(home, outside, 'sessions', 'send', 'worker', 'Go on')
@@ -256,7 +256,7 @@ test.concurrent("a person's /model and /effort in the session after an update wi
 test.concurrent('an update of an ended session writes its model and effort, and the next message resumes it on them', async () => {
   const { home, resumed } = await worker('ended', { isOwned: false })
 
-  const updated = await cmod(home, 'sessions', 'update', 'worker', '--model', 'sonnet', '--effort', 'medium')
+  const updated = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--model', 'sonnet', '--effort', 'medium')
   await cmodWith(home, outside, 'sessions', 'send', 'worker', 'Go on')
   const args = await resumed()
 
@@ -267,8 +267,8 @@ test.concurrent('an update of an ended session writes its model and effort, and 
 test.concurrent('a released session that restarts for its new model stays released, so it ends once the new process is ready', async () => {
   const { home, current, next } = await worker('busy', { isOwned: true })
 
-  await cmod(home, 'sessions', 'release', 'worker')
-  await cmod(home, 'sessions', 'update', 'worker', '--model', 'sonnet')
+  await cmodWith(home, outside, 'sessions', 'release', 'worker')
+  await cmodWith(home, outside, 'sessions', 'update', 'worker', '--model', 'sonnet')
   await writeFile(join(home, '.claude/sessions/1.json'), await recordOf(home, current.pid, 'idle'))
   await next.exited
 

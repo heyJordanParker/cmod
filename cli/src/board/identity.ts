@@ -22,11 +22,12 @@ export function byOf(as: string | null): By {
 
 const reads: readonly string[] = ['thread', 'threads', 'channels', 'poll', 'tasksList', 'inboxItems', 'inboxSettings', 'labels', 'schedules', 'attachment', 'download', 'artifacts', 'artifactRead', 'artifactVersions', 'artifactAnswers']
 
-const unsaid = () => refuse('unsaid_caller', 400, 'Say who does this: name the account, and for a person the act, as {"account":"person","by":"press"}')
+export const unsaid = () => refuse('unsaid_caller', 400, 'Say who does this: name the account, and for a person the act, as {"account":"person","by":"press"}')
 
 const onlyMarksRead = (method: string, given: readonly unknown[]) => method === 'inboxMarkPosts' || (method === 'inboxMark' && !(isObject(given[1]) && given[1]['unread'] === true))
 
 export function callerOf(method: string, named: unknown, given: readonly unknown[]): unknown {
+  if (named === null || named === undefined || named === person) return unsaid()
   const as = typeof named === 'string' && namedAccountOf(named) !== undefined ? { account: named } : named
   if (!isObject(as) || as['isDeciding'] === true) return as
   const { account, by } = as

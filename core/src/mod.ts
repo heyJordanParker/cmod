@@ -354,7 +354,7 @@ export type InterfaceMethods<Name extends InterfaceName> = { readonly [Method in
 
 type HeldMethods<Name extends InterfaceName> = { readonly [Method in keyof MethodsOf<Name>]: MethodsOf<Name>[Method] extends (...args: infer Args) => infer Result ? (...args: Name extends 'cmod/Board' ? HeldArgs<Args> : Args) => Result | Promise<Awaited<Result>> : never }
 
-type HeldArgs<Args extends unknown[]> = Args extends [as: ActingAccount | null, ...rest: infer Rest] ? [as: string | null, ...rest: Rest] : Args
+type HeldArgs<Args extends unknown[]> = Args extends [as: ActingAccount, ...rest: infer Rest] ? [as: string, ...rest: Rest] : Args
 
 export type Provided<Name extends InterfaceName> = Subscription & {
   readonly ready: Promise<void>

@@ -183,7 +183,7 @@ test("a session hears inbox.changed only for its own inbox, and a client that is
   await Promise.all([listen(app, heardByApp).ready, listen(running, heardBySession).ready])
 
   await app.client.request(methodName('cmod/Board', 'post'), [worker, 'dev', '@[person] the build is green'])
-  await app.client.request(methodName('cmod/Board', 'post'), [null, 'dev', `@[person+${worker}] look`])
+  await app.client.request(methodName('cmod/Board', 'post'), [{ account: 'person', by: 'press' }, 'dev', `@[person+${worker}] look`])
   await both
 
   expect(heardBySession).toEqual(heardByApp.filter((reader) => reader !== 'person'))

@@ -612,7 +612,7 @@ test("a mod's as: Session send to another session goes through cmod serve, which
   const running = (id: string, title: string) => ({ id, title, project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '', lastAt: '', isRunning: true })
   Object.assign(tested.fakes.serve, mailbox, { session: (id: string) => (id === 'deployer' ? running(id, 'Deploy') : id === 'test-session' ? running(id, 'Release') : undefined) })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
-  const send = (to: string, input: object) => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: to, action: 'send', input }, caller: 'demo' } as never)
+  const send = (to: string, input: object) => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: to, action: 'send', input, as: { account: 'person+test-session' } }, caller: 'demo' } as never)
 
   expect(await send('deployer', { type: 'prompt', text: 'Rerun the deploy', as: 'session' })).toEqual({ value: { id: 1, state: 'queued', isConnected: false, isHeld: false } })
   expect(await send('deployer', { type: 'prompt', text: 'Tag it', from: { session: 'cli-session', title: 'From the CLI' } })).toEqual({ value: { id: 2, state: 'queued', isConnected: false, isHeld: false } })
@@ -2030,7 +2030,7 @@ test("a session a mod starts asAgent with this session as its parent is no backg
   const call = async (method: string, input: unknown) => ((await served.answer({ to: 'cmod', method, input, caller: 'demo' })) as { readonly value: unknown }).value
   await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
 
-  await call(conversationMethods.start, { parent: 'test-session', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' })
+  await call(conversationMethods.start, { as: { account: 'person+test-session' }, parent: 'test-session', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' })
   const listed = ((await call(conversationMethods.sessions, {})) as readonly SessionData[]).find((row) => row.id === 'test-session')
 
   expect(listed?.process?.hasBackgroundWork).toBe(false)
@@ -2422,7 +2422,7 @@ test("a mod's prompt to another running session reaches it as Claude Code's own 
   const here = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.session.send = async (args) => (sent.push(args), { isDelivered: true })) })
   const other = await connected(serve, 'other')
 
-  await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })
+  await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' }, as: { account: 'person+here' } }, caller: 'demo' })
   await settled(here, other)
 
   expect(sent).toEqual([{ to: { sessionId: 'other' }, text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }])
@@ -2435,7 +2435,7 @@ test("a prompt to a running session that Claude Code's session.send refuses reac
   const here = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.session.send = async () => Promise.reject(new Error('cmod: $.session.send: session other has ended'))) })
   const other = await connected(serve, 'other')
 
-  await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })
+  await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' }, as: { account: 'person+here' } }, caller: 'demo' })
   await settled(here, other)
 
   expect(other.fake.calls.filter((call) => call.call === 'prompt.submit').map((call) => (call.args[0] as { text: string }).text)).toEqual(['Message 1 from here (here): Rerun the deploy'])
@@ -2735,7 +2735,7 @@ test("a session tells cmod serve its model answers, naming each message the requ
   const step = (index: number, agentId?: string) => here.router.dispatch('turn.step', { turnId: 'turn-1', index, ...(agentId === undefined ? {} : { agentId }) }, async () => undefined)
   await here.router.dispatch('turn.start', { text: 'Run the suite', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
 
-  await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'here', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' })
+  await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'here', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' }, as: { account: 'person+here' } }, caller: 'demo' })
   await settled(here)
   await step(0)
   await step(1, 'agent-1')
@@ -2934,7 +2934,7 @@ test('a background task started on this computer gets no listener on the devbox 
   const indexed: SessionData = { id: local.id, title: local.title, project: '/work/app', cwd: '/work/app', model: 'opus', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: local.openedAt, lastAt: local.openedAt, isRunning: true, device: { id: testDevice.id, name: testDevice.name } }
   const mail = { ...memoryMail(), start: async () => local }
   const served = await servedThroughRestarts(devbox.serve([indexed], mail))
-  const answer = await served.plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'here', action: 'startBackgroundTask', input: { title: local.title, prompt: 'Upgrade every dependency.' } }, caller: 'demo' })
+  const answer = await served.plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'here', action: 'startBackgroundTask', input: { title: local.title, prompt: 'Upgrade every dependency.' }, as: { account: 'person+here' } }, caller: 'demo' })
   await settled(served.plugin)
 
   await served.stop()
@@ -2956,7 +2956,7 @@ test('a cmod serve that starts again with a devbox task open listens for that ta
   const served = await servedThroughRestarts(devbox.serve([], mail), taskEnds(told))
   const call = (method: string, input: unknown) => served.plugin.served.answer({ to: 'cmod', method, input, caller: 'demo' })
   await call(conversationMethods.subscribe, { session: 'here', subscriptions: [{ event: 'taskEnd' }] })
-  await call(conversationMethods.act, { session: 'here', action: 'startBackgroundTask', input: devboxTask })
+  await call(conversationMethods.act, { session: 'here', action: 'startBackgroundTask', input: devboxTask, as: { account: 'person+here' } })
   await settled(served.plugin)
 
   await served.stop()
@@ -2987,7 +2987,7 @@ test('a cmod serve that starts again finds its open background task on the devbo
   const served = await servedThroughRestarts(servingProviders([atlas, devbox], [], mail, (error) => void reported.push(messageOf(error))), taskEnds(told))
   const call = (method: string, input: unknown) => served.plugin.served.answer({ to: 'cmod', method, input, caller: 'demo' })
   await call(conversationMethods.subscribe, { session: 'here', subscriptions: [{ event: 'taskEnd' }] })
-  await call(conversationMethods.act, { session: 'here', action: 'startBackgroundTask', input: devboxTask })
+  await call(conversationMethods.act, { session: 'here', action: 'startBackgroundTask', input: devboxTask, as: { account: 'person+here' } })
   await served.stop()
 
   served.start(servingProviders([atlas, devbox], [], mail, (error) => void reported.push(messageOf(error))))
@@ -3228,6 +3228,50 @@ test("a press that names an account writes the Board as that account, and one th
   await press({})
 
   expect(written).toEqual([{ account: 'person+lead' }, { account: 'person', by: 'press' }])
+  await close()
+})
+
+test("an agent's press and a person's press running at once in one mod each write as whoever made them", async () => {
+  const written: unknown[] = []
+  const gate = () => {
+    let open: () => void = () => undefined
+    return { opened: new Promise<void>((resolve) => (open = resolve)), open: () => open() }
+  }
+  const [agentHeld, agentDone] = [gate(), gate()]
+  const { ui, settle, close } = await uiOnServe(
+    defineMod({
+      name: 'demo',
+      setup(mod) {
+        const agent = async () => {
+          await agentHeld.opened
+          await board.reply('m1', 'the agent')
+          agentDone.open()
+        }
+        const person = async () => {
+          await board.reply('m1', 'the person')
+          agentHeld.open()
+          await agentDone.opened
+        }
+        mod.views.add({ id: 'question', title: 'Question', render: () => Box({ children: [Button({ key: 'agent', label: 'A', onPress: agent }), Button({ key: 'person', label: 'P', onPress: person })] }) })
+      },
+    }),
+    undefined,
+    { reply: (as: unknown, _id: unknown, input: unknown) => (written.push([input, as]), { id: 'm2' }) },
+  )
+  const drawn = JSON.stringify(await ui.draw('test-session', { mod: 'demo', id: 'question' }, { columns: 40, surface: 'browser' }))
+  const handlerOfKey = (key: string) => Number(new RegExp(`"key":"demo/question:${key}"[^}]*"onPress":\\{"\\$cmodHandler":(\\d+)`).exec(drawn)?.[1])
+  const press = (key: string, input: object) => ui.press('test-session', handlerOfKey(key), { surface: 'browser', key: `demo/question:${key}`, ...input })
+
+  const agentPress = press('agent', { account: 'person+lead' })
+  await settle()
+  const personPress = press('person', {})
+  await Promise.all([agentPress, personPress])
+  await settle()
+
+  expect(written).toEqual([
+    ['the person', { account: 'person', by: 'press' }],
+    ['the agent', { account: 'person+lead' }],
+  ])
   await close()
 })
 
@@ -3969,7 +4013,7 @@ test('a session with an open background task lists hasBackgroundWork, and lists 
   Object.assign(fake.fakes.serve, mail, { start: async () => ({ id: SessionId.parse('bg-1'), title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }) })
 
   const before = (await listed()).process?.hasBackgroundWork
-  await call(conversationMethods.act, { session: 'here', action: 'startBackgroundTask', input: { title: 'Upgrade', prompt: 'Upgrade every dependency.', isBackground: true } })
+  await call(conversationMethods.act, { session: 'here', action: 'startBackgroundTask', input: { title: 'Upgrade', prompt: 'Upgrade every dependency.', isBackground: true }, as: { account: 'person+here' } })
   const during = (await listed()).process?.hasBackgroundWork
   await mail.moveTask(SessionId.parse('bg-1'), () => ({ status: 'answered', key: 'k' }), '2026-10-23T10:05:00.000Z')
   fake.serve.routing.changed({ session: SessionId.parse('here'), part: 'tasks' })

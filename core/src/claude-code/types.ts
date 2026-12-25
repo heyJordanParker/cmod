@@ -27,73 +27,73 @@ declare module 'claude-code' {
     }
     'cmod/Board': {
       methods: {
-        accountsList(as: ActingAccount | null): BoardAccount[]
-        accountsCreate(as: ActingAccount | null, name: string, options?: { empty?: boolean }): { id: string }
-        accountsDelete(as: ActingAccount | null, name: string): { ok: true }
-        upload(as: ActingAccount | null, file: { data: string; name: string; type?: string }): BoardAttachment
-        download(as: ActingAccount | null, id: string): BoardAttachment & { data: string }
-        post(as: ActingAccount | null, channel: string, input: BoardPost): BoardMessage
-        reply(as: ActingAccount | null, id: string, input: BoardReply): BoardMessage
-        edit(as: ActingAccount | null, id: string, text: string, options?: { revision?: number }): { ok: true }
-        delete(as: ActingAccount | null, id: string): { ok: true }
+        accountsList(as: ActingAccount): BoardAccount[]
+        accountsCreate(as: ActingAccount, name: string, options?: { empty?: boolean }): { id: string }
+        accountsDelete(as: ActingAccount, name: string): { ok: true }
+        upload(as: ActingAccount, file: { data: string; name: string; type?: string }): BoardAttachment
+        download(as: ActingAccount, id: string): BoardAttachment & { data: string }
+        post(as: ActingAccount, channel: string, input: BoardPost): BoardMessage
+        reply(as: ActingAccount, id: string, input: BoardReply): BoardMessage
+        edit(as: ActingAccount, id: string, text: string, options?: { revision?: number }): { ok: true }
+        delete(as: ActingAccount, id: string): { ok: true }
         versions(id: string): BoardVersion[]
-        move(as: ActingAccount | null, id: string, channel: string): BoardMessage
-        label(as: ActingAccount | null, id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): { ok: true }
-        react(as: ActingAccount | null, id: string, emoji: string, options?: { remove?: boolean }): { ok: true }
-        schedule(as: ActingAccount | null, target: string | { re: string }, input: BoardSchedule): BoardScheduleView
-        schedules(as: ActingAccount | null, query?: BoardSchedulesQuery): BoardScheduleView[]
-        cancelSchedule(as: ActingAccount | null, id: string): { schedule: BoardScheduleView; canceled: boolean }
-        pauseSchedule(as: ActingAccount | null, id: string): BoardScheduleView
-        resumeSchedule(as: ActingAccount | null, id: string): BoardScheduleView
-        editSchedule(as: ActingAccount | null, id: string, changes: BoardScheduleEdit): BoardScheduleView
-        thread(as: ActingAccount | null, id: string, range?: { after?: string; limit?: number }): BoardThread
-        threads(as: ActingAccount | null, query?: BoardThreadsQuery): BoardThreads
-        typing(as: ActingAccount | null, thread: string): { ok: true }
-        channels(as: ActingAccount | null, query?: BoardChannelsQuery): BoardChannels
-        profile(as: ActingAccount | null, change: { name: string }): { name: string }
-        artifactPublish(as: ActingAccount | null, input: { data: string; name: string; title?: string; to?: string; from?: number }): Artifact
-        artifactRead(as: ActingAccount | null, id: string, options?: { version?: number }): ArtifactRead
-        artifactVersions(as: ActingAccount | null, id: string): ArtifactVersion[]
-        artifacts(as: ActingAccount | null): Artifact[]
-        artifactDelete(as: ActingAccount | null, id: string): { ok: true }
-        artifactAnswer(as: ActingAccount | null, id: string, answer: Pick<ArtifactAnswer, 'id' | 'version' | 'text' | 'items' | 'on'>): ArtifactAnswer
-        artifactAnswers(as: ActingAccount | null, id: string): ArtifactAnswer[]
-        createChannel(as: ActingAccount | null, path: string, options?: BoardChannelOptions): { channel: BoardChannel; created: boolean }
-        renameChannel(as: ActingAccount | null, path: string, to: string): BoardChannel
-        archiveChannel(as: ActingAccount | null, path: string): BoardChannel
-        unarchiveChannel(as: ActingAccount | null, path: string): BoardChannel
-        openDirect(as: ActingAccount | null, direct: BoardDirect): BoardChannel
-        deleteChannel(as: ActingAccount | null, path: string): { ok: true }
-        tasksCreate(as: ActingAccount | null, target: string | { re: string }, input?: BoardTaskInput): { task: BoardMessage; claim?: BoardClaim }
-        tasksList(as: ActingAccount | null, query?: BoardTasksQuery): BoardTasks
-        tasksClaim(as: ActingAccount | null, target: BoardClaimTarget, options?: { lease?: number; token?: string }): BoardClaim | null
-        tasksRenew(as: ActingAccount | null, id: string, proof: { epoch: number; token: string }, lease?: number): BoardClaim | null
-        tasksRelease(as: ActingAccount | null, id: string, proof: { epoch: number; token: string }): BoardMessage
-        tasksComplete(as: ActingAccount | null, id: string, proof?: { epoch: number; token: string }, result?: string): BoardMessage
-        tasksFail(as: ActingAccount | null, id: string, proof: { epoch: number; token: string }, reason: string): BoardMessage
-        tasksBlock(as: ActingAccount | null, id: string, reason: string, options?: { kind?: string; message?: string; proof?: { epoch: number; token: string } }): BoardMessage
-        tasksBlockedBy(as: ActingAccount | null, id: string, options: { by: BoardBlockedBy; proof?: { epoch: number; token: string } }): BoardMessage
-        tasksUnblock(as: ActingAccount | null, id: string, options?: { by?: BoardBlockedBy }): BoardMessage
-        tasksCancel(as: ActingAccount | null, id: string, reason?: string): BoardMessage
-        tasksReopen(as: ActingAccount | null, id: string, reason?: string): BoardMessage
-        tasksAssign(as: ActingAccount | null, id: string, actor: string | null): BoardMessage
-        labels(as: ActingAccount | null): BoardLabels
-        poll(as: ActingAccount | null, query?: BoardEventsQuery): BoardEvents
-        inboxItems(as: ActingAccount | null, query?: BoardInboxQuery): BoardInboxPage
-        inboxMark(as: ActingAccount | null, id: string, options?: { unread?: boolean }): BoardInboxItem | null
-        inboxMarkPosts(as: ActingAccount | null, posts: string[]): null
-        inboxSnooze(as: ActingAccount | null, id: string, until: string | null): BoardInboxItem
-        inboxDone(as: ActingAccount | null, id: string): { ok: true }
-        inboxSave(as: ActingAccount | null, id: string): BoardInboxItem
-        inboxUnsave(as: ActingAccount | null, id: string): { ok: true }
-        inboxSettings(as: ActingAccount | null): BoardInboxSettings
-        inboxUnfollow(as: ActingAccount | null, id: string): { ok: true }
-        inboxFollow(as: ActingAccount | null, target: string | { channel?: string; id?: string }): Record<string, JsonValue>
-        inboxRestoreFollows(as: ActingAccount | null): { restored: number }
-        inboxMarkAll(as: ActingAccount | null): { marked: number }
-        inboxCatchUp(as: ActingAccount | null, options?: { keep?: boolean }): { item: BoardInboxItem | null; left: number }
-        inboxPause(as: ActingAccount | null, until: string | null): { until: string | null }
-        inboxLevel(as: ActingAccount | null, channel: string, level: string): { channel: string; level: string }
+        move(as: ActingAccount, id: string, channel: string): BoardMessage
+        label(as: ActingAccount, id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): { ok: true }
+        react(as: ActingAccount, id: string, emoji: string, options?: { remove?: boolean }): { ok: true }
+        schedule(as: ActingAccount, target: string | { re: string }, input: BoardSchedule): BoardScheduleView
+        schedules(as: ActingAccount, query?: BoardSchedulesQuery): BoardScheduleView[]
+        cancelSchedule(as: ActingAccount, id: string): { schedule: BoardScheduleView; canceled: boolean }
+        pauseSchedule(as: ActingAccount, id: string): BoardScheduleView
+        resumeSchedule(as: ActingAccount, id: string): BoardScheduleView
+        editSchedule(as: ActingAccount, id: string, changes: BoardScheduleEdit): BoardScheduleView
+        thread(as: ActingAccount, id: string, range?: { after?: string; limit?: number }): BoardThread
+        threads(as: ActingAccount, query?: BoardThreadsQuery): BoardThreads
+        typing(as: ActingAccount, thread: string): { ok: true }
+        channels(as: ActingAccount, query?: BoardChannelsQuery): BoardChannels
+        profile(as: ActingAccount, change: { name: string }): { name: string }
+        artifactPublish(as: ActingAccount, input: { data: string; name: string; title?: string; to?: string; from?: number }): Artifact
+        artifactRead(as: ActingAccount, id: string, options?: { version?: number }): ArtifactRead
+        artifactVersions(as: ActingAccount, id: string): ArtifactVersion[]
+        artifacts(as: ActingAccount): Artifact[]
+        artifactDelete(as: ActingAccount, id: string): { ok: true }
+        artifactAnswer(as: ActingAccount, id: string, answer: Pick<ArtifactAnswer, 'id' | 'version' | 'text' | 'items' | 'on'>): ArtifactAnswer
+        artifactAnswers(as: ActingAccount, id: string): ArtifactAnswer[]
+        createChannel(as: ActingAccount, path: string, options?: BoardChannelOptions): { channel: BoardChannel; created: boolean }
+        renameChannel(as: ActingAccount, path: string, to: string): BoardChannel
+        archiveChannel(as: ActingAccount, path: string): BoardChannel
+        unarchiveChannel(as: ActingAccount, path: string): BoardChannel
+        openDirect(as: ActingAccount, direct: BoardDirect): BoardChannel
+        deleteChannel(as: ActingAccount, path: string): { ok: true }
+        tasksCreate(as: ActingAccount, target: string | { re: string }, input?: BoardTaskInput): { task: BoardMessage; claim?: BoardClaim }
+        tasksList(as: ActingAccount, query?: BoardTasksQuery): BoardTasks
+        tasksClaim(as: ActingAccount, target: BoardClaimTarget, options?: { lease?: number; token?: string }): BoardClaim | null
+        tasksRenew(as: ActingAccount, id: string, proof: { epoch: number; token: string }, lease?: number): BoardClaim | null
+        tasksRelease(as: ActingAccount, id: string, proof: { epoch: number; token: string }): BoardMessage
+        tasksComplete(as: ActingAccount, id: string, proof?: { epoch: number; token: string }, result?: string): BoardMessage
+        tasksFail(as: ActingAccount, id: string, proof: { epoch: number; token: string }, reason: string): BoardMessage
+        tasksBlock(as: ActingAccount, id: string, reason: string, options?: { kind?: string; message?: string; proof?: { epoch: number; token: string } }): BoardMessage
+        tasksBlockedBy(as: ActingAccount, id: string, options: { by: BoardBlockedBy; proof?: { epoch: number; token: string } }): BoardMessage
+        tasksUnblock(as: ActingAccount, id: string, options?: { by?: BoardBlockedBy }): BoardMessage
+        tasksCancel(as: ActingAccount, id: string, reason?: string): BoardMessage
+        tasksReopen(as: ActingAccount, id: string, reason?: string): BoardMessage
+        tasksAssign(as: ActingAccount, id: string, actor: string | null): BoardMessage
+        labels(as: ActingAccount): BoardLabels
+        poll(as: ActingAccount, query?: BoardEventsQuery): BoardEvents
+        inboxItems(as: ActingAccount, query?: BoardInboxQuery): BoardInboxPage
+        inboxMark(as: ActingAccount, id: string, options?: { unread?: boolean }): BoardInboxItem | null
+        inboxMarkPosts(as: ActingAccount, posts: string[]): null
+        inboxSnooze(as: ActingAccount, id: string, until: string | null): BoardInboxItem
+        inboxDone(as: ActingAccount, id: string): { ok: true }
+        inboxSave(as: ActingAccount, id: string): BoardInboxItem
+        inboxUnsave(as: ActingAccount, id: string): { ok: true }
+        inboxSettings(as: ActingAccount): BoardInboxSettings
+        inboxUnfollow(as: ActingAccount, id: string): { ok: true }
+        inboxFollow(as: ActingAccount, target: string | { channel?: string; id?: string }): Record<string, JsonValue>
+        inboxRestoreFollows(as: ActingAccount): { restored: number }
+        inboxMarkAll(as: ActingAccount): { marked: number }
+        inboxCatchUp(as: ActingAccount, options?: { keep?: boolean }): { item: BoardInboxItem | null; left: number }
+        inboxPause(as: ActingAccount, until: string | null): { until: string | null }
+        inboxLevel(as: ActingAccount, channel: string, level: string): { channel: string; level: string }
       }
       events: { Change: BoardChange; Event: BoardEvent; Post: BoardWrite; Call: BoardCall }
     }
@@ -104,23 +104,23 @@ declare module 'claude-code' {
         search(text: string, options?: { project?: string; everyProject?: boolean; running?: boolean; since?: string; metadata?: Record<string, JsonValue>; limit?: number; before?: { session: string; id: string }; record?: { session?: string; task?: string; turn?: string; context?: number; isAgent?: true } }): unknown[]
         read(session: string, part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state' | 'mail', options?: { project?: string; task?: string; turn?: string; context?: number; after?: string; last?: number; all?: true; exports?: string[] }): unknown
         export(session: string, options: { to: string; after?: { session: string; path: string; at: string; cursor: string }; isAll?: boolean }, context?: { project?: string; caller?: string }): { session: string; path: string; at: string; cursor: string }
-        import: (from: { paths: string[]; cwd?: string; id?: string; title?: string }, context?: { project?: string; caller?: string }) => { session: string }
-        send(session: string, message: { type: 'prompt' | 'note'; text: string; as?: 'person'; from?: { session: string; title: string }; replyTo?: number }, context?: { project?: string; caller?: string; task?: string }): { id?: number; state: 'queued' | 'delivered' }
-        abort(session: string, input: { turn?: string } | null, context?: { project?: string; caller?: string; task?: string }): void
-        end(session: string, input: { message?: string } | null, context?: { project?: string; caller?: string }): void
-        startTask(session: string, task: TaskStartArgs, context?: { project?: string; caller?: string }): { id: string; title: string; openedBy: string; openedAt: string; agentType?: string; model?: string; forkedFrom?: string; isBackground?: true }
-        start(task: SessionStartWire): ReturnType<CmodInterfaces['cmod/Sessions']['methods']['session']>
-        update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; repositoryUrl?: string | null; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null; profile?: string }, context?: { project?: string; caller?: string; task?: string }): void
-        open(session: string, input?: null, context?: { project?: string; caller?: string }): { id: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; jobs: readonly SessionJob[]; hasBackgroundWork: boolean; runner: ProcessRunner; isOwned: boolean }
-        release(session: string, input?: null, context?: { project?: string; caller?: string }): void
-        callTool(session: string, call: { name: string; input: Record<string, unknown> }, context?: { project?: string; caller?: string }): unknown
+        import: (from: { paths: string[]; cwd?: string; id?: string; title?: string }, context?: { project?: string; caller?: string; as?: ActingAccount }) => { session: string }
+        send(session: string, message: { type: 'prompt' | 'note'; text: string; as?: ActingAccount; from?: { session: string; title: string }; replyTo?: number }, context?: { project?: string; caller?: string; task?: string; as?: ActingAccount }): { id?: number; state: 'queued' | 'delivered' }
+        abort(session: string, input: { turn?: string } | null, context?: { project?: string; caller?: string; task?: string; as?: ActingAccount }): void
+        end(session: string, input: { message?: string } | null, context?: { project?: string; caller?: string; as?: ActingAccount }): void
+        startTask(session: string, task: TaskStartArgs, context?: { project?: string; caller?: string; as?: ActingAccount }): { id: string; title: string; openedBy: string; openedAt: string; agentType?: string; model?: string; forkedFrom?: string; isBackground?: true }
+        start(task: SessionStartWire & { as?: ActingAccount }): ReturnType<CmodInterfaces['cmod/Sessions']['methods']['session']>
+        update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; repositoryUrl?: string | null; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null; profile?: string }, context?: { project?: string; caller?: string; task?: string; as?: ActingAccount }): void
+        open(session: string, input?: null, context?: { project?: string; caller?: string; as?: ActingAccount }): { id: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; jobs: readonly SessionJob[]; hasBackgroundWork: boolean; runner: ProcessRunner; isOwned: boolean }
+        release(session: string, input?: null, context?: { project?: string; caller?: string; as?: ActingAccount }): void
+        callTool(session: string, call: { name: string; input: Record<string, unknown> }, context?: { project?: string; caller?: string; as?: ActingAccount }): unknown
         usage(session: string, input: null, context?: { project?: string; caller?: string; task?: string }): { model: string; contextWindow: { tokenCount?: number; size?: number; percent?: number } }
         surfaces(session: string, input: null, context?: { project?: string; caller?: string; task?: string }): ('terminal' | 'desktop' | 'mobile' | 'vscode')[]
         commands(session: string, input: null, context?: { project?: string; caller?: string }): { name: string; description: string; source: 'builtin' | 'plugin' | 'user' | 'mcp'; plugin?: string }[]
-        visit(session: string, at?: string): void
+        visit(session: string, at?: string, context?: { project?: string; caller?: string; as?: ActingAccount }): void
         repository(folder: string): { repository?: string; repositoryUrl?: string; root?: string; isGuarded?: true } | null
-        delete(session: string, input?: null, context?: { project?: string; caller?: string }): void
-        answer(session: string, answer: QuestionAnswer, context?: { project?: string; caller?: string }): void
+        delete(session: string, input?: null, context?: { project?: string; caller?: string; as?: ActingAccount }): void
+        answer(session: string, answer: QuestionAnswer, context?: { project?: string; caller?: string; as?: ActingAccount }): void
       }
       events: { Change: { readonly session: string; readonly part: 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'metadata' | 'deleted' | 'messages' | 'indexed' | 'mail' | 'release'; readonly data?: SessionWire; readonly status?: Pick<SessionWire, 'process' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall' | 'activity'> } }
     }
@@ -264,7 +264,7 @@ declare module 'claude-code' {
     'cmod/Terminal': {
       methods: {
         screen(session: string): string
-        press(session: string, keys: string): void
+        press(session: string, keys: string, context?: { as?: ActingAccount }): void
         show(session: string, place: 'focus' | 'peek' | 'tab' | 'right' | 'down' | 'hide'): void
       }
       events: { Shown: { readonly session: string; readonly place: 'focus' | 'peek' | 'tab' | 'right' | 'down' | 'hide' }; Pressed: { readonly session: string } }

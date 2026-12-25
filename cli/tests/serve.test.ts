@@ -305,7 +305,7 @@ test.concurrent('cmod serve answers the cmod/SessionStore and cmod/Session names
 
   const listed = await client.request<readonly { readonly id: string }[]>('cmod/SessionStore.sessions', [{ project: project(home), everyProject: true }])
   const goal = await client.request('cmod/SessionStore.read', ['ended', 'goal', { project: project(home) }])
-  const unknown = await client.request('cmod/Session.abort', ['gone', null, { project: project(home) }]).catch((error: unknown) => (error as Error).message)
+  const unknown = await client.request('cmod/Session.abort', ['gone', null, { project: project(home), as: { account: 'app+probe' } }]).catch((error: unknown) => (error as Error).message)
   const change = await client.request('$/listen', { id: '1', interface: 'cmod/SessionStore', event: 'Change', kind: 'on', args: ['ended'] })
   const listener = await client.request('$/listen', { id: '2', interface: 'cmod/Session', event: 'prompt', kind: 'before', args: ['older'] }).catch((error: unknown) => (error as Error).message)
   stop()
@@ -531,4 +531,15 @@ test('the tasks that owe an answer are one row for each parent, which waits whil
     ['lead', undefined],
     ['other', '2026-12-23T10:05:00.000Z'],
   ])
+})
+
+test.concurrent('cmod serve deletes the Boards that the removed --board option made', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { '.local/share/cmod/boards/scratch/board/probe/th_abcdefghijkl.jsonl': '{}\n' })
+
+  const serving = startCmod(home, 'serve')
+  await serving.waitForOutput('unix:')
+  serving.child.kill()
+
+  expect(existsSync(join(home, '.local/share/cmod/boards'))).toBe(false)
 })

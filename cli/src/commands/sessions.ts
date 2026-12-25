@@ -34,6 +34,7 @@ import { removeDevelopment } from '../program.js'
 import { isIn, runningOf, type Running } from '../running.js'
 import { attach, sayWaiting, serveRetryMs } from '../attach.js'
 import { commandAccount, currentSession, whenParentEnds } from '../process.js'
+import { sessionAccount } from '@cmodjs/core/src/runtime/account.js'
 import { startingHere } from '../lookup.js'
 import { starterOfThisCommand, waitForServe, withScript, withServe, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
@@ -441,7 +442,7 @@ async function takeForHook(): Promise<number> {
 
 async function onServe(script: Script, command: string, rest: readonly string[], values: Values, fields: Readonly<Record<string, string>>, print: (value: unknown, lines: () => string) => void, passed: readonly string[] | undefined): Promise<number> {
   const own = command === 'start' ? await starterOfThisCommand(script) : currentSession(process.env)
-  const account = commandAccount()
+  const account = commandAccount() ?? (own === undefined ? undefined : sessionAccount(own))
   const actor = account === undefined ? {} : { as: account }
   const act = (session: SessionId, action: string, input: unknown, task?: SubagentId) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }), ...actor })
   const actAs = (caller: string, session: SessionId, action: string, input: unknown) => script.answer(conversationMethods.act, { session, action, input, ...actor }, caller)
@@ -742,7 +743,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const number = /^\d+$/.test(reply.trim()) ? Number(reply) : undefined
     if (number !== undefined && choices[number - 1] === undefined) throw new Error(`The question of session ${session} has the choices 1 to ${choices.length}, so cmod pressed no key.`)
     const input = number === undefined ? { question, text: reply, ...(await signed()) } : { question, choice: number - 1 }
-    await (script.serve(sessionsInterface) as { answer(session: SessionId, input: object): Promise<null> }).answer(session, input)
+    await (script.serve(sessionsInterface) as { answer(session: SessionId, input: object, context: object): Promise<null> }).answer(session, input, actor)
     print({ session, question, ...(number === undefined ? { text: reply } : { choice: number, label: choices[number - 1] }) }, () => `Answered session ${session}:\n${question}\n${number === undefined ? `Declined it with: ${reply}` : `Chose ${number}. ${choices[number - 1]}`}\n`)
     return 0
   }

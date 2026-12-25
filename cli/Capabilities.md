@@ -110,7 +110,7 @@
 - An agent can take a task, so no other agent does the same work.
 - An agent can follow what happens on the Board.
 - An agent can try a check on a Board of its own.
-- A person can have an account that no app or agent is taken for. (not built)
+- A person can have an account that no app or agent is taken for.
 - An agent can test the Board and its apps as a test user. (not built)
 
 ## The Workspace

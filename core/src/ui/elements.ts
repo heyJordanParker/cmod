@@ -189,6 +189,10 @@ export const claudeCodeKinds = {
   vscode: ['Box', 'Text', 'Button', 'Input', 'Select', 'Svg', 'Link', 'Code', 'Markdown', 'Progress', 'Image'],
 } as const satisfies { readonly [Surface in RenderSurface]: readonly (keyof Elements[Surface])[] }
 
+export async function personPressed<Result>(run: () => Result): Promise<Awaited<Result>> {
+  return await run()
+}
+
 const claudeCodeHotkeys = /^[0-9a-z!-/:-@[-`{-~]$/
 
 export function forClaudeCode(given: ElementTable, surface: RenderSurface, open: (href: string, press: UiPressArgument) => void, facts: Partial<DrawnIn> = {}): ElementTable {
@@ -199,7 +203,8 @@ export function forClaudeCode(given: ElementTable, surface: RenderSurface, open:
     const { hotkey, ...unkeyed } = given
     const props = typeof hotkey === 'string' && claudeCodeHotkeys.test(hotkey) ? given : unkeyed
     const { href, ...rest } = props
-    if (typeof href !== 'string') return draw(props)
+    const onPress = props['onPress'] as Handler | undefined
+    if (typeof href !== 'string') return draw(onPress ? { ...props, onPress: (press: UiPressArgument) => personPressed(() => onPress(press)) } : props)
     const { label, children } = rest
     const hasChildren = children !== undefined && !(Array.isArray(children) && children.length === 0)
     if (surface !== 'terminal' && href.startsWith('https:') && link !== undefined) return link({ href, ...(typeof label === 'string' ? { label } : {}), ...(hasChildren ? { children } : {}) })

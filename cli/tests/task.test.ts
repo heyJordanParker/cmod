@@ -183,7 +183,7 @@ test("cmod sessions update --parent '' clears the parent of a session, so the se
   const tasks = async () => JSON.parse((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'sessions', 'read', 'tasks', '--json')).stdout) as { readonly id: string }[]
   const before = (await tasks()).map((task) => task.id)
 
-  const cleared = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'update', id, '--parent', '')
+  const cleared = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'update', id, '--parent', '')
 
   expect([cleared.exitCode, cleared.stderr]).toEqual([0, ''])
   expect(before).toEqual([id])
@@ -203,7 +203,7 @@ esac
 `,
   })
 
-  const started = await startedWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', '--parent', parent, '--cwd', join(home, 'work'), '--json')
+  const started = await startedWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', '--parent', parent, '--cwd', join(home, 'work'), '--json')
   const args = await lines(home, 'hc-args')
   const claude = claudeOf(args)
   const settings = JSON.parse(claude[claude.indexOf('--settings') + 1] ?? '{}') as { readonly env: { readonly CMOD_TASK: string } }
@@ -228,9 +228,9 @@ esac
 `,
   })
 
-  const started = await startedWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', '--id', id, '--cwd', join(home, 'work'), '--json')
-  const retried = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', '--id', id, '--cwd', join(home, 'work'), '--json')
-  const refused = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', '--id', 'worker-1', '--cwd', join(home, 'work'))
+  const started = await startedWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', '--id', id, '--cwd', join(home, 'work'), '--json')
+  const retried = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', '--id', id, '--cwd', join(home, 'work'), '--json')
+  const refused = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', '--id', 'worker-1', '--cwd', join(home, 'work'))
   const args = await lines(home, 'hc-args')
 
   expect([started.stderr, retried.stderr]).toEqual(['', ''])
@@ -255,9 +255,9 @@ esac
 `,
   })
 
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Upgrade every dependency.', '--title', 'Upgrade', '--model', 'haiku', '--cwd', work, '--json')
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Upgrade every dependency.', '--title', 'Upgrade', '--model', 'haiku', '--cwd', work, '--json')
   const trusted = JSON.parse(await readFile(join(home, '.claude.json'), 'utf8')) as unknown
-  const inside = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Upgrade the API.', '--title', 'API', '--cwd', join(work, 'api'), '--json')
+  const inside = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Upgrade the API.', '--title', 'API', '--cwd', join(work, 'api'), '--json')
   const after = JSON.parse(await readFile(join(home, '.claude.json'), 'utf8')) as unknown
   const args = await lines(home, 'hc-args')
   const claudeAt = args.indexOf('--') + 1
@@ -291,7 +291,7 @@ esac
 `,
   })
 
-  const started = await Promise.all([join(repository, 'src'), plain].map((cwd) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Upgrade it.', '--title', 'Upgrade', '--cwd', cwd, '--json')))
+  const started = await Promise.all([join(repository, 'src'), plain].map((cwd) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Upgrade it.', '--title', 'Upgrade', '--cwd', cwd, '--json')))
   const { projects } = JSON.parse(await readFile(join(home, '.claude.json'), 'utf8')) as { readonly projects: Readonly<Record<string, { readonly hasTrustDialogAccepted?: boolean }>> }
 
   expect(started.map((each) => [each.exitCode, each.stderr])).toEqual([[0, ''], [0, '']])
@@ -313,7 +313,7 @@ esac
   const work = await realpath(join(home, 'work'))
   await serveChanges(home).answer('cmod/Agents', 'List', (asked) => ((asked as { readonly project: { readonly path: string } }).project.path === work ? { mod: 'adapter', agents: [{ name: 'explorer', description: 'Maps the code', roles: [], instructions: 'Read, never write.', model: null, effort: null, color: null, tools: null, settings: {} }] } : null))
 
-  const started = await startedWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Map it.', '--agent-type', 'explorer', '--cwd', work, '--json')
+  const started = await startedWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Map it.', '--agent-type', 'explorer', '--cwd', work, '--json')
 
   expect([started.exitCode, started.stderr]).toEqual([0, ''])
   expect(await readFile(join(home, 'ran'), 'utf8')).toContain('Read, never write.')
@@ -332,9 +332,9 @@ esac
 `,
   })
 
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Upgrade it.', '--title', 'Upgrade', '--cwd', join(home, 'work'), '--json')
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Upgrade it.', '--title', 'Upgrade', '--cwd', join(home, 'work'), '--json')
   const { id } = JSON.parse(started.stdout) as { readonly id: string }
-  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'wait', id, '--condition', 'starting', '--json')
+  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'wait', id, '--condition', 'starting', '--json')
 
   expect([started.exitCode, started.stderr]).toEqual([0, ''])
   expect([waited.exitCode, waited.stderr]).toEqual([0, ''])
@@ -356,7 +356,7 @@ esac
   })
   await symlink(join(home, 'real'), join(home, 'linked'))
 
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Upgrade it.', '--title', 'Upgrade', '--cwd', join(home, 'linked', 'work'), '--json')
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Upgrade it.', '--title', 'Upgrade', '--cwd', join(home, 'linked', 'work'), '--json')
   const { projects } = JSON.parse(await readFile(join(home, '.claude.json'), 'utf8')) as { readonly projects: Readonly<Record<string, { readonly hasTrustDialogAccepted?: boolean }>> }
 
   expect([started.exitCode, started.stderr]).toEqual([0, ''])
@@ -472,7 +472,7 @@ test('cmod sessions start --fork outside Claude Code starts a top-level session 
   const work = join(home, 'work')
   await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
 
-  const forked = await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--model', 'opus', '--effort', 'low', '--json')
+  const forked = await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--model', 'opus', '--effort', 'low', '--json')
   const args = await lines(home, 'bg-args')
 
   expect([forked.stderr, JSON.parse(forked.stdout)]).toEqual(['', { id: args[2], title: 'Try SQL', forkedFrom: 'starter', model: 'opus', openedBy: '', openedAt: expect.any(String), isBackground: true }])
@@ -500,7 +500,7 @@ test('cmod sessions start --fork --id starts the fork under the id it gives, so 
   const projectFolder = join(home, `.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}`)
   await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
 
-  const forked = await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--id', chosen, '--json')
+  const forked = await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--id', chosen, '--json')
   expect(forked.stderr).toBe('')
   const args = await lines(home, 'bg-args')
 
@@ -517,7 +517,7 @@ test('cmod sessions start --fork --plugin-dir loads each folder in the fork, as 
     'dev-mod/.claude-plugin/plugin.json': JSON.stringify({ name: 'dev-mod', version: '0.1.0' }),
   })
 
-  const forked = await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--plugin-dir', folder, '--json')
+  const forked = await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--plugin-dir', folder, '--json')
   const args = await lines(home, 'bg-args')
 
   expect(forked.stderr).toBe('')
@@ -530,7 +530,7 @@ test('cmod sessions start --fork passes the arguments after -- to Claude Code an
   const work = join(home, 'work')
   await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`), '.claude/plugins/installed_plugins.json': JSON.stringify({ plugins: { 'cmod@cmod': [], 'modes@modes': [] } }) })
 
-  const forked = await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--disable-plugins', '--json', '--', '--debug-file', '/tmp/fork.log')
+  const forked = await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--disable-plugins', '--json', '--', '--debug-file', '/tmp/fork.log')
   const args = await lines(home, 'bg-args')
 
   expect(forked.stderr).toBe('')
@@ -543,8 +543,8 @@ test('a fork cmod sessions start just launched reads the session it copies, befo
   const work = join(home, 'work')
   await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
 
-  const id = idOf(await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--json'))
-  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'wait', id, '--condition', 'starting', '--json')
+  const id = idOf(await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--json'))
+  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'wait', id, '--condition', 'starting', '--json')
 
   expect([waited.exitCode, waited.stderr]).toEqual([0, ''])
   expect(JSON.parse(waited.stdout)).toMatchObject({ id, forkedFrom: 'starter' })
@@ -555,9 +555,9 @@ test("a fork cmod sessions start launched in a terminal reads as starting with t
   await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '', ...starterFiles(home) })
   await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
 
-  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', PATH: homePath(home) }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--metadata', 'recall={"copyOf":"starter"}', '--json')
+  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe', PATH: homePath(home) }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--metadata', 'recall={"copyOf":"starter"}', '--json')
   const { id } = JSON.parse(forked.stdout) as { readonly id: string }
-  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'wait', id, '--condition', 'starting', '--json')
+  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'wait', id, '--condition', 'starting', '--json')
 
   expect([forked.stderr, waited.exitCode, waited.stderr]).toEqual(['', 0, ''])
   expect(JSON.parse(waited.stdout)).toMatchObject({ id, forkedFrom: 'starter', isRunning: true, metadata: { recall: { copyOf: 'starter' } } })
@@ -566,8 +566,8 @@ test("a fork cmod sessions start launched in a terminal reads as starting with t
 test('a session cmod sessions start just launched as an agent type reads that agent type, before its transcript holds it', async () => {
   const home = await backgroundHome()
 
-  const id = idOf(await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Review the release.', '--title', 'Review', '--cwd', join(home, 'work'), '--agent-type', 'cto', '--json'))
-  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'wait', id, '--condition', 'starting', '--json')
+  const id = idOf(await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Review the release.', '--title', 'Review', '--cwd', join(home, 'work'), '--agent-type', 'cto', '--json'))
+  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'wait', id, '--condition', 'starting', '--json')
 
   expect([waited.exitCode, waited.stderr]).toEqual([0, ''])
   expect(JSON.parse(waited.stdout)).toMatchObject({ id, agentType: 'cto' })
@@ -577,7 +577,7 @@ test('cmod sessions start --fork --device of another device takes a --cwd that d
   const home = await backgroundHome()
   const work = join(home, 'work')
   await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
-  const outside = { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }
+  const outside = { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
 
   const elsewhere = await cmodWith(home, outside, 'sessions', 'start', 'Go on.', '--title', 'Next', '--fork', 'starter', '--device', 'laptop', '--cwd', '/srv/app', '--json')
   const here = await cmodWith(home, outside, 'sessions', 'start', 'Go on.', '--title', 'Next', '--fork', 'starter', '--cwd', '/srv/app', '--json')
@@ -592,7 +592,7 @@ test('cmod sessions start --fork --metadata outside Claude Code hands the entrie
   const work = join(home, 'work')
   await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
 
-  const forked = await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--metadata', 'anyhost={"effort":"low"}', '--json')
+  const forked = await startedWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--metadata', 'anyhost={"effort":"low"}', '--json')
   const args = await lines(home, 'bg-args')
 
   expect(forked.stderr).toBe('')
@@ -830,7 +830,7 @@ pragma user_version = 12;`)
 
   const serving = startCmodWith(home, { PATH: homePath(home) }, 'serve')
   await serving.firstLine()
-  const read = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'read', 'mail', 'orchestrator', '--json')
+  const read = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'read', 'mail', 'orchestrator', '--json')
   serving.child.kill()
   await serving.child.exited
 
@@ -875,7 +875,7 @@ test('cmod task stop takes the start of a session id, as cmod sessions does, and
 test('cmod task start outside a session says it needs one, and starts nothing', async () => {
   const home = await backgroundHome()
 
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'task', 'start', '--title', 'Upgrade', 'Upgrade every dependency.')
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'task', 'start', '--title', 'Upgrade', 'Upgrade every dependency.')
 
   expect([started.exitCode, started.stderr]).toEqual([1, 'cmod task: cmod task start runs inside a session, whose task it starts, and cmod serve finds none that started this command.\n'])
 })
@@ -893,8 +893,8 @@ esac
 `,
   })
 
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', '--id', id, '--parent', parent, '--cwd', join(home, 'work'), '--json')
-  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', '--id', id, '--parent', parent, '--cwd', join(home, 'work'), '--json')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--running', '--every-project', '--json')
 
   expect([started.exitCode, started.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string }[]).filter((each) => each.id === id).map((each) => each.parent)).toEqual([parent])
@@ -946,7 +946,7 @@ esac
   })
 
   const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: caller }, 'sessions', 'start', 'Run the retro.', '--id', id, '--parent', parent, '--cwd', join(home, 'work'), '--json')
-  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--running', '--every-project', '--json')
 
   expect([started.exitCode, started.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string }[]).filter((each) => each.id === id).map((each) => each.parent)).toEqual([parent])
@@ -966,7 +966,7 @@ esac
   })
 
   const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: caller }, 'sessions', 'start', 'Run the retro.', '--id', id, '--parent', parent, '--cwd', join(home, 'work'), '--json')
-  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--running', '--every-project', '--json')
 
   expect([started.exitCode, started.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string; readonly startedBy?: string }[]).filter((each) => each.id === id).map((each) => [each.parent, each.startedBy])).toEqual([[parent, caller]])
@@ -988,8 +988,8 @@ esac
     'branch.ts': `import { sessions } from '@cmodjs/core/mod.js'\nawait sessions.start({ id: '${id}', parent: '${parent}', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.', cwd: '${join(home, 'work')}' } as never)\n`,
   })
 
-  const ran = await startedWith(home, { CLAUDE_CODE_SESSION_ID: '', ...asCmodProgramRuns(home) }, 'run', 'branch.ts')
-  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', ...asCmodProgramRuns(home) }, 'run', 'children.ts')
+  const ran = await startedWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe', ...asCmodProgramRuns(home) }, 'run', 'branch.ts')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe', ...asCmodProgramRuns(home) }, 'run', 'children.ts')
   const args = await lines(home, 'hc-args')
 
   expect([ran.exitCode, ran.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
@@ -1013,7 +1013,7 @@ esac
   await spawned(['mkfifo', join(home, 'list-held')]).exited
 
   const holding = open(join(home, 'list-held'), 'w')
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Run the retro.', '--id', id, '--cwd', join(home, 'work'), '--json')
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Run the retro.', '--id', id, '--cwd', join(home, 'work'), '--json')
   // cmod serve reads the running sessions once it knows the new program, and this holds that read.
   const held = await holding
   const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
@@ -1037,8 +1037,8 @@ esac
 `,
   })
 
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Look around.', '--id', id, '--cwd', join(home, 'work'), '--json')
-  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'start', 'Look around.', '--id', id, '--cwd', join(home, 'work'), '--json')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--running', '--every-project', '--json')
 
   expect([started.exitCode, started.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string; readonly startedBy?: string }[]).filter((each) => each.id === id).map((each) => [each.parent, each.startedBy])).toEqual([[undefined, undefined]])
@@ -1087,7 +1087,7 @@ pragma user_version = 16;`)
 
   const serving = startCmodWith(home, { PATH: homePath(home) }, 'serve')
   await serving.firstLine()
-  const read = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'read', 'mail', 'worker', '--json')
+  const read = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'read', 'mail', 'worker', '--json')
   serving.child.kill()
   await serving.child.exited
 
@@ -1098,7 +1098,7 @@ pragma user_version = 16;`)
 })
 
 const parentsListed = async (home: string) => {
-  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--every-project', '--json')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--every-project', '--json')
   expect(listed.stderr).toBe('')
   const rows = JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string; readonly startedBy?: string }[]
   return Object.fromEntries(rows.map((row) => [row.id, [row.parent, row.startedBy]]))
@@ -1111,7 +1111,7 @@ test('a fork whose program never ran lists the session that asked for it as its 
 
   const changed = await serveChanges(home).listen('cmod/Sessions', { part: 'running' })
   const answered = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--id', forked, '--disable-plugins')
-  const running = () => cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
+  const running = () => cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--running', '--every-project', '--json')
   while ((await running()).stdout.includes(forked)) await changed()
 
   expect(answered.exitCode).toBe(0)
@@ -1166,7 +1166,7 @@ test('the first cmod serve records the parent of each older session from its tas
 
   const stopSecond = await serving()
   const recorded = await parentsListed(home)
-  const cleared = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'update', 'with-row', '--parent', '')
+  const cleared = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'update', 'with-row', '--parent', '')
   await stopSecond()
   const stopThird = await serving()
   const after = await parentsListed(home)
@@ -1199,7 +1199,7 @@ test('a claude a session\'s shell started lists that session as its parent, unti
   await connected(home, async () => null).request('$/registerSession', { session, project: join(home, 'work'), cwd: join(home, 'work'), pid: child.pid })
   await recorded()
   const adopted = (await parentsListed(home))[session]
-  const cleared = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'update', session, '--parent', '')
+  const cleared = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'update', session, '--parent', '')
 
   expect(cleared.stderr).toBe('')
   expect([adopted, (await parentsListed(home))[session]]).toEqual([['starter', 'starter'], [undefined, 'starter']])

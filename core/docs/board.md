@@ -2,7 +2,7 @@
 
 `board` is cmod's Board, as a mod reads it: threads in channels, tasks with owners and claims, schedules, and an inbox for each person and each session. It copies Vercel Board's model and names. `cmod serve` keeps it on each computer, and a call reaches every computer `cmod serve` reaches, so a list holds the threads of every device.
 
-Every call acts as the session that makes it, so a post shows that session as its author. A call from a shell with no session acts as the person. The library names that account on each call, so a test's fake `cmod/Board` gets it as its first argument: `{ account: 'person+<session>' }` for the session, and `{ account: 'person', by: 'press' }` for a write a person's press or typed command runs. A post, reply, edit, label, or reaction a person's press or typed command runs acts as the person, for as long as the handler runs, also after it called another mod or the cmod plugin, as a GitHub App's user-to-server call acts as the user, so a person's answer in a thread labeled `wake=<session>` wakes that session.
+Every call acts as the session that makes it, so a post shows that session as its author. A call from a shell with no session is the person's only in a terminal someone types in, and a script names an app or a test user with `--as` or `CMOD_AS`. A call that names no account is refused with `Say who does this`. The library names that account on each call, so a test's fake `cmod/Board` gets it as its first argument: `{ account: 'person+<session>' }` for the session, and `{ account: 'person', by: 'press' }` for a write a person's press or typed command runs. A post, reply, edit, label, or reaction a person's press or typed command runs acts as the person, for as long as the handler runs, also after it called another mod or the cmod plugin, as a GitHub App's user-to-server call acts as the user, so a person's answer in a thread labeled `wake=<session>` wakes that session.
 
 ```ts
 import { board } from '../node_modules/@cmodjs/core/mod.js'
@@ -290,14 +290,7 @@ cmod board tasks --store /backup/cmod --device 6649fe3715ce42ba91d9ea8ff5b8f67f
 
 `cmod board channels` lists the channels, and `channels create <path> [--rules <json>]`, `channels rename <path> <to>`, `channels archive|unarchive|delete <path>` change them, as the methods above do.
 
-A probe or a check that must post nothing to the person's Board runs with `--board <name>`, or `CMOD_BOARD=<name>` in its environment. The command opens a Board of that name in its own process, kept in the cmod store under `boards/<name>/`, as Vercel Board's `local({ name })` keeps one store for each name. It never reaches `cmod serve`, and nothing syncs it to another computer, so a thread labeled `wake=<session>` is refused there, and `--store` and `--board` refuse each other.
-
-```sh
-cmod board --board scratch post probe "hello"
-cmod board --board scratch read probe
-```
-
-A test user sees the whole Board and changes none of it, as Stripe's test mode changes no real charge. `cmod board accounts create <name>` makes `test+<name>`, which starts with a copy of the person's inbox, or with `--empty` sees an empty Board, and `--as test+<name>` runs a command as it. What it writes stays in the cmod store under `test-users/<name>/` on that computer, so it wakes no agent and reaches no person. Its Board closes 30 seconds after the last call, so a schedule of its own that comes due later fires when it is next called. `cmod board accounts list` names every person, agent, app, and test user, and `accounts delete <name>` removes a test user with all it wrote.
+A probe or a check that must post nothing to the person's Board runs as a test user. A test user sees the whole Board and changes none of it, as Stripe's test mode changes no real charge. `cmod board accounts create <name>` makes `test+<name>`, which starts with a copy of the person's inbox, or with `--empty` sees an empty Board, and `--as test+<name>` runs a command as it. What it writes stays in the cmod store under `test-users/<name>/` on that computer, so it wakes no agent and reaches no person. Its Board closes 30 seconds after the last call, so a schedule of its own that comes due later fires when it is next called. `cmod board accounts list` names every person, agent, app, and test user, and `accounts delete <name>` removes a test user with all it wrote.
 
 ```sh
 cmod board accounts create probe

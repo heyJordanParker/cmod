@@ -5,6 +5,8 @@ import { ifMissing } from '../src/files.js'
 import { cmodWith, fakeOnly, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 import { closeClients, connected } from './serving.js'
 
+const someApp = { account: 'app+probe' }
+
 setDefaultTimeout(spawningTestLimitMs)
 
 afterAll(closeClients)
@@ -65,8 +67,8 @@ test.concurrent('a session that waits at a dialog reads with the question and th
 test.concurrent('answer presses the keys of the choice it names, and presses none for a question the screen no longer shows', async () => {
   const { request, typed, stop } = await waitingSession()
 
-  const refused = await request('cmod/Sessions.answer', ['worker', { question: 'Delete every file?', choice: 0 }]).then(() => 'pressed', (error: Error) => error.message)
-  await request('cmod/Sessions.answer', ['worker', { question: asked.text, choice: 1 }])
+  const refused = await request('cmod/Sessions.answer', ['worker', { question: 'Delete every file?', choice: 0 }, { as: someApp }]).then(() => 'pressed', (error: Error) => error.message)
+  await request('cmod/Sessions.answer', ['worker', { question: asked.text, choice: 1 }, { as: someApp }])
   const keys = await typed()
   stop()
 
@@ -77,7 +79,7 @@ test.concurrent('answer presses the keys of the choice it names, and presses non
 test.concurrent('answer in words declines the question, and the session gets the words as a message once', async () => {
   const { request, typed, stop } = await waitingSession()
 
-  await request('cmod/Sessions.answer', ['worker', { question: asked.text, text: 'Not from that folder.' }])
+  await request('cmod/Sessions.answer', ['worker', { question: asked.text, text: 'Not from that folder.' }, { as: someApp }])
   const [keys, mail] = [await typed(), await mailOf(request, 'worker')]
   stop()
 
@@ -99,12 +101,12 @@ test.concurrent('end stops a session at a question at once, and a message anothe
   await worker.request('$/status', { session: 'worker', status: 'waiting' })
   await plugin('lead', { asksMail: true }, (action) => (action === 'askMail' ? { session: 'worker' } : null))
   const handed = await listen('cmod/Sessions', { session: 'worker', part: 'mail' })
-  await request('cmod/Sessions.send', ['lead', { type: 'prompt', text: 'Check the logs' }])
+  await request('cmod/Sessions.send', ['lead', { type: 'prompt', text: 'Check the logs' }, { as: someApp }])
   while (!((await request('cmod/Sessions.read', ['worker', 'mail'])) as readonly { readonly state: string }[]).some(({ state }) => state === 'held')) await handed()
   const taken = await listen('cmod/Sessions', { session: 'lead', part: 'mail' })
 
   const askedAt = Date.now()
-  const ended = await request('cmod/Sessions.end', ['worker', null])
+  const ended = await request('cmod/Sessions.end', ['worker', null, { as: someApp }])
   const tookMs = Date.now() - askedAt
   let leads = (await request('cmod/Sessions.read', ['lead', 'mail'])) as readonly { readonly state: string }[]
   while (leads[0]?.state !== 'taken') {
@@ -124,12 +126,12 @@ test.concurrent('a session that asks before its first turn waits at its question
   const status = await listen('cmod/Sessions', { session: child, part: 'status' })
   const told = await listen('cmod/Sessions', { session: 'planner', part: 'mail' })
 
-  await request('cmod/Sessions.start', [{ id: child, cwd, harness: 'fake', parent: 'planner', title: 'Check' }])
+  await request('cmod/Sessions.start', [{ as: someApp, id: child, cwd, harness: 'fake', parent: 'planner', title: 'Check' }])
   while (((await status()) as { readonly status?: { readonly process?: { readonly status?: string } } }).status?.process?.status !== 'waiting');
   const session = await request('cmod/Sessions.session', [child])
   await told()
   const mail = await mailOf(request, 'planner')
-  await request('cmod/Sessions.answer', [child, { question: asked.text, choice: 0 }])
+  await request('cmod/Sessions.answer', [child, { question: asked.text, choice: 0 }, { as: someApp }])
   const keys = await typed()
   stop()
 
@@ -143,9 +145,9 @@ test.concurrent('a session that asks before its first turn, answered in words, h
   const child = '22222222-2222-4222-8222-222222222222'
   const status = await listen('cmod/Sessions', { session: child, part: 'status' })
 
-  await request('cmod/Sessions.start', [{ id: child, cwd, harness: 'fake', title: 'Check' }])
+  await request('cmod/Sessions.start', [{ as: someApp, id: child, cwd, harness: 'fake', title: 'Check' }])
   while (((await status()) as { readonly status?: { readonly process?: { readonly status?: string } } }).status?.process?.status !== 'waiting');
-  await request('cmod/Sessions.answer', [child, { question: asked.text, text: 'Not from that folder.' }])
+  await request('cmod/Sessions.answer', [child, { question: asked.text, text: 'Not from that folder.' }, { as: someApp }])
   const [keys, mail] = [await typed(), await mailOf(request, child)]
   stop()
 
@@ -156,7 +158,7 @@ test.concurrent('a session that asks before its first turn, answered in words, h
 test.concurrent('cmod sessions answer with a number presses that choice once, and prints the question it answered', async () => {
   const { home, typed, stop } = await waitingSession()
 
-  const answered = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'answer', 'worker', '1')
+  const answered = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'answer', 'worker', '1')
   const keys = await typed()
   stop()
 
@@ -183,7 +185,7 @@ test.concurrent('cmod sessions answer presses no key for a session whose screen 
   await fakeSession(home, 'worker', { status: 'running', pid, cwd })
   await listed()
 
-  const answered = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'answer', 'worker', '1')
+  const answered = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'answer', 'worker', '1')
   const keys = await typed()
   stop()
 
@@ -194,7 +196,7 @@ test.concurrent('cmod sessions answer presses no key for a session whose screen 
 test.concurrent('cmod sessions answer presses no key for a number the question does not show', async () => {
   const { home, typed, stop } = await waitingSession()
 
-  const answered = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'answer', 'worker', '3')
+  const answered = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'answer', 'worker', '3')
   const keys = await typed()
   stop()
 
@@ -213,8 +215,8 @@ test.concurrent('a question a session has stood at for two minutes puts no threa
   await serving.waitForOutput('unix:')
   const { request } = serveChanges(home)
 
-  await request('cmod/Sessions.answer', ['worker', { question: asked.text, choice: 0 }])
-  const { threads } = (await request('cmod/Board.threads', [null, {}])) as { readonly threads: readonly unknown[] }
+  await request('cmod/Sessions.answer', ['worker', { question: asked.text, choice: 0 }, { as: someApp }])
+  const { threads } = (await request('cmod/Board.threads', [someApp, {}])) as { readonly threads: readonly unknown[] }
   running.kill()
   serving.child.kill()
 

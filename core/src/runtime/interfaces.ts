@@ -119,6 +119,7 @@ export type RegisteredSession = { readonly session: SessionId; readonly project:
 export type SessionEnded = { readonly session: SessionId; readonly reason: string }
 
 export const lossGraceMs = 60_000
+const typedPressMs = 10_000
 
 export const maxContinuations = 3
 
@@ -907,22 +908,27 @@ export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'cal
 
 export const showLeaseMs = 16_000
 
-const readingActions: readonly string[] = ['usage', 'surfaces', 'commands', 'hooks']
+const readingActions: readonly string[] = ['usage', 'surfaces', 'commands', 'hooks', 'draft']
+
+const unsaidCaller = () => new RpcError(rpcCodes.invalidParams, 'Say who does this: name the account, and for a person the act, as {"account":"person","by":"press"}', { code: 'unsaid_caller', status: 400 })
 
 function senderOfAccount(method: string, named: unknown): typeof Person | undefined {
-  if (!isObject(named)) return named === Person ? Person : undefined
+  if (!isObject(named)) throw unsaidCaller()
   const { account, by } = named
   const isActed = by === 'press' || by === 'type' || (by === 'view' && method === 'visit')
-  if (typeof account !== 'string' || account === '' || (account === Person && !isActed)) throw new RpcError(rpcCodes.invalidParams, 'Say who does this: name the account, and for a person the act, as {"account":"person","by":"press"}', { code: 'unsaid_caller', status: 400 })
+  if (typeof account !== 'string' || account === '' || (account === Person && !isActed)) throw unsaidCaller()
   if (account.startsWith('test+')) throw new RpcError(rpcCodes.invalidParams, 'A test user changes nothing real', { code: 'forbidden', status: 403 })
   return account === Person ? Person : undefined
 }
 
-function actedInput(action: string, input: unknown, context: Readonly<Record<string, unknown>>): unknown {
-  if (readingActions.includes(action)) return input
+function actedCall(action: string, input: unknown, context: Readonly<Record<string, unknown>>): readonly [unknown, Readonly<Record<string, unknown>>] {
+  if (readingActions.includes(action)) return [input, context]
   const message = action === 'send' && isObject(input) ? input : undefined
-  const sender = senderOfAccount(action, message === undefined ? context['as'] : message['as'])
-  return message !== undefined && isObject(message['as']) ? { ...message, as: sender } : input
+  const own = message !== undefined && isObject(message['as']) ? message['as'] : undefined
+  const as = own ?? context['as']
+  const sender = senderOfAccount(action, as)
+  if (message?.['as'] === Person && sender !== Person) throw unsaidCaller()
+  return [own === undefined ? input : { ...message, as: sender }, { ...context, as }]
 }
 
 const minLeaseMs = 3000
@@ -1325,15 +1331,15 @@ export function routeSessions({
     const context = { caller: session }
     for (const other of computer.agentSessions(agent)) if (other !== session && registrationOf(other) !== undefined) await call(other, 'end', input, context).catch(report)
     const elsewhere = await runningElsewhere(agent, (provider, error) => report(new Error(`cmod could not ask ${nameOf(provider)} whether ${agentType} runs there, so a copy there keeps running: ${messageOf(error)}`)))
-    for (const other of elsewhere) await other.ask('end', [other.session.id, input, context]).catch(report)
+    for (const other of elsewhere) await other.ask('end', [other.session.id, input, { as: cmodAccount, ...context }]).catch(report)
   }
 
   const call = async (asked: SessionId, action: string, input: unknown, context: SessionContext = {}): Promise<unknown> => {
     const elsewhere = agentIdPattern.test(asked) ? await agentElsewhere(asked) : undefined
-    if (elsewhere !== undefined) return elsewhere.ask(action, [elsewhere.session.id, input, context])
+    if (elsewhere !== undefined) return elsewhere.ask(action, [elsewhere.session.id, input, { as: cmodAccount, ...context }])
     const away = action === 'send' && context['task'] === undefined ? newestElsewhere(asked) : undefined
     const awayOn = away === undefined || (await ownerHolds(away)) === true ? undefined : computer.ranOn(away)
-    if (awayOn !== undefined) return sendOn(awayOn, asked, [asked, input, context])
+    if (awayOn !== undefined) return sendOn(awayOn, asked, [asked, input, { as: cmodAccount, ...context }])
     const session = away ?? resolvedSession(asked)
     if (!(sessionActions as readonly string[]).includes(action)) throw new RpcError(rpcCodes.methodNotFound, `A session takes no ${action}.`)
     if (action === 'visit') {
@@ -1358,7 +1364,7 @@ export function routeSessions({
       const answer = questionAnswerOf(input)
       await computer.answer(session, answer)
       const from = isObject(input) ? input['from'] : undefined
-      if ('text' in answer) await send(session, { type: Prompt, text: answer.text, ...(from === undefined ? { as: isObject(context['as']) ? senderOfAccount(action, context['as']) : Person } : { from }) }, context)
+      if ('text' in answer) await send(session, { type: Prompt, text: answer.text, ...(from === undefined ? { as: senderOfAccount(action, context['as']) } : { from }) }, context)
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
@@ -1552,11 +1558,11 @@ export function routeSessions({
 
   const runnersOf = async (task: KeptTask) => (await providers.list(sessionsInterface)).filter((other) => other.device?.id === task.device).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
 
-  const askRunnerOf = async (task: KeptTask, method: string, args: readonly unknown[]): Promise<boolean> => {
+  const askRunnerOf = async (task: KeptTask, method: string, input: unknown, context: SessionContext = {}): Promise<boolean> => {
     for (const runner of await runnersOf(task)) {
       const ask = (name: string, given: readonly unknown[]) => providers.call({ interface: sessionsInterface, method: name, args: given, ...runner })
       if ((await findSession(ask, task.child)) === undefined) continue
-      await ask(method, args)
+      await ask(method, [task.child, input, { as: cmodAccount, ...context }])
       return true
     }
     return false
@@ -1568,7 +1574,7 @@ export function routeSessions({
       children.map(async (task) => {
         try {
           if (task.device === undefined) await call(task.child, 'abort', null)
-          else await askRunnerOf(task, 'abort', [task.child, null, {}])
+          else await askRunnerOf(task, 'abort', null)
         } catch (error) {
           if (!isNotHeld(error) && !messageOf(error).startsWith('no turn is running in ')) report(new Error(`cmod could not stop task ${task.child}, which session ${parent} started in its turn: ${messageOf(error)}`, { cause: error }))
         }
@@ -1585,7 +1591,7 @@ export function routeSessions({
       return pausedWith === undefined ? endTasks(await unstoppedTasksOf(task.child)) : []
     }
     if (pausedWith === undefined) await stopTaskOf(task.child)
-    if (await askRunnerOf(task, 'end', [task.child, input, context])) return []
+    if (await askRunnerOf(task, 'end', input, context)) return []
     throw new Error(`cmod reached no device that runs task ${task.child}, so it still runs. cmod sessions end ${task.child} ends it.`)
   }
 
@@ -1619,7 +1625,7 @@ export function routeSessions({
       eachTask(paused, async (task) => {
         await computer.pauseTask(task.child, null)
         if (task.device === undefined) await restoreSession(task.child, {}, false)
-        else await askRunnerOf(task, 'open', [task.child, {}])
+        else await askRunnerOf(task, 'open', {})
       }),
     )
 
@@ -2050,7 +2056,7 @@ export function routeSessions({
   }
 
   const start = async (task: unknown): Promise<SessionData> => {
-    if (isObject(task)) senderOfAccount('start', task['as'])
+    senderOfAccount('start', isObject(task) ? task['as'] : undefined)
     try {
       return await startClaimed(task)
     } catch (error) {
@@ -2612,7 +2618,7 @@ export function routeSessions({
           else if (route.to === 'device') {
             const carried = { key: mail.key ?? `${(await device()).id}/${mail.id}`, ...(mail.byPerson === true ? { byPerson: true } : {}), ...(mail.post === undefined ? {} : { post: mail.post }), ...(mail.context.tasks.length === 1 ? { task: mail.context.tasks[0] } : {}) }
             const unanswered = new Promise<never>((_, reject) => after(acceptMs, () => reject(new NotTaken(`${route.provider.device?.name ?? route.provider.mod} did not answer within ${acceptMs / 1000} s.`))))
-            await Promise.race([providers.call({ interface: sessionsInterface, method: 'send', args: [session, { ...sent, ...carried }, context], ...route.provider }), unanswered])
+            await Promise.race([providers.call({ interface: sessionsInterface, method: 'send', args: [session, { ...sent, ...carried }, { as: mail.asUser ? { account: Person, by: 'press' } : cmodAccount, ...context }], ...route.provider }), unanswered])
           }
           else {
             const sender = senderOf(mail)
@@ -2825,7 +2831,7 @@ export function routeSessions({
     const sent = asksSend(written) ? await sendersAnswer(session, written, context) : written
     const isConnected = registrationOf(session) !== undefined
     const found = isConnected ? undefined : await computer.session(session, registeredSession, toldAt(), 'send')
-    if (!isConnected && found === undefined) return sendElsewhere(session, [session, input, context]) as Promise<SendReceipt & { readonly isHeld: boolean }>
+    if (!isConnected && found === undefined) return sendElsewhere(session, [session, input, { as: cmodAccount, ...context }]) as Promise<SendReceipt & { readonly isHeld: boolean }>
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
     const stored = { session, ...sent, ...(key === undefined ? {} : { key }), ...caller, sentAt: new Date(now()).toISOString() }
     const id = await computer.queue(stored)
@@ -2930,8 +2936,8 @@ export function routeSessions({
     return all.filter((row) => row.id !== parent && (row.parent === parent || (row.agent === agent && computer.isBranch(row.id))))
   }
 
-  const callAgent = async (asked: SessionId, action: string, given: unknown, context: SessionContext): Promise<unknown> => {
-    const input = actedInput(action, given, context)
+  const callAgent = async (asked: SessionId, action: string, given: unknown, said: SessionContext): Promise<unknown> => {
+    const [input, context] = actedCall(action, given, said)
     if (action === 'send' && context['task'] === undefined && computer.isBranch(asked)) {
       const from = isObject(input) && isObject(input['from']) && SessionId.is(input['from']['session']) ? input['from']['session'] : undefined
       const isReached = isOfAgent(from, asked) || computer.agentSessions(computer.agentOf(asked)).length === 0
@@ -2975,7 +2981,7 @@ export function routeSessions({
       return computer.export(SessionId.parse(session), options as ExportOptions, isObject(context) ? context : {}, signal)
     }),
     import: async (from: unknown, context?: unknown) => {
-      if (isObject(context)) senderOfAccount('import', context['as'])
+      senderOfAccount('import', isObject(context) ? context['as'] : undefined)
       if (!isObject(from) || !Array.isArray(from['paths']) || from['paths'].length === 0 || !from['paths'].every((path) => typeof path === 'string') || ['cwd', 'id', 'title'].some((key) => from[key] !== undefined && typeof from[key] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.import takes the export files to read as { paths, cwd?, id?, title? }.`)
       const { import: importSession } = computer
       return importSession(from as { readonly paths: readonly string[]; readonly cwd?: string; readonly id?: string; readonly title?: string }, isObject(context) ? context : {})
@@ -3405,13 +3411,36 @@ export function routeSessions({
     return (method, params, signal) => handle(method, onOwnProfile(connection, method, params), signal)
   }
 
+  const typedInto = new Map<string, { readonly account: string; readonly until: number }>()
+  const isPerson = (as: unknown) => isObject(as) && as['account'] === Person
+  const asTyper = (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown): unknown => {
+    const called = method === providerActs.call && isObject(params) ? params : undefined
+    const [name, verb, args] = called === undefined ? [method.slice(0, method.indexOf('.')), method.slice(method.indexOf('.') + 1), params] : [called['interface'], called['method'], called['args']]
+    if (!Array.isArray(args)) return params
+    if (name === terminalInterface && verb === 'press') {
+      const [session, , context] = args as readonly unknown[]
+      const as = isObject(context) ? context['as'] : undefined
+      if (typeof session !== 'string' || !isObject(as) || typeof as['account'] !== 'string') return params
+      if (as['account'] === Person) typedInto.delete(session)
+      else typedInto.set(session, { account: as['account'], until: now() + typedPressMs })
+      return params
+    }
+    const session = registrations.get(connection)?.session
+    const typer = session === undefined ? undefined : typedInto.get(session)
+    if (typer === undefined || typer.until < now() || (name !== boardInterface && name !== sessionsInterface)) return params
+    const as = { account: typer.account }
+    const signed = args.map((each: unknown) => (isPerson(each) ? as : isObject(each) && isPerson(each['as']) ? { ...each, as } : each))
+    return called === undefined ? signed : { ...called, args: signed }
+  }
+
   const providers = routeProviders({ now, isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => ownHandler(connection), device, report, after, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
 
   const routes = rpcRoutes({
     handle: (connection) => {
       const own = ownHandler(connection)
-      return async (method, params, signal) => {
+      return async (method, given, signal) => {
         const startedAt = now()
+        const params = asTyper(connection, method, given)
         try {
           return await (providers.handler(connection, method, params, signal) ?? own(method, params, signal))
         } finally {

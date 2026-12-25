@@ -10,8 +10,10 @@ import { agentIdOfName } from '@cmodjs/core/src/ids.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { capture } from '../src/process.js'
-import { cmod, cmodWith, environment, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, temporaryHome, until, writeFiles } from './cmod.js'
+import { cmodInTerminal, cmod, cmodWith, environment, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, temporaryHome, until, writeFiles } from './cmod.js'
 import { clients, closeClients, connected, coreSource, project, projectFolder, servedFiles, servedHome, transcript, woken } from './serving.js'
+
+const someApp = { account: 'app+probe' }
 
 setDefaultTimeout(spawningTestLimitMs)
 
@@ -99,13 +101,13 @@ test.concurrent("on a real cmod serve, cmod board tasks block <thread> --by an a
   const { home, client, stopped } = await servedHome()
   const agent = 'ag_testagentone'
   await client.request('cmod/Board.post', [agent, 'work', 'hello'])
-  const { task } = await client.request<{ task: { id: string } }>('cmod/Board.tasksCreate', [null, 'work', { text: 'wait for the review' }])
+  const { task } = await client.request<{ task: { id: string } }>('cmod/Board.tasksCreate', [{ account: 'person', by: 'press' }, 'work', { text: 'wait for the review' }])
 
-  const blocked = await cmod(home, 'board', 'tasks', 'block', task.id, '--by', 'ag_testa')
-  const waiting = await client.request<{ message: { labels: Record<string, string> } }>('cmod/Board.thread', [null, task.id])
+  const blocked = await cmodWith(home, { CMOD_AS: 'app+probe' }, 'board', 'tasks', 'block', task.id, '--by', 'ag_testa')
+  const waiting = await client.request<{ message: { labels: Record<string, string> } }>('cmod/Board.thread', [someApp, task.id])
   await client.request('cmod/Board.reply', [agent, task.id, 'it holds'])
-  const ready = await client.request<{ message: { labels: Record<string, string> } }>('cmod/Board.thread', [null, task.id])
-  const refused = await cmod(home, 'board', 'tasks', 'block', task.id, '--by', 'nobody-has-this-name')
+  const ready = await client.request<{ message: { labels: Record<string, string> } }>('cmod/Board.thread', [someApp, task.id])
+  const refused = await cmodWith(home, { CMOD_AS: 'app+probe' }, 'board', 'tasks', 'block', task.id, '--by', 'nobody-has-this-name')
   await stopped()
 
   expect([blocked.exitCode, waiting.message.labels['board.task'], ready.message.labels['board.task'], refused.exitCode]).toEqual([0, 'waiting', 'ready', 1])
@@ -183,7 +185,7 @@ esac
 `,
   })
   const id = '7d8e9f00-0000-4000-8000-000000000010'
-  await client.request('cmod/Sessions.start', [{ id, cwd: project(home) }])
+  await client.request('cmod/Sessions.start', [{ as: someApp, id, cwd: project(home) }])
 
   const ended = await act('end', id)
   stop()
@@ -208,16 +210,22 @@ esac
     'work/app/.agents/agents/watcher.md': '---\ndescription: Watches\nsingleInstance: true\n---\nWatch it.\n',
   })
 
-  const planner = await client.request<{ readonly path: string }>('cmod/Board.openDirect', [null, { agentType: 'planner', cwd: project(home) }])
-  const watcher = await client.request<{ readonly path: string }>('cmod/Board.openDirect', [null, { agentType: 'watcher', cwd: project(home) }])
-  const again = await client.request<{ readonly path: string }>('cmod/Board.openDirect', [null, { agentType: 'watcher', cwd: project(home) }])
-  const listed = await client.request<{ readonly channels: readonly { readonly path: string }[] }>('cmod/Board.channels', [null])
-  await cmodWith(home, {}, 'board', 'post', planner.path, 'start with the plan')
-  const mail = await cmodWith(home, {}, 'sessions', 'read', 'mail', planner.path.slice('dm/'.length), '--json')
+  const planner = await client.request<{ readonly path: string }>('cmod/Board.openDirect', [{ account: 'person', by: 'press' }, { agentType: 'planner', cwd: project(home) }])
+  const watcher = await client.request<{ readonly path: string }>('cmod/Board.openDirect', [{ account: 'person', by: 'press' }, { agentType: 'watcher', cwd: project(home) }])
+  const again = await client.request<{ readonly path: string }>('cmod/Board.openDirect', [{ account: 'person', by: 'press' }, { agentType: 'watcher', cwd: project(home) }])
+  const listed = await client.request<{ readonly channels: readonly { readonly path: string }[] }>('cmod/Board.channels', [{ account: 'person', by: 'press' }])
+  const changed = await serveChanges(home).listen('cmod/Sessions', { part: 'mail' })
+  await cmodInTerminal(home, 'board', 'post', planner.path, 'start with the plan')
+  const readMail = async () => JSON.parse((await cmodWith(home, {}, 'sessions', 'read', 'mail', planner.path.slice('dm/'.length), '--json')).stdout) as readonly unknown[]
+  let mail = await readMail()
+  while (mail.length === 0) {
+    await changed()
+    mail = await readMail()
+  }
   stop()
 
   expect([planner.path, watcher.path === `dm/${agentIdOfName('watcher')}`, again.path === watcher.path, listed.channels.map((each) => each.path).sort()]).toEqual([expect.stringMatching(/^dm\/ag_[a-z2-7]{12}$/), true, true, [planner.path, watcher.path].sort()])
-  expect(JSON.parse(mail.stdout)).toMatchObject([{ type: 'prompt', text: expect.stringContaining('start with the plan') }])
+  expect(mail).toMatchObject([{ type: 'prompt', text: expect.stringContaining('start with the plan') }])
 })
 
 test.concurrent('a restart or a reload of a session whose program still waits on a startup dialog is refused with its terminal and the dialog, never answered as asleep', async () => {
@@ -236,7 +244,7 @@ esac
 `,
   })
   const id = '7d8e9f00-0000-4000-8000-000000000009'
-  await client.request('cmod/Sessions.start', [{ id, cwd: project(home) }])
+  await client.request('cmod/Sessions.start', [{ as: someApp, id, cwd: project(home) }])
   // A restart of a session that still opens waits until its terminal is recorded.
   await first('restart', id).catch((error: unknown) => (error as Error).message)
   await stopped()
@@ -350,7 +358,7 @@ test.concurrent('cmod serve runs the adapter of each record that names a harness
   const serving = startCmodWith(home, fakeHarness, 'serve')
 
   expect(await serving.firstLine()).toBe(`unix:${join(home, '.local/share/cmod/serve.sock')}`)
-  const harnesses = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'harnesses', '--json')
+  const harnesses = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'harnesses', '--json')
   serving.child.kill()
 
   expect([harnesses.exitCode, harnesses.stderr, JSON.parse(harnesses.stdout)]).toEqual([0, '', ['claude-code', 'fake']])
@@ -448,7 +456,7 @@ await new Promise(() => undefined)
   spawned([process.execPath, join(home, 'broken-harness.ts')], { cwd: home, env: { ...environment(home), CMOD_MOD: 'broken-host', CMOD_PROGRAM: 'harness' } })
   while (!(await providing()).includes('broken-host harness')) await providersChange()
 
-  const ended = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'running')
+  const ended = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'end', 'running')
   const provided = await providing()
   serving.child.kill()
 
@@ -479,7 +487,7 @@ await new Promise(() => undefined)
   while (!(await providing()).includes('hung-host')) await providersChange()
 
   const started = performance.now()
-  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--json')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--json')
   const elapsed = performance.now() - started
   serving.child.kill()
 
@@ -563,7 +571,7 @@ test.concurrent('a second cmod/Harness provider whose list() names a session mak
   expect(await startCmod(home, 'program', 'scripted', '--no-wait', '--', 'scripted-provider').firstLine()).toBe('provided')
   await isRunning()
 
-  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--json')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'list', '--running', '--json')
   stop()
 
   expect(listed.exitCode).toBe(0)
@@ -580,7 +588,7 @@ test.concurrent("cmod sessions end of a session whose listed process the harness
   expect(await startCmod(home, 'program', 'scripted', '--no-wait', '--', 'scripted-provider').firstLine()).toBe('provided')
   await isRunning()
 
-  const ended = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'scripted-1')
+  const ended = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'end', 'scripted-1')
   const isAlive = hosted.exitCode === null
   hosted.kill()
   stop()
@@ -600,7 +608,7 @@ test.concurrent('cmod sessions end of a session whose process no harness hosts e
   expect(await startCmod(home, 'program', 'scripted', '--no-wait', '--', 'scripted-provider').firstLine()).toBe('provided')
   await isRunning()
 
-  await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'scripted-1')
+  await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'end', 'scripted-1')
   const signalled = worker.signalCode
   worker.kill()
   stop()
@@ -627,7 +635,7 @@ test.concurrent("update on a session a cmod plugin holds reaches that plugin as 
   await act('update', 'older', { metadata: { effort: 'xhigh' } }, { caller: 'anyhost' })
   stop()
 
-  expect(heardAll).toContainEqual({ action: 'update', input: { metadata: { effort: 'xhigh' } }, project: project(home), caller: 'anyhost' })
+  expect(heardAll).toContainEqual({ action: 'update', input: { metadata: { effort: 'xhigh' } }, project: project(home), caller: 'anyhost', as: someApp })
 })
 
 test.concurrent("update of metadata on an ended Claude Code session appends one metadata row chained after its last row under the caller's name, tells a metadata Change once the index reads it, and refuses a call with no caller", async () => {
@@ -650,7 +658,7 @@ test.concurrent("update of metadata on an ended Claude Code session appends one 
 
 test.concurrent('cmod sessions update --metadata on an ended session appends a row, read metadata shows the entry, and list --metadata keeps that session and no other', async () => {
   const { home, folder, indexChanges, stop } = await servedHome()
-  const outside = { CLAUDE_CODE_SESSION_ID: '' }
+  const outside = { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
   const indexed = await indexChanges()
 
   const set = await cmodWith(home, outside, 'sessions', 'update', 'ended', '--metadata', 'anyhost={"effort":"xhigh"}')
@@ -668,7 +676,7 @@ test.concurrent('cmod sessions update --metadata on an ended session appends a r
 
 test.concurrent('cmod sessions update of a registered session with no transcript answers at once and reads the new title and agent, then its transcript, created later, gets each row once', async () => {
   const { home, folder, client, stop } = await servedHome()
-  const outside = { CLAUDE_CODE_SESSION_ID: '' }
+  const outside = { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
   await client.request('$/registerSession', { session: 'fresh', project: project(home), cwd: project(home) })
 
   const renamed = await cmodWith(home, outside, 'sessions', 'update', 'fresh', '--title', 'Port the parser', '--agent-type', 'engineer')
@@ -692,7 +700,7 @@ test.concurrent('cmod sessions update of a registered session with no transcript
 
 test.concurrent('cmod sessions update --title on an ended session appends a custom-title row the list shows, and --color there is refused, because it changes only a running session', async () => {
   const { home, folder, indexChanges, stop } = await servedHome()
-  const outside = { CLAUDE_CODE_SESSION_ID: '' }
+  const outside = { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
   const indexed = await indexChanges()
 
   const renamed = await cmodWith(home, outside, 'sessions', 'update', 'ended', '--title', 'Port the parser')
@@ -713,7 +721,7 @@ test.concurrent("a Board post by a running session shows the session's current t
   const inside = { CLAUDE_CODE_SESSION_ID: 'older' }
   const indexed = await indexChanges()
 
-  await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'update', 'older', '--title', 'Current title')
+  await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }, 'sessions', 'update', 'older', '--title', 'Current title')
   await indexed()
   const posted = await cmodWith(home, inside, 'board', 'post', 'dev', 'hello', '--json')
   const read = await cmodWith(home, inside, 'board', 'read', (JSON.parse(posted.stdout) as { readonly id: string }).id, '--json')
@@ -724,17 +732,15 @@ test.concurrent("a Board post by a running session shows the session's current t
 
 test.concurrent('cmod board profile --name makes the Board show that name for each post of the person, and refuses an empty one', async () => {
   const { home, stop } = await servedHome()
-  const person = { CLAUDE_CODE_SESSION_ID: '' }
-
-  const named = await cmodWith(home, person, 'board', 'profile', '--name', 'Jordan')
-  const refused = await cmodWith(home, person, 'board', 'profile', '--name', ' ')
-  const posted = await cmodWith(home, person, 'board', 'post', 'dev', 'hello', '--json')
-  const read = await cmodWith(home, person, 'board', 'read', (JSON.parse(posted.stdout) as { readonly id: string }).id, '--json')
+  const named = await cmodInTerminal(home, 'board', 'profile', '--name', 'Jordan')
+  const refused = await cmodInTerminal(home, 'board', 'profile', '--name', ' ')
+  const posted = await cmodInTerminal(home, 'board', 'post', 'dev', 'hello', '--json')
+  const read = await cmodInTerminal(home, 'board', 'read', (JSON.parse(posted.output.slice(posted.output.indexOf('{'))) as { readonly id: string }).id, '--json')
   stop()
 
-  expect([named.stdout, named.stderr]).toEqual(['named Jordan\n', ''])
-  expect(refused.stderr).toContain('name: 1 to 64 characters')
-  expect((JSON.parse(read.stdout) as { readonly message: { readonly author: { readonly name: string } } }).message.author.name).toBe('Jordan')
+  expect([named.output, named.exitCode]).toEqual([expect.stringContaining('named Jordan'), 0])
+  expect(refused.output).toContain('name: 1 to 64 characters')
+  expect((JSON.parse(read.output.slice(read.output.indexOf('{'))) as { readonly message: { readonly author: { readonly name: string } } }).message.author.name).toBe('Jordan')
 })
 
 test.concurrent('cmod artifacts publishes a page twice, reads both versions, refuses a stale publish, and a post that places it is found by a word of the page', async () => {
@@ -782,7 +788,7 @@ test.concurrent('cmod artifacts checks and publishes a file of options, and the 
     return null
   })
   await plugin.request('$/registerSession', { session: 'older', project: project(home), cwd: project(home), acceptsMail: true })
-  await client.request('cmod/Board.artifactAnswer', [null, id, { id: 'first', version: 1, text: '**Which chart?**\n- Picked: The flow', items: { 'pick 0 0': '1' }, on: { post: post.id } }])
+  await client.request('cmod/Board.artifactAnswer', [{ account: 'person', by: 'press' }, id, { id: 'first', version: 1, text: '**Which chart?**\n- Picked: The flow', items: { 'pick 0 0': '1' }, on: { post: post.id } }])
   const read = await cmodWith(home, inside, 'artifacts', 'read', id)
   const json = await cmodWith(home, inside, 'artifacts', 'read', id, '--json')
   const thread = await cmodWith(home, inside, 'board', 'read', post.id)
