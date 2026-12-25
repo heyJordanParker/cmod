@@ -643,7 +643,8 @@ test.concurrent("every session's start keeps the telemetry port in cmod serve's 
   const later = await start('p882\\ncsystemd\\nf42\\np900\\nccmod\\nf4\\n')
   const whileStopped = isMac ? first : await start('p882\\ncsystemd\\nf42\\n')
   const foreign = await start('p77\\ncotelcol\\nf4\\n')
-  expect((await cmod(home, 'program', 'cmod', '--remove-service', '--', 'cmod')).exitCode).toBe(0)
+  const removed = await cmod(home, 'program', 'cmod', '--remove-service', '--', 'cmod')
+  expect([removed.exitCode, removed.stderr]).toEqual([0, ''])
 
   expect(first).toContain('45318')
   expect(later).toBe(first)

@@ -3,7 +3,7 @@ import { readFile, rm, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Document, RevisionsMissing } from '@cmodjs/core/src/store.js'
 import { ifMissing } from '../src/files.js'
-import { fakeOnly, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
+import { fakeHarness, fakeOnly, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 import { closeClients, connected, transcript } from './serving.js'
 import { deviceHome } from './interfaces-kit.js'
 
@@ -29,17 +29,17 @@ async function typedIn(home: string) {
 
 const exitingAfterSigterm = ['sh', '-c', "trap 'sleep 1; kill $!; exit' TERM; sleep 60 & echo listens; wait"]
 
-async function served(command = ['sleep', '60']) {
+async function served(command = ['sleep', '60'], adapters: typeof fakeOnly = fakeOnly) {
   const running = spawned(command)
   const home = await temporaryHome()
   await writeFiles(home, terminalOf(running.pid))
-  let serving = startCmodWith(home, fakeOnly, 'serve')
+  let serving = startCmodWith(home, adapters, 'serve')
   await serving.waitForOutput('unix:')
   const restart = async (meanwhile: () => Promise<unknown>) => {
     serving.child.kill()
     await serving.child.exited
     await meanwhile()
-    serving = startCmodWith(home, fakeOnly, 'serve')
+    serving = startCmodWith(home, adapters, 'serve')
     await serving.waitForOutput('unix:')
     return serveChanges(home)
   }
@@ -186,8 +186,8 @@ async function waited(home: string, native: string, seconds: number, fields: Rea
   await utimes(join(home, `.local/share/cmod/harness-fake/${native}.json`), since, since)
 }
 
-async function askedQuestion() {
-  const serving = await served()
+async function askedQuestion(adapters: typeof fakeOnly = fakeOnly) {
+  const serving = await served(['sleep', '60'], adapters)
   const { home, cwd, pid, request } = serving
   const { task } = (await request('cmod/Board.tasksCreate', [null, 'cmod', 'Build the invoices'])) as { readonly task: Posted }
   await request('cmod/Board.tasksClaim', ['worker', task.id])
@@ -248,7 +248,7 @@ test.concurrent('a reply to a question the screen no longer shows presses no key
 })
 
 test.concurrent('deleting a session that ended at its question closes the question on the Board', async () => {
-  const { home, cwd, board, stop, thread } = await askedQuestion()
+  const { home, cwd, board, stop, thread } = await askedQuestion(fakeHarness)
   await writeFiles(home, { [`.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: transcript('worker', cwd) })
   const gone = await board.listen('cmod/Sessions', { session: 'worker', part: 'running' })
 
