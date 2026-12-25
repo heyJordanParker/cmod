@@ -1,7 +1,7 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, readFile, realpath, rm, symlink } from 'node:fs/promises'
+import { mkdir, open, readFile, realpath, rm, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { JsonValue } from '@cmodjs/core/src/records.js'
 import { openStore } from '../src/database.js'
@@ -996,6 +996,32 @@ esac
   expect(args.slice(0, 4)).toEqual(['run', '--bg', '--json', '--no-parent'])
   expect(args).not.toContain('--parent')
   expect(JSON.parse(listed.stdout)).toEqual([id])
+})
+
+test('a session just started is listed while cmod serve still reads which sessions run', async () => {
+  const home = await backgroundHome()
+  const id = '4d5e6f70-0000-4000-8000-000000000017'
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t9","pid":${process.ppid}}]}}' ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  await spawned(['mkfifo', join(home, 'list-held')]).exited
+
+  const holding = open(join(home, 'list-held'), 'w')
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Run the retro.', '--id', id, '--cwd', join(home, 'work'), '--json')
+  // cmod serve reads the running sessions once it knows the new program, and this holds that read.
+  const held = await holding
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
+  await rm(join(home, 'list-held'))
+  await held.close()
+
+  expect([started.exitCode, started.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
+  expect((JSON.parse(listed.stdout) as readonly { readonly id: string }[]).map((each) => each.id)).toContain(id)
 })
 
 test('cmod sessions start from outside any session lists no parent, as a person\'s own start', async () => {

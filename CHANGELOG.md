@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A session you just started is in every list of running sessions at once. Before, a list made in the moment after the start could miss it.
+
 ## [36.2.0] - 2026-12-25
 
 ### Added
