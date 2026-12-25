@@ -617,7 +617,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "35.2.0";
+var coreVersion = "35.3.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5465,6 +5465,26 @@ function searchOptionsOf({ running, since, everyProject, metadata, before }) {
   };
 }
 
+// node_modules/@cmodjs/core/runtime/messages.js
+var pageSize = 100;
+var transcriptsChanged = "changed while cmod read them. Run the command again.";
+async function* messagePages(ask, options) {
+  let asked = options;
+  for (;; ) {
+    const page = await ask({ ...asked, limit: pageSize }).catch((error) => {
+      if (asked === options && options["after"] !== undefined && messageOf(error).endsWith(transcriptsChanged))
+        return [];
+      throw error;
+    });
+    yield page;
+    const last = page.at(-1);
+    if (last === undefined || page.length !== pageSize)
+      return;
+    const { reader: _, ...rest } = asked;
+    asked = { ...rest, after: last.id };
+  }
+}
+
 // node_modules/@cmodjs/core/runtime/held-mail.js
 var takenKept = 1000;
 var chunkBytes = 262144;
@@ -5578,9 +5598,14 @@ function heldMail(claude, folder, processId, tookInto) {
     }
   };
   const holds = (row, mail, { text, type }) => type === Note && isNoteRow(row) ? textOf(row.content).includes(text) : saysMail(saidIn(row), mail, text);
+  const isAnsweredNote = (rows, at, mail, { text }) => {
+    const row = rows[at];
+    return isNoteRow(row) && saysMail([textOf(row.content)], mail, text) && rows.slice(0, at).some((later) => later.type === "assistant");
+  };
   const isIn = (read, mail, held) => {
     const anchored = held.after === undefined ? -1 : read.findIndex((row) => row.id === held.after);
-    return (anchored < 0 ? read : read.slice(0, anchored)).some((row) => holds(row, mail, held));
+    const rows = anchored < 0 ? read : read.slice(0, anchored);
+    return rows.some((row, at) => holds(row, mail, held) || isAnsweredNote(rows, at, mail, held));
   };
   const forgetOldest = (ids) => {
     for (const oldest of ids) {
@@ -13223,8 +13248,16 @@ ${target}`;
     },
     async[conversationMethods.messages](request) {
       const id = String(request["session"]);
-      const saved = () => read(id, "messages", fields(request, ["turn", "task", "after", "last", "around", "surrounding", "reader"]));
-      if (id !== session || request["around"] !== undefined)
+      const options = fields(request, ["turn", "task", "after", "limit", "last", "around", "surrounding", "reader"]);
+      const saved = async () => {
+        if (["limit", "last", "around"].some((key) => options[key] !== undefined))
+          return read(id, "messages", options);
+        const messages = [];
+        for await (const page of messagePages((asked) => read(id, "messages", asked), options))
+          messages.push(...page);
+        return messages;
+      };
+      if (id !== session || request["around"] !== undefined || request["limit"] !== undefined)
         return saved();
       await starting;
       const fits = (message) => (request["turn"] === undefined || message.turn === request["turn"]) && message.task === request["task"];
@@ -14194,7 +14227,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-x4f9ku/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-eH9YeC/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14629,7 +14662,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-x4f9ku/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-eH9YeC/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14819,7 +14852,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-x4f9ku/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-eH9YeC/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15168,9 +15201,9 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-x4f9ku/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-eH9YeC/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
-var cmodSession = { tip: null, rules: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
+var cmodSession = { tip: null, rules: null, ruleFolders: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
 function versionsByName(versions) {
   const named = new Map;
@@ -15764,14 +15797,15 @@ var cmodPlugin = defineMod({
       });
       const gone = isLoadedNow || held === null ? result.removed : Object.keys(held).filter((name) => !now.has(name));
       mod.state.session.rules = Object.fromEntries([...now].map(([name, globals]) => [name, Object.fromEntries(globals)]));
+      mod.state.session.ruleFolders = { ...mod.state.session.ruleFolders, ...Object.fromEntries(result.linked.flatMap(({ mod: name, folder, source }) => [[folder, name], [source, name]])) };
       return [...notes, ...gone.map((name) => `The ${name} mod's rules no longer apply.`)];
     };
     router.add("prompt.context", async (e, next) => {
       const below = await next(e);
       const files = (below.instructionFiles ?? e.instructionFiles ?? []).flatMap((file) => {
-        const found = /\/(?:rules\/([^/]+)|plugins\/cache\/[^/]+\/([^/]+)\/[^/]+\/rules)\/([^/]+)\.md$/.exec(file.path);
-        const name = found?.[1] ?? found?.[2];
-        return found === null || name === undefined || found[3] === undefined ? [] : [{ mod: name, rule: found[3], text: file.content.trim() }];
+        const [, folder = "", rule] = /^(.*)\/([^/]+)\.md$/.exec(file.path) ?? [];
+        const name = mod.state.session.ruleFolders?.[folder];
+        return name === undefined || rule === undefined ? [] : [{ mod: name, rule, text: file.content.trim() }];
       });
       if (files.length === 0)
         return below;
@@ -15903,7 +15937,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-x4f9ku/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-eH9YeC/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

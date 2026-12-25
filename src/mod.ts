@@ -24,14 +24,14 @@ import { sidebar, sidebarSession, type SidebarState } from './sidebar.js'
 
 export type CmodPluginState = {
   readonly global: { installedPlugins: readonly string[] | null; boundHotkeys: readonly string[] }
-  readonly session: { tip: string | null; rules: Readonly<Record<string, Readonly<Record<string, string>>>> | null; roles: Readonly<Record<string, string>> | null; launchedRoles: Readonly<Record<string, string>> | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session']
+  readonly session: { tip: string | null; rules: Readonly<Record<string, Readonly<Record<string, string>>>> | null; ruleFolders: Readonly<Record<string, string>> | null; roles: Readonly<Record<string, string>> | null; launchedRoles: Readonly<Record<string, string>> | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session']
   readonly memory: SettingsState['memory'] & HistoryState['memory']
 }
 
 const cmodGlobal: CmodPluginState['global'] = { installedPlugins: null, boundHotkeys: [] }
 
 
-const cmodSession: CmodPluginState['session'] = { tip: null, rules: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession }
+const cmodSession: CmodPluginState['session'] = { tip: null, rules: null, ruleFolders: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession }
 
 type InstalledCopy = { readonly version: string; readonly installPath: string; readonly projectPath?: string }
 
@@ -94,7 +94,7 @@ const modsStartMs = 90_000
 const modProbeMs = 2000
 
 type SyncedRules = {
-  readonly linked: readonly { readonly mod: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]
+  readonly linked: readonly { readonly mod: string; readonly folder: string; readonly source: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]
   readonly placed: readonly string[]
   readonly removed: readonly string[]
 }
@@ -636,14 +636,15 @@ export const cmodPlugin = defineMod({
       })
       const gone = isLoadedNow || held === null ? result.removed : Object.keys(held).filter((name) => !now.has(name))
       mod.state.session.rules = Object.fromEntries([...now].map(([name, globals]) => [name, Object.fromEntries(globals)]))
+      mod.state.session.ruleFolders = { ...mod.state.session.ruleFolders, ...Object.fromEntries(result.linked.flatMap(({ mod: name, folder, source }) => [[folder, name], [source, name]])) }
       return [...notes, ...gone.map((name) => `The ${name} mod's rules no longer apply.`)]
     }
     router.add('prompt.context', async (e, next) => {
       const below = await next(e)
       const files = (below.instructionFiles ?? e.instructionFiles ?? []).flatMap((file) => {
-        const found = /\/(?:rules\/([^/]+)|plugins\/cache\/[^/]+\/([^/]+)\/[^/]+\/rules)\/([^/]+)\.md$/.exec(file.path)
-        const name = found?.[1] ?? found?.[2]
-        return found === null || name === undefined || found[3] === undefined ? [] : [{ mod: name, rule: found[3], text: file.content.trim() }]
+        const [, folder = '', rule] = /^(.*)\/([^/]+)\.md$/.exec(file.path) ?? []
+        const name = mod.state.session.ruleFolders?.[folder]
+        return name === undefined || rule === undefined ? [] : [{ mod: name, rule, text: file.content.trim() }]
       })
       if (files.length === 0) return below
       const held: Record<string, Record<string, string>> = {}

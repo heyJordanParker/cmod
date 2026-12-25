@@ -4,6 +4,30 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [35.3.0] - 2026-12-25
+
+### Added
+
+- `cmod/Sessions` `answer` answers the question a session waits at, with one of its choices or with words, and `waitingFor.choices` lists the choices. A harness reads the question from the screen with the new `cmod/Harness` `question`, and a session that asks before its first turn is `waiting`.
+
+### Fixed
+
+- `cmod sessions end` ends a session that waits at a question at once, instead of waiting for a turn that never ends, and a message another session handed on to it goes back to that session.
+- Stopping `cmod serve` while it still starts stops the programs it had started, instead of leaving them behind.
+- On Linux, a program ends with the process that started it also when `systemd --user` adopts it.
+- On Linux, `cmod serve` keeps starting its adapters after an update replaces its program file, so `cmod sessions list` answers.
+- A message that already entered a session is no longer sent to it a second time after the session's mods restart.
+- A mod turned back on for a project has its rules from the first prompt after, not the second.
+- A session is told the rules of a mod linked while it starts once, not twice, also when the mod's folder is outside Claude Code's plugin cache.
+- A person's own rules folder is no longer told as a mod whose rules no longer apply.
+- A program of cmod whose parent ended as it started no longer stays running for good.
+- A read of a whole long session no longer holds up other reads of sessions until it ends, takes far less memory, and prints the first messages at once.
+- A computer that joins no longer tells agents that old finished tasks are ready again.
+
+### Removed
+
+- cmod's rules for replies no longer tell an agent to write icons into its text.
+
 ## [35.2.0] - 2026-12-24
 
 ### Added
