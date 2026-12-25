@@ -144,9 +144,15 @@ export const installedFrom = (plugin: Plugin): InstalledPlugin => ({
   options: { ...plugin.options },
 })
 
+// A computer with no adapter has no harness, so no plugin is held and none is linked there.
+const noneWithoutAdapter = (error: unknown): never[] => {
+  if (error instanceof NoHarness) return []
+  throw error
+}
+
 // The plugins Claude Code holds, built in ones left out, as the adapter lists them for the folder.
 export const installedPlugins = (folder?: string): Promise<InstalledPlugin[]> =>
-  withHarness('cmod', async (harness) => (await harness.plugins(folder === undefined ? undefined : { path: folder })).filter((plugin) => plugin.origin !== 'builtIn').map(installedFrom))
+  withHarness('cmod', async (harness) => (await harness.plugins(folder === undefined ? undefined : { path: folder })).filter((plugin) => plugin.origin !== 'builtIn').map(installedFrom)).catch(noneWithoutAdapter)
 
 // Sets options of a plugin Claude Code holds, or of one a session loads from a folder, which no list shows.
 export function configurePlugin(id: string, installPath: string, values: Readonly<Record<string, string | null>>): Promise<void> {
@@ -159,7 +165,7 @@ export function configurePlugin(id: string, installPath: string, values: Readonl
 
 // The folders of the checkouts the harness holds as linked, which cmod link put there.
 export async function linkedFolders(): Promise<string[]> {
-  return withHarness('cmod', async (harness) => (await harness.plugins()).flatMap((plugin) => (plugin.origin === 'linked' && plugin.folder !== null ? [plugin.folder.path] : [])))
+  return withHarness('cmod', async (harness) => (await harness.plugins()).flatMap((plugin) => (plugin.origin === 'linked' && plugin.folder !== null ? [plugin.folder.path] : []))).catch(noneWithoutAdapter)
 }
 
 export async function isLinked(folder: string): Promise<boolean> {

@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util'
 import { formatEvent, hotkeyBindings, hotkeyCommand, isAtLeast, isProgramNewer, marketplaceOf, programModifiedMs, readRecord, recordPath, scriptPaths, scriptsSha256, storeFolder, writeRecord, type RunnerEvent } from '@cmodjs/core/src/records.js'
 import type { Hotkeys } from '@cmodjs/core/src/hotkeys.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
+import { isAdapterInstalled } from '../adapters.js'
 import { configRoot, installedPlugins, isLinked, modHotkeys, turnOnUpdates, withHarness, type InstalledPlugin } from '../harness-client.js'
 import { readPlugin, type Plugin } from '../plugin.js'
 import { runStep } from '../process.js'
@@ -236,6 +237,7 @@ async function setUpMod(plugin: Plugin, state: SetupState, hold: SignalHold, emi
   let isRecorded = false
   let bound: Record<string, string> = {}
   let before: Record<string, string> = {}
+  let isKeysRead = false
   try {
     if (hold.signal !== undefined) return 1
     if (install !== undefined) {
@@ -262,11 +264,16 @@ async function setUpMod(plugin: Plugin, state: SetupState, hold: SignalHold, emi
       if (existsSync(folder)) await rename(folder, replaced)
       await rename(staged, folder)
     }
-    const keys = await withHarness('cmod setup', async (harness) => {
-      before = Object.fromEntries((await modHotkeys(harness, plugin.name)).map(({ combo, command }) => [combo, command]))
-      const wanted = keptBindings(plugin.name, plugin.steps.hotkeys ?? {}, before)
-      return harness.bindKeys({ name: plugin.name }, Object.entries(wanted).map(([combo, command]) => ({ combo, command })))
-    })
+    // The first adapter of a home registers itself here, so no harness answers for its hotkeys yet.
+    const isFirstAdapter = harness !== undefined && !isAdapterInstalled()
+    const keys = isFirstAdapter
+      ? { bound: [], kept: [] }
+      : await withHarness('cmod setup', async (client) => {
+          before = Object.fromEntries((await modHotkeys(client, plugin.name)).map(({ combo, command }) => [combo, command]))
+          isKeysRead = true
+          const wanted = keptBindings(plugin.name, plugin.steps.hotkeys ?? {}, before)
+          return client.bindKeys({ name: plugin.name }, Object.entries(wanted).map(([combo, command]) => ({ combo, command })))
+        })
     bound = Object.fromEntries(keys.bound.map(({ combo, command }) => [combo, command]))
     for (const { combo, command } of keys.kept) emit({ type: 'log', text: `${combo} already runs something else, so it stays, and the ${command.replace('--', ' hotkey ')} has no combo. Pick one for it in Settings.` })
     await writeRecord(writeAtomically, store, {
@@ -289,7 +296,7 @@ async function setUpMod(plugin: Plugin, state: SetupState, hold: SignalHold, emi
     }
   } finally {
     if (!isRecorded) {
-      await withHarness('cmod setup', (harness) => harness.bindKeys({ name: plugin.name }, Object.entries(before).map(([combo, command]) => ({ combo, command }))))
+      if (isKeysRead) await withHarness('cmod setup', (client) => client.bindKeys({ name: plugin.name }, Object.entries(before).map(([combo, command]) => ({ combo, command }))))
       if (program !== undefined) await restoreProgram(program, previousProgram)
       if (previous === undefined) await rm(folder, { recursive: true, force: true })
     }
