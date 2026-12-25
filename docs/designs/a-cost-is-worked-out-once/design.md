@@ -10,29 +10,29 @@
 > wait, our summaries shouldn't be logged, that makes no sense.
 > <cite>Jordan, 12-24</cite>
 
-- "our summaries shouldn't be logged": they are in no commit's and no task's cost.
+- "our summaries shouldn't be logged": cmod records no request a mod makes, and deletes the ones it holds. So they are in no task, no commit, no agent, no project, and no day.
 
 ## Related requests
 
 > No. Cmod is a MOD MANAGER. It's becoming a god project & putting even MORE there is stupid.
 > <cite>Jordan, 12-24</cite>
 
-This design adds no command, no store, and no Capability. It repairs the sum cmod has, and stores less than today.
+This design adds no command, no store, and no Capability, and stores about a fifth of today's requests.
 
 ## Problem
 
 Jordan reads on a project's Overview what each commit and finished task took. The numbers are wrong for some, and they come late.
 
-- **Summaries are in them.** One task read 280.0M tokens for 12 hours, and 268.9M of them were summaries of total recall.
+- **Summaries are in them.** One task read 280.0M tokens for 12 hours, and 268.9M of them were summaries of total recall. In every sum of two days they are 428,000 of 524,000 requests.
 - **A commit is in several rows.** That was so for 14 of 80 commits, so each app adds the rows up by rules of its own.
-- **Work is missing, and nothing says so.** Two releases have no row. Turns whose prompts name several threads count to `several`, which holds 65,000 requests of the last two days, more than any task.
+- **Work is missing, and nothing says so.** Two releases of the browser app have no row. Their agent held the claims for 6 and 5 minutes and used 1.5M and 1.8M tokens, all in turns whose prompts named another thread. cmod 36.1.0 has a row of 3.5M, and its agent used 32.6M more while it held the claim. Turns whose prompts name several threads count to `several`, which holds 65,000 requests of the last two days.
 - **It is slow.** On 25 December, two days by task took 98 s, and 44 s the second time. One task alone took 87 s. A call ends at 30 s.
 
 ### Cause
 
-Each read works out again what never changes. Its three parts, on the 524,000 requests of two days:
+Each read works out again what never changes. It has three parts:
 
-- **The replies telemetry missed.** `missedBy` in `cli/src/telemetry.ts` reads every reply and every request of the window, matches them, and reads each session's prompts from the index to find the turns. A sum by day does the first two and took 7.4 s.
+- **The replies telemetry missed.** `missedBy` in `cli/src/telemetry.ts` reads every reply and every request of the window, matches them, and reads each session's prompts from the index to find the turns.
 - **The turn of each request.** `label` finds it at the read, so the first read after a quiet day labels 120,000 rows.
 - **Every request of the window** is read into the program, also for one task.
 
@@ -51,18 +51,18 @@ none
 
 ## Current state
 
-The Overview and Herdr each add up rows by a copy of the same rules. An agent that runs the command sees a third answer.
+The Overview and Herdr each add up rows by their own copy of the rules, and the command gives a third answer.
 
 ## Solution
 
-cmod keeps each request with its turn once, when it arrives, and each turn with its tasks and commits. A sum only adds up rows. A row of a commit or a task holds the work that was for it alone, and beside it what it shares with others. Requests a mod or Claude Code makes on its own are in no commit and no task.
+cmod keeps each request with its turn when it arrives, and each turn with its tasks and commits. A sum only adds up rows. A row of a commit or a task holds the work that was for it alone. Beside it stands what it shares with others, and for a task also the work its agent did while it held the task, which counts elsewhere. A request a mod makes is not recorded.
 
 ## User's perspective
 
-- **Jordan** sees each commit and task once. Where the cost is shared, the app can say with which.
+- **Jordan** sees each commit and task once. Where the cost is shared, the app can say with which. Where work is left out, the app can say how much.
 - **An app** draws a row as it comes, with no rule of its own.
 - **An agent** reads the same numbers from `cmod telemetry sum`.
-- What they give up: the requests Claude Code makes by itself, such as a web search's reading, leave a task's cost. They were 132 of the last 4,000 requests outside turns. They stay in the cost of the session, the agent, and the day.
+- What they give up: what a mod's own requests to a model cost.
 
 ## UX
 
@@ -71,24 +71,27 @@ none. The two Overviews change in their own projects.
 ## Architecture
 
 ```text
-today, at each read:
-  all requests -> label turns -> read all replies -> match -> read prompts -> add up
-
-after:
   a request arrives ──> `requests`, with the id of its turn
   a reply telemetry missed, 10 minutes old ──> `requests`, marked missing
+  a mod's own request ──> not kept
   a turn ──> `turns`, once: its session and start
-                └─> `turn_tasks`, one row for each task
+                └─> `turn_tasks`, one row for each task its prompts name, as today
+  a commit ──> `commits`: its first hash, its hash now, its session, its time
+                └─> `turn_commits`, one row for each turn that made it
+  a rebase ──> the hash now, in the same row of `commits`
   a read ──> the turns of the task or the commit ──> add up their requests
 ```
 
 - **`requests`** loses `tasks` and `turnSession`, `turnAt`, and gains `turn`. It is indexed by `turn`, so one task or commit reads only its own rows.
-- **A turn's tasks** are those its prompts name, as today, and each task its agent claimed or completed on the Board while the turn ran. The Board keeps both with their time. So a release whose prompt named another thread has its cost.
-- **When it is worked out:** in one pass after telemetry was taken in and the index read the new prompts. It takes the turns that changed, at most the last 10 minutes, never a window a reader names. A read waits for no pass.
+- **What a task leaves out:** the Board keeps when an agent claimed a task, and when the claim ended. The turns that agent ran in between, and whose prompts do not name the task, are the row's `leftOut`. They are counted apart, never in the task's own numbers, because an agent holds several claims at once and nothing tells which one a turn was for. A task with no turn of its own has a row too, with zeros and its `leftOut`.
+- **A commit's turns** are the ones of its session since the commit before it that are for the same tasks, as today. They are tied when the commit is recorded, by the commit's row and never by its hash or a time a reader gives.
+- **A rebase** gives a commit a new hash and a new time. git tells cmod both hashes, and cmod changes the hash in the commit's row. Its first time and its turns stay, so its whole cost stays. Two commits joined into one end on the same hash, and the row of that hash holds the turns of both.
+- **A named commit or task is whole.** `since` and `until` pick which commits a list holds, by their first time, and never cut the turns of one.
+- **When it is worked out:** in one pass over the turns that changed, after telemetry was taken in and the index read the new prompts. A read waits for no pass.
 - **A missed reply** gets its row once it is 10 minutes old, when telemetry can no longer bring its request. If that request comes after all, it takes the row's place.
-- **A row for one commit or one task:** its own numbers are the turns that made it alone. `shared` holds the turns it shares, with the names of the others. Two commits of one turn each hold that turn as shared, so nobody adds it twice.
-- **The kinds that count** for a commit or a task are `turn`, `subagent`, and `compaction`. A request of the kind `other` keeps its place in every other sum.
-- **The records of today** get their turns once, in steps of 5,000 rows, while cmod runs. Until then a sum reads the old columns.
+- **Two commits of one turn** each hold that turn as `shared`, so nobody adds it twice.
+- **A mod's request** is told by the harness adapter, which knows its source. `translate` answers it with the new kind `mod`, and cmod then keeps neither the request nor its trace. Every other request stays and counts, also what a web search reads for a task. This is the one ask to the project of the Claude Code adapter, and this build waits for it.
+- **The records of today** get their turns and commits once, in steps of 5,000 rows, while cmod runs. The same steps ask the adapter again for each request of the kind `other`, and delete the ones a mod made with their traces. Until a day is done, a sum over it reads the old columns.
 
 1. **One Precedent?** Yes, AWS Cost Explorer with cost allocation tags: each line of usage gets its tags once, when it is stored, a report only adds lines up, and a shared cost is shown apart.
 2. **Do the Modules' Precedents still hold?** Yes. Decision 0006 stays: OpenTelemetry brings the requests.
@@ -152,8 +155,13 @@ As today.
 ~ telemetry.sum(filter, { by, on })     -> one row for each group
       a row holds what it holds today, and:
 +     shared: { with, costUsd, input, output, cacheRead, cacheCreation, requests, activeMs }
-+       only in a row of one commit or one task: the work it shares with others,
++       in a row of one commit or one task: the work it shares with others,
 +       which is in none of the row's own numbers. `with` names the others.
++     leftOut: { costUsd, input, output, cacheRead, cacheCreation, requests, activeMs }
++       in a row of one task: what its agent did while it held the task,
++       in turns that name it nowhere.
+~ Request.kind                          -> 'turn', 'subagent', 'compaction', 'other', and 'mod'
++       a request of the kind `mod` is not recorded
 ```
 
 ### Depends on
@@ -280,7 +288,7 @@ As today.
 
 ### API
 
-`cmod telemetry sum` prints the shared part under its row: `+ 2.1M tokens shared with #th_a, #th_b`. Its flags stay.
+`cmod telemetry sum` prints the shared part under its row: "+ 2.1M tokens shared with" and the others' names, and "+ 32.6M tokens left out, while its agent held it". Its flags stay.
 
 ### Depends on
 
@@ -301,9 +309,12 @@ In `cli/tests/telemetry.test.ts`, each red first:
 
 - A turn whose prompt names one task: its row holds the turn, and `shared` is absent.
 - A turn whose prompt names two tasks: each row's own numbers are 0, and each `shared` holds the turn and names the other.
-- A turn whose prompt names one task, and whose agent claims another in it: both rows hold it as shared.
+- A task its agent claimed, with one turn that names it and two that do not before the claim ends: the row holds the first, and `leftOut` the two. A turn before the claim and one after it are in neither.
+- A task no prompt names, claimed for one turn: a row with zeros and that turn in `leftOut`.
 - A commit made over two turns is one row with both. Two commits of one turn are two rows that share it.
-- A request of the kind `other` is in the sum by session, and in no task and no commit.
+- A commit rebased twice: the sum of its newest hash holds the turns before the first rebase, also with a `since` after them.
+- Two commits joined into one: one row with the turns of both.
+- A request of the kind `mod` is in no sum, and its trace is not in `query`. A web search's request is in its task.
 - A reply with no request has its row after 10 minutes, once, also after a second pass. Its late request takes its place.
 - A sum of one task reads no reply and no prompt.
 
@@ -312,8 +323,9 @@ On a copy of Jordan's records, at a load of about 100: the sums of eight commits
 ## Done when
 
 - Those tests pass on GitHub, and the two times hold on the copy.
-- After the release, `cmod telemetry sum --by task --task <id>` answers within a second on Jordan's Mac for a task of today, with no summaries in it.
+- After the release, `cmod telemetry sum --by task --task <id>` answers within a second on Jordan's Mac for a task of today, with no summaries in it. The sum by task shows the release of cmod 36.1.0 with what it left out.
 
 ## Revisions
 
+- 2: a task's row says what it left out, a commit keeps its cost through a rebase, and a mod's requests are not recorded, in place of the kind `other` leaving the tasks. Refused in 1: a small number that looked whole, no tie for a rebased commit, and summaries still in the cost of a day.
 - 1: the first.
