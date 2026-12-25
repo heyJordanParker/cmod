@@ -8,6 +8,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - Every read of a post says which questions it answered, so an app can show the question over your answer, also after a refresh and on your phone. A mod reads them as `answersTo`.
 
+### Fixed
+
+- A reopened conversation keeps the first prompt you sent. Before, it disappeared once the mods had loaded, when your prompts were sent by a script or a program.
+
 ## [36.3.0] - 2026-12-25
 
 ### Added

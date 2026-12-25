@@ -1094,6 +1094,9 @@ export function serveConversations({
         )
     const restored = restoreListeners().catch((error: unknown) => report('listeners', "Could not read back the mods' listeners of this session", error))
     starting = Promise.all([starting, restored]).then(() => undefined)
+    if (!isNew) void starting.then(() => {
+      if (session === id && conversation.state.context > 1) claude.ui.invalidate('ui.render')
+    })
     hasHeardListeners = false
     const registering = registerSession(local.client).then(
       () => {
