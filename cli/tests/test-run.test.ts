@@ -1,33 +1,69 @@
 import { afterAll, expect, test } from 'bun:test'
-import { readdirSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { existsSync, readdirSync } from 'node:fs'
+import { open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { capture } from '../src/process.js'
-import { cmod, cmodWith, deleteTemporaryHomes, temporaryHome } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, killProgramsIn, runningIn, temporaryHome } from './cmod.js'
 
 afterAll(deleteTemporaryHomes)
 
-const processesNaming = async (home: string) => (await capture(['ps', '-axo', 'pid=,command='])).stdout.split('\n').filter((line) => line.includes(home))
+async function startedRun(...step: string[]) {
+  const run = Bun.spawn([process.execPath, join(import.meta.dir, 'killed-run.ts'), ...step], { stdout: 'pipe', stderr: 'inherit' })
+  const output = run.stdout.getReader()
+  const home = new TextDecoder().decode((await output.read()).value).trim()
+  return { run, home, cleanedUp: () => output.read() }
+}
 
-test('a cmod serve that a command starts in a test ends within 5 seconds of its test run being killed with SIGKILL', async () => {
-  const run = Bun.spawn([process.execPath, join(import.meta.dir, 'killed-run.ts')], { stdout: 'pipe', stderr: 'inherit' })
-  const reader = run.stdout.getReader()
-  const home = new TextDecoder().decode((await reader.read()).value).trim()
+const leftOf = async (home: string) => ({ processes: await runningIn([home]), hasHome: existsSync(home) })
+
+async function removeRun(home: string) {
+  await killProgramsIn(home)
+  await rm(home, { recursive: true, force: true })
+}
+
+test('a cmod serve that a command starts in a test ends within 5 seconds of its test run being killed with SIGKILL, and its home goes', async () => {
+  const { run, home, cleanedUp } = await startedRun()
   try {
-    expect((await processesNaming(home)).some((line) => line.includes(' serve'))).toBe(true)
+    expect((await runningIn([home])).some((line) => line.endsWith(' serve'))).toBe(true)
 
+    const killedAt = performance.now()
     run.kill('SIGKILL')
-    await run.exited
-    const until = Date.now() + 5000
-    let left = await processesNaming(home)
-    while (left.length > 0 && Date.now() < until) {
-      await Bun.sleep(200)
-      left = await processesNaming(home)
-    }
+    await cleanedUp()
 
-    expect(left).toEqual([])
+    expect(performance.now() - killedAt).toBeLessThan(5000)
+    expect(await leftOf(home)).toEqual({ processes: [], hasHome: false })
   } finally {
-    await rm(home, { recursive: true, force: true })
+    await removeRun(home)
+  }
+}, 40_000)
+
+test('a cmod serve that has not taken its lock yet ends with its killed test run', async () => {
+  const { run, home, cleanedUp } = await startedRun('before-the-lock')
+  const lock = join(home, '.local/share/cmod/serve.lock')
+  const pipe = await open(join(lock, '999999999'), 'w')
+  try {
+    expect(readdirSync(lock)).toEqual(['999999999'])
+    expect((await runningIn([home])).some((line) => line.endsWith(' serve'))).toBe(true)
+
+    const killedAt = performance.now()
+    run.kill('SIGKILL')
+    await cleanedUp()
+
+    expect(performance.now() - killedAt).toBeLessThan(5000)
+    expect(await leftOf(home)).toEqual({ processes: [], hasHome: false })
+  } finally {
+    await removeRun(home)
+    await pipe.close()
+  }
+}, 40_000)
+
+test('a test run that ends leaves no home behind, also one it never deleted', async () => {
+  const { home, cleanedUp } = await startedRun('ends')
+  try {
+    await cleanedUp()
+
+    expect(await leftOf(home)).toEqual({ processes: [], hasHome: false })
+  } finally {
+    await removeRun(home)
   }
 }, 40_000)
 
