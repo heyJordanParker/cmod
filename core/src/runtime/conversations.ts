@@ -445,7 +445,9 @@ export function serveConversations({
     if (reason !== 'failed' || endedTurn.failure !== undefined) dispatch(conversation.endTurn(endedTurn.at, { reason, ...(endedTurn.failure === undefined ? {} : { failure: endedTurn.failure }) }))
     if (engineTurns.has('')) endTurn({ reason: 'stopped' })({}, true)
     const unseen = handed.splice(0).filter(({ mail: id }) => id !== undefined && !mail.isSeen(id))
-    for (const message of [...unseen, ...intoTurn.splice(0)]) void promptWith(message)
+    intoTurn.unshift(...unseen)
+    if (endWork === undefined) enterWaiting()
+    else void endWork.then(enterWaiting)
     return completed
   })
   router.add('tool.call', async (e, next) => {
@@ -455,8 +457,11 @@ export function serveConversations({
     else tellStatus()
     try {
       const result = await next(e)
-      if (result.deny !== undefined || intoTurn.length === 0) return result
-      const taken = intoTurn.splice(0)
+      if (result.deny !== undefined || endWork !== undefined) return result
+      // What a person sends is their own prompt, never context of a tool's result.
+      const taken = intoTurn.filter(({ as }) => as !== Person)
+      if (taken.length === 0) return result
+      intoTurn.splice(0, intoTurn.length, ...intoTurn.filter(({ as }) => as === Person))
       handed.push(...taken)
       return { ...result, context: [...(result.context ?? []), ...taken.map(({ text }) => text)] }
     } finally {
@@ -479,10 +484,20 @@ export function serveConversations({
     engineTurns.delete(task ?? '')
     if (!isInterrupted) dispatch(conversation.endTurn(new Date().toISOString(), ending, task))
     if (task === undefined && endsAfterTurn) endSoon()
-    if (task === undefined && compactsAfterTurn !== undefined && !isInterrupted) claude.clock.after(1, () => void compactNow())
-    if (task === undefined && commandsAfterTurn.size > 0 && !isInterrupted) claude.clock.after(1, () => void runAfterTurn())
-    if (task === undefined && settingsAfterTurn.size > 0 && !isInterrupted) claude.clock.after(1, () => void changeSettings())
+    if (task === undefined && hasAskedForEnd() && !isInterrupted) endWork = new Promise<void>((done) => claude.clock.after(1, () => void runAskedForEnd().finally(done))).finally(() => (endWork = undefined))
     return below
+  }
+  // Claude Code takes a prompt before a command, so the messages wait until what was asked for the turn's end has run.
+  let endWork: Promise<unknown> | undefined
+  const hasAskedForEnd = () => compactsAfterTurn !== undefined || settingsAfterTurn.size > 0 || commandsAfterTurn.size > 0
+  const runAskedForEnd = async () => {
+    await compactNow()
+    await changeSettings()
+    await runAfterTurn()
+  }
+  const enterWaiting = () => {
+    // A session that restarts takes none: cmod serve still holds them for the one that runs again.
+    if (!isRestarting) for (const message of intoTurn.splice(0)) void promptWith(message)
   }
   const compaction: { refused: string | undefined } = { refused: undefined }
   const refusedBy = () => compaction.refused
@@ -1423,8 +1438,8 @@ export function serveConversations({
       if (typed !== undefined) {
         void whileEntering(() => claude.command.run(typed)).catch(undelivered)
         if (id !== undefined) await mail.mark([id])
-      } else if (as === Person) void promptWith(entering)
-      else if (engineTurns.has('') || intoTurn.length > 0) intoTurn.push({ ...entering, ...(id === undefined ? {} : { mail: id }) })
+      } else if (as === Person && endWork === undefined && !(engineTurns.has('') && hasAskedForEnd())) void promptWith(entering)
+      else if (engineTurns.has('') || intoTurn.length > 0 || endWork !== undefined) intoTurn.push({ ...entering, ...(id === undefined ? {} : { mail: id }) })
       else void whileEntering(() => isReady.then(async () => modsStarted(await mailDeciders())).then(() => promptWith(entering), undelivered))
       return null
     }
