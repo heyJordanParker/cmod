@@ -12,6 +12,8 @@ import { claudeCodeOf } from '../src/claude-code/testing/claude-code.js'
 import { Box, Button, Image, Input, Markdown, Select, Text } from '../src/ui/elements.js'
 import { Heading, List } from '../src/ui/markdown.js'
 
+declare function setTimeout(run: () => void, ms: number): unknown
+
 const tickets = defineMod({
   name: 'demo',
   state: { project: { isFrozen: false, opened: [] as readonly string[] } },
@@ -1134,6 +1136,89 @@ test("every call a mod awaits inside the cmod plugin's own call to it reaches th
   answered.resolve()
 
   expect([...outcomes, await detached.promise]).toEqual(['cmod did not answer in time, so Claude Code went on without it.', 'cmod did not answer in time, so Claude Code went on without it.', 'answered'])
+})
+
+async function callingBack(handle: (ping: () => Promise<unknown>) => unknown) {
+  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => ({ ping: () => 'answered', ask: async () => mod.dependencies.provider.signatures({ path: '' }) }) }), {
+    dependencies: { provider: { signatures: async () => (await handle(ping), []) } },
+  })
+  const ping = async () => {
+    const answer = (await claudeCodeOf(tested).fire('cmod.call', { to: 'demo', method: 'ping', input: null, caller: 'provider' } as never)) as { readonly value?: unknown; readonly deny?: string }
+    return answer.deny ?? answer.value
+  }
+  await tested.start()
+  return { ping, ask: () => tested.api['ask']?.() }
+}
+
+const skipped = 'demo did not answer in time, so Claude Code went on without it.'
+
+test("a call back into a mod while the mod's own call runs is skipped, as Claude Code skips it", async () => {
+  const got: unknown[] = []
+  const { ping, ask } = await callingBack(async (back) => got.push(await back()))
+
+  await ask()
+
+  expect([...got, await ping()]).toEqual([skipped, 'answered'])
+})
+
+test("a call back from a 0 ms timer that the answer to the mod's call waits for is skipped", async () => {
+  const got: unknown[] = []
+  const { ask } = await callingBack((back) => new Promise<void>((resolve) => setTimeout(() => void back().then((answer) => (got.push(answer), resolve())), 0)))
+
+  await ask()
+
+  expect(got).toEqual([skipped])
+})
+
+test("a call back from a 0 ms timer that the answer to the mod's call does not wait for is answered", async () => {
+  const late = deferred<unknown>()
+  const { ask } = await callingBack((back) => void setTimeout(() => void back().then(late.resolve), 0))
+
+  await ask()
+
+  expect(await late.promise).toBe('answered')
+})
+
+test("a call back from work set inside the mod's call, running once that call ended, is answered", async () => {
+  const gate = deferred<void>()
+  const late = deferred<unknown>()
+  const { ask } = await callingBack((back) => void gate.promise.then(back).then(late.resolve))
+
+  await ask()
+  gate.resolve()
+
+  expect(await late.promise).toBe('answered')
+})
+
+test("a call back from work set inside an ended call, running while a later call of the mod runs, is answered", async () => {
+  const gate = deferred<void>()
+  const late = deferred<unknown>()
+  let asked = 0
+  const { ask } = await callingBack(async (back) => {
+    asked += 1
+    if (asked === 1) return void gate.promise.then(back).then(late.resolve)
+    gate.resolve()
+    await late.promise
+  })
+
+  await ask()
+  await ask()
+
+  expect(await late.promise).toBe('answered')
+})
+
+test("a call into a mod from a loop made outside its call is answered while that call runs", async () => {
+  const gate = deferred<void>()
+  const late = deferred<unknown>()
+  const { ping, ask } = await callingBack(async () => {
+    gate.resolve()
+    await late.promise
+  })
+  void gate.promise.then(ping).then(late.resolve)
+
+  await ask()
+
+  expect(await late.promise).toBe('answered')
 })
 
 function deferred<Value>() {
