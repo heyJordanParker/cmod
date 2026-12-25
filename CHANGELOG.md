@@ -23,6 +23,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - A question you answered in a direct message now shows as answered in your inbox. Before, it stayed unanswered.
+- An agent you start by messaging its type, such as "explorer" from "Message an agent", takes the type's name. It was named after its folder, such as "app-3f".
 - A search of sessions that finds nothing now says so, and names the project it looked in and `--every-project`. Before, it printed nothing.
 - A reopened conversation keeps the first prompt you sent. Before, it disappeared once the mods had loaded, when your prompts were sent by a script or a program.
 

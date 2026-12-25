@@ -194,7 +194,7 @@ esac
   expect(readFileSync(join(home, 'hc-asked'), 'utf8').split('\n').filter((line) => line.includes('terminal.kill'))).toEqual([expect.stringContaining('"terminal":"t9"')])
 })
 
-test.concurrent('openDirect with an agent type starts it with no prompt and answers the direct message of its agent, a post there reaches its session, and a single-instance type answers the agent of its name', async () => {
+test.concurrent('openDirect with an agent type starts it with no prompt, names it after the type, and answers the direct message of its agent, a post there reaches its session, and a single-instance type answers the agent of its name', async () => {
   const { home, client, stop } = await servedHome()
   await writeFiles(home, {
     'bin/hc': `#!/bin/sh
@@ -222,8 +222,10 @@ esac
     await changed()
     mail = await readMail()
   }
+  const sessions = await cmodWith(home, {}, 'sessions', 'list', '--every-project', '--json')
   stop()
 
+  expect([...new Set((JSON.parse(sessions.stdout) as readonly { readonly title: string; readonly agentType?: string }[]).flatMap((each) => (each.agentType === undefined ? [] : [`${each.agentType}: ${each.title}`])))].sort()).toEqual(['planner: planner', 'watcher: watcher'])
   expect([planner.path, watcher.path === `dm/${agentIdOfName('watcher')}`, again.path === watcher.path, listed.channels.map((each) => each.path).sort()]).toEqual([expect.stringMatching(/^dm\/ag_[a-z2-7]{12}$/), true, true, [planner.path, watcher.path].sort()])
   expect(mail).toMatchObject([{ type: 'prompt', text: expect.stringContaining('start with the plan') }])
 })
