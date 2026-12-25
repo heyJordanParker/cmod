@@ -22,7 +22,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
-- cmod serve no longer stops for seconds each time a Board write from another of your computers arrives late. It read the whole Board again, about once a minute on a busy Board.
+- cmod serve no longer stops for seconds each time a Board write from another of your computers arrives late, also in a thread where you answered a question. It read the whole Board again, about once a minute on a busy Board.
 - A stop or an update of `cmod serve` no longer waits for Claude Code to list the plugins, or for a mod's program to start.
 - A question you answered in a direct message now shows as answered in your inbox. Before, it stayed unanswered.
 - An agent you start by messaging its type, such as "explorer" from "Message an agent", takes the type's name. It was named after its folder, such as "app-3f".
