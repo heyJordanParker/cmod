@@ -8,6 +8,7 @@ import { isAdapterInstalled } from './adapters.js'
 import { recordNames } from './store.js'
 import { ifMissing, sameFolder } from './files.js'
 import { capture, cmodArgv, isAlive } from './process.js'
+import { isSameProject } from './repository.js'
 import { reachServe, waitForServe, withScript } from './script.js'
 
 export class NoHarness extends Error {}
@@ -118,9 +119,9 @@ export async function changedPlugin(change: PluginChange): Promise<InstalledPlug
   return installedFrom(plugin)
 }
 
-// Whether a copy of a plugin loads in a folder: one for every project does, and one for a project does in its folders.
-export function loadsIn(plugin: Pick<InstalledPlugin, 'projectPath'>, folder: string): boolean {
-  return plugin.projectPath === undefined || folder === plugin.projectPath || folder.startsWith(`${plugin.projectPath}/`)
+export async function loadedCopy<Copy extends Pick<InstalledPlugin, 'id' | 'projectPath'>>(listed: readonly Copy[], id: string, folder: string): Promise<Copy | undefined> {
+  for (const copy of listed.filter((each) => each.id === id)) if (copy.projectPath === undefined || (await isSameProject(copy.projectPath, folder))) return copy
+  return undefined
 }
 
 // Why Claude Code refuses to load a checkout as cmod link loads it, or undefined when it loads it.

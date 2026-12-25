@@ -536,8 +536,8 @@ test('cmod update cmod hands the update to the cmod program it just downloaded, 
 test('cmod update cmod downloads the program of the newest cmod install only, and hands the update to it, when Claude Code leaves another install on an old version', async () => {
   const home = await marketplaceHome({})
   const install = (version: string, folder: string, scope: string, projectPath?: string) => ({ id: 'cmod@cmod', version, scope, ...(projectPath === undefined ? {} : { projectPath }), enabled: true, installPath: join(home, folder) })
-  const before = [install('3.0.0', 'old', 'project', join(home, 'work')), install('4.0.0', 'new', 'user')]
-  const after = [before[0]!, install('5.0.0', 'new', 'user')]
+  const before = [install('4.0.0', 'new', 'user'), install('3.0.0', 'old', 'project', join(home, 'work'))]
+  const after = [install('5.0.0', 'new', 'user'), before[1]!]
   const files: Record<string, string> = { 'work/.keep': '', 'bin/claude': claudeAnswering(before, 'exit 1', after) }
   for (const folder of ['old', 'new']) {
     files[`${folder}/.claude-plugin/plugin.json`] = JSON.stringify({ name: 'cmod', version: folder === 'old' ? '3.0.0' : '5.0.0' })
@@ -624,8 +624,8 @@ test('cmod update updates a plugin installed for the user and for a project in b
   const home = await temporaryHome()
   const project = join(home, 'project')
   const install = (version: string, scope: string, projectPath?: string) => ({ id: 'plain@market', version, scope, ...(projectPath === undefined ? {} : { projectPath }), enabled: true, installPath: join(home, `cache/plain/${version}`) })
-  const before = [install('1.0.0', 'user'), install('1.0.0', 'project', project), install('1.0.0', 'local', join(home, 'gone'))]
-  const after = [install('2.0.0', 'user'), install('2.0.0', 'project', project), before[2]!]
+  const before = [install('1.0.0', 'project', project), install('1.0.0', 'user'), install('1.0.0', 'local', join(home, 'gone'))]
+  const after = [install('2.0.0', 'project', project), install('2.0.0', 'user'), before[2]!]
   await writeFiles(home, {
     'project/.keep': '',
     'bin/claude': claudeAnswering(before, 'exit 1', after).replace('echo "$*" >> "$HOME/claude-calls"', 'echo "$*" >> "$HOME/claude-calls"\ncase "$1" in plugin) [ "$2" = update ] && echo "$PWD" >> "$HOME/claude-folders" ;; esac'),
@@ -637,10 +637,28 @@ test('cmod update updates a plugin installed for the user and for a project in b
   expect(result.stdout).not.toContain('not on PATH')
   expect(result.stdout).toContain(`✔ Updated plain@market through Claude Code\n`)
   expect(result.stdout).toContain(`plain@market is installed for ${join(home, 'gone')}, a folder this computer no longer has`)
-  expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update plain@market --scope user --json', 'plugin update plain@market --scope project --json'])
+  expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update plain@market --scope project --json', 'plugin update plain@market --scope user --json'])
   const folders = (await readFile(join(home, 'claude-folders'), 'utf8')).trimEnd().split('\n')
-  expect(folders[0]).not.toEndWith('/project')
-  expect(folders[1]).toEndWith('/project')
+  expect(folders[0]).toEndWith('/project')
+  expect(folders[1]).not.toEndWith('/project')
+})
+
+test("cmod update updates a plugin once where each folder's copy is listed after the person's, as Claude Code loads none of them", async () => {
+  const home = await temporaryHome()
+  const install = (version: string, scope: string, projectPath?: string) => ({ id: 'plain@market', version, scope, ...(projectPath === undefined ? {} : { projectPath }), enabled: true, installPath: join(home, `cache/plain/${version}`) })
+  const folderCopies = ['1.0.0', '1.0.0', '3.0.0'].map((version, at) => install(version, 'local', join(home, `project-${at}`)))
+  await writeFiles(home, {
+    'project-0/.keep': '',
+    'project-1/.keep': '',
+    'project-2/.keep': '',
+    'bin/claude': claudeAnswering([install('1.0.0', 'user'), ...folderCopies], 'exit 1', [install('2.0.0', 'user'), ...folderCopies]),
+  })
+
+  const result = await cmod(home, 'update', 'plain')
+
+  expect([result.exitCode, result.stderr]).toEqual([0, ''])
+  expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update plain@market --scope user --json'])
+  expect(result.stdout).toContain(`plain@market for ${join(home, 'project-0')} keeps 1.0.0, because Claude Code loads the copy installed for every project there`)
 })
 
 test('cmod update with no name updates the mods after a plugin whose update fails, and exits 1', async () => {
