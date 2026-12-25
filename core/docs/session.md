@@ -328,7 +328,7 @@ A restart is nobody's decision to end a session, so `cmod serve` keeps each sess
 
 `subscribe()` yields one ordered stream of a session's changes that an app can resume after a reconnect, as T3 Code's `subscribeThread({ afterSequence })` does, so an app polls nothing.
 
-- The first event is `{ kind: 'snapshot', sequence, session }`: the session as it reads now. Each later event is `{ kind: 'change', sequence, part }`: `part` says what changed, one of `visit`, `running`, `tasks`, `goal`, `status`, `title`, `metadata`, `deleted`, `messages`, `indexed`, and `mail`, and the app reads that part again.
+- The first event is `{ kind: 'snapshot', sequence, session }`: the session as it reads now. Each later event is `{ kind: 'change', sequence, part }`: `part` says what changed, one of `visit`, `running`, `tasks`, `goal`, `status`, `title`, `metadata`, `deleted`, `messages`, `indexed`, and `mail`, and the app reads that part again. A `status` change also carries `status`, the new `process`, `waitingFor`, `contextPercent`, `lastTurn`, `openCall`, and `activity`, each as the same field of `Session` reads it, and a field with no value is absent. So the app reads the session again only when `status` is absent, as it is on a change `subscribe` catches up on after a reconnect.
 - `sequence` is a `Sequence`, written `<epoch>:<n>`. The epoch names one run of `cmod serve`, and `n` counts the session's changes from 1. Keep the `sequence` of the last event you handled.
 - `subscribe({ after })` with the `sequence` you kept yields only the changes after it, with no snapshot, when `cmod serve` still holds all of them: it keeps the last 256 changes of each session. An `after` from another epoch, which a restarted `cmod serve` makes, or older than those 256, yields a new snapshot.
 - A change `cmod serve` tells between the moment `subscribe` starts listening and the moment it answers is yielded once, and none is lost or repeated. Ending the loop removes the listener.
@@ -339,6 +339,7 @@ let after: Sequence | undefined
 for await (const event of session.subscribe(after === undefined ? {} : { after })) {
   after = event.sequence
   if (event.kind === 'snapshot') draw(event.session)
+  else if (event.status !== undefined) drawStatus(event.status)
   else await refresh(event.part)
 }
 ```

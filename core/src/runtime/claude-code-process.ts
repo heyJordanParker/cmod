@@ -26,7 +26,7 @@ export function toldOf({ status, ...rest }: ToldWire): Told {
   return { ...rest, ...(status === undefined ? {} : { status: claudeCodeProcess(status, rest).status }) }
 }
 
-export function processOf(data: SessionData): SessionProcess | undefined {
+export function processOf(data: Pick<SessionData, 'process'>): SessionProcess | undefined {
   if (data.process === undefined) return undefined
   const { pid, startedAt } = data.process
   const jobs = data.process.jobs ?? []

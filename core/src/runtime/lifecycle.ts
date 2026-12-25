@@ -989,7 +989,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     name: definition.name,
     claude,
     report: (id, message, error) => report({ id, message, error }),
-    hearChanges: (session, provider, heard) => (provided.serveProvider(sessionsInterface, provider) as { onChange(matcher: unknown, listener: (change: SequencedChange) => void): Registering }).onChange({ session }, heard),
+    hearChanges: (matcher, provider, heard) => (provided.serveProvider(sessionsInterface, provider) as { onChange(matcher: unknown, listener: (change: SequencedChange) => void): Registering }).onChange(matcher, heard),
     hookOn: (hook, listener, failed) => hookOn(hook as Hook, listener as HookListener<Hook>, failed),
     routeOn: (event: RoutedEvent, hook: unknown, failed?: unknown) => router.add(event, hook as never, failed as never),
     permissionRoutes: runtime.permissionRoutes,

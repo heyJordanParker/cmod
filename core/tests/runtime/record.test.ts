@@ -1049,7 +1049,7 @@ test('subscribe listens at the device whose cmod serve holds the session', async
   const events = await take(2)
 
   expect(events.map((event) => [event.kind, event.sequence])).toEqual([['snapshot', at(2)], ['change', at(3)]])
-  expect(listenedAt).toEqual([devbox])
+  expect(listenedAt).toEqual([devbox, devbox])
 })
 
 test('the test kit answers subscribe with a snapshot of the session', async () => {

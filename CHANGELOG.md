@@ -7,6 +7,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Added
 
 - A search of sessions or posts finds a word you typed with a mistake in it, after what matches as you typed it, and names the word it found. A search of posts also finds words that stand apart, so "slop lint" finds "ai-slop-lint".
+- A mod that follows a session with `subscribe` gets the session's new status with each `status` change, so it shows a question or a finished turn without reading the session again.
 - Every read of a post says which questions it answered, so an app can show the question over your answer, also after a refresh and on your phone. A mod reads them as `answersTo`.
 
 ### Fixed
