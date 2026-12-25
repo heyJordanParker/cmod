@@ -303,7 +303,7 @@ On Jordan's Mac: "breadgy", "constuc*", "constuc* breadgy", "yelemetry", and "sl
 ## Done when
 
 - Those tests pass on GitHub.
-- Each of those searches finds what it should. The first run takes under 1 s on his Mac, and each later one under 0.3 s.
+- Each of those searches finds what it should within 0.3 s on his Mac, the first run too.
 
 ## Revisions
 
