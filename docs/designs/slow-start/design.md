@@ -10,7 +10,7 @@ A start that takes long no longer ends as a failed one, with a copy of an agent 
 
 > Fix the cause. This is a hack.
 
-Nobody waits for the start any more, so nobody gives it up.
+Nobody waits for the start any more, so nobody gives it up, and the copy behind it takes about a second.
 
 ## Related requests
 
@@ -22,15 +22,21 @@ An agent forks another session with `cmod sessions start --fork`. On a full Mac 
 
 ### Cause
 
-cmod gives every call 30 seconds, and a fork can need more. The adapter copies the conversation in its own process, one after another with its other work, and it goes on after cmod gave up.
+Two things together: the copy reads the conversation thousands of times, and cmod gives every call 30 seconds.
 
-I compared cmod's record with the file of each copy, for the 23 starts of that evening:
+**The copy.** `fork` of cmod-claude-code walks from the last message to the first, and searches the file again for each parent. I ran it on a copy of cmod's own conversation, 229 MB, in a process of its own, at a load of 175 to 210:
+
+- One fork made 12,929 reads and read 9,366 MB. It took 8.6, 32.8, and 71.0 seconds in three runs, with 2.2 to 3.4 seconds of processor time. The rest is waiting, once for each read.
+- Four forks at once took 29 seconds, all four alike, so they don't stand in a queue.
+- One pass over the same file, which finds its 22,084 marks of a message id, took 0.9 seconds and 0.1 of processor time.
+
+**The limit.** I compared cmod's record with the file of each copy, for the 23 starts of that evening:
 
 - cmod marked every one `lost` between 30.0 and 30.8 seconds after its start.
 - I found the files of 14. 13 were written 33 to 296 seconds after the start, and none was written to again. So the copy was finished late, and no Claude Code ever ran in it.
 - Starts asked at the same moment were written at the same moment: four after 119 to 120 seconds, and four after 156 to 157.
 
-With the wait taken away: one fork of a conversation of 229 MB, alone in a process of its own, took 8.6 seconds, of which 2.2 were processor time, at a load of 175.
+The fork of cmod's own conversation, reported as never started in four tries, is among them: its copies were written 156 to 296 seconds after their starts.
 
 `providerDeadline` in `core/src/runtime/interfaces.ts` already gives 10 minutes to the calls of an adapter that take long, such as `validate`. `fork` is not among them. `programConnection` in the same file gives the whole `cmod/Sessions.start` 30 seconds, whatever runs inside it.
 
@@ -81,7 +87,8 @@ core/src/runtime/interfaces.ts, the calls of an adapter that may take 10 minutes
 - **The fault:** the caller held a line open for work that needs no caller.
 - **Who needs the running session waits for it by itself.** `--attach` and a message sent to a session that is starting already do.
 - **The id is final.** cmod gives the adapter the id it starts under. An adapter that starts under another one is refused, as an `asAgent` start is today.
-- **Load:** the same work, without the starts an agent repeats.
+- **The copy itself gets fast in cmod-claude-code,** which owns `fork`: one pass over the file finds every message and its parent, and the copy is written from that. Without it, a session asked for on a fork still runs late.
+- **Load:** 9 GB of reads less for a fork of that size, and no start an agent repeats.
 
 1. **One Precedent?** Yes, Kubernetes: `kubectl create` answers when the object is stored, and the node pulls and starts it afterwards.
 2. **Do the Modules' Precedents still hold?** Yes.
@@ -272,7 +279,7 @@ Designs: [failed-start-names-its-starter](/Users/jordan/Developer/cmod/docs/desi
 
 ## Overlaps
 
-none
+How a conversation is copied belongs to cmod-claude-code. When a start answers belongs to cmod.
 
 ## Plan
 
@@ -293,9 +300,10 @@ With the clock of the test kit, so no test waits:
 ## Done when
 
 - The tests pass on GitHub.
-- On Jordan's Mac, four forks of the largest conversation asked at once each print an id within a second, and `cmod sessions list` holds four new sessions and no other.
+- In a home of its own on Jordan's Mac, with a copy of cmod's largest conversation, four forks asked at once each print an id within a second, and all four copies are written within 5 seconds more. The list of that home holds four new sessions and no other.
 
 ## Revisions
 
+- 3: the cause of the slow copy, measured, and its fix. The check runs in a home of its own, so it adds no row to Jordan's sidebar. Revision 2 left both out.
 - 2: the start answers at once. Revision 1 only gave the caller more time to wait, and Jarvis showed that an agent's shell ends before it.
 - 1: the first.
