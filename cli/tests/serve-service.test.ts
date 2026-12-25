@@ -685,7 +685,8 @@ test.concurrent('a session that told cmod its profile resumes on it, starts its 
   stop()
 
   expect([started.stderr, forked.stderr]).toEqual(['', ''])
-  expect(readFileSync(join(home, 'launches'), 'utf8').trimEnd().split('\n').map((line) => line.replace(/ [0-9a-f]{8}-\S+ /, ' new '))).toEqual([`resume ended ${profile}`, `start new ${profile}`, `resume new ${profile}`])
+  // A fork asks for the command of a new session before it answers, and for its resume once its conversation is copied.
+  expect(readFileSync(join(home, 'launches'), 'utf8').trimEnd().split('\n').map((line) => line.replace(/ [0-9a-f]{8}-\S+ /, ' new '))).toEqual([`resume ended ${profile}`, `start new ${profile}`, `start new ${profile}`, `resume new ${profile}`])
   const rows = JSON.parse(listed.stdout) as readonly { readonly id: string; readonly profile?: string }[]
   expect(rows.filter(({ id }) => id === 'onit').map(({ profile }) => profile)).toEqual([profile])
 })

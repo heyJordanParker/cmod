@@ -257,19 +257,45 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const launchOf = (entry: Running) => launches.find((each) => each.pid === entry.pid)
   const ownedBy = (entry: Running | undefined): boolean => entry !== undefined && launchOf(entry) !== undefined
 
-  const launch = async (session: SessionId, place: { readonly harness: string; readonly cwd: string }, start: () => Promise<string | undefined>, started?: SessionData, asked?: SessionStartWire, origin?: SessionStarted): Promise<boolean> => {
+  const claimLaunch = (session: SessionId, place: { readonly harness: string; readonly cwd: string }, started?: SessionData, asked?: SessionStartWire, origin?: SessionStarted): boolean => {
     const held = records.processOf(session)?.pid
-    if ((held !== undefined && lives(session, held, running)) || !records.claimLaunch(session, place, (found) => isLive(found, running), started, asked, origin)) return false
+    return !(held !== undefined && lives(session, held, running)) && records.claimLaunch(session, place, (found) => isLive(found, running), started, asked, origin)
+  }
+
+  const launch = async (session: SessionId, place: { readonly harness: string; readonly cwd: string }, start: () => Promise<string | undefined>, started?: SessionData): Promise<boolean> => {
+    if (!claimLaunch(session, place, started)) return false
     try {
-      const terminal = await start()
-      const pid = terminal === undefined ? undefined : await pidOfTerminal(terminal).catch((error: unknown) => (report('launched a session but read no process of its herdr-core terminal, so it waits for Claude Code to record one', error, 'warning'), undefined))
-      records.launched(session, { ...(pid === undefined ? {} : { pid }), ...(terminal === undefined ? {} : { terminal, isExitKept: true as const }) })
+      await keepLaunched(session, await start())
     } catch (error) {
       records.endLaunch(session, { isUnstarted: true })
       throw error
     }
-    await timedStep('process list', refreshRunning)
     return true
+  }
+
+  const keepLaunched = async (session: SessionId, terminal: string | undefined) => {
+    const pid = terminal === undefined ? undefined : await pidOfTerminal(terminal).catch((error: unknown) => (report('launched a session but read no process of its herdr-core terminal, so it waits for Claude Code to record one', error, 'warning'), undefined))
+    records.launched(session, { ...(pid === undefined ? {} : { pid }), ...(terminal === undefined ? {} : { terminal, isExitKept: true as const }) })
+    await timedStep('process list', refreshRunning)
+  }
+
+  // The starts cmod serve answered and still opens. It waits for them before it exits, and an open or a restart of one waits for it.
+  const opening = new Map<SessionId, Promise<void>>()
+
+  // The launch a start has answered for already, so a failure here tells the session that asked for it.
+  const openStarted = async (session: SessionId, start: (isWanted: () => boolean) => Promise<string | undefined>) => {
+    const openedAt = records.launchOf(session)?.openedAt
+    const isWanted = () => records.launchOf(session)?.openedAt === openedAt
+    try {
+      const terminal = await start(isWanted)
+      if (isWanted()) await keepLaunched(session, terminal)
+      else if (terminal !== undefined) await killTerminal(terminal)
+    } catch (error) {
+      if (!isWanted()) return
+      records.endLaunch(session, { isUnstarted: true })
+      await routing.didNotStart(session, messageOf(error))
+    }
+    routing.changed({ session, part: 'running' })
   }
 
   const withProcess = <Data extends Pick<SessionData, 'process'>>(data: Data, entry: Running | undefined): Data => {
@@ -315,20 +341,17 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     const session = id ?? sessionOfNative({ harness: HarnessId.parse(harness), id: NativeId.parse(randomUUID()) })
     const openedAt = new Date().toISOString()
     const forkedFrom = task.forkedFrom ?? task.fork?.source
+    // The index vouches for the conversation and the message a fork names. Any other fork is copied before the start is answered, so the harness refuses one it can't copy.
+    const fork = task.fork === undefined ? undefined : { ...task.fork, isCopiedFirst: !(await indexHolds(SessionId.parse(task.fork.source), task.fork.at)) }
     const data: SessionData = { id: session, title: task.title ?? '', project: cwd, cwd, model: fields['model'] ?? '', ...metadataOf({}), metadata: isObject(task.metadata) ? task.metadata : {}, harness: HarnessId.parse(harness), startedAt: openedAt, lastAt: openedAt, isRunning: true, ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(forkedFrom === undefined ? {} : { forkedFrom: SessionId.parse(forkedFrom) }) }
     if (task.definition !== undefined) mail.defineAgent(session, definitionOf(task.definition))
     if (task.profile !== undefined) records.keepProfile(session, task.profile)
-    let started: TaskData = { id: session, title: task.title ?? '', openedBy: '', openedAt, isBackground: true }
-    await launch(session, { harness, cwd }, async () => {
-      const ran = await startSession(localHarnesses, { harness, ...(task.profile === undefined ? {} : { profile: task.profile }), ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, id: session, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.asAgent === true ? { isBranch: true } : {}), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled, withAgent)
-      started = ran.started
-      return ran.terminal
-    }, data, task, { ...(task.startedBy === undefined ? {} : { by: task.startedBy }), ...(parent === undefined ? {} : { parent }) })
-    if (started.id !== session) {
-      records.moveLaunch(session, SessionId.parse(started.id))
-      if (task.definition !== undefined) mail.defineAgent(SessionId.parse(started.id), task.definition)
-    }
-    if (fields['agentType'] !== undefined) records.chooseAgentType(SessionId.parse(started.id), fields['agentType'])
+    const start = await startSession(localHarnesses, { harness, ...(task.profile === undefined ? {} : { profile: task.profile }), ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, id: session, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(fork === undefined ? {} : { fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.asAgent === true ? { isBranch: true } : {}), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled, withAgent)
+    const started: TaskData = { id: session, title: task.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom: SessionId.parse(forkedFrom) }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt, isBackground: true }
+    if (!claimLaunch(session, { harness, cwd }, data, task, { ...(task.startedBy === undefined ? {} : { by: task.startedBy }), ...(parent === undefined ? {} : { parent }) })) return started
+    if (fields['agentType'] !== undefined) records.chooseAgentType(session, fields['agentType'])
+    const underway: Promise<void> = openStarted(session, start).catch((error: unknown) => report('told no session that the one it started did not start', error)).finally(() => void (opening.get(session) === underway && opening.delete(session)))
+    opening.set(session, underway)
     return started
   }
 
@@ -415,6 +438,17 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     board.titled(session)
   }
   const holdsConversation = async (session: SessionId): Promise<boolean> => (await index.getSession({ session, held: [], harnessRunning: [], by: 'holds' })) !== undefined
+  const indexHolds = async (session: SessionId, message: string | undefined): Promise<boolean> => {
+    if (!(await holdsConversation(session))) return false
+    if (message === undefined) return true
+    try {
+      await index.readMessages({ session, around: message, surrounding: 0 })
+      return true
+    } catch (error) {
+      if (!messageOf(error).includes(`has no message ${message}`)) throw error
+      return false
+    }
+  }
   const indexedSession = (session: string, by: string) => index.getSession({ session: SessionId.parse(session), held: [], harnessRunning: runningSessions(), by })
   const titleRead = new Set<string>()
   const titleAnswered = new Set<string>()
@@ -612,7 +646,9 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     const listed = await index.listSessions({ project: project ?? '', everyProject, since, held: [...told.keys()], harnessRunning: runningSessions(), parented: records.parented(), ...(typeof scope['running'] === 'boolean' ? { running: scope['running'] } : {}), ...(metadata === undefined ? {} : { metadata }) })
     const isInScope = (session: IndexedSession | SessionData) => (everyProject || session.cwd === project || session.cwd.startsWith(`${project}${sep}`)) && session.startedAt >= since && holdsMetadata(session.metadata, metadata ?? {})
     const unindexed = scope['running'] === false ? [] : [...byId.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
-    return sessionsData([...unindexed, ...listed].map(withChoice), device, visits, byId, told)
+    // A start that has answered has no process while its conversation is copied, so its launch is all that lists it.
+    const starting = scope['running'] === false ? [] : records.launches().flatMap((each) => (each.pid === undefined && each.started !== undefined && isLive(each, running) && !byId.has(each.session) && !listed.some((session) => session.id === each.session) ? [{ ...each.started, activity: 'starting' }] : [])).filter(isInScope)
+    return sessionsData([...starting, ...unindexed, ...listed].map(withChoice), device, visits, byId, told)
   }
   const writeChoice = async (found: IndexedSession, { title, model, effort, agentType }: ChosenSettings, context: SessionContext): Promise<{ readonly note: string } | null> => {
     const session = found.id
@@ -663,7 +699,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const ranHere = (session: SessionId) => records.ranOn(session)?.id === (device.device?.id ?? noDevice)
   const openSteps = async (...[session, context, registeredSession, prompt]: Parameters<SessionComputer['open']>) => {
     if (rolls.has(session)) await passOf(session)()
-    await Promise.allSettled([stopping.get(session)])
+    await Promise.allSettled([stopping.get(session), opening.get(session)])
     touch(session)
     const project = projectOf(session, context, registeredSession)
     if (prompt !== undefined) records.dropRelease(session)
@@ -716,6 +752,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const startAgain = async (session: SessionId, cwd: string | undefined, title: string | undefined) => {
     const labels = carriedLabels.get(session)
     await startOn(device.device ?? { name: 'this computer' }, { ...askedBefore(session), ...chosenFor(session), ...(title === undefined || title === '' ? {} : { title }) }, cwd, records.startOf(session).parent, session)
+    await opening.get(session)
     await timedStep('process wait', () => recorded(session))
     const terminal = await terminalOfPid(newestRunning(session)?.pid)
     if (terminal !== undefined && labels !== undefined) await labelTerminal(terminal, labels)
@@ -743,17 +780,21 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     return underway
   }
 
-  const restart: SessionComputer['restart'] = (session, context, registeredSession) =>
-    reopening.get(session) ??
-    reopen(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined), async (labels) => {
-      if (labels === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} runs in a herdr-core terminal on this computer.`)
-      rolls.delete(session)
-      const data = await routing.read(session)
-      return async (cwd) => {
-        if ((await holdsConversation(session))) await open(session, context, registeredSession)
-        else await startAgain(session, cwd, data?.title)
-      }
-    })
+  const restart: SessionComputer['restart'] = async (session, context, registeredSession) => {
+    await opening.get(session)
+    return (
+      reopening.get(session) ??
+      reopen(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined), async (labels) => {
+        if (labels === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} runs in a herdr-core terminal on this computer.`)
+        rolls.delete(session)
+        const data = await routing.read(session)
+        return async (cwd) => {
+          if ((await holdsConversation(session))) await open(session, context, registeredSession)
+          else await startAgain(session, cwd, data?.title)
+        }
+      })
+    )
+  }
 
   const words = new Map<string, TerminalWord>()
   const agents = serveAgents({
@@ -979,6 +1020,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
         if (named !== undefined) return startOn(named, { ...(input as SessionStartWire & { readonly startedBy?: SessionId }), ...profileFor(session) }, (input as SessionStartWire).cwd ?? projectOf(session, context, registeredSession), session)
         if (action === 'end' && (await stopped(session, sessionEnd('end', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined, isObject(input) && typeof input['message'] === 'string' && input['message'] !== '' ? input['message'] : undefined)))) return { ends: 'now' }
+        if (action === 'reload' || action === 'restart') await opening.get(session)
         if (runs(session) && action === 'restart') {
           await restart(session, context, registeredSession)
           return { runs: 'now' }
@@ -1323,7 +1365,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       if (each.isExitKept === true && each.terminal !== undefined) await removeTerminal(each.terminal).catch((error: unknown) => report('kept the ended terminal of a session', error, 'warning'))
       const reason = state?.end?.reason
       if (!isUnstarted && (reason === 'quit' || reason === 'lost')) await mail.computer.endSession(each.session, { ...sessionEnd(reason, Date.now()), ...(exit.code === undefined ? {} : { exitCode: exit.code }) })
-      if (isUnstarted && reason === 'lost') void routing.didNotStart(each.session, output).catch((error: unknown) => report('told no session that the one it started did not start', error))
+      if (isUnstarted && reason === 'lost') void routing.didNotStart(each.session, `Its program exited${output === '' ? ' and printed nothing.' : ` and last printed:\n\n${output}`}`).catch((error: unknown) => report('told no session that the one it started did not start', error))
       if (!isUnstarted && reason === 'lost') report(`leaves session ${each.session} ended, because its program crashed ${maxCrashStarts} times in ${crashWindowMs / 60_000} minutes`, new Error(`its last exit code was ${exit.code ?? 'not kept'}`))
       routing.changed({ session: each.session, part: 'running' })
     }
@@ -1408,7 +1450,18 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const harnessesStarted = new Promise<void>((resolve) => {
     started = resolve
   })
-  void harnessesStarted.then(() => routing.restore()).catch((error: unknown) => report('restores no session it had open before it started', error)).then(restartOwed)
+  // A start answers before its program runs, so one the last cmod serve stopped in the middle of has nobody left to open it.
+  const failInterrupted = async () => {
+    const interrupted = records.launches().filter((each) => each.started !== undefined && each.pid === undefined && each.terminal === undefined && each.openedAt < servedAt)
+    if (interrupted.length === 0) return
+    await refreshRunning()
+    for (const each of interrupted) {
+      if (runs(each.session)) continue
+      records.endLaunch(each.session, { openedAt: each.openedAt, isUnstarted: true })
+      await routing.didNotStart(each.session, 'cmod serve stopped before its program started, so start it again.')
+    }
+  }
+  void harnessesStarted.then(() => routing.restore()).catch((error: unknown) => report('restores no session it had open before it started', error)).then(restartOwed).then(failInterrupted).catch((error: unknown) => report('told no session that the one it started did not start', error))
   let hearing = Promise.resolve()
   const hearHarnesses = () =>
     (hearing = hearing
@@ -1646,6 +1699,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
 
   return {
     ...routing,
+    routes: { ...routing.routes, drain: async () => void (await Promise.all([...opening.values(), routing.routes.drain()])) },
     heldFor: (session) => [...routing.heldFor(session), ...(titles.has(session) ? ['titles'] : []), ...(touched.has(session) ? ['touched'] : [])],
     filesWork: () => filesWatch.work(),
     visits: readVisits,

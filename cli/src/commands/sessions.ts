@@ -189,7 +189,10 @@ restart. A session that ended resumes on the prompt, unless it ran headless, as
 claude -p runs one: its mail waits, because cmod wakes no copy of it.
 
 start starts a background session, and prints it, as one line of JSON with
---json. With --task <board task> cmod serve claims that Board task as the new
+--json. It prints the session once cmod holds its record, while it is still
+starting, and cmod serve then copies a fork's conversation and starts its
+program. A start that fails after that ends the session, and tells the session
+that ran the start why. With --task <board task> cmod serve claims that Board task as the new
 session before it launches, renews the claim while the session runs, and once
 its run ends completes the task with the session's last reply, or fails it with
 the end reason when the session ended without answering. A claim the Board
@@ -954,7 +957,8 @@ function isSearchCall(message: SessionMessage): boolean {
 
 function sessionLine(session: SessionData): string {
   const forked = session.forkedFrom === undefined ? '' : `  (forked from ${session.forkedFrom})`
-  const state = !session.isRunning ? '' : session.waitingFor !== undefined ? `  waiting for ${session.waitingFor.dialog}` : `  ${session.process?.status === 'running' ? 'working' : 'running'}`
+  const doing = session.process === undefined ? (session.activity === 'starting' ? 'starting' : 'running') : session.process.status === 'running' ? 'working' : 'running'
+  const state = !session.isRunning ? '' : session.waitingFor !== undefined ? `  waiting for ${session.waitingFor.dialog}` : `  ${doing}`
   const device = session.device === undefined ? '' : `  on ${session.device.name}`
   const roles = (session.roles ?? []).length === 0 ? '' : `  [${(session.roles ?? []).map((role) => role.name).join(', ')}]`
   return `${localTime(session.lastAt, true)}  ${session.id}  ${session.title}${roles}${forked}${state}${device}\n`

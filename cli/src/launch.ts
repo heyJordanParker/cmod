@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,7 +5,7 @@ import { join } from 'node:path'
 import { developmentPath, isObject, storeFolder, type JsonValue, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import type { ConversationState, SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
+import type { ConversationState, SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { Unplaced } from '@cmodjs/core/src/session/context/turn/message/message.js'
 import type { ChangePage, HarnessQuestion, HarnessRunning, HeldSession, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import type { BoundKey, Plugin, PluginChange } from '@cmodjs/core/src/plugins.js'
@@ -73,7 +72,7 @@ export async function runningOn(harness: Pick<Harness, 'list'>): Promise<readonl
 export type StartedAs = Pick<LaunchIntent, 'parent' | 'forkedFrom' | 'metadata'>
 
 export type SessionStart = {
-  readonly id?: SessionId
+  readonly id: SessionId
   readonly harness: string
   readonly title?: string
   readonly prompt?: string
@@ -84,7 +83,7 @@ export type SessionStart = {
   readonly profile?: string
   readonly parent?: SessionId
   readonly startedBy?: SessionId
-  readonly fork?: { readonly source: SessionId; readonly at?: string }
+  readonly fork?: { readonly source: SessionId; readonly at?: string; readonly isCopiedFirst?: boolean }
   readonly forkedFrom?: SessionId
   readonly pluginDirs?: readonly string[]
   readonly args?: readonly string[]
@@ -124,18 +123,17 @@ export function harnessThrough(call: (method: string, args: readonly unknown[], 
   }
 }
 
-export async function startSession(harnesses: (name: string) => Promise<readonly Harness[]>, start: SessionStart, pidOf: PidOf, withAgent: WithAgent): Promise<{ readonly started: TaskData; readonly terminal?: string }> {
+// What a start can refuse is refused here, before it is answered. What it returns copies the conversation and starts the program, which can take minutes, and answers with the program's terminal.
+export async function startSession(harnesses: (name: string) => Promise<readonly Harness[]>, start: SessionStart, pidOf: PidOf, withAgent: WithAgent): Promise<(isWanted: () => boolean) => Promise<string | undefined>> {
   const harness = await harnessNamed(harnesses, start.harness)
   const harnessId = HarnessId.parse(start.harness)
   const fields = start.fields ?? {}
   const options = Object.fromEntries(Object.entries(fields).filter(([field]) => !(intentFields as readonly string[]).includes(field)))
-  const forked = start.fork === undefined ? undefined : NativeId.parse(await harness.fork(nativeOf(harnessId, start.fork.source).id, { ...(start.fork.at === undefined ? {} : { at: start.fork.at }), ...(start.id === undefined ? {} : { native: nativeOf(harnessId, start.id).id }) }))
   const forkedFrom = start.fork?.source ?? start.forkedFrom
   const parentTerminal = start.parent === undefined || start.isBranch === true ? undefined : await terminalOfPid(await pidOf(start.parent))
-  const native = forked ?? nativeOf(harnessId, start.id ?? SessionId.parse(randomUUID())).id
-  if (start.pluginDirs !== undefined) await prepareDevelopment(sessionOfNative({ harness: harnessId, id: native }), start.pluginDirs)
+  const native = nativeOf(harnessId, start.id).id
   const intent: LaunchIntent = {
-    kind: forked === undefined ? 'start' : 'resume',
+    kind: start.fork === undefined ? 'start' : 'resume',
     native,
     ...(start.pluginDirs === undefined ? {} : { pluginDirs: start.pluginDirs }),
     ...(start.args === undefined ? {} : { args: start.args }),
@@ -152,9 +150,25 @@ export async function startSession(harnesses: (name: string) => Promise<readonly
     ...(forkedFrom === undefined ? {} : { forkedFrom }),
     isBackground: parentTerminal === undefined && !hasHerdrCore(),
   }
-  const ran = await run(start.harness, await harness.launch({ ...(await withAgent(intent, sessionOfNative({ harness: harnessId, id: native }))), telemetry: { endpoint: telemetryEndpoint() } }), intent, parentTerminal)
-  const id = sessionOfNative({ harness: harnessId, id: NativeId.parse(ran.native) })
-  return { started: { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }, ...(ran.terminal === undefined ? {} : { terminal: ran.terminal }) }
+  const agented = await withAgent(intent, start.id)
+  const spec = (kind: LaunchIntent['kind']) => harness.launch({ ...agented, kind, telemetry: { endpoint: telemetryEndpoint() } })
+  // The harness refuses a field or an id it can't take, and it is asked for the command of a new session, which a fork has no conversation for yet.
+  const asNew = await spec('start')
+  const refuseAnotherId = (made: string) => {
+    if (made !== native) throw new Error(`${start.harness} started the session as ${made}, not the id ${native} cmod gave it.`)
+  }
+  const copy = async () => {
+    if (start.fork !== undefined) refuseAnotherId(await harness.fork(nativeOf(harnessId, start.fork.source).id, { ...(start.fork.at === undefined ? {} : { at: start.fork.at }), native }))
+  }
+  if (start.fork?.isCopiedFirst === true) await copy()
+  return async (isWanted) => {
+    if (start.fork?.isCopiedFirst !== true) await copy()
+    if (start.pluginDirs !== undefined) await prepareDevelopment(start.id, start.pluginDirs)
+    if (!isWanted()) return undefined
+    const ran = await run(start.harness, intent.kind === 'start' ? asNew : await spec(intent.kind), intent, parentTerminal)
+    refuseAnotherId(ran.native)
+    return ran.terminal
+  }
 }
 
 export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly profile?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[]; readonly checkouts?: readonly string[]; readonly isBranch?: boolean; readonly unwritten?: StartedAs }, pidOf: PidOf, withAgent: WithAgent): Promise<string | undefined> {

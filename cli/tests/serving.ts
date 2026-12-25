@@ -78,7 +78,7 @@ export async function servedHome(status: object = {}, served?: string) {
   clients.push(client)
   const act = (action: string, session: string, input: unknown = null, context: object = {}) => client.request(`cmod/Sessions.${action}`, [session, input, { project: project(home), ...context }])
   const nextHeard = () => new Promise<unknown>((resolve) => void (hear = resolve))
-  const stop = () => serving.child.kill()
+  const stop = (signal?: NodeJS.Signals) => serving.child.kill(signal)
   const mailChanges = (session: string) => serveChanges(home).listen('cmod/Sessions', { session, part: 'mail' })
   const indexChanges = () => serveChanges(home).listen('cmod/Sessions', { part: 'indexed' })
   return { home, folder, client, act, nextHeard, heardAll, mailChanges, indexChanges, waitForOutput: serving.waitForOutput, printed: serving.printed, stop, stopped: () => (stop(), serving.done), exited: serving.done }

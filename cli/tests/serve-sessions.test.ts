@@ -119,6 +119,7 @@ const startedSession = async () => {
   const serving = await servedHome({}, served.home)
   const argumentsOfRuns = () => readFileSync(join(served.home, 'hc-args'), 'utf8').replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'at')
   await serving.client.request('cmod/Sessions.start', [{ id, cwd: project(served.home), title: 'Fix the login', prompt: 'Why does it loop?', model: 'haiku', effort: 'low', options: { permissionMode: 'bypassPermissions' }, metadata: { board: { thread: 'th_1' } } }])
+  await serving.act('open', id)
   const startedWith = argumentsOfRuns()
   await rm(join(served.home, 'hc-args'))
   const read = () => serving.client.request('cmod/Sessions.session', [id])

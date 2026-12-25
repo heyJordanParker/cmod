@@ -192,7 +192,7 @@ esac
 })
 
 test.concurrent('a restart or a reload of a session whose program still waits on a startup dialog is refused with its terminal and the dialog, never answered as asleep', async () => {
-  const { home, client, stopped } = await servedHome()
+  const { home, client, act: first, stopped } = await servedHome()
   await writeFiles(home, {
     'bin/hc': `#!/bin/sh
 case "$1" in
@@ -208,6 +208,8 @@ esac
   })
   const id = '7d8e9f00-0000-4000-8000-000000000009'
   await client.request('cmod/Sessions.start', [{ id, cwd: project(home) }])
+  // A restart of a session that still opens waits until its terminal is recorded.
+  await first('restart', id).catch((error: unknown) => (error as Error).message)
   await stopped()
   const { act, stop } = await servedHome({}, home)
 

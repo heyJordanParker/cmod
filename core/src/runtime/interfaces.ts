@@ -50,7 +50,7 @@ export const harnessInterface = 'cmod/Harness'
 export const harnessSessionInterface = 'cmod/HarnessSession'
 
 // The calls of an adapter that run a program of its harness, which can take minutes. Every other call of a harness ends after callDeadline.
-const longHarnessCalls: ReadonlySet<string> = new Set(['changePlugin', 'link', 'unlink', 'validate', 'test', 'types'])
+const longHarnessCalls: ReadonlySet<string> = new Set(['changePlugin', 'link', 'unlink', 'validate', 'test', 'types', 'fork'])
 
 // How long a call to a provider may take, for the caller and for cmod serve alike, so a call that serve lets run for minutes is not cut at 30 s by its caller.
 const providerDeadline = (named: string, method: string): Deadline => (named === harnessInterface && longHarnessCalls.has(method) ? { ms: longestMs } : callDeadline)
@@ -874,7 +874,7 @@ export type SessionRouting = {
   computerViewMods(): Promise<readonly string[]>
   restore(): Promise<void>
   restoreSession(session: SessionId): Promise<SessionProcess>
-  didNotStart(session: SessionId, output: string): Promise<void>
+  didNotStart(session: SessionId, why: string): Promise<void>
   shownAt(session: SessionId): number | undefined
   heldFor(session: SessionId): readonly string[]
   read(session: SessionId): Promise<SessionData | undefined>
@@ -1879,7 +1879,7 @@ export function routeSessions({
       if (typeof movedAgent === 'string') computer.adoptAgent(session, movedAgent)
       if (typeof given.prompt === 'string' && given.prompt.trim() !== '') handedPrompt(session)
       if (branch !== undefined && branch !== session) throw new Error(`${given.harness ?? claudeCodeHarness} started the asAgent session as ${session}, not the id ${branch} cmod gave it.`)
-      if (parent !== undefined && !asAgent) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt, ...(task['isForeground'] === true ? { isForeground: true } : {}) })
+      if (parent !== undefined && !asAgent)await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt, ...(task['isForeground'] === true ? { isForeground: true } : {}) })
       if (parent !== undefined && typeof task['openedBy'] === 'string') await computer.keepStart(session, { openedBy: task['openedBy'] })
       changed({ session, part: 'running' })
       const cwd = given.cwd ?? ''
@@ -2754,9 +2754,9 @@ export function routeSessions({
     return { ...mail, from: instance, sender: mail.sender ?? mail.from, ...(title === undefined ? {} : { fromTitle: title }) }
   }
 
-  const programDidNotStart = async (session: SessionId, output: string): Promise<void> => {
+  const startFailed = async (session: SessionId, why: string): Promise<void> => {
     const startedBy = await computer.startedBy(session)
-    const text = `Session ${session} did not start. Its program exited${output === '' ? ' and printed nothing.' : ` and last printed:\n\n${output}`}`
+    const text = `Session ${session} did not start. ${why}`
     await computer.endSession(session, { ...endOf('lost'), message: text })
     changed({ session, part: 'running' })
     await didNotStart(session)
@@ -3409,7 +3409,7 @@ export function routeSessions({
     ownerHolds,
     restore,
     restoreSession: (session) => restoreSession(session, {}, false),
-    didNotStart: programDidNotStart,
+    didNotStart: startFailed,
     call: (session, action, input, context) => call(session, action, input, context) as never,
     changed,
     resolvedSession,
