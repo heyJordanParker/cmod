@@ -135,6 +135,7 @@ if (listens !== undefined) {
     lib.symbols.listen(heldPort, 128)
   }
 }
+if (process.env.CMOD_FAKE_BOUND) fs.writeFileSync(process.env.CMOD_FAKE_BOUND, "\\n")
 const activated = ["/bin/sh", "-c", "export LISTEN_FDS=" + (heldPort === undefined ? 1 : 2) + " LISTEN_PID=$$; exec \\"$0\\" \\"$@\\""]
 const testRun = Number(fs.readFileSync(process.env.HOME + "/test-run", "utf8"))
 const isTestRunning = () => {
@@ -160,9 +161,12 @@ running() { [ -e "$jobs/$1.pid" ] && kill -0 "$(cat "$jobs/$1.pid")" 2>/dev/null
 start() {
   echo "$2" > "$jobs/$1.unit"
   if running "$1"; then return; fi
-  if command -v setsid > /dev/null; then setsid "${process.execPath}" -e '${runUnit}' "$2" >> "$HOME/service-log" 2>&1 &
-  else set -m; "${process.execPath}" -e '${runUnit}' "$2" >> "$HOME/service-log" 2>&1 & set +m; fi
+  bound="$jobs/$1.bound"
+  rm -f "$bound"; mkfifo "$bound"
+  if command -v setsid > /dev/null; then CMOD_FAKE_BOUND="$bound" setsid "${process.execPath}" -e '${runUnit}' "$2" >> "$HOME/service-log" 2>&1 &
+  else set -m; CMOD_FAKE_BOUND="$bound" "${process.execPath}" -e '${runUnit}' "$2" >> "$HOME/service-log" 2>&1 & set +m; fi
   echo $! > "$jobs/$1.pid"
+  read -r _ < "$bound"
 }
 stop() {
   if running "$1"; then

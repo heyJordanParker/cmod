@@ -158,7 +158,9 @@ test.concurrent("a cmod serve the service starts while a cmod serve started by h
 
   await writeFiles(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
   await chmod(join(storeOf(home), 'programs', 'cmod'), 0o755)
+  const askedAt = Date.now()
   expect((await cmod(home, 'program', 'cmod', '--service', '--socket', join(storeOf(home), 'serve.sock'), '--', 'cmod', 'serve')).stdout).toBe('held\n')
+  expect(Date.now() - askedAt).toBeLessThan(10_000)
   await Promise.race([until(() => logged().includes(refusal)), Bun.sleep(20_000)])
   const log = logged()
   byHand.child.kill()
