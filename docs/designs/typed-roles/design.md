@@ -46,11 +46,11 @@ One case he has today: in parkerlabs, the role `context-engineer` sets `model: o
 - `roleOf` keeps no field of `agentKeys` but `description`, `color`, and `permissions`.
 - `declaredSettings` in `cli/src/agents.ts` keeps each declared field's name, and drops its type.
 
-A run of `catalogOf` and `resolve` shows all three. Role one has `tags: [test]`, `model: sonnet`, and `history: 12`, and role two has `tags: [test 2]`. The agent gets `tags: [test 2]`, no model, and `history: 12`, with no error.
+I ran `catalogOf` and `resolve` on role one with `tags: [test]`, `model: sonnet`, and `history: 12`, and role two with `tags: [test 2]`. The agent gets `tags: [test 2]`, no model, and `history: 12`, with no error.
 
 ## Why
 
-A person writes a policy once and builds an agent from the roles it plays, as a person at work holds several.
+A person writes a policy once, and builds an agent from the roles it plays.
 
 ## Goal
 
@@ -76,7 +76,7 @@ A field declared as a list also takes one value: `keep: 30d` reads as a list of 
 
 A person sets `model: opus` once in the role `orchestrator`. An agent with that role runs on it, and one line in its own file changes it.
 
-One agent he has changes: `context-engineer` in parkerlabs starts to run on `opus` at `high` effort, with a purple badge, as its role already says. No other agent on his Mac changes, because no other role file sets such a field.
+One agent he has changes: `context-engineer` in parkerlabs starts to run on `opus` at `high` effort, with a purple badge, as its role already says. No other agent on his Mac changes. The roles `orchestrator`, `architect`, and `builder` each set a `color`, and every agent with one of them has its own.
 
 ## UX
 
@@ -117,7 +117,7 @@ package.json, each mod  ┘    + check each value against its field's type
 4. **Does today's code support it?** It joins in the wrong place, and that moves.
 5. **One call for each action?** Yes. `agents.list()` and `session.settings('<mod>')` answer the joined values.
 
-Two deviations from NixOS. There, two different texts stop the build. Here an agent still starts, on the later role's, because a conflict in one file must not stop his agents. And an agent's line overrides with no keyword, because he said that agents override roles.
+It deviates twice. NixOS stops at two different texts, and here the agent still starts, on the later role's. NixOS needs a keyword to override, and here the agent's own line is enough, because he said that agents override roles.
 
 ### Decision
 
