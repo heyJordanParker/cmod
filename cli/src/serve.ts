@@ -2236,8 +2236,8 @@ const stuckPoster = 'cmod'
 
 const stuckText = (mail: Mail, agent: string) => `A message has reached no session of its agent for 1 hour
 
-Source: cmod serve, mail ${mail.id}${mail.post === undefined ? '' : `, post #${mail.post}`}.
-Problem: agent ${agent} has had it in no conversation since #time:${mail.sentAt.slice(0, 16)}Z. Each try:
+Source: cmod serve, mail ${mail.id}${mail.post === undefined ? '' : `, post @${mail.post}`}.
+Problem: agent ${agent} has had it in no conversation since @time:${mail.sentAt.slice(0, 16)}Z. Each try:
 ${mail.history?.trimEnd() ?? 'none yet'}
 Module: cmod
 Capability: A person's post reaches an agent of its thread.

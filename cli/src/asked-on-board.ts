@@ -24,7 +24,7 @@ export type AskedDependencies = {
 const fenced = (question: string) => `\`\`\`\`\n${question}\n\`\`\`\``
 
 function postOf(name: string, claimed: string | undefined, { text, choices }: HarnessQuestion): string {
-  const work = claimed === undefined ? `${name}'s work` : `${name}'s work on #${claimed}`
+  const work = claimed === undefined ? `${name}'s work` : `${name}'s work on @${claimed}`
   const replies = choices.map(({ label }, index) => `${index + 1}. **"${label}"**`).join('\n')
   return `Claude Code asks before ${name} can go on  #question @[person]\n\n${work} stands still until you answer.\n\n${fenced(text)}\n\n**Replies**\n${replies}`
 }
