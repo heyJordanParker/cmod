@@ -66,7 +66,7 @@ const launchOf = (session: SessionId, fields: Partial<Launch> = {}): Launch => (
 
 const opened = [launchOf(owned)]
 
-test('releaseIdle ends a process cmod opened once it has been ready for releaseIdleAfter with the end reason idle, and leaves one cmod did not open running', async () => {
+test.concurrent('releaseIdle ends a process cmod opened once it has been ready for releaseIdleAfter with the end reason idle, and leaves one cmod did not open running', async () => {
   const { watch, stopped, ends, advance } = watching({}, opened)
 
   advance(119_000)
@@ -78,7 +78,7 @@ test('releaseIdle ends a process cmod opened once it has been ready for releaseI
   expect(ends).toEqual([{ reason: 'idle', at: new Date(readyAt + 120_000).toISOString(), exitCode: null, signal: null }])
 })
 
-test('releaseIdle treats a session that mail started like every session: it stays until releaseIdleAfter, as every session does', async () => {
+test.concurrent('releaseIdle treats a session that mail started like every session: it stays until releaseIdleAfter, as every session does', async () => {
   const { watch, stopped, advance } = watching({ releaseIdleAfter: '24h' }, [launchOf(owned)])
   expect(await releaseIdle(watch)).toEqual([])
   advance(24 * 3_600_000)
@@ -86,14 +86,14 @@ test('releaseIdle treats a session that mail started like every session: it stay
   expect(stopped).toEqual([owned])
 })
 
-test('releaseIdle forgets the launch of a process that is gone, where a different process now runs the session', async () => {
+test.concurrent('releaseIdle forgets the launch of a process that is gone, where a different process now runs the session', async () => {
   const gone = watching({}, opened)
 
   expect(await releaseIdle({ ...gone.watch, entries: () => [{ ...entryOf(owned), pid: 8 }] })).toEqual([])
   expect(gone.forgotten).toEqual([owned])
 })
 
-test("releaseIdle keeps the launch of a process that still runs while Claude Code's record of it is missing", async () => {
+test.concurrent("releaseIdle keeps the launch of a process that still runs while Claude Code's record of it is missing", async () => {
   const { watch, forgotten } = watching({}, opened)
 
   await releaseIdle({ ...watch, entries: () => [], isAlive: (pid) => pid === 7 })
@@ -101,7 +101,7 @@ test("releaseIdle keeps the launch of a process that still runs while Claude Cod
   expect(forgotten).toEqual([])
 })
 
-test('releaseIdle releases a session cmod did not open once it has been idle for a day, and keeps it running before', async () => {
+test.concurrent('releaseIdle releases a session cmod did not open once it has been idle for a day, and keeps it running before', async () => {
   const { watch, stopped, advance } = watching({ releaseIdleAfter: '24h' }, [])
   const inTerminal = { ...entryOf(person), pid: 8 }
 
@@ -112,7 +112,7 @@ test('releaseIdle releases a session cmod did not open once it has been idle for
   expect(stopped).toEqual([person])
 })
 
-test('releaseIdle never releases a pinned session, and releases a resting one five minutes after it was ready', async () => {
+test.concurrent('releaseIdle never releases a pinned session, and releases a resting one five minutes after it was ready', async () => {
   const { watch, stopped, advance } = watching({ releaseIdleAfter: '24h' }, [])
   const pinned = { ...watch, entries: () => [entryOf(person)], read: async (session: SessionId) => ({ ...dataOf(session), pinned: true }) }
   const resting = { ...watch, entries: () => [entryOf(person)], read: async (session: SessionId) => ({ ...dataOf(session), resting: true }) }
@@ -123,7 +123,7 @@ test('releaseIdle never releases a pinned session, and releases a resting one fi
   expect(await releaseIdle(resting)).toEqual([person])
 })
 
-test('releaseIdle keeps a session whose prompt box holds typed text running, and releases it once the box is empty', async () => {
+test.concurrent('releaseIdle keeps a session whose prompt box holds typed text running, and releases it once the box is empty', async () => {
   const { watch, stopped, advance } = watching({}, opened)
   let isTyping = true
   const typing: ReleaseWatch = { ...watch, hasDraft: async () => isTyping }
@@ -135,7 +135,7 @@ test('releaseIdle keeps a session whose prompt box holds typed text running, and
   expect(await releaseIdle(typing)).toEqual([owned])
 })
 
-test('cmod options set cmod releaseIdleAfter never keeps an idle owned process, and the policy cmod serve reads is the one cmod options get prints', async () => {
+test.concurrent('cmod options set cmod releaseIdleAfter never keeps an idle owned process, and the policy cmod serve reads is the one cmod options get prints', async () => {
   const home = await temporaryHome()
   const declared = (await Bun.file(join(import.meta.dir, '..', '..', '.claude-plugin', 'plugin.json')).json()) as { userConfig: Record<string, unknown> }
   const configuring = `#!/bin/sh
@@ -182,7 +182,7 @@ async function ownedHome() {
   return { home, endings: await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'running' }), statuses: await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'status' }) }
 }
 
-test('cmod sessions release on a session cmod opened ends it once its status is ready, and refuses a session cmod did not open', async () => {
+test.concurrent('cmod sessions release on a session cmod opened ends it once its status is ready, and refuses a session cmod did not open', async () => {
   const { home, endings } = await ownedHome()
   await fakeSession(home, 'person', { status: 'ready', pid: process.pid, startedAt: new Date(Date.now() - 5_000).toISOString() })
 
@@ -199,7 +199,7 @@ test('cmod sessions release on a session cmod opened ends it once its status is 
   expect(existsSync(ownedFile(home))).toBe(false)
 })
 
-test("cmod sessions release records the end reason release with the caller once the session's process is stopped, and not before", async () => {
+test.concurrent("cmod sessions release records the end reason release with the caller once the session's process is stopped, and not before", async () => {
   const { home } = await ownedHome()
   const socket = join(home, '.local/share/cmod/serve.sock')
   const plugin = connectRpc({
@@ -229,7 +229,7 @@ test("cmod sessions release records the end reason release with the caller once 
   expect(after).toEqual({ endReason: 'release', endedBy: 'sessions', exitCode: null, exitSignal: null })
 })
 
-test('cmod sessions release stops every copy of a session Claude Code runs in two processes with SIGTERM, never only the first', async () => {
+test.concurrent('cmod sessions release stops every copy of a session Claude Code runs in two processes with SIGTERM, never only the first', async () => {
   const home = await temporaryHome()
   const copies = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
   await writeFiles(home, {
@@ -246,7 +246,7 @@ test('cmod sessions release stops every copy of a session Claude Code runs in tw
   expect(copies.map((copy) => copy.signalCode)).toEqual(['SIGTERM', 'SIGTERM'])
 })
 
-test("cmod sessions release stops the process of a session that runs in a herdr-core terminal with SIGTERM and never kills the terminal", async () => {
+test.concurrent("cmod sessions release stops the process of a session that runs in a herdr-core terminal with SIGTERM and never kills the terminal", async () => {
   const home = await temporaryHome()
   const [removed, stuck, plain] = [spawned(['sleep', '60']), spawned(['sleep', '60']), spawned(['sleep', '60'])]
   const sessions = { removed, stuck, plain }
@@ -297,7 +297,7 @@ async function promptOf(home: string, session: string, draft: () => Promise<{ re
   return plugin
 }
 
-test('cmod sessions release ends an idle session while another one owed its release still has to say whether it holds unsent text', async () => {
+test.concurrent('cmod sessions release ends an idle session while another one owed its release still has to say whether it holds unsent text', async () => {
   const [slow, idle] = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
   const home = await releasableHome({ slow, idle })
   const asked = Promise.withResolvers<void>()
@@ -320,7 +320,7 @@ test('cmod sessions release ends an idle session while another one owed its rele
   expect({ stillRuns, idle: idle.signalCode, slow: slow.signalCode }).toEqual({ stillRuns: true, idle: 'SIGTERM', slow: 'SIGTERM' })
 })
 
-test('cmod sessions release keeps a session with unsent text open, and ends it once the text is sent', async () => {
+test.concurrent('cmod sessions release keeps a session with unsent text open, and ends it once the text is sent', async () => {
   const [typed, idle] = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
   const home = await releasableHome({ typed, idle })
   const asked = Promise.withResolvers<void>()
@@ -343,7 +343,7 @@ test('cmod sessions release keeps a session with unsent text open, and ends it o
   expect({ stillRuns, typed: typed.signalCode }).toEqual({ stillRuns: true, typed: 'SIGTERM' })
 })
 
-test('cmod sessions wait --condition ended returns as soon as a release stopped the process, though no file Claude Code keeps changed', async () => {
+test.concurrent('cmod sessions wait --condition ended returns as soon as a release stopped the process, though no file Claude Code keeps changed', async () => {
   const home = await temporaryHome()
   const copy = spawned(['sleep', '60'])
   await writeFiles(home, {
@@ -363,7 +363,7 @@ test('cmod sessions wait --condition ended returns as soon as a release stopped 
   expect(waited).toEqual({ exitCode: 0, stdout: 'Session lone reached ended.\n', stderr: '' })
 })
 
-test('cmod sessions wait --condition ended returns within seconds of a Claude Code process that died, though its record stays and no file changes', async () => {
+test.concurrent('cmod sessions wait --condition ended returns within seconds of a Claude Code process that died, though its record stays and no file changes', async () => {
   const home = await temporaryHome()
   const copy = spawned(['sleep', '60'])
   await writeFiles(home, {
@@ -403,7 +403,7 @@ const endedTranscript = (home: string) => `${JSON.stringify({ type: 'user', cwd:
 
 const transcriptPath = (home: string) => `.claude/projects/${join(home, 'work').replace(/[^A-Za-z0-9]/g, '-')}/ended.jsonl`
 
-test('cmod sessions open on an ended session resumes it, and its process reads isOwned: true', async () => {
+test.concurrent('cmod sessions open on an ended session resumes it, and its process reads isOwned: true', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'bin/hc': hcResuming(home), 'work/.keep': '', [transcriptPath(home)]: endedTranscript(home) })
   const serving = startCmod(home, 'serve')
@@ -420,7 +420,7 @@ test('cmod sessions open on an ended session resumes it, and its process reads i
   await rm(join(home, '.claude/sessions/777.json'))
 })
 
-test('cmod sessions open returns once herdr-core runs Claude Code, before Claude Code records itself, and the process keeps its id once Claude Code records it', async () => {
+test.concurrent('cmod sessions open returns once herdr-core runs Claude Code, before Claude Code records itself, and the process keeps its id once Claude Code records it', async () => {
   const home = await temporaryHome()
   const copy = spawned(['sleep', '60'])
   await writeFiles(home, {
@@ -448,7 +448,7 @@ esac
   expect(listed.map(({ id, process: running }) => [id, running.id])).toEqual([['ended', openedId]])
 })
 
-test('a session cmod sessions open resumed reads as ended once its process runs another session, as after /clear, and the process reads as that session', async () => {
+test.concurrent('a session cmod sessions open resumed reads as ended once its process runs another session, as after /clear, and the process reads as that session', async () => {
   const home = await temporaryHome()
   const copy = spawned(['sleep', '60'])
   await writeFiles(home, {
@@ -473,7 +473,7 @@ esac
   expect(listed.map(({ id }) => id)).toEqual(['cleared'])
 })
 
-test('a wait right after cmod sessions open reads the process open started as starting, before Claude Code records itself', async () => {
+test.concurrent('a wait right after cmod sessions open reads the process open started as starting, before Claude Code records itself', async () => {
   const home = await temporaryHome()
   const copy = spawned(['sleep', '60'])
   await writeFiles(home, {
@@ -498,7 +498,7 @@ esac
   expect(read.map(({ id, process: running }) => [id, running.status])).toEqual([['ended', 'starting']])
 })
 
-test('cmod sessions update --pinned and --resting keep the marks across a serve restart, list shows them, and false clears them', async () => {
+test.concurrent('cmod sessions update --pinned and --resting keep the marks across a serve restart, list shows them, and false clears them', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'work/.keep': '', [transcriptPath(home)]: endedTranscript(home) })
   const first = startCmod(home, 'serve')
@@ -521,7 +521,7 @@ test('cmod sessions update --pinned and --resting keep the marks across a serve 
   expect([before, kept, await marksOf()]).toEqual([[false, false], [true, true], [false, false]])
 })
 
-test("a session whose process runs but whose cmod plugin has reached no cmod serve for 2 minutes is lost at each check, and told once until its plugin came back and was lost again", () => {
+test.concurrent("a session whose process runs but whose cmod plugin has reached no cmod serve for 2 minutes is lost at each check, and told once until its plugin came back and was lost again", () => {
   const unreached = watchUnreached(unreachedGraceMs)
   const reached = new Set<SessionId>()
   const at = (minutes: number) => unreached(readyAt + minutes * 60_000, [owned, person], (session) => reached.has(session))
@@ -538,7 +538,7 @@ test("a session whose process runs but whose cmod plugin has reached no cmod ser
   expect(lostAgain).toEqual([{ lost: [], fresh: [] }, { lost: [owned], fresh: [owned] }])
 })
 
-test('cmod serve keeps a file for each lost session, and removes it once that session is lost no more', async () => {
+test.concurrent('cmod serve keeps a file for each lost session, and removes it once that session is lost no more', async () => {
   const store = await temporaryHome()
   const marked = async () => (await readdir(join(store, 'lost'))).toSorted()
 
@@ -551,7 +551,7 @@ test('cmod serve keeps a file for each lost session, and removes it once that se
   expect([both, one, await marked()]).toEqual([[owned, person].toSorted(), [person], []])
 })
 
-test('a handover to a session that is still lost writes its file again, and one to a session whose plugin is back writes none', async () => {
+test.concurrent('a handover to a session that is still lost writes its file again, and one to a session whose plugin is back writes none', async () => {
   const store = await temporaryHome()
   const before = new Date(readyAt)
   await markLost(store, [owned, person])
@@ -565,7 +565,7 @@ test('a handover to a session that is still lost writes its file again, and one 
   expect((await stat(join(store, 'lost', owned))).mtimeMs).toBeGreaterThan(before.getTime())
 })
 
-test("the cmod plugin runs no hook after a tool call, and its start hook watches the session's own lost file, in a folder it makes", async () => {
+test.concurrent("the cmod plugin runs no hook after a tool call, and its start hook watches the session's own lost file, in a folder it makes", async () => {
   const home = await temporaryHome()
   const root = join(import.meta.dir, '..', '..')
   const { hooks } = JSON.parse(await readFile(join(root, 'hooks/hooks.json'), 'utf8'))
@@ -598,7 +598,7 @@ function restarting(options: { readonly isWaiting?: boolean; readonly status?: '
   return { restarted, lines, advance: (ms: number) => void (now += ms), check: (lost: readonly SessionId[]) => check(watch, lost) }
 }
 
-test('restartLost restarts an idle session no plugin reaches when a message waits for it, and gives its plugin a minute to connect again before it looks again', async () => {
+test.concurrent('restartLost restarts an idle session no plugin reaches when a message waits for it, and gives its plugin a minute to connect again before it looks again', async () => {
   const { restarted, advance, check } = restarting({})
 
   const first = await check([owned])
@@ -609,7 +609,7 @@ test('restartLost restarts an idle session no plugin reaches when a message wait
   expect([first, early, await check([owned]), restarted]).toEqual([[owned], [], [owned], [owned, owned]])
 })
 
-test('restartLost leaves a session alone that has no message waiting, is in a turn, waits at a dialog, runs background work, or was shown in the last 90 seconds', async () => {
+test.concurrent('restartLost leaves a session alone that has no message waiting, is in a turn, waits at a dialog, runs background work, or was shown in the last 90 seconds', async () => {
   const cases = [{ isWaiting: false }, { status: 'running' as const }, { status: 'waiting' as const }, { hasBackgroundWork: true }, { shownAt: readyAt - 30_000 }]
   const results = []
   for (const each of cases) {
@@ -620,7 +620,7 @@ test('restartLost leaves a session alone that has no message waiting, is in a tu
   expect(results).toEqual(cases.map(() => [[], []]))
 })
 
-test('restartLost restarts a session at most 3 times in 5 minutes, says so once, and starts again once its plugin was back', async () => {
+test.concurrent('restartLost restarts a session at most 3 times in 5 minutes, says so once, and starts again once its plugin was back', async () => {
   const { restarted, lines, advance, check } = restarting({})
 
   for (let checks = 0; checks < 5; checks += 1) {
@@ -635,7 +635,7 @@ test('restartLost restarts a session at most 3 times in 5 minutes, says so once,
   expect(lines.length).toBe(1)
 })
 
-test('releaseIdle releases a process cmod launched once /branch or /clear gave it another session id, because cmod owns the process, not the id', async () => {
+test.concurrent('releaseIdle releases a process cmod launched once /branch or /clear gave it another session id, because cmod owns the process, not the id', async () => {
   const { watch, stopped, forgotten, advance } = watching({}, opened)
   const branched = SessionId.parse('branched')
 
@@ -647,7 +647,7 @@ test('releaseIdle releases a process cmod launched once /branch or /clear gave i
   expect(forgotten).toEqual([])
 })
 
-test('a process cmod sessions open launched stays owned after /clear gives it another session id', async () => {
+test.concurrent('a process cmod sessions open launched stays owned after /clear gives it another session id', async () => {
   const home = await temporaryHome()
   const copy = spawned(['sleep', '60'])
   await writeFiles(home, {
@@ -673,7 +673,7 @@ esac
   expect(listed.map(({ id, process: running }) => [id, running.isOwned])).toEqual([['cleared', true]])
 })
 
-test('releaseIdle releases an agent main session and its branch together, and neither while one of them is in a turn', async () => {
+test.concurrent('releaseIdle releases an agent main session and its branch together, and neither while one of them is in a turn', async () => {
   const branch = SessionId.parse('branch')
   const { watch, stopped, advance } = watching({ releaseIdleAfter: '24h' }, [])
   const entries = [entryOf(person), entryOf(branch)].map((entry, at) => ({ ...entry, pid: 20 + at }))
@@ -722,7 +722,7 @@ async function ownedSessions() {
   return { home, serve, releaseWhenReady, record, ended, runs }
 }
 
-test('a released session a pane holds keeps running, also after cmod serve restarts, and ends once its pane closes', async () => {
+test.concurrent('a released session a pane holds keeps running, also after cmod serve restarts, and ends once its pane closes', async () => {
   const { home, serve, releaseWhenReady, ended, runs } = await ownedSessions()
   const first = await serve()
   await pluginOn(home).request('cmod/Workspace.change', [{ id: 'one', app: 'herdr', operations: [
@@ -748,7 +748,7 @@ test('a released session a pane holds keeps running, also after cmod serve resta
   expect({ heldWhileServed, heldAfterRestart }).toEqual({ heldWhileServed: true, heldAfterRestart: true })
 })
 
-test('a released session that holds text a person has not sent keeps running until the text is gone', async () => {
+test.concurrent('a released session that holds text a person has not sent keeps running until the text is gone', async () => {
   const { home, serve, releaseWhenReady, record, ended, runs } = await ownedSessions()
   await serve()
   let isHeld = true
@@ -767,7 +767,7 @@ test('a released session that holds text a person has not sent keeps running unt
   expect([heldWithText, endOf(home, 'owned')]).toMatchObject([true, { endReason: 'release' }])
 })
 
-test('a prompt sent to a released session, or typed in it, drops the release', async () => {
+test.concurrent('a prompt sent to a released session, or typed in it, drops the release', async () => {
   const { home, serve, releaseWhenReady, record, ended, runs } = await ownedSessions()
   await serve()
   const plugin = pluginOn(home)
@@ -790,7 +790,7 @@ test('a prompt sent to a released session, or typed in it, drops the release', a
   expect([runs('owned'), runs('third')]).toEqual([true, true])
 })
 
-test('cmod sessions take ends with 0 and prints nothing with no cmod serve, and a newer take of a session ends the one that waits', async () => {
+test.concurrent('cmod sessions take ends with 0 and prints nothing with no cmod serve, and a newer take of a session ends the one that waits', async () => {
   const home = await temporaryHome()
   const take = () => {
     const taking = startCmodTyping(home, fakeOnly, 'sessions', 'take')

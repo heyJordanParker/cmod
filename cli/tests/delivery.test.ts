@@ -160,7 +160,7 @@ function locked(home: string) {
   }
 }
 
-test("a person's post stored while the mail database is locked reaches its session once, after cmod serve is killed before it queued it", async () => {
+test.concurrent("a person's post stored while the mail database is locked reaches its session once, after cmod serve is killed before it queued it", async () => {
   const home = await homeWith(1)
   const first = await serve(home)
   const agent = agentSession(home, 0)
@@ -181,7 +181,7 @@ test("a person's post stored while the mail database is locked reaches its sessi
   expect(agent.markers()).toEqual([1, 2])
 })
 
-test("a person's post reaches its session when the mail database stays locked past the wait, without a restart", async () => {
+test.concurrent("a person's post reaches its session when the mail database stays locked past the wait, without a restart", async () => {
   const home = await homeWith(1)
   const running = await serve(home)
   const agent = agentSession(home, 0)
@@ -200,7 +200,7 @@ test("a person's post reaches its session when the mail database stays locked pa
   expect(agent.markers()).toEqual([1, 2])
 })
 
-test('a message its session holds reaches it once when cmod serve is killed before the session answered', async () => {
+test.concurrent('a message its session holds reaches it once when cmod serve is killed before the session answered', async () => {
   const home = await homeWith(1)
   const first = await serve(home)
   const agent = agentSession(home, 0)
@@ -219,7 +219,7 @@ test('a message its session holds reaches it once when cmod serve is killed befo
   expect(agent.markers()).toEqual([1])
 })
 
-test('a post queued while no session holds it enters once after cmod serve is killed and the session connects', async () => {
+test.concurrent('a post queued while no session holds it enters once after cmod serve is killed and the session connects', async () => {
   const home = await homeWith(1)
   const first = await serve(home)
   const agent = agentSession(home, 0)
@@ -257,7 +257,7 @@ test.each(['a post', "a person's message"])('%s a session recorded and lost befo
   expect(agent.markers()).toEqual([1])
 })
 
-test('one post to three agents reaches the other two while the first still runs a command', async () => {
+test.concurrent('one post to three agents reaches the other two while the first still runs a command', async () => {
   const home = await homeWith(3)
   await serve(home)
   const agents = [agentSession(home, 0), agentSession(home, 1), agentSession(home, 2)] as const
@@ -283,7 +283,7 @@ async function showsAt(client: RpcClient, thread: string, shown: readonly string
   return Date.now() - started
 }
 
-test('a thread shows the agent from the moment its post is taken into a running turn, until the agent answers the post', async () => {
+test.concurrent('a thread shows the agent from the moment its post is taken into a running turn, until the agent answers the post', async () => {
   const home = await homeWith(1)
   await serve(home)
   const agent = agentSession(home, 0)
@@ -303,7 +303,7 @@ test('a thread shows the agent from the moment its post is taken into a running 
   expect([shown < 1_000, stillShown]).toEqual([true, thinking])
 })
 
-test("a thread keeps showing the agent through its eyes reaction and a turn that ends while other mail waits for it, until it answers", async () => {
+test.concurrent("a thread keeps showing the agent through its eyes reaction and a turn that ends while other mail waits for it, until it answers", async () => {
   const home = await homeWith(1)
   await serve(home)
   const agent = agentSession(home, 0)
@@ -327,7 +327,7 @@ test("a thread keeps showing the agent through its eyes reaction and a turn that
   expect([afterEyes, afterTurn]).toEqual([thinking, thinking])
 })
 
-test('a message stored twice under one key, as a second send from another computer is, enters once', async () => {
+test.concurrent('a message stored twice under one key, as a second send from another computer is, enters once', async () => {
   const home = await homeWith(1)
   await serve(home)
   const agent = agentSession(home, 0)
@@ -344,7 +344,7 @@ test('a message stored twice under one key, as a second send from another comput
   expect(agent.markers()).toEqual([1])
 })
 
-test("a person's message no session has had for an hour files one task of high priority that names what was tried, and files it once", async () => {
+test.concurrent("a person's message no session has had for an hour files one task of high priority that names what was tried, and files it once", async () => {
   const home = await homeWith(0)
   const first = await serve(home)
   await first.kill()
@@ -376,7 +376,7 @@ test("a person's message no session has had for an hour files one task of high p
   expect(await tasks(2)).toHaveLength(2)
 })
 
-test('500 posts to 10 agents each enter once and in order while cmod serve and sessions are killed', async () => {
+test.concurrent('500 posts to 10 agents each enter once and in order while cmod serve and sessions are killed', async () => {
   const home = await homeWith(10)
   let running = await serve(home)
   const agents = Array.from({ length: 10 }, (_, index) => agentSession(home, index))
@@ -402,7 +402,7 @@ test('500 posts to 10 agents each enter once and in order while cmod serve and s
   expect(agents.map((agent) => agent.markers())).toEqual(agents.map(() => expected))
 }, 600_000)
 
-test('a session with no conversation yet answers with the agent it registered as and its roles', async () => {
+test.concurrent('a session with no conversation yet answers with the agent it registered as and its roles', async () => {
   const home = await homeWith(0)
   await writeFiles(home, {
     'work/app/.agents/roles/builder.md': '---\ndescription: Builds\n---\nBuild it.\n',
@@ -417,7 +417,7 @@ test('a session with no conversation yet answers with the agent it registered as
   expect([found.agentType, found.roles?.map((role) => role.name)]).toEqual(['maker', ['builder']])
 })
 
-test('a post that entered keeps when cmod serve asked its session and each stretch the session answered, after cmod serve restarts', async () => {
+test.concurrent('a post that entered keeps when cmod serve asked its session and each stretch the session answered, after cmod serve restarts', async () => {
   const home = await homeWith(1)
   const first = await serve(home)
   const session = sessionOf(0)
