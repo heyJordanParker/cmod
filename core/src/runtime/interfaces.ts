@@ -2471,7 +2471,7 @@ export function routeSessions({
     const waiting = (await computer.queued(session)).filter((mail) => mail.state !== 'held' && mail.state !== 'starting' && (mail.nextAt === undefined || Date.parse(mail.nextAt) <= now()))
     if (!waiting.some((mail) => mail.type === Prompt)) return
     const running = await processOf(session)
-    if (running?.hasBackgroundWork !== true) {
+    if (running?.status !== 'running' && running?.hasBackgroundWork !== true) {
       if (rechecking.has(session)) return
       rechecking.add(session)
       after(takeRecheckMs, () => {
