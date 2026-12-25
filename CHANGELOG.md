@@ -9,6 +9,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `mods.list` and `mods.onChange` read every mod and plugin on the computer and hear when one changes. `cmod list --json` prints the same rows, which now say whether each mod is on, linked, or removed, its hotkeys and web apps, and why it does not build, waits for `cmod update cmod`, or did not uninstall.
 - `cmod preferences` lists what cmod itself does for all your mods, and `cmod preferences set` turns one on or off.
 - `mods.pendingSteps` and `mods.finishSteps` read a running mod's open setup steps and open the first of them.
+- A mod in a session calls `cmod:screens` to read that cmod draws its screens, where you put each widget, and the tabs that session's Sidebar has open.
 - A question that stops a session for a minute is asked on the Board, in the channel `questions`. A reply that is one of its choices, by its words or its number, answers it, and any other reply declines it and reaches the session as your message. A Claude Code session needs cmod-claude-code 0.7.0.
 
 ### Fixed
