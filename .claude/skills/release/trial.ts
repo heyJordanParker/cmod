@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, loadavg } from 'node:os'
 import { join, resolve } from 'node:path'
 import { serveSocketPath, storeFolder } from '../../../core/src/records.js'
 import { bunClock, bunFetch } from '../../../core/src/runtime/bun.js'
@@ -12,7 +12,6 @@ if (next === undefined || last === undefined) throw new Error('Usage: bun .claud
 const root = mkdtempSync('/tmp/cmod-trial-')
 const answerLimitMs = 30_000
 const startLimitMs = 120_000
-const copyLimitMs = 600_000
 
 async function run(argv: readonly string[], options: { env?: Record<string, string>; cwd?: string; limitMs?: number } = {}): Promise<string> {
   const { limitMs = answerLimitMs, ...rest } = options
@@ -35,13 +34,23 @@ async function programOf(given: string): Promise<string> {
 
 const databases = ['mail', 'cmod', 'history']
 
-// One copy for every run. A live database starts its backup again at each write of another program, so it can take minutes on a busy Mac.
-async function copyDatabases(): Promise<string> {
+// One copy for every run, cloned on the disk in place of a backup, which starts again at each write of another program and never ends on a busy Mac.
+// The open read keeps the log from starting over, so the log cloned second holds every write the database cloned first can lack.
+function copyDatabases(): string {
   const copy = join(root, 'copy')
   mkdirSync(copy)
   for (const database of databases) {
     const from = join(storeFolder(process.env), `${database}.sqlite`)
-    if (existsSync(from)) await run(['sqlite3', '-readonly', from, `.backup '${join(copy, `${database}.sqlite`)}'`], { limitMs: copyLimitMs })
+    if (!existsSync(from)) continue
+    const to = join(copy, `${database}.sqlite`)
+    using live = new Database(from, { readonly: true })
+    live.run('begin')
+    live.query('select count(*) from sqlite_master').get()
+    copyFileSync(from, to, constants.COPYFILE_FICLONE)
+    if (existsSync(`${from}-wal`)) copyFileSync(`${from}-wal`, `${to}-wal`, constants.COPYFILE_FICLONE)
+    live.run('commit')
+    using copied = new Database(to)
+    copied.run('pragma wal_checkpoint(truncate)')
   }
   return copy
 }
@@ -81,8 +90,9 @@ async function measure(program: string, label: string, copy: string): Promise<Me
   const { home, busiest } = await sealedHome(label, copy)
   const env = { HOME: home, TMPDIR: join(home, 'tmp'), PATH: `${join(home, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin`, CMOD_TELEMETRY_PORT: '0', SHELL: join(home, 'bin', 'shell') }
   const serve = Bun.spawn([program, 'serve'], { env, cwd: home, stdout: 'pipe', stderr: Bun.file(join(home, 'serve.log')) })
+  const measured: Measure[] = []
   try {
-    const measured = [
+    measured.push(
       await timed('start', async () => {
         const reader = serve.stdout.getReader()
         const slow = setTimeout(() => serve.kill('SIGKILL'), startLimitMs)
@@ -94,7 +104,7 @@ async function measure(program: string, label: string, copy: string): Promise<Me
         }
         clearTimeout(slow)
       }),
-    ]
+    )
     if (measured[0]?.error !== undefined) return measured
     const answered = (...args: string[]) => async () => {
       if ((await run([program, ...args], { env, cwd: home })).trim() === '') throw new Error('an empty answer')
@@ -119,6 +129,8 @@ async function measure(program: string, label: string, copy: string): Promise<Me
     const stuck = setTimeout(() => serve.kill('SIGKILL'), answerLimitMs)
     await serve.exited
     clearTimeout(stuck)
+    const used = serve.resourceUsage()
+    console.log(`${label}: ${measured.map(({ name, ms }) => `${name} ${ms} ms`).join(', ')}, processor time ${Math.round(Number(used?.cpuTime.total ?? 0) / 1000)} ms, load ${loadavg()[0]?.toFixed(0)}`)
     if (existsSync(join(home, 'started'))) {
       const started = (await Bun.file(join(home, 'started')).text()).trim().split('\n')
       console.log(`${label} tried to start ${[...new Set(started.map((line) => line.split(' ')[0]))].join(', ')}, and reached a stand-in that only logs it`)
@@ -128,7 +140,7 @@ async function measure(program: string, label: string, copy: string): Promise<Me
 
 try {
   // The Mac's load changes from minute to minute, so each version runs twice, in turn, and its faster run counts. Work a version adds is in both of its runs.
-  const copy = await copyDatabases()
+  const copy = copyDatabases()
   const programs = { last: await programOf(last), new: await programOf(next) }
   const runs = { last: [] as Measure[][], new: [] as Measure[][] }
   for (const [turn, version] of (['last', 'new', 'new', 'last'] as const).entries()) runs[version].push(await measure(programs[version], `${version}-${turn}`, copy))
