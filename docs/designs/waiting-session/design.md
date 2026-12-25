@@ -108,7 +108,7 @@ browser app  - waiting.ts, its card → + waitingFor.choices, answer
 
 **The fault today:** the adapter knows the dialog and cmod does not, so the browser app parses the screen itself. The adapter alone will know what Claude Code draws, and `cmod serve` alone will hold the open question and press its keys.
 
-**Who gets the answer.** cmod asks, through the `fileTask` it already uses when a message reaches no session. The Board hands a person's reply to whoever wrote the thread when nobody else gets it, `wakesOf` in `cli/src/board/wake.ts`. No agent writes, holds, or follows this thread, so only cmod gets the reply, and mail needs no rule. In a project's channel its orchestrator would get Jordan's "2", because it follows that channel.
+**Who gets the answer.** cmod asks, through the `fileTask` it already uses when a message reaches no session. The computer that asked reads its own thread when its Board hears a person's reply there, typed on any computer, at each minute sweep, and at its start. No agent holds or follows this thread, so only cmod acts on the reply. In a project's channel its orchestrator would get Jordan's "2".
 
 - **A choice** is a reply that is one of the choices, by its words or its number. Any other reply declines the question, and the session gets it as the person's message.
 - **One answer.** `answer` reads the screen again, and refuses when another question stands there. cmod then says so in its thread.
@@ -139,6 +139,7 @@ none. Decision 0002 holds, because the thread gets no label or stage of ours.
  - A person can turn a plugin off and on again.
  - A person can try a mod before they install it.
  - A person can change a mod's options and hotkeys, and give it a secret.
+ - A person can change what cmod itself does for all their mods.
  - A person can see every failure of their mods.
  - A mod author can create a mod.
  - A mod author can work on a mod in the sessions of its own folder.
@@ -246,6 +247,7 @@ cmod-web-ui, the browser app, will use `waitingFor.choices` and `answer`, and no
  - A mod author can show an HTML page.
  - A mod author can change how a reply is drawn.
  - A mod author can add a command, a tool, permission rules, a schedule, and a program.
+ - A mod author can read every mod on the computer, and hear when one changes.
  - A mod author can read, search, and follow every session.
  - A mod author can start a session, wait for one, and end one.
  - A mod author can keep a list of sessions current.
