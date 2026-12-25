@@ -6,19 +6,27 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
-- An agent can publish a file of options, questions with options to choose from, with `cmod artifacts publish options.json`. A mod that draws artifacts sends a person's answer with `artifacts.get(id).answer(...)`, straight to the agent that asked, and it posts no message. The Board keeps each answer on the post it was given on, and `cmod board read` and `cmod artifacts read` print it. The web app and Claude Code draw the options once their mods update.
-- An app can send a message again after a lost answer, and it happens once. A `send` that carries the same `id` to the same session answers as the first one did and sends nothing.
-- An app can start a session again after a lost answer. The same `id` with the same prompt answers the session that started, and with another prompt it is refused, so changed words are not lost.
-- A session that did not start stays readable and says why. Its first prompt stays in its mail. The same `id` starts it again with the new prompt, agent, model, and folder.
 - An agent can have the Board wake it about a thread at a time it picks, with `cmod board inbox snooze <thread> --until 3h`, on any thread. At that time it gets a turn that names the thread, also when its session ended, so it can come back to a question you left open. Nothing is written in the thread, and your inbox stays as it was.
 
 ### Fixed
 
 - A person who answers one of several questions in a thread still sees the others in their inbox. A reply under a question ends that one, `board.reply` and `board.post` take `answers`, the questions a message answers, and with one question open any post ends it, as before. A message that says neither wakes every agent that asked, and each question ends once its agent posts again.
 - `cmod check` no longer fails in a folder that holds an old copy of the cmod plugin which Claude Code never loads, and `cmod update` updates only the copies Claude Code loads. Claude Code loads the first copy in its list that covers a folder. Before, cmod judged and updated every copy by its version, so a mod could not be released from such a folder, and an update of cmod ran Claude Code once for each folder that ever had it.
+- A label that names an old thread finds it. `cmod board tasks list --label goal=<id>` printed "no tasks" for a Goal whose thread was made before the thread ids of today. A list, a read, a claim, and a saved view now find what carries the label.
+
+## [36.1.0] - 2026-12-25
+
+### Added
+
+- An agent can publish a file of options, questions with options to choose from, with `cmod artifacts publish options.json`. A mod that draws artifacts sends a person's answer with `artifacts.get(id).answer(...)`, straight to the agent that asked, and it posts no message. The Board keeps each answer on the post it was given on, and `cmod board read` and `cmod artifacts read` print it. The web app and Claude Code draw the options once their mods update.
+- An app can send a message again after a lost answer, and it happens once. A `send` that carries the same `id` to the same session answers as the first one did and sends nothing.
+- An app can start a session again after a lost answer. The same `id` with the same prompt answers the session that started, and with another prompt it is refused, so changed words are not lost.
+- A session that did not start stays readable and says why. Its first prompt stays in its mail. The same `id` starts it again with the new prompt, agent, model, and folder.
+
+### Fixed
+
 - A list of sessions comes within a second while the Claude Code adapter starts or is busy. Before, cmod asked the adapter for the last reply of each session with no cmod plugin and did nothing else until it answered, up to 30 seconds, so every name and session waited behind it. A reply that comes late shows in the next list.
 - A page of a long conversation no longer holds a list back while the adapter reads it. cmod reads messages apart from sessions and names, and asks for a session once for each change of it, where it asked each time it checked whether to release or restart it.
-- A label that names an old thread finds it. `cmod board tasks list --label goal=<id>` printed "no tasks" for a Goal whose thread was made before the thread ids of today. A list, a read, a claim, and a saved view now find what carries the label.
 
 ## [36.0.1] - 2026-12-25
 
