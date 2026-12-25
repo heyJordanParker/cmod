@@ -14,7 +14,7 @@ import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../util
 import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
-import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerRestMs, listenerOf, longestMs } from './deadline.js'
+import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerRestMs, listenerOf, longestMs, type Deadline } from './deadline.js'
 import { cmodPluginName, isInstalling, isNoMethod, passable, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods, sessionMark } from './sessions.js'
 import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields, withStatus as withStatusFields } from './session-copies.js'
@@ -48,8 +48,11 @@ export const harnessInterface = 'cmod/Harness'
 
 export const harnessSessionInterface = 'cmod/HarnessSession'
 
-// The calls of an adapter that run a program of Claude Code's, which can take minutes. Every other call of a harness ends after callDeadline.
-const longHarnessCalls: ReadonlySet<string> = new Set(['changePlugin', 'link', 'unlink', 'test', 'types'])
+// The calls of an adapter that run a program of its harness, which can take minutes. Every other call of a harness ends after callDeadline.
+const longHarnessCalls: ReadonlySet<string> = new Set(['changePlugin', 'link', 'unlink', 'validate', 'test', 'types'])
+
+// How long a call to a provider may take, for the caller and for cmod serve alike, so a call that serve lets run for minutes is not cut at 30 s by its caller.
+const providerDeadline = (named: string, method: string): Deadline => (named === harnessInterface && longHarnessCalls.has(method) ? { ms: longestMs } : callDeadline)
 
 export const devicesInterface = 'cmod/Devices'
 
@@ -4180,8 +4183,7 @@ export function routeProviders({
     const target = await targetOf(name, asked.mod === undefined ? undefined : { ...asked, mod: asked.mod })
     const sent = Array.isArray(args) ? args : []
     if (target !== undefined && name === harnessInterface) {
-      const deadline = longHarnessCalls.has(method) ? { ms: longestMs } : callDeadline
-      return beforeDeadline({ after }, deadline, methodName(name, method), (passed) => target.link.request(methodName(name, method), sent, signal === undefined ? passed : AbortSignal.any([signal, passed])))
+      return beforeDeadline({ after }, providerDeadline(name, method), methodName(name, method), (passed) => target.link.request(methodName(name, method), sent, signal === undefined ? passed : AbortSignal.any([signal, passed])))
     }
     if (target !== undefined) return target.link.request(methodName(name, method), sent, signal)
     if (caller === undefined) throw new Error(`cmod serve answers its own ${name} on a connection.`)
@@ -4416,7 +4418,7 @@ export function createProviders({ name, call, changed, after, report, held, sess
       identity,
       (method, args) => {
         const asked: ProvidedCall = { interface: named, method, args: marshalled(args) as readonly unknown[], ...identity }
-        return beforeDeadline({ after }, callDeadline, methodName(named, method), async () => {
+        return beforeDeadline({ after }, providerDeadline(named, method), methodName(named, method), async () => {
           await Promise.all(listening.get(named) ?? [])
           return revived(await (identity.mod === name && identity.program === undefined ? run(asked) : call(identity.program === undefined ? identity.mod : cmodPluginName, interfaceMethods.provided, asked)), sessionOf)
         })
