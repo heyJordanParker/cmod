@@ -3123,7 +3123,7 @@ test("cmod serve wakes the session that started a child with each question the c
   const answeredOnClock = new Date(clock.now() + 1).toISOString()
 
   await tell({ status: 'busy' })
-  await tell({ status: 'waiting', waitingFor: { dialog: 'permission_prompt', question: 'Which branch?' } })
+  await tell({ status: 'waiting', waitingFor: { dialog: 'permission_prompt', question: 'Which branch?', choices: ['main', 'release'] } })
   await watched.deliveredTimes(1)
   await tell({ status: 'busy' })
   await tell({ status: 'idle', lastTurn: { reason: 'answered', at: answeredOnClock, reply: 'Upgraded 12 packages.' } })
@@ -3141,7 +3141,7 @@ test("cmod serve wakes the session that started a child with each question the c
   await watched.deliveredTimes(4)
 
   expect((await computer.mail(SessionId.parse('planner'), {})).filter((mail) => mail.session === 'planner').map((mail) => [mail.from, mail.task, mail.text])).toEqual([
-    ['worker', 'worker', 'Task worker (Upgrade) [waiting]:\nIt asks the person: Which branch?\nThe person answers it in its terminal, so leave it be.'],
+    ['worker', 'worker', 'Task worker (Upgrade) [waiting]:\nIt is stopped at a question, and goes on once that is answered:\n\nWhich branch?\n1. main\n2. release\n\nAnswer with cmod sessions answer worker <number>, or with your own words, which decline it.'],
     ['worker', 'worker', 'Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'],
     ['worker', 'worker', "Task worker (Upgrade) [lost]:\nIts session's process went away before it answered, and nobody ended it. Message it to resume it."],
   ])

@@ -795,7 +795,7 @@ test("a mail file of the version before gets indexes, and keeps its mail, so a t
   const session = SessionId.parse('api')
   await openMail(path, join(home, 'tasks'), records).computer.queue({ session, from: SessionId.parse('starter'), type: 'prompt', text: 'Upgrade', asUser: false, sentAt: '2026-12-23T10:00:00.000Z' })
   const before = new Database(path)
-  before.exec('drop index queue_post_times; drop index queue_waiting_posts; drop index sessions_by_task_paused_with; drop index sessions_owed_by_parent; alter table sessions drop column askedPost; pragma user_version = 40')
+  before.exec('drop index queue_post_times; drop index queue_waiting_posts; drop index sessions_by_task_paused_with; drop index sessions_owed_by_parent; pragma user_version = 40')
   before.close()
   const mail = openMail(path, join(home, 'tasks'), records).computer
   const asked: string[] = []
