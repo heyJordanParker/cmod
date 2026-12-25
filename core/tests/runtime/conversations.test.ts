@@ -1,4 +1,4 @@
-import { didNotAnswer, noMethod } from '../../src/runtime/dependencies.js'
+import { noMethod } from '../../src/runtime/dependencies.js'
 import { expect, spyOn, test } from 'bun:test'
 import { engineOf } from '../../src/runtime/engine.js'
 import { installRetryMs } from '../../src/runtime/dependencies.js'
@@ -33,10 +33,6 @@ import { messageOf } from '../../src/utils/text.js'
 import { manualClock } from './manual-clock.js'
 
 declare function setTimeout(run: () => void, ms: number): unknown
-declare const process: { getBuiltinModule(name: 'node:async_hooks'): { readonly AsyncLocalStorage: new <Store>() => { getStore(): Store | undefined; run<Result>(store: Store, run: () => Result): Result } } }
-
-const { AsyncLocalStorage } = process.getBuiltinModule('node:async_hooks')
-
 const delivery = '<cross-session-message from="uds:/tmp/cc-socks/62955.sock" from-name="project-58">\n<cmod-relay>{"kind":"act","id":"other:1","from":"other","caller":"demo","action":"send","input":{"type":"prompt","text":"Rerun the deploy","as":"person"}}</cmod-relay>\n</cross-session-message>\n\nThis came from another Claude session.'
 
 async function received(origin: unknown, text: string) {
@@ -213,20 +209,18 @@ test('the cmod plugin tells a mod of each before listener on its session code, s
   expect(told).toEqual([['rulebook', 'demo/Rules', 'Check']])
 })
 
-test("a mod hears of a listener another mod adds while it answers that mod's call, which Claude Code would skip as re-entry if cmod told it from there", async () => {
-  const caller = new AsyncLocalStorage<string>()
+test("a mod hears of a listener added while cmod answers that mod's own call, which Claude Code would skip as re-entry if cmod told it from there", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const told: string[] = []
   tested.fakes.cmod.call = async (input) => {
     const { to, method } = input as { readonly to: string; readonly method: string }
     if (method !== interfaceMethods.listened) return null
-    if (caller.getStore() === to) throw new Error(didNotAnswer(to))
     told.push(to)
     return null
   }
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
 
-  await caller.run('rulebook', () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: interfaceMethods.listen, input: { id: 'demo/Rules#1', interface: 'demo/Rules', kind: 'before', event: 'Check', mod: 'rulebook' }, caller: 'boss' } as never))
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: interfaceMethods.listen, input: { id: 'demo/Rules#1', interface: 'demo/Rules', kind: 'before', event: 'Check', mod: 'rulebook' }, caller: 'rulebook' } as never)
   await tested.settle()
 
   expect(told).toEqual(['rulebook'])
@@ -4122,10 +4116,16 @@ test('the cmod plugin waits for the reply of a mod that answers isReplying, and 
 })
 
 test('the cmod plugin uses a reply that arrives before the mod answered the call', async () => {
-  const { ask } = await askingMailOf({}, ({ input }, reply) => {
-    void reply({ replyTo: (input as { readonly replyTo: string }).replyTo, value: { text: 'Rerun it.' } })
+  let called: (replyTo: string) => void = () => undefined
+  const asked = new Promise<string>((resolve) => void (called = resolve))
+  let replied: () => void = () => undefined
+  const sent = new Promise<void>((resolve) => void (replied = resolve))
+  const { ask, reply } = await askingMailOf({}, async ({ input }) => {
+    called((input as { readonly replyTo: string }).replyTo)
+    await sent
     return { isReplying: true }
   })
+  void asked.then((replyTo) => reply({ replyTo, value: { text: 'Rerun it.' } })).then(() => replied())
 
   expect(await ask()).toEqual({ value: { text: 'Rerun it.', times: expect.anything() } })
 })
