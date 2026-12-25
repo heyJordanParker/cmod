@@ -1,9 +1,11 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFile, rm, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { Document, RevisionsMissing } from '@cmodjs/core/src/store.js'
 import { ifMissing } from '../src/files.js'
 import { fakeOnly, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 import { closeClients, connected, transcript } from './serving.js'
+import { deviceHome } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 
@@ -15,14 +17,20 @@ const labels = asked.choices.map(({ label }) => label)
 
 const answered = (result: unknown) => `${JSON.stringify({ jsonrpc: '2.0', id: 1, result })}\n`
 
+const terminalOf = (pid: number) => ({ 'work/.keep': '', 'hc-screen': answered({ text: JSON.stringify(asked) }), 'hc-terminals.json': answered({ terminals: [{ address: 't9', pid }] }) })
+
+async function typedIn(home: string) {
+  const lines = await readFile(join(home, 'hc-keys'), 'utf8').catch(ifMissing(''))
+  return lines.split('\n').filter(Boolean).map((line) => {
+    const { terminal, keys } = (JSON.parse(line) as { readonly params: { readonly terminal: string; readonly keys: readonly string[] } }).params
+    return [terminal, keys]
+  })
+}
+
 async function served() {
   const running = spawned(['sleep', '60'])
   const home = await temporaryHome()
-  await writeFiles(home, {
-    'work/.keep': '',
-    'hc-screen': answered({ text: JSON.stringify(asked) }),
-    'hc-terminals.json': answered({ terminals: [{ address: 't9', pid: running.pid }] }),
-  })
+  await writeFiles(home, terminalOf(running.pid))
   let serving = startCmodWith(home, fakeOnly, 'serve')
   await serving.waitForOutput('unix:')
   const restart = async (meanwhile: () => Promise<unknown>) => {
@@ -37,13 +45,7 @@ async function served() {
     running.kill()
     serving.child.kill()
   }
-  const typed = async () => {
-    const lines = await readFile(join(home, 'hc-keys'), 'utf8').catch(ifMissing(''))
-    return lines.split('\n').filter(Boolean).map((line) => {
-      const { terminal, keys } = (JSON.parse(line) as { readonly params: { readonly terminal: string; readonly keys: readonly string[] } }).params
-      return [terminal, keys]
-    })
-  }
+  const typed = () => typedIn(home)
   return { home, cwd: join(home, 'work'), pid: running.pid, typed, stop, restart, ...serveChanges(home) }
 }
 
@@ -237,7 +239,7 @@ test.concurrent('a reply to a question the screen no longer shows presses no key
   const keys = await typed()
   stop()
 
-  expect(refused.replies.at(-1)?.text).toBe('This question no longer stands in the session, so cmod pressed no key.')
+  expect(refused.replies.at(-1)?.text).toBe('This question no longer stands in the session.')
   expect(keys).toEqual([])
   expect(closed.message.task?.result).toBe('Answered in the session.')
 })
@@ -254,4 +256,62 @@ test.concurrent('deleting a session that ended at its question closes the questi
   stop()
 
   expect(closed.message.task?.result).toBe('The session ended with no answer.')
+})
+
+async function replicate(from: ReturnType<typeof serveChanges>, to: ReturnType<typeof serveChanges>) {
+  const changes = (await from.request('cmod/Database.changes', ['board', { since: 0 }])) as readonly { readonly document: Document }[]
+  const missing = (await to.request('cmod/Database.revsDiff', ['board', changes.map(({ document }) => ({ id: document.id, revisions: [document.revision] }))])) as readonly RevisionsMissing[]
+  const documents = await from.request('cmod/Database.bulkGet', ['board', missing.flatMap(({ id, missing: revisions }) => revisions.map((revision) => ({ id, revision })))])
+  await to.request('cmod/Database.bulkDocs', ['board', documents])
+}
+
+async function askedOnAnotherComputer() {
+  const running = spawned(['sleep', '60'])
+  const studio = await deviceHome('studio', '33333333-3333-3333-3333-333333333333', () => terminalOf(running.pid), fakeOnly)
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
+  let serving = studio.serving
+  const restart = async (meanwhile: () => Promise<unknown>) => {
+    serving.child.kill()
+    await serving.child.exited
+    await meanwhile()
+    serving = startCmodWith(studio.home, fakeOnly, 'serve')
+    await serving.waitForOutput('unix:')
+    return serveChanges(studio.home)
+  }
+  const asking = await restart(() => waited(studio.home, 'worker', 120, { pid: running.pid, cwd: join(studio.home, 'work'), title: 'Dent' }))
+  const [thread] = (await questionThreads(asking)) as [Posted]
+  const elsewhere = serveChanges(mac.home)
+  await replicate(asking, elsewhere)
+  await elsewhere.request('cmod/Board.reply', [null, thread.id, '2'])
+  const stop = () => {
+    running.kill()
+    serving.child.kill()
+    mac.serving.child.kill()
+  }
+  return { home: studio.home, asking, elsewhere, thread, restart, stop, printed: () => serving.waitForOutput('asked no question on the Board') }
+}
+
+test.concurrent('a reply typed on another computer presses its choice once on the computer that asked', async () => {
+  const { home, asking, elsewhere, thread, stop } = await askedOnAnotherComputer()
+
+  await replicate(elsewhere, asking)
+  await threadThat(asking, thread.id, isCompleted)
+  const keys = await typedIn(home)
+  stop()
+
+  expect(keys).toEqual([['t9', ['2', 'enter']]])
+})
+
+test.concurrent('a reply cmod serve could not act on is acted on after its restart', async () => {
+  const { home, asking, elsewhere, thread, restart, stop, printed } = await askedOnAnotherComputer()
+
+  await writeFiles(home, { 'hc-screen': `${JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'the terminal is busy' } })}\n` })
+  await replicate(elsewhere, asking)
+  await printed()
+  const later = await restart(() => writeFiles(home, { 'hc-screen': answered({ text: JSON.stringify(asked) }) }))
+  await threadThat(later, thread.id, isCompleted)
+  const keys = await typedIn(home)
+  stop()
+
+  expect(keys).toEqual([['t9', ['2', 'enter']]])
 })

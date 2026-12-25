@@ -36,6 +36,7 @@ export type BoardSessions = {
   readonly titleOf: (session: string) => string | undefined
   readonly folderOf: (session: string) => Promise<string | undefined>
   readonly wake: (wake: Wake) => Promise<unknown>
+  readonly replied?: (thread: string) => void
   readonly holds: (session: string) => Promise<boolean | 'unknown'>
   readonly forbids: (session: string, last: string) => Promise<string | null>
   readonly agentOf?: (session: string) => string
@@ -342,7 +343,9 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const entry of entries) {
       if (!isThreadEntry(entry)) continue
       const root = rootOf(log, entry.payload.id)
-      if (root !== undefined) statuses.settle(root.id)
+      if (root === undefined) continue
+      statuses.settle(root.id)
+      if (entry.type === 'message.posted' && entry.payload.by.profile === null && root.id !== entry.payload.id) sessions.replied?.(aliases.out(root.id))
     }
     options.changed?.({ holder: key, seq: log.seq })
     wakeWaiters()
