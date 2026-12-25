@@ -753,6 +753,10 @@ export const cmodPlugin = defineMod({
         const owners = tipKeyOf(mod.name, tip, '')
         return (await claude.store.keys()).flatMap((key) => (key.startsWith(owners) ? [key.slice(owners.length)] : [])).find((session) => session !== current) ?? null
       },
+      async ['cmod:screens']() {
+        await widgets.reload()
+        return { isDrawn: true, widgets: widgets.layout(), tabs: mod.state.session.tabs, shown: mod.state.session.shown }
+      },
       async updateSettings(input: { readonly mod: string; readonly source: string; readonly project: string; readonly values: Readonly<Record<string, unknown>> }) {
         await runCmod(claude, ['settings', 'update', input.mod, input.source, JSON.stringify(input.values), '--project', input.project], await claude.session.id())
         return null

@@ -3393,6 +3393,19 @@ test("the Sidebar's Dashboard shows the widgets the person moved onto it", async
   expect(await tested.shown.pane.lines()).toEqual(['▄'.repeat(80), ` 0: Dashboard${' '.repeat(55)}9: Settings`, '▀'.repeat(80), '', ` ╭─ Widgets ${'─'.repeat(66)}╮`, ` │ main, 74 columns${' '.repeat(59)}│`, ` ╰${'─'.repeat(76)}╯`, '', ' ↑↓ scroll  tab move  esc hide'])
 })
 
+test('a mod in the session reads that cmod draws its screens, where the person put the widgets, and the tabs this Sidebar has open', async () => {
+  const layout = { areas: { abovePrompt: [], belowPrompt: [], working: [], turnEnd: [], dashboard: [{ left: ['git/branch'], right: [] }] }, hidden: ['git/branch'] }
+  const git = { ...gitWidgets, 'cmod:parts': () => ({ ...gitWidgets['cmod:parts'](), pages: [{ id: 'log', title: 'Log' }] }) }
+  const tested = testMod(cmodPlugin, { state: bound, files: { [`${store}/widgets.json`]: JSON.stringify(layout) }, dependencies: { git } })
+  await tested.hotkey('sidebar')
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'log' }] }, caller: 'git' })
+  await tested.settle()
+
+  const screens = await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:screens', input: null, caller: 'cmod-claude-code' })
+
+  expect(screens).toEqual({ value: { isDrawn: true, widgets: layout, tabs: [{ mod: 'git', id: 'log' }], shown: 'git/log' } })
+})
+
 test('a widget layout another session saves redraws here once cmod/Store tells that the widgets changed', async () => {
   const onDashboard = { areas: { abovePrompt: [], belowPrompt: [], working: [], turnEnd: [], dashboard: [{ left: ['git/branch'], right: [] }] }, hidden: [] }
   const tested = testMod(cmodPlugin, { state: bound, files: { [`${store}/widgets.json`]: JSON.stringify(onDashboard) }, dependencies: { git: gitWidgets } })
