@@ -472,56 +472,6 @@ test('a post edited twice answers its three texts with their times and authors, 
   expect(await read((await boardOn({ clock, store })).board)).toEqual(texts)
 })
 
-const found = async (board: Board, text: string) => (await board.threads(lead, { text })).threads.map((each) => each.message.text).sort()
-
-test('a search finds a post by a part of a word, in any capitals, with an accent, a quote, or two letters', async () => {
-  const { board } = await boardOn()
-  const checkout = 'Checkout times out for the Café'
-  const quoted = 'The banner says "try again"'
-  await board.post(lead, 'dev', checkout)
-  await board.reply(worker, (await board.post(lead, 'dev', quoted)).id, 'Only on Visa')
-
-  expect(await Promise.all(['heckou', 'CHECKOUT TIMES', 'café', '"try ag', 'vi', 'out for the café', 'nothing', 'x'.repeat(5000)].map((text) => found(board, text)))).toEqual([[checkout], [checkout], [checkout], [quoted], [quoted], [checkout], [], []])
-})
-
-test('a search pages its threads newest first', async () => {
-  const { board, clock } = await boardOn()
-  for (const text of ['Visa fails', 'Cart is empty', 'Visa is slow', 'Visa works']) {
-    await board.post(lead, 'dev', text)
-    await clock.advance(1000)
-  }
-  const first = await board.threads(lead, { text: 'visa', limit: 2 })
-  const next = await board.threads(lead, { text: 'visa', limit: 2, before: first.older })
-
-  expect([first, next].map((page) => [page.threads.map((each) => each.message.text), page.older === null])).toEqual([[['Visa is slow', 'Visa works'], false], [['Visa fails'], true]])
-})
-
-test('a search finds no text that a post held before its edit or its deletion', async () => {
-  const { board } = await boardOn()
-  const edited = await board.post(lead, 'dev', 'Checkout times out')
-  const removed = await board.post(lead, 'dev', 'Search is slow')
-
-  await board.edit(lead, edited.id, 'Payment retries')
-  await board.delete(lead, removed.id)
-
-  expect(await Promise.all(['times out', 'is slow', 'retries'].map((text) => found(board, text)))).toEqual([[], [], ['Payment retries']])
-})
-
-test('a Board written before posts were indexed answers a search right after its start and once indexed', async () => {
-  const older = await boardOn()
-  for (let each = 0; each < 620; each += 1) await older.board.post(lead, 'dev', each === 3 ? 'Checkout times out' : `Note ${each}`)
-  const store = await mkdtemp(join(tmpdir(), 'cmod-board-'))
-  folders.push(store)
-  const copied = openStore(join(store, 'cmod.sqlite'))
-  replicate(older.database, copied.create({ name: boardDatabase, isReplicated: true }))
-  copied.close()
-  const { board, clock } = await boardOn({ store })
-
-  expect(await found(board, 'times out')).toEqual(['Checkout times out'])
-  await clock.advance(1000)
-  expect(await found(board, 'times out')).toEqual(['Checkout times out'])
-})
-
 test('poll answers the events of an edited, a moved, and a deleted post, after a cursor, by a filter, and as the last ones', async () => {
   const { board, store } = await boardOn()
   const before = (await board.poll(null, {})).cursor
@@ -2682,7 +2632,6 @@ test("a Board read from another computer's files lists its threads, tasks, inbox
   expect(await read.schedules(null, {})).toEqual(await board.schedules(null, {}))
   expect(await read.schedules(null, {})).toHaveLength(1)
   expect(await filesOf(copy)).toEqual(kept)
-  await read.close()
 })
 
 test('a Board read from files fires no schedule', async () => {
@@ -2700,7 +2649,6 @@ test('a Board read from files fires no schedule', async () => {
   expect((await read.thread(null, root.id, {})).replies).toEqual([])
   expect(await read.schedules(null, {})).toMatchObject([{ sent: 0, state: 'pending' }])
   expect(await filesOf(copy)).toEqual(kept)
-  await read.close()
 })
 
 test('cmod board tasks lists each blocked task with who it waits on and why, as a person reads the listing', async () => {

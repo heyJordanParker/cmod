@@ -1,19 +1,19 @@
 import { isClosed } from './blockers.js'
 import { sessionOfActor } from './identity.js'
 import type { Arrival } from './inbox.js'
-import { rootOf, type BoardEntry, type Log, type TextOf, type ThreadEntry } from './record.js'
+import { rootOf, type BoardEntry, type Log, type ThreadEntry } from './record.js'
 import { eventView, messageView, titlesIn, type Author, type Titles } from './views.js'
 
 export type Wake = { readonly session: string; readonly text: string; readonly post?: string; readonly key?: string; readonly byPerson?: true }
 
-type Telling = { readonly authorOf: (actor: string) => Author; readonly cursorOf: (entry: BoardEntry) => string; readonly agentOf: (session: string) => string; readonly titleOf?: Titles; readonly textOf: TextOf }
+type Telling = { readonly authorOf: (actor: string) => Author; readonly cursorOf: (entry: BoardEntry) => string; readonly agentOf: (session: string) => string; readonly titleOf?: Titles }
 
 const resumes = new Set(['mention', 'review', 'task'])
 
-export function wakeOf(log: Log, entry: ThreadEntry, session: string, { authorOf, cursorOf, titleOf, textOf }: Telling): Wake | undefined {
+export function wakeOf(log: Log, entry: ThreadEntry, session: string, { authorOf, cursorOf, titleOf }: Telling): Wake | undefined {
   const message = log.messages.get(entry.payload.id)
   if (message === undefined) return undefined
-  const event = eventView(entry, cursorOf(entry), messageView(message, textOf(message), authorOf, titleOf ?? titlesIn(() => [log])), authorOf)
+  const event = eventView(entry, cursorOf(entry), messageView(message, authorOf, titleOf ?? titlesIn(() => [log])), authorOf)
   const byPerson = 'by' in entry.payload && entry.payload.by.profile === null
   return { session, text: `<board-event>${JSON.stringify(event)}</board-event>`, post: entry.payload.id, key: cursorOf(entry), ...(byPerson ? { byPerson } : {}) }
 }

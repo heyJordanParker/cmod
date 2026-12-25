@@ -24,7 +24,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A tag that a scheduled command prints, such as `@<short id>`, wakes that agent, where it reached nobody.
 - A session you end stays ended. A message another session sent before the end no longer starts it again, and its sender is told.
 - A session you started with `--plugin-dir` no longer keeps its own build of the program on the disk, often 100 MB, after it ends. Opening it again builds it again.
-- `cmod serve` holds about 110 MB less of the Board in memory.
 - `cmod serve` reads one session's tasks to answer about one session, where it read every open task of the computer each time.
 - The record of what your sessions cost grows less than half as fast.
 - Opening a session whose conversation is gone from the computer it last ran on says so, where the error named that computer as if the session ran there.

@@ -1,7 +1,7 @@
 import { references } from '@cmodjs/core/src/references.js'
 import { person } from './identity.js'
 import type { Labels, Log, Message } from './record.js'
-import { outsideCode } from './views.js'
+import { mentionsOf, outsideCode } from './views.js'
 
 export const askLabels = ['proposal', 'question', 'options'] as const
 
@@ -23,7 +23,9 @@ export function hashtagChanges(text: string, labels: Labels): { readonly set: La
 
 export const askLabelOf = (message: Message): AskLabel | null => askLabels.find((label) => message.labels[label] !== undefined) ?? null
 
-export const isTag = (message: Message): boolean => !message.deleted && message.by.actor !== person && message.mentions.includes(person)
+const personNamed = new RegExp(`@\\[?${person}`, 'i')
+
+export const isTag = (message: Message): boolean => !message.deleted && message.by.actor !== person && personNamed.test(message.text) && mentionsOf(message.text).has(person)
 
 export const asks = (message: Message): boolean => isTag(message) && askLabelOf(message) !== null
 
@@ -33,25 +35,25 @@ export const postsIn = (log: Log, root: Message): Message[] => [root, ...(log.th
 
 const isAnsweredSince = (posts: readonly Message[], post: Message, since: string) => posts.some((each, index) => each.by.actor === person && each !== posts[0] && (each.createdAt > since || (each.createdAt === since && index > posts.indexOf(post))))
 
-export const linksIn = (text: string) => references(text).flatMap(({ kind, id }) => (kind === 'thread' ? [id] : []))
+const linksOf = (text: string) => references(text).flatMap(({ kind, id }) => (kind === 'thread' ? [id] : []))
 
-export const isToAgent = (text: string): boolean => references(text).some(({ kind, start }) => kind === 'agent' && start === 0)
+const isToAgent = (message: Message) => references(message.text).some(({ kind, start }) => kind === 'agent' && start === 0)
 
 function askedIn(posts: readonly Message[], by: string, since: string, reason: string): Message {
   const [first] = posts as [Message, ...Message[]]
   const inThread = (id: string | undefined) => posts.find((each) => each.id === id && !each.deleted)
-  const linked = posts.findLast((each) => isTag(each) && each.createdAt >= since && each.links.some((id) => inThread(id) !== undefined))
+  const linked = posts.findLast((each) => isTag(each) && each.createdAt >= since && linksOf(each.text).some((id) => inThread(id) !== undefined))
   const before = posts.filter((each) => each.createdAt <= since && !each.deleted)
   const answered = before.findLast((each) => each.by.actor === person && each !== first)?.createdAt ?? ''
   const agents = before.filter((each) => each.by.actor !== person)
   const changed = (each: Message) => each.editedAt ?? each.createdAt
   const theirs = agents.filter((each) => each.by.actor === by)
   return (
-    inThread(linked?.links.findLast((id) => inThread(id) !== undefined)) ??
-    inThread(linksIn(reason).find((id) => inThread(id) !== undefined)) ??
+    inThread(linked === undefined ? undefined : linksOf(linked.text).findLast((id) => inThread(id) !== undefined)) ??
+    inThread(linksOf(reason).find((id) => inThread(id) !== undefined)) ??
     agents.findLast((each) => askLabelOf(each) !== null && changed(each) > answered) ??
     (first.by.actor !== person && !first.deleted && (first.by.actor === by || first.editedAt !== null) && changed(first) > answered ? first : undefined) ??
-    theirs.findLast((each) => !each.isToAgent) ??
+    theirs.findLast((each) => !isToAgent(each)) ??
     theirs.at(-1) ??
     agents.at(-1) ??
     first

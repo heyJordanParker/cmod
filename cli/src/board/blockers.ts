@@ -1,7 +1,7 @@
 import type { BoardBlocker } from '@cmodjs/core/src/mod.js'
 import { isActor, person } from './identity.js'
 import type { Blocker, Cause, Log, Message, Task } from './record.js'
-import { refuse, type Author } from './views.js'
+import { mentionsOf, refuse, type Author } from './views.js'
 
 export const checkEveryMs = 600_000
 const checkEveryMin = 60_000
@@ -99,7 +99,7 @@ export function causesOf(value: unknown, self: string | null, context: CauseCont
 
 export type Post = { readonly id: string; readonly root: string; readonly actor: string; readonly replyTo: string | null }
 
-const askedOf = (asked: Message, canon: Canon, handled: (named: string) => readonly string[]): Set<string> => new Set(asked.mentions.flatMap((named) => (named.startsWith(person) ? [canon(named)] : handled(named).map(canon))).filter(isActor))
+const askedOf = (asked: Message, canon: Canon, handled: (named: string) => readonly string[]): Set<string> => new Set([...mentionsOf(asked.text)].flatMap((named) => (named.startsWith(person) ? [canon(named)] : handled(named).map(canon))).filter(isActor))
 
 export function isAnswer(log: Log, asked: Message, post: Post, canon: Canon, handled: (named: string) => readonly string[] = () => []): boolean {
   if ((asked.re ?? asked.id) !== post.root || asked.id === post.id || asked.deleted) return false
