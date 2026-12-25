@@ -307,7 +307,7 @@ export type BoardThreadsQuery = BoardFilters & { unread?: boolean; limit?: numbe
 
 export type BoardTaskInput = string | ({ text?: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[] } & BoardTaskOptions)
 
-export type BoardTasksQuery = { channel?: string; state?: string; owner?: string; for?: string; blockedBy?: string | string[]; needs?: string; label?: Record<string, string> | string[]; limit?: number; cursor?: string; latest?: boolean; fields?: string[] }
+export type BoardTasksQuery = { channel?: string; state?: string; owner?: string; for?: string; mine?: boolean; blockedBy?: string | string[]; needs?: string; label?: Record<string, string> | string[]; limit?: number; cursor?: string; latest?: boolean; fields?: string[] }
 
 export type BoardClaimTarget = string | { channel: string; label?: Record<string, string> | string[]; from?: string[]; wait?: number; lease?: number; token?: string }
 
