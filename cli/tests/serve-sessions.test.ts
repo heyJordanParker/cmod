@@ -1,0 +1,357 @@
+import { Database } from 'bun:sqlite'
+import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
+import { existsSync, readFileSync } from 'node:fs'
+import { copyFile, mkdir, rm } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { openStore } from '../src/database.js'
+import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
+import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
+import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
+import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
+import { cmodBinary } from './cmod-binary.js'
+import { cmod, cmodWith, startCmodWith, environment, spawned, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
+import { clients, programPids, programServedHome, runningProgram, project, servedFiles, servedHome, closeClients } from './serving.js'
+
+setDefaultTimeout(spawningTestLimitMs)
+
+afterAll(closeClients)
+
+test('cmod serve runs a woken session straight in its herdr-core terminal, so no cmod program stands between them that a force quit could end', async () => {
+  const { home, act, mailChanges, stop } = await servedHome()
+  const nextMailChange = await mailChanges('ended')
+
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  stop()
+  const args = readFileSync(join(home, 'hc-args'), 'utf8').trimEnd().split('\n')
+
+  expect(args).toContain('--resume')
+  expect(args).not.toContain('sessions')
+})
+
+test('cmod serve starts a session again by itself after its program crashed, and leaves one the person quit asleep', async () => {
+  const { home, end, endPrograms } = await programServedHome()
+  const { act, stop } = await servedHome({}, home)
+  await act('open', 'ended')
+  const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  database.query("insert into sessions (session, isTurnOpen, at) values ('ended', 1, ?1) on conflict (session) do update set isKept = 1, isTurnOpen = 1, endedAt = null, endReason = null").run(new Date().toISOString())
+  await rm(join(home, 'hc-args'))
+
+  await end(',"reason":"exited","exit_code":null,"signal":9')
+  await until(() => programPids(home).length === 2)
+  await until(() => existsSync(join(home, 'hc-removed')))
+  const afterCrash = programPids(home).length
+  const resumedWith = readFileSync(join(home, 'hc-args'), 'utf8')
+  await rm(join(home, 'hc-removed'))
+  const again = (await act('open', 'ended')) as { readonly pid: number }
+  await end(',"reason":"exited","exit_code":0,"signal":null')
+  await until(() => existsSync(join(home, 'hc-removed')))
+  const slept = await act('session', 'ended')
+  const lastEnd = database.query("select endReason from sessions where session = 'ended'").get()
+  database.close()
+  stop()
+  await endPrograms()
+
+  expect(afterCrash).toBe(2)
+  expect(resumedWith).toMatch(/\n--\n[^\n]*(cut|interrupted|continue)/i)
+  expect(lastEnd).toEqual({ endReason: 'quit' })
+  expect(again.pid).toBe(programPids(home)[1] as number)
+  expect(programPids(home).length).toBe(2)
+  expect(slept).not.toHaveProperty('process')
+})
+
+test.skipIf(process.platform !== 'linux')('a cmod serve whose program file was replaced before it started its adapter still starts it, so cmod sessions list answers', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const program = join(home, 'own', 'cmod')
+  await mkdir(dirname(program))
+  await Promise.all([copyFile(cmodBinary, program), copyFile(cmodBinary, `${program}.update`)])
+  spawned(['/bin/sh', '-c', 'exec 3<"$0"; mv -f "$0.update" "$0"; exec /proc/self/fd/3 serve', program], { cwd: home, env: environment(home), stdout: 'ignore' })
+  await until(() => existsSync(serveSocketPath(storeFolder(environment(home)))))
+
+  const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly { readonly id: string }[]
+
+  expect(listed.map((each) => each.id)).toContain('older')
+})
+
+test('a session the Agent tool started is listed and read with the call that opened it, and one started with a parent alone with none', async () => {
+  const [opened, started] = ['7d8e9f00-0000-4000-8000-000000000021', '7d8e9f00-0000-4000-8000-000000000022']
+  const { home, endPrograms } = await programServedHome(opened)
+  const { client, stop } = await servedHome({}, home)
+
+  await client.request('cmod/Sessions.start', [{ id: opened, cwd: project(home), title: 'Explore the tree', parent: 'ended', openedBy: 'toolu_1' }])
+  await client.request('cmod/Sessions.start', [{ id: started, cwd: project(home), title: 'Build the tree', parent: 'ended' }])
+  const read = [await client.request('cmod/Sessions.session', [opened]), await client.request('cmod/Sessions.session', [started])] as readonly { readonly parent?: string; readonly openedBy?: string }[]
+  const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly { readonly id: string; readonly openedBy?: string }[]
+  stop()
+  await endPrograms()
+
+  expect(read.map((each) => [each.parent, each.openedBy])).toEqual([['ended', 'toolu_1'], ['ended', undefined]])
+  expect([opened, started].map((id) => listed.find((each) => each.id === id)?.openedBy)).toEqual(['toolu_1', undefined])
+})
+
+test('a session that crashed before its first prompt starts again as it was started, with its title and metadata', async () => {
+  const id = '7d8e9f00-0000-4000-8000-000000000011'
+  const { home, end, endPrograms } = await programServedHome(id)
+  const { client, act, stop } = await servedHome({}, home)
+  await client.request('cmod/Sessions.start', [{ id, cwd: project(home), title: 'Fix the login', metadata: { board: { thread: 'th_1' } } }])
+  await act('open', id)
+  const startedWith = readFileSync(join(home, 'hc-args'), 'utf8')
+  await rm(join(home, 'hc-args'))
+
+  await end(',"reason":"exited","exit_code":1,"signal":null')
+  await until(() => programPids(home).length === 2)
+  const startedAgainWith = readFileSync(join(home, 'hc-args'), 'utf8')
+  stop()
+  await endPrograms()
+
+  expect(startedWith).toContain('Fix the login')
+  expect(startedWith).toContain('th_1')
+  const withoutTimes = (text: string) => text.replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'at')
+  expect(withoutTimes(startedAgainWith)).toBe(withoutTimes(startedWith))
+})
+
+const startedSession = async () => {
+  const id = '7d8e9f00-0000-4000-8000-000000000012'
+  const served = await programServedHome(id)
+  await writeFiles(served.home, { 'hc-run-effect': `${runningProgram(id).replace('/work', project(served.home))}printf '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t9","pid":%s,"labels":{}}]}}' "$!" > "$HOME/hc-terminals.json"\n` })
+  const serving = await servedHome({}, served.home)
+  const argumentsOfRuns = () => readFileSync(join(served.home, 'hc-args'), 'utf8').replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'at')
+  await serving.client.request('cmod/Sessions.start', [{ id, cwd: project(served.home), title: 'Fix the login', prompt: 'Why does it loop?', model: 'haiku', effort: 'low', options: { permissionMode: 'bypassPermissions' }, metadata: { board: { thread: 'th_1' } } }])
+  const startedWith = argumentsOfRuns()
+  await rm(join(served.home, 'hc-args'))
+  const read = () => serving.client.request('cmod/Sessions.session', [id])
+  return { ...served, ...serving, id, read, startedWith, argumentsOfRuns }
+}
+
+test('a session restarted before its first answer starts again with its prompt and settings, and is answered for at every moment of the restart', async () => {
+  const { id, act, read, startedWith, argumentsOfRuns, stop, endPrograms } = await startedSession()
+
+  const restarting = act('restart', id).then(() => 'restarted')
+  const answers: unknown[] = []
+  while ((await Promise.race([restarting, Promise.resolve('running')])) === 'running') answers.push(await read())
+  const startedAgainWith = argumentsOfRuns()
+  stop()
+  await endPrograms()
+
+  expect(startedWith).toContain('Why does it loop?')
+  expect(startedWith).toContain('haiku')
+  expect(startedAgainWith).toBe(startedWith)
+  expect(answers.filter((answer) => answer === undefined || answer === null)).toEqual([])
+})
+
+test('a session that crashed before its first answer starts again with its prompt and settings, and one the person quit is answered for no longer', async () => {
+  const { home, end, read, startedWith, argumentsOfRuns, stop, endPrograms } = await startedSession()
+
+  await end(',"reason":"exited","exit_code":1,"signal":null')
+  await until(() => programPids(home).length === 2)
+  const startedAgainWith = argumentsOfRuns()
+  await rm(join(home, 'hc-removed'), { force: true })
+  await end(',"reason":"exited","exit_code":0,"signal":null')
+  await until(() => existsSync(join(home, 'hc-removed')))
+  const quit = await read().then(() => 'answered', (error: unknown) => (error as Error).message)
+  stop()
+  await endPrograms()
+
+  expect(startedAgainWith).toBe(startedWith)
+  expect(quit).toContain('No session')
+})
+
+test('a model chosen before a session is restarted with no conversation is the one its new process runs', async () => {
+  const { id, act, argumentsOfRuns, stop, endPrograms } = await startedSession()
+
+  await act('update', id, { model: 'sonnet' })
+  await act('restart', id)
+  const startedAgainWith = argumentsOfRuns()
+  stop()
+  await endPrograms()
+
+  expect(startedAgainWith).toContain('sonnet')
+  expect(startedAgainWith).not.toContain('haiku')
+  expect(startedAgainWith).toContain('Why does it loop?')
+})
+
+test('a session whose program crashed while cmod serve was down starts again once cmod serve runs', async () => {
+  const { home, end, endPrograms } = await programServedHome()
+  const first = await servedHome({}, home)
+  await first.act('open', 'ended')
+  await first.stopped()
+
+  await end(',"reason":"exited","exit_code":1,"signal":null')
+  const second = await servedHome({}, home)
+  await Promise.race([until(() => programPids(home).length === 2), Bun.sleep(30_000)])
+  const printed = second.printed()
+  second.stop()
+  await endPrograms()
+
+  expect(programPids(home).length, printed).toBe(2)
+})
+
+test('a pane an older cmod opened shows its session through attach once the session wakes, so it keeps its place', async () => {
+  const { home, act, mailChanges, stop } = await servedHome()
+  const socket = join(home, '.local/share/cmod/supervisors/ended.sock')
+  await mkdir(dirname(socket), { recursive: true })
+  const woke: string[] = []
+  const listener = Bun.listen({ unix: socket, socket: { data: (answering, data) => (woke.push(String(data)), void answering.write('{"terminal":"t8"}\n')) } })
+  const nextMailChange = await mailChanges('ended')
+
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  stop()
+  listener.stop(true)
+
+  expect(woke.map((each) => (JSON.parse(each) as { readonly argv: readonly string[] }).argv.slice(-3))).toEqual([['sessions', 'attach', 'ended']])
+  expect(readFileSync(join(home, 'hc-args'), 'utf8')).toContain('--resume')
+})
+
+test('cmod serve notes a reload of a released session with the running session whose command asked, and leaves it released', async () => {
+  const { home, waitForOutput, printed, stop } = await servedHome()
+
+  const reloaded = await cmod(home, 'sessions', 'reload', 'ended')
+  await waitForOutput('reload of session ended')
+  const noted = printed()
+  stop()
+
+  expect([reloaded.exitCode, reloaded.stdout]).toEqual([0, 'Session ended is asleep and loads the current plugins and skills when it wakes, so a reload runs nothing now.\n'])
+  expect(noted).toMatch(/reload of session ended, which sleeps, asked by session older \(process \d+\)/)
+  expect(existsSync(join(home, 'hc-args'))).toBe(false)
+})
+
+test("cmod serve ends an open of a released session on the harness's change that names its process, with no poll of the harness every 100 ms", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) (sleep 1.5; printf '{"pid":${process.pid},"sessionId":"ended","cwd":"/work","kind":"interactive","status":"idle","startedAt":%s}' "$(date +%s)000" > "$HOME/.claude/sessions/4.json") >/dev/null 2>&1 &
+       echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const { act, stop } = await servedHome({}, await servedFiles(home))
+  const opened = await act('open', 'ended')
+  const listed = existsSync(join(home, 'list-calls')) ? readFileSync(join(home, 'list-calls'), 'utf8').length : 0
+  stop()
+
+  expect(opened).toMatchObject({ status: 'ready', pid: process.pid })
+  expect(listed).toBeLessThan(10)
+})
+
+test('cmod serve logs each step of an open of a released session once, with its milliseconds', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '{"pid":${process.pid},"sessionId":"ended","cwd":"/work","kind":"interactive","status":"idle","startedAt":%s}' "$(date +%s)000" > "$HOME/.claude/sessions/4.json"
+       echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const { act, printed, stop } = await servedHome({}, await servedFiles(home))
+  await act('open', 'ended')
+  const noted = printed()
+  stop()
+
+  const steps = [...noted.matchAll(/open of session ended: (.+?) (\d+) ms/g)].map((each) => each[1])
+  expect(steps.filter((step) => step === 'launch spec')).toEqual(['launch spec'])
+  expect(steps.filter((step) => step === 'hc run')).toEqual(['hc run'])
+  expect(steps.filter((step) => step === 'process list')).toEqual(['process list'])
+  expect(steps.filter((step) => step === 'open')).toEqual(['open'])
+  expect(noted).toMatch(/open of session ended: hc terminal\.list \d+ ms, \d+ bytes/)
+  expect(noted).toMatch(/open of session ended: index getSession \d+ ms, waited \d+ ms for the worker/)
+})
+
+test('cmod sessions list answers every session with no adapter connected, also one that is a branch of an agent whose own session the index does not hold', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const first = await servedHome({}, home)
+  await first.stopped()
+  const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  database.query("insert into agents (id, createdAt) values ('ag_jarvisagent4', '2026-12-22T10:00:00.000Z')").run()
+  database.query("insert into agent_sessions (session, agent, at, isBranch) values ('jarvis', 'ag_jarvisagent4', '2026-12-22T10:00:00.000Z', 0), ('ended', 'ag_jarvisagent4', '2026-12-22T10:00:01.000Z', 1)").run()
+  database.close()
+  const serving = startCmodWith(home, { adapters: '' }, 'serve')
+  await serving.waitForOutput('unix:')
+
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--every-project', '--json')
+  serving.child.kill()
+
+  expect([listed.exitCode, listed.stderr]).toEqual([0, ''])
+  expect((JSON.parse(listed.stdout) as { readonly id: string }[]).map(({ id }) => id).sort()).toEqual(['ended', 'older'])
+})
+
+test("cmod serve started again still holds a running copy's Board call for its agent's own session, and the listener that comes back decides cmod board in the copy's shell", async () => {
+  const home = await servedFiles(await temporaryHome())
+  const stored = join(home, '.local/share/cmod')
+  const first = await servedHome({}, home)
+  await first.stopped()
+  const database = new Database(join(stored, 'mail.sqlite'))
+  database.query("insert into agents (id, createdAt) values ('ag_jarvisagent2', '2026-12-22T10:00:00.000Z')").run()
+  database.query("insert into agent_sessions (session, agent, at, isBranch) values ('jarvis', 'ag_jarvisagent2', '2026-12-22T10:00:00.000Z', 0), ('copy', 'ag_jarvisagent2', '2026-12-22T10:00:01.000Z', 1)").run()
+  database.close()
+  const store = openStore(join(stored, 'cmod.sqlite'))
+  sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined).keepBoardListeners(SessionId.parse('copy'), [{ caller: 'recall', matcher: { method: 'inbox.items' } }])
+  store.close()
+  const { client, stop } = await servedHome({}, home)
+  let isSettled = false
+
+  const reading = client.request('cmod/Board.inboxItems', ['copy', {}]).finally(() => void (isSettled = true))
+  await client.request('cmod/Board.channels', ['copy'])
+  const wasHeld = !isSettled
+  const jarvis = connectRpc({ call: addressCall(bunFetch, `unix:${join(stored, 'serve.sock')}`), handle: async (method) => (method === '$/before' ? { result: { items: [], older: null, mentions: 0, unread: 7 } } : null), clock: bunClock(true), keepsConnecting: true })
+  clients.push(jarvis)
+  await jarvis.request('$/registerSession', { session: 'jarvis', project: project(home), cwd: project(home) })
+  await jarvis.request('$/listen', { id: '1', interface: 'cmod/Board', event: 'Call', kind: 'before', caller: 'recall', matcher: { method: 'inbox.items' } })
+  const read = await reading
+  const printed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'copy' }, 'board', 'inbox', '--json')
+  stop()
+
+  expect([wasHeld, read]).toEqual([true, { items: [], older: null, mentions: 0, unread: 7 }])
+  expect(JSON.parse(printed.stdout)).toMatchObject({ unread: 7 })
+})
+
+test("cmod serve answers cmod board inbox of 5 copies starting at once, each decided by the listener its own mod registers, while its agent's own session answers nothing", async () => {
+  const home = await servedFiles(await temporaryHome())
+  const stored = join(home, '.local/share/cmod')
+  const first = await servedHome({}, home)
+  await first.stopped()
+  const copies = ['c1', 'c2', 'c3', 'c4', 'c5']
+  const database = new Database(join(stored, 'mail.sqlite'))
+  database.query("insert into agents (id, createdAt) values ('ag_jarvisagent3', '2026-12-22T10:00:00.000Z')").run()
+  database.query("insert into agent_sessions (session, agent, at, isBranch) values ('jarvis', 'ag_jarvisagent3', '2026-12-22T10:00:00.000Z', 0)").run()
+  for (const copy of copies) database.query(`insert into agent_sessions (session, agent, at, isBranch) values ('${copy}', 'ag_jarvisagent3', '2026-12-22T10:00:01.000Z', 1)`).run()
+  database.close()
+  const store = openStore(join(stored, 'cmod.sqlite'))
+  const records = sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined)
+  for (const copy of copies) records.keepBoardListeners(SessionId.parse(copy), [{ caller: 'recall', matcher: { method: 'inbox.items', session: copy } }])
+  store.close()
+  const { client, stop } = await servedHome({}, home)
+  const socket = `unix:${join(stored, 'serve.sock')}`
+  const mod = async (session: string, answers: boolean) => {
+    const connection = connectRpc({ call: addressCall(bunFetch, socket), handle: async (method) => (method === '$/before' ? (answers ? { result: { items: [], older: null, mentions: 0, unread: copies.indexOf(session) + 1 } } : new Promise(() => undefined)) : null), clock: bunClock(true), keepsConnecting: true })
+    clients.push(connection)
+    await connection.request('$/registerSession', { session, project: project(home), cwd: project(home) })
+    await connection.request('$/listen', { id: '1', interface: 'cmod/Board', event: 'Call', kind: 'before', caller: 'recall', matcher: { method: 'inbox.items', session } })
+    await connection.request('$/started', { caller: 'recall' })
+  }
+  let isSettled = false
+  const held = client.request('cmod/Board.inboxItems', ['c1', {}]).finally(() => void (isSettled = true))
+  const reading = copies.map((copy) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: copy }, 'board', 'inbox', '--json'))
+  await client.request('cmod/Board.channels', ['c1'])
+  const wasHeld = !isSettled
+
+  await mod('jarvis', false)
+  await Promise.all(copies.map((copy) => mod(copy, true)))
+  const printed = await Promise.all(reading)
+  const read = await held
+  stop()
+
+  expect(wasHeld).toBe(true)
+  expect(read).toMatchObject({ unread: 1 })
+  expect(printed.map(({ stdout }) => (JSON.parse(stdout) as { unread: number }).unread)).toEqual([1, 2, 3, 4, 5])
+  expect(printed.map(({ stderr }) => stderr)).toEqual(['', '', '', '', ''])
+})
