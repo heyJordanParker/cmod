@@ -151,7 +151,7 @@ const asynchronous = (source: Source): AsyncSource => ({
   messages: async (native, places) => source.messages(native, places),
 })
 
-async function inHome<Result>(home: string, run: () => Promise<Result> | Result): Promise<Result> {
+export async function inHome<Result>(home: string, run: () => Promise<Result> | Result): Promise<Result> {
   const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
   process.env['XDG_DATA_HOME'] = join(home, '.local/share')
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
@@ -165,9 +165,9 @@ async function inHome<Result>(home: string, run: () => Promise<Result> | Result)
   }
 }
 
-export const withIndex = <Result>(home: string, run: (index: HistoryIndex) => Promise<Result>, options: { readonly waitMs?: number } = {}): Promise<Result> =>
+export const withIndex = <Result>(home: string, run: (index: HistoryIndex) => Promise<Result>, options: { readonly waitMs?: number; readonly watching?: (source: Source) => Source } = {}): Promise<Result> =>
   inHome(home, async () => {
-    const index = openIndex({ source: asynchronous(adapterSource(home)), ...options })
+    const index = openIndex({ source: asynchronous((options.watching ?? ((source) => source))(adapterSource(home))), ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs }) })
     try {
       return await run(index)
     } finally {

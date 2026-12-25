@@ -1,5 +1,5 @@
 import { Database, SQLiteError } from 'bun:sqlite'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { SHARE_ENV } from 'node:worker_threads'
 import { devicePath } from '@cmodjs/core/src/records.js'
@@ -40,10 +40,15 @@ create index replies_by_at on replies (at);
 create index replies_by_task on replies (session, task, at);
 `
 
-const schema = `${repliesTable}create table sessions (id text primary key, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', color text, agent_type text, effort text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, metadata text, goal text, cursor text, revision text, seq integer not null default 0, built integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text, repository_root text);
+const sessionsTable = `create table sessions (id text primary key, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', color text, agent_type text, effort text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, metadata text, goal text, cursor text, revision text, seq integer not null default 0, built integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text, repository_root text);
 create index sessions_by_project on sessions (project);
 create index sessions_by_repository on sessions (repository);
-create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
+`
+
+// What the 35.4.0 cmod's index read of each session whole, until the sweep has the adapter's revision to put in its place.
+const carriedTable = 'create table carried (session text not null, path text not null, size integer not null, primary key (session, path)) without rowid;\n'
+
+const schema = `${repliesTable}${sessionsTable}${carriedTable}create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
 create table about (device text not null);
 create table turns (session text not null, task text not null, prompt text not null, context integer not null, opened_at text not null, closed_at text, device text, built integer not null default 0, primary key (session, prompt));
 create index turns_by_time on turns (session, task, opened_at);
@@ -54,6 +59,19 @@ create table tasks (session text not null, id text not null, title text not null
 const indexFile = 'history.sqlite'
 
 export const indexVersion = 33
+
+// The 35.4.0 cmod built version 32, and this cmod moves its rows to its own tables where it can, so an update leaves every session listed.
+const carriedFrom = 32
+
+// Each session keeps its columns, and its rows in the week files stay where they are until a week file is opened. A session whose files the old index read whole is listed with their sizes, so the sweep can give it the adapter's revision and read it only once it changes. A session's old title is the one a person set, when one was.
+function carryCatalog(db: Database): void {
+  db.exec(`${carriedTable}insert into carried (session, path, size) select f.session, f.path, f.offset from files f join sessions s on s.id = f.session where s.built > 0 and s.is_rebuilding = 0;
+    alter table sessions rename to old_sessions;
+    ${sessionsTable}insert into sessions (id, project, cwd, model, title, color, agent_type, effort, started_at, last_at, forked_from, is_prompted, is_fork_checked, metadata, built, is_rebuilding, repository, repository_url, repository_root)
+      select id, project, cwd, model, coalesce(nullif(custom_title, ''), title), color, agent_type, effort_choice, started_at, last_at, forked_from, is_prompted, is_fork_checked, metadata, built, is_rebuilding, repository, repository_url, repository_root from old_sessions;
+    drop table old_sessions; drop table files; drop table folders; drop table reply_backfill;
+    create index replies_by_task on replies (session, task, at);`)
+}
 
 const numberedIndex = /^history-\d+\.sqlite(-wal|-shm)?$/
 
@@ -127,6 +145,11 @@ function build(db: Database, shards: string | undefined, device: string): void {
     const version = builtVersion(db)
     if (version > indexVersion) throw new Error(`A newer cmod built the conversation index at version ${version}, and this cmod reads version ${indexVersion}. Run cmod update cmod.`)
     if (version === indexVersion) return false
+    if (version === carriedFrom) {
+      carryCatalog(db)
+      db.exec(`pragma user_version = ${indexVersion}`)
+      return false
+    }
     const had = tables().length > 0
     for (const { name } of tables("and sql like 'create virtual table%'")) db.exec(`drop table "${name}"`)
     for (const { name } of tables()) db.exec(`drop table "${name}"`)
@@ -453,6 +476,11 @@ function readOrForget(history: History, session: SessionId, deadline: number, re
   }
 }
 
+// The newest row a session has, which a pass over the session numbers its new rows after.
+function topSeq(history: History, session: SessionId): number {
+  return Math.max(0, ...sessionWeeks(history.catalog, session).map((week) => history.shards.existing(week)?.query<{ top: number | null }, [string]>('select max(seq) as top from messages where session = (select id from names where name = ?)').get(session)?.top ?? 0))
+}
+
 // A page and the cursor after it go in one transaction, so a stop between them asks for the same page again. A page another reader saved first, since this one read it, is dropped.
 function applyPage(history: History, session: SessionId, page: ChangePage, revision: string | undefined, after: string | null): boolean {
   const { catalog } = history
@@ -467,14 +495,15 @@ function applyPage(history: History, session: SessionId, page: ChangePage, revis
     }
     catalog.query('insert into sessions (id, is_rebuilding) values (?, 1) on conflict (id) do nothing').run(session)
     const before = catalog.query<Progress, [string]>('select built, is_rebuilding, seq from sessions where id = ?').get(session) as Progress
-    const isRebuilding = before.is_rebuilding === 1 || page.isRestart
+    const isRebuilding = before.is_rebuilding === 1 || page.isRestart || (after === null && before.built > 0)
     const generation = before.built + (isRebuilding ? 1 : 0)
     if (isRebuilding && before.is_rebuilding === 0) catalog.query('update sessions set is_rebuilding = 1 where id = ?').run(session)
     if (page.isRestart && before.is_rebuilding === 1) {
       for (const week of sessionWeeks(catalog, session)) writes.forget(week, session, `m.built = ${generation}`)
       for (const table of ['turns', 'contexts', 'tasks']) catalog.query(`delete from ${table} where session = ? and built = ?`).run(session, generation)
     }
-    let seq = before.seq
+    const isReplacing = isRebuilding && before.built > 0
+    let seq = isReplacing && before.is_rebuilding === 0 ? Math.max(before.seq, topSeq(history, session)) : before.seq
     let startedAt = ''
     let lastAt = ''
     let isPrompted = 0
@@ -486,16 +515,22 @@ function applyPage(history: History, session: SessionId, page: ChangePage, revis
       if (change.type === Message) {
         if (place === null) continue
         const { message } = change
-        seq += 1
         saw(message.at)
         if (message.task === undefined && (message.type === Prompt || (message.type === Command && message.name !== ''))) isPrompted = 1
         const week = weekOf(message.at)
         const shard = writes.shard(week)
         catalog.query('insert into session_weeks (session, week) values (?, ?) on conflict do nothing').run(session, week)
-        const values = { $id: message.id, $session: nameId(shard, session), $task: nameId(shard, message.task ?? ''), $type: nameId(shard, message.type), $context: message.context, $turn: message.turn === undefined ? null : nameId(shard, message.turn), $agentType: message.agentType === undefined ? null : nameId(shard, message.agentType), $at: Date.parse(message.at) || 0, $seq: seq, $place: place, $built: generation }
-        const added = shard.query<{ row: number }, [typeof values]>('insert into messages (id, session, task, type, context, turn, agent_type, at, seq, place, built) values ($id, $session, $task, $type, $context, $turn, $agentType, $at, $seq, $place, $built) returning row').get(values)
+        const values = { $id: message.id, $session: nameId(shard, session), $task: nameId(shard, message.task ?? ''), $type: nameId(shard, message.type), $context: message.context, $turn: message.turn === undefined ? null : nameId(shard, message.turn), $agentType: message.agentType === undefined ? null : nameId(shard, message.agentType), $at: Date.parse(message.at) || 0, $place: place, $built: generation }
+        // A pass over a session that has rows puts each message in the row its id already has, so the session lists and searches each message once while it runs.
+        const held = isReplacing ? shard.query<{ row: number; seq: number }, [number, string]>('select row, seq from messages where session = ? and id = ?').get(values.$session, message.id) : null
+        if (held === null) seq += 1
+        const row = held?.row ?? shard.query<{ row: number }, [typeof values & { $seq: number }]>('insert into messages (id, session, task, type, context, turn, agent_type, at, seq, place, built) values ($id, $session, $task, $type, $context, $turn, $agentType, $at, $seq, $place, $built) returning row').get({ ...values, $seq: seq })?.row
+        if (held !== null) {
+          shard.query('update messages set task = $task, type = $type, context = $context, turn = $turn, agent_type = $agentType, at = $at, place = $place, built = $built where row = $row').run({ $task: values.$task, $type: values.$type, $context: values.$context, $turn: values.$turn, $agentType: values.$agentType, $at: values.$at, $place: values.$place, $built: values.$built, $row: held.row })
+          shard.query('delete from message_text where rowid = ?').run(held.row)
+        }
         const text = searchText(message)
-        if (added !== null && text !== '') shard.query(`insert into message_text (rowid, ${textColumnOf(message.type)}) values (?, ?)`).run(added.row, text)
+        if (row !== undefined && text !== '') shard.query(`insert into message_text (rowid, ${textColumnOf(message.type)}) values (?, ?)`).run(row, text)
       } else if (change.type === TurnStart) {
         saw(change.turn.openedAt)
         catalog.query('insert or replace into turns (session, task, prompt, context, opened_at, closed_at, device, built) values (?, ?, ?, ?, ?, ?, ?, ?)').run(session, change.turn.prompt.task ?? '', change.turn.prompt.id, change.turn.context, change.turn.openedAt, change.turn.closedAt ?? null, change.turn.device === undefined ? null : JSON.stringify(change.turn.device), generation)
@@ -548,7 +583,10 @@ function applyPage(history: History, session: SessionId, page: ChangePage, revis
       for (const table of ['turns', 'contexts', 'tasks']) catalog.query(`delete from ${table} where session = ? and built < ?`).run(session, generation)
       catalog.query('update sessions set is_rebuilding = 0, built = ? where id = ?').run(generation, session)
     }
-    if (page.isLast) catalog.exec('pragma optimize')
+    if (page.isLast) {
+      catalog.query('delete from carried where session = ?').run(session)
+      catalog.exec('pragma optimize')
+    }
     writes.commit()
     catalog.exec('commit')
     boundWal(catalog)
@@ -560,7 +598,14 @@ function applyPage(history: History, session: SessionId, page: ChangePage, revis
   }
 }
 
+// A session the 35.4.0 index read whole, whose files are as long as it read them, has nothing the adapter would add.
+function isCarried(history: History, session: string): boolean {
+  const files = history.catalog.query<{ path: string; size: number }, [string]>('select path, size from carried where session = ?').all(session)
+  return files.length > 0 && files.every(({ path, size }) => statSync(path, { throwIfNoEntry: false })?.size === size)
+}
+
 export function refreshSession(history: History, session: SessionId): boolean {
+  if (isCarried(history, session)) return false
   return readOrForget(history, session, isIndexed(history, session) ? Date.now() + sweepStepMs : Number.POSITIVE_INFINITY).isChanged
 }
 
@@ -582,6 +627,7 @@ const sweeps = new WeakMap<History, Sweep>()
 
 export function sweepSessions(history: History, budgetMs: number): { readonly changed: readonly SessionId[]; readonly isDone: boolean } {
   const deadline = Date.now() + budgetMs
+  if (!moveWeeks(history, deadline)) return { changed: [], isDone: false }
   const sweep = sweeps.get(history) ?? startSweep(history)
   sweeps.set(history, sweep)
   for (let next = sweep.queue.shift(); next !== undefined; next = Date.now() < deadline ? sweep.queue.shift() : undefined) {
@@ -594,9 +640,33 @@ export function sweepSessions(history: History, budgetMs: number): { readonly ch
   return { changed: [...sweep.changed, ...checkForks(history)], isDone: true }
 }
 
+const moved = new WeakSet<History>()
+
+// The week files an index of the 35.4.0 cmod holds move one by one, newest first, before the sweep reads a session. A read that reaches one first moves it too.
+function moveWeeks(history: History, deadline: number): boolean {
+  if (moved.has(history)) return true
+  const weeks = history.shards.weeks().toReversed()
+  for (const [index, week] of weeks.entries()) {
+    history.shards.shard(week)
+    if (Date.now() >= deadline && index < weeks.length - 1) return false
+  }
+  moved.add(history)
+  return true
+}
+
+// A session the 35.4.0 index read whole takes the revision the adapter lists while its files are as long as that index read them, and is read only once it changes.
+function takeCarried(history: History, held: readonly { readonly native: string; readonly revision: string }[]): void {
+  const { catalog } = history
+  const waiting = new Set(catalog.query<{ session: string }, []>('select distinct c.session from carried c join sessions s on s.id = c.session where s.revision is null').all().map(({ session }) => session))
+  catalog.transaction(() => {
+    for (const { native, revision } of held) if (waiting.has(native) && isCarried(history, native)) catalog.query('update sessions set revision = ? where id = ?').run(revision, native)
+  })()
+}
+
 // The adapter's list holds each session with a revision, so a sweep reads only a session whose revision changed or whose first read is not done.
 function startSweep(history: History): Sweep {
   const held = history.source.sessions()
+  takeCarried(history, held)
   const stored = new Map(history.catalog.query<{ id: string; revision: string | null; is_rebuilding: number }, []>('select id, revision, is_rebuilding from sessions').all().map((row) => [row.id, row]))
   const names = new Set<string>(held.map(({ native }) => native))
   const gone = [...stored.keys()].filter((id) => !names.has(id))
@@ -727,7 +797,7 @@ export function removeSession(history: History, session: SessionId): void {
 function forgetSession(history: History, session: SessionId, writes: ShardWrites): void {
   const { catalog } = history
   for (const week of sessionWeeks(catalog, session)) writes.forget(week, session)
-  for (const table of ['turns', 'contexts', 'tasks', 'replies', 'session_weeks']) catalog.query(`delete from ${table} where session = ?`).run(session)
+  for (const table of ['turns', 'contexts', 'tasks', 'replies', 'session_weeks', 'carried']) catalog.query(`delete from ${table} where session = ?`).run(session)
   catalog.query('update sessions set cursor = null, revision = null, seq = 0, built = 0, is_rebuilding = 1 where id = ?').run(session)
 }
 
