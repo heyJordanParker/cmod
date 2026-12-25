@@ -73,6 +73,7 @@
 - A person can group threads in channels, and save a view of them.
 - A person can rename, hide, and delete a channel.
 - A person can move a thread to another channel.
+- A person can message one agent, apart from the channels everyone lists. (not built)
 - A person can label a thread.
 - A person can hand a task to an agent, and see who has it.
 - A person can make a task wait for another task, a person, or a check.
