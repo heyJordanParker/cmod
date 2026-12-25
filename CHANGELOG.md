@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A search of sessions that finds nothing now says so, and names the project it looked in and `--every-project`. Before, it printed nothing.
 - A reopened conversation keeps the first prompt you sent. Before, it disappeared once the mods had loaded, when your prompts were sent by a script or a program.
 
 ## [36.3.0] - 2026-12-25

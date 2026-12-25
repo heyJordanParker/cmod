@@ -147,6 +147,18 @@ test("a plugin's appended note is indexed, so read and search show the mail the 
   expect(found.stdout).toContain('n1')
 })
 
+test('an empty search names the project it looked in and the flag that searches all of them, and --json stays an empty list', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines(conversation(project)) })
+
+  const one = await cmod(home, 'sessions', 'search', 'zeppelin', '--project', project)
+  const every = await cmod(home, 'sessions', 'search', 'zeppelin', '--every-project')
+  const listed = await cmod(home, 'sessions', 'search', 'zeppelin', '--project', project, '--json')
+
+  expect([one.stdout, every.stdout, listed.stdout]).toEqual([`No message of ${project} matches. --every-project searches all of them.\n`, 'No message matches.\n', '[]\n'])
+})
+
 test("a prompt the person typed while Claude worked, which Claude Code writes as a queued_command attachment row, is indexed as their Prompt at the row's time", async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
