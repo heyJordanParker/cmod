@@ -249,8 +249,9 @@ export type UiArea<State extends object> = {
   markdownIn(table: ElementTable, at: StyledAt): ((props: MarkdownProps) => RenderElement) | undefined
   markdownDrawing(text: string, at: StyledAt): RenderElement
   rowDrawing(input: { readonly row: DrawnRow; readonly props: Readonly<Record<string, unknown>> } & StyledAt): Promise<(() => RenderElement | undefined) | undefined>
-  keepReplies(held: (text: string) => Promise<unknown>): void
+  keepReplies(held: (text: string) => Promise<unknown>, isAnyKept: () => Promise<boolean>): void
   restyled(stylers: readonly string[]): void
+  drawsOnScreen(): Promise<boolean>
   relisted(): Promise<void>
   started(): void
   changed(key?: string): void
@@ -284,7 +285,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
   const paneReads = new Set<string>()
   const markdownRenders = new Map<string, MarkdownRender>()
   const rowRenders = new Map<string, (props: object) => RenderElement>()
-  const heldReplies = new Set<(text: string) => Promise<unknown>>()
+  const heldReplies = new Map<(text: string) => Promise<unknown>, () => Promise<boolean>>()
   let read: MarkdownReader | undefined
   let stylers: readonly string[] = []
   let stylersSeen = 0
@@ -841,7 +842,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
 
   const rowDrawing = async ({ row, props, surface, columns }: { readonly row: DrawnRow; readonly props: Readonly<Record<string, unknown>> } & StyledAt): Promise<(() => RenderElement | undefined) | undefined> => {
     if (row === 'commandOutput' && typeof props['text'] === 'string') {
-      for (const held of heldReplies) {
+      for (const held of heldReplies.keys()) {
         const data = await held(props['text'])
         if (data !== undefined) return () => elementOf(data, `${name}/command:`, () => undefined) as RenderElement
       }
@@ -968,11 +969,12 @@ export function createUi<State extends object>({ name, claude, router, report, a
     markdownIn,
     markdownDrawing,
     rowDrawing,
-    keepReplies(held) {
-      heldReplies.add(held)
+    keepReplies(held, isAnyKept) {
+      heldReplies.set(held, isAnyKept)
       void send({ parts: partList() })
     },
     restyled: (stylers) => hear(stylers, true),
+    drawsOnScreen: async () => name === cmodPluginName || styles.size > 0 || panes.size > 0 || (await Promise.all([...heldReplies.values()].map((isAnyKept) => isAnyKept()))).includes(true),
     told: async () => {
       if (queued === undefined) return
       isCooling = false

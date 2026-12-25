@@ -470,6 +470,17 @@ test('a layout change marks store-changed, which a released cmod plugin polls, a
   expect(toldStore).toEqual(['widgets'])
 })
 
+test('a session starts with no redraw for a widget layout that changes nothing it shows, and with one for a layout that hides something', async () => {
+  const redrawsAtStart = async (stored: string) => {
+    const { fake } = servedLayout(stored)
+    await fake.settle()
+    return fake.calls.filter(({ call }) => call === 'ui.invalidate').length
+  }
+
+  expect(await redrawsAtStart(layout({}))).toBe(0)
+  expect(await redrawsAtStart(JSON.stringify({ areas: {}, hidden: ['claude/hint'] }))).toBe(1)
+})
+
 test('a store change that leaves the widget layout as it was asks Claude Code for no redraw, and one that moves a widget asks for one', async () => {
   const { fake, widgets } = servedLayout(layout({ belowPrompt: [{ left: ['demo/branch'], right: [] }] }))
   await fake.settle()

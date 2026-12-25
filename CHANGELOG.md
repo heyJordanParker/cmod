@@ -11,6 +11,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - A version pinned with `cmod install <mod>@<version>` stays pinned, where `cmod serve` removed the pin as soon as it was set.
+- A session draws its conversation far fewer times while its mods start, so a reopened one takes its first message sooner. A mod that draws nothing there stops redrawing it once it is released on this `@cmodjs/core`.
 
 ## [35.3.0] - 2026-12-25
 

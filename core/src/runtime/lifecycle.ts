@@ -505,7 +505,8 @@ export function createLifecycle<State extends object, Declared extends Options =
       const failed = (error: unknown) => void toastFailure({ id: `listens:${String(call.caller)}`, message: `${String(call.caller)} hears nothing from this session`, error })
       void activeRouter.dispatch('cmod.call', call, async () => ({ deny: noMethod(definition.name, call.method) })).then((answer) => ('deny' in answer ? failed(new Error(answer.deny)) : undefined), failed)
     }
-    runtime.claude.ui.invalidate('ui.render')
+    const { claude: engine } = runtime
+    void active.area.drawsOnScreen().then((isDrawing) => void (isDrawing && engine.ui.invalidate('ui.render')), report)
     void runSteps(active.mod).catch((error: unknown) => toastFailure({ id: 'cmod:steps', message: 'Its installer stopped', error, isCritical: true }))
     const missed = missedSessionStart
     missedSessionStart = undefined
