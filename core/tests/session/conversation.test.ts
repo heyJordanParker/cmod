@@ -24,8 +24,6 @@ let seconds = 0
 
 const s1 = SessionId.parse('s1')
 
-const p1 = SessionId.parse('p1')
-
 const agent = AgentId.parse
 
 function line(fields: Readonly<Record<string, unknown>>): Row {
@@ -444,15 +442,15 @@ test("a task's device note leaves the session's device alone, so the main turns 
   expect(conversation.state.device).toEqual(linux)
 })
 
-test("a session's newest metadata row names its harness, parent, headless run, and metadata, and no metadata row is a message", () => {
+test("a session's newest metadata row names its harness, headless run, and metadata, and no metadata row is a message", () => {
   const conversation = createConversation(emptyConversation(s1))
   const described = (metadata: SessionMetadata) => line({ type: 'system', content: [{ type: 'text', text: sessionMetadataText(metadata) }] })
 
-  const first = conversation.add(described({ harness: claudeCodeHarness, parent: p1, isHeadless: true, metadata: { anyhost: { effort: 'high' } } }))
+  const first = conversation.add(described({ harness: claudeCodeHarness, isHeadless: true, metadata: { anyhost: { effort: 'high' } } }))
   conversation.add(line({ type: 'user', entrypoint: 'cli', message: { role: 'user', content: 'Upgrade the dependencies' } }))
-  const second = conversation.add(described({ harness: claudeCodeHarness, parent: p1, isHeadless: true, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } }))
+  const second = conversation.add(described({ harness: claudeCodeHarness, isHeadless: true, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } }))
 
-  expect(metadataOf(createConversation(conversation.state).state)).toEqual({ harness: claudeCodeHarness, parent: p1, isHeadless: true, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } })
+  expect(metadataOf(createConversation(conversation.state).state)).toEqual({ harness: claudeCodeHarness, isHeadless: true, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } })
   expect([...kinds(first), ...kinds(second)]).toEqual([ContextStart])
 })
 

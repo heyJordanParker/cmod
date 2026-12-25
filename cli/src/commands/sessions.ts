@@ -623,7 +623,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const forkHere = async () => {
       const reached = await ask<SessionData | undefined>(conversationMethods.session, { session: source })
       if (reached === undefined) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions start --fork on the computer that holds it. cmod sessions list names each session's device.`)
-      const started = (await startForked({ ...forkedOnDevice, harness: reached.harness, cwd: reached.project, ...(own === undefined ? {} : { parent: own }) })) as unknown as SessionData
+      const started = (await startForked({ ...forkedOnDevice, harness: reached.harness, cwd: reached.project, ...(own === undefined ? {} : { parent: own, startedBy: own }) })) as unknown as SessionData
       return { id: started.id, title: started.title, forkedFrom: source, ...(started.model === '' ? {} : { model: started.model }), openedBy: '', openedAt: started.startedAt, isBackground: true }
     }
     const forked = own !== undefined && forkPluginDirs === undefined && Object.keys(launches).length === 0 ? ((await (own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData) : values['device'] === undefined ? await forkHere() : await startForked(forkedOnDevice)

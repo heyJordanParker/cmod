@@ -77,7 +77,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'keepStartedBy' | 'keepStart' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'stated' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'keepStart' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'boardListeners' | 'keepBoardListeners' | 'agentSessions'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -164,7 +164,6 @@ export function memoryMail(): Mailbox {
     queue: async (mail) => queue(mail),
     amend: async (id, fields) => change(id, fields),
     stated: async (id, { at, state, ...rest }) => change(id, { ...rest, ...(kept[id - 1]?.askedAt === undefined ? {} : { askedAt: kept[id - 1]!.askedAt }), ...(state === undefined ? {} : { state }), ...(at === undefined || state === undefined ? {} : { stateAt: at }), ...(state === 'held' && kept[id - 1]?.handedAt === undefined && at !== undefined ? { handedAt: at } : {}) }),
-    keepStartedBy: async () => {},
     keepStart: async () => {},
     keepTask: async (task) => void tasks.set(task.child, { status: 'running', at: task.openedAt, round: 1, acknowledged: false, ...task }),
     moveTask: async (child, decide, sentAt) => {
@@ -445,7 +444,6 @@ export function fakeServe(
       discarded: (...args) => answer('discarded')(...args),
       mail: (...args) => answer('mail')(...args),
       keepTask: (...args) => answer('keepTask')(...args),
-      keepStartedBy: (...args) => answer('keepStartedBy')(...args),
       keepStart: (...args) => answer('keepStart')(...args),
       moveTask: (...args) => answer('moveTask')(...args),
   startRound: (...args) => answer('startRound')(...args),

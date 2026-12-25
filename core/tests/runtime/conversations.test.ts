@@ -12,7 +12,7 @@ import { MailId, ProcessId, SessionId } from '../../src/ids.js'
 import { serveCmodPlugin } from '../../src/register.js'
 import type { ModSession } from '../../src/harness.js'
 import { serveConversations } from '../../src/runtime/conversations.js'
-import { harnessInterface, harnessSessionInterface, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, methodName, onMethod, providerActs, sessionActs, sessionsInterface, uiInterface, type ProvidedCall, type SessionComputer } from '../../src/runtime/interfaces.js'
+import { harnessInterface, harnessSessionInterface, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, providerActs, sessionActs, sessionsInterface, uiInterface, type ProvidedCall, type SessionComputer } from '../../src/runtime/interfaces.js'
 import { createLifecycle, type Lifecycle } from '../../src/runtime/lifecycle.js'
 import { createRouter } from '../../src/runtime/router.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type RpcConnection } from '../../src/runtime/rpc.js'
@@ -1908,7 +1908,7 @@ test('the cmod plugin asks the before listeners of its session, starts a backgro
   const started = { id: 'bg-1', title: 'Upgrade the dependencies', model: 'haiku', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
 
   expect(await call(conversationMethods.act, { session: 'test-session', action: 'startBackgroundTask', input: { title: 'Upgrade', prompt: 'Upgrade every dependency.', isBackground: true } })).toEqual({ value: started })
-  expect(asked).toEqual([{ as: { account: 'person+test-session' }, title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', model: 'haiku', cwd: '/plugins/cmod/packages/api', parent: SessionId.parse('test-session') }])
+  expect(asked).toEqual([{ as: { account: 'person+test-session' }, title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', model: 'haiku', cwd: '/plugins/cmod/packages/api', startedBy: 'test-session', parent: SessionId.parse('test-session') }])
 
   fake.serve.routing.changed({ session: SessionId.parse('test-session'), part: 'tasks' })
   await fake.settle()
@@ -2056,26 +2056,20 @@ test("every new session records at its first start whether it runs headless, fro
   expect(await startedRow(true)).toEqual([{ harness: claudeCodeHarness, isHeadless: false, metadata: {} }])
 })
 
-test('a new session records as its parent the session cmod serve finds started its process, and records its metadata alone when serve finds none', async () => {
-  const startedRow = async (starter: SessionId | undefined) => {
-    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
-    const router = createRouter()
-    const asked: number[] = []
-    fake.fakes.fs = fakeFiles({})
-    fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: '', title: 'Upgrade', openedBy: '', openedAt: '2026-12-22T20:00:00.000Z', metadata: { probe: 1 } }) } })
-    fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []), starter: async (pid) => (asked.push(pid), starter) }), { device: async () => testDevice }).fetch
-    fake.fakes.process.spawn = () => printed('[]')
-    fake.fakes.process.hookEnv = async () => ({ CLAUDE_PID: '100' })
-    serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
-    await router.dispatch('classic.SessionStart', { session_id: 'probe', source: 'startup' } as never, async () => ({}))
-    await fake.settle()
-    const rows = fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)))
-    return { rows: rows.map((row) => [row?.parent, row?.metadata]), isAskedForItsProcess: asked.every((pid) => pid === 100) && asked.length > 0 }
-  }
-  const agent = SessionId.parse('agent')
+test('a new session records the metadata its start named, and leaves which session started it to cmod serve', async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: 'starter', title: 'Upgrade', openedBy: '', openedAt: '2026-12-22T20:00:00.000Z', metadata: { probe: 1 } }) } })
+  fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
+  fake.fakes.process.spawn = () => printed('[]')
+  serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
 
-  expect(await startedRow(agent)).toEqual({ rows: [[agent, { probe: 1 }]], isAskedForItsProcess: true })
-  expect(await startedRow(undefined)).toEqual({ rows: [[undefined, { probe: 1 }]], isAskedForItsProcess: true })
+  await router.dispatch('classic.SessionStart', { session_id: 'probe', source: 'startup' } as never, async () => ({}))
+  await fake.settle()
+
+  const rows = fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)))
+  expect(rows).toEqual([{ harness: claudeCodeHarness, isHeadless: false, metadata: { probe: 1 } }])
 })
 
 test("a session Claude Code forks from another records its own start, so it never lists with the copied session's parent, metadata, or headless run", async () => {
@@ -2094,7 +2088,7 @@ test("a session Claude Code forks from another records its own start, so it neve
   expect(rows).toEqual([{ harness: claudeCodeHarness, isHeadless: true, metadata: {} }])
 })
 
-test('a session resumed before its first process wrote down its parent and metadata writes down the ones its start named', async () => {
+test('a session resumed before its first process wrote down its metadata writes down the one its start named', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
@@ -2107,7 +2101,7 @@ test('a session resumed before its first process wrote down its parent and metad
   await fake.settle()
 
   const rows = fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)))
-  expect(rows.map((row) => [row?.parent, row?.metadata])).toEqual([[SessionId.parse('starter'), { recall: { history: 'starter' } }]])
+  expect(rows.map((row) => row?.metadata)).toEqual([{ recall: { history: 'starter' } }])
 })
 
 test('a relayed act names an action of @cmodjs/core 4.0.0 or 4.1.0, which this cmod knows, so it is never refused as unknown', async () => {
@@ -2467,7 +2461,7 @@ test("a task started on another device starts through the sessions provider that
 
   expect(toldWhileRunning).toEqual([])
   expect(answer).toMatchObject({ value: { id: 'bg-devbox', title: 'Upgrade the dependencies', isBackground: true } })
-  expect(devbox.started).toEqual([{ session: 'test-session', task: { as: { account: 'person+test-session' }, title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox' } }])
+  expect(devbox.started).toEqual([{ session: 'test-session', task: { as: { account: 'person+test-session' }, title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox', startedBy: 'test-session' } }])
   expect(told).toMatchObject([{ type: 'taskEnd', task: { id: 'bg-devbox', closedAt: expect.any(String) } }])
   devbox.close()
 })
@@ -2924,7 +2918,7 @@ test('a background task that @cmodjs/core 7.0.0 sends for machine devbox starts 
   const answer = await opener.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'startBackgroundTask', input: { title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', machine: 'devbox' } }, caller: 'demo' })
 
   expect(answer).toMatchObject({ value: { id: 'bg-devbox', title: 'Upgrade the dependencies', isBackground: true } })
-  expect(devbox.started).toEqual([{ session: 'test-session', task: { as: { account: 'person+test-session' }, title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox' } }])
+  expect(devbox.started).toEqual([{ session: 'test-session', task: { as: { account: 'person+test-session' }, title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox', startedBy: 'test-session' } }])
   devbox.close()
 })
 
@@ -3515,18 +3509,20 @@ test("a mod's metadata write is refused while the cmod plugin's read of the stor
   expect(sessionOf('totalrecall').metadata).toEqual({ anyhost: { effort: 'high' }, totalrecall: { status: 'global' } })
 })
 
-test('a session resumed with no CMOD_TASK reads the parent and metadata the newest row of its transcript holds', async () => {
+test('a session resumed with no CMOD_TASK reads the metadata the newest row of its transcript holds, and the parent cmod serve holds', async () => {
   const transcript = [
-    { type: 'system', subtype: 'informational', content: sessionMetadataText({ harness: claudeCodeHarness, parent: SessionId.parse('parent-session'), isHeadless: false, metadata: { anyhost: { effort: 'high' } } }), uuid: 'r1', timestamp: '2026-10-23T10:00:00.000Z', sessionId: 'test-session' },
-    { type: 'system', subtype: 'informational', content: sessionMetadataText({ harness: claudeCodeHarness, parent: SessionId.parse('parent-session'), isHeadless: false, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } }), uuid: 'r2', timestamp: '2026-10-23T10:01:00.000Z', sessionId: 'test-session' },
+    { type: 'system', subtype: 'informational', content: sessionMetadataText({ harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'high' } } }), uuid: 'r1', timestamp: '2026-10-23T10:00:00.000Z', sessionId: 'test-session' },
+    { type: 'system', subtype: 'informational', content: sessionMetadataText({ harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } }), uuid: 'r2', timestamp: '2026-10-23T10:01:00.000Z', sessionId: 'test-session' },
   ]
   const conversation = createConversation(emptyConversation(SessionId.parse('test-session')))
   for (const row of transcript) conversation.add(row as never)
   const described = conversation.state.metadata
-  const { sessionOf } = await modsOfOneSession('resume', (cmod) => void (cmod.fakes.serve.read = (_session, part) => (part === 'state' ? { session: 'test-session', context: 1, contextOpenedAt: '', agentCalls: [], endedCalls: {}, tasks: {}, taskTurns: {}, metadata: described } : part === 'goal' ? { text: '' } : [])))
+  const { sessionOf } = await modsOfOneSession('resume', (cmod) => void Object.assign(cmod.fakes.serve, { session: () => heldByServe('parent-session'), read: (_session: string, part: string) => (part === 'state' ? { session: 'test-session', context: 1, contextOpenedAt: '', agentCalls: [], endedCalls: {}, tasks: {}, taskTurns: {}, metadata: described } : part === 'goal' ? { text: '' } : []) }))
 
   expect([sessionOf('first').parent, sessionOf('first').metadata, sessionOf('second').metadata]).toEqual([SessionId.parse('parent-session'), { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } }, { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } }])
 })
+
+const heldByServe = (parent: string | undefined) => ({ id: 'test-session', title: '', project: '/work/app', cwd: '/work/app', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-10-23T10:00:00.000Z', lastAt: '2026-10-23T10:00:00.000Z', isRunning: true, ...(parent === undefined ? {} : { parent }) })
 
 const startedAsTask = (metadata: Readonly<Record<string, unknown>>) => (fake: FakeClaude) => void (fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: 'starter', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true, metadata }) } }))
 
@@ -3537,8 +3533,8 @@ test("a mod sets its own session's metadata entry, the cmod plugin writes one me
   const refused = await plugin.sessions.current.update({ metadata: 'x'.repeat(262_144) }).catch((error: unknown) => messageOf(error))
 
   expect(plugin.rows()).toEqual([
-    { harness: claudeCodeHarness, parent: SessionId.parse('starter'), isHeadless: false, metadata: { anyhost: { effort: 'high' } } },
-    { harness: claudeCodeHarness, parent: SessionId.parse('starter'), isHeadless: false, metadata: { anyhost: { effort: 'high' }, demo: { account: 'a@b.c' } } },
+    { harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'high' } } },
+    { harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'high' }, demo: { account: 'a@b.c' } } },
   ])
   expect(plugin.sessions.current.metadata).toEqual({ anyhost: { effort: 'high' }, demo: { account: 'a@b.c' } })
   expect(refused).toBe(`demo: a session's metadata holds at most 262144 bytes of JSON, and this change makes it 262183 bytes.`)
@@ -3564,22 +3560,32 @@ test("the cmod plugin answers cmod serve's update action for its own session und
   const callerless = await holder.request(sessionActs.act, { action: 'update', input: { metadata: 1 } }).catch((error: unknown) => messageOf(error))
   const tooLarge = await holder.request(sessionActs.act, { action: 'update', input: { metadata: 'x'.repeat(262_144) }, caller: 'anyhost' }).catch((error: unknown) => messageOf(error))
 
-  expect(plugin.rows().at(-1)).toEqual({ harness: claudeCodeHarness, parent: SessionId.parse('starter'), isHeadless: false, metadata: { oneclaude: { account: 'a@b.c' } } })
+  expect(plugin.rows().at(-1)).toEqual({ harness: claudeCodeHarness, isHeadless: false, metadata: { oneclaude: { account: 'a@b.c' } } })
   expect(plugin.rows()).toHaveLength(3)
   expect(callerless).toBe('update takes the calling mod as its caller, the name of the metadata entry it sets.')
   expect(tooLarge).toBe(`a session's metadata holds at most 262144 bytes of JSON, and this change makes it 262190 bytes.`)
   plugin.close()
 })
 
-test("the cmod plugin answers cmod serve's update of parent: null with one metadata row that holds no parent, so the session lists with none and keeps its metadata", async () => {
-  const plugin = await heldByStub({}, startedAsTask({ anyhost: { effort: 'high' } }))
+test("the cmod plugin reads its session again at cmod serve's update of parent: null and at a metadata change, so the session's mods hear the parent serve holds", async () => {
+  let parent: string | undefined = 'starter'
+  const plugin = await heldByStub({ [`${sessionsInterface}.session`]: () => heldByServe(parent) })
   const holder = plugin.holder()
   if (holder === undefined) throw new Error('The cmod plugin never held its session.')
+  const atStart = plugin.served.metadata()?.parent
 
+  parent = undefined
   await holder.request(sessionActs.act, { action: 'update', input: { parent: null } })
+  await settled({ fake: plugin.fake })
+  const afterClearing = plugin.served.metadata()?.parent
 
-  expect(plugin.rows().at(-1)).toEqual({ harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'high' } } })
-  expect(plugin.sessions.current.parent).toBeUndefined()
+  parent = 'adopter'
+  const listening = plugin.asked.find(({ method, params }) => method === listenMethod && JSON.stringify(params).includes('"metadata"'))?.params as { readonly id: string }
+  holder.notify(onMethod, { id: listening.id, payload: { session: 'test-session', part: 'metadata', sequence: '1', data: {} } })
+  await settled({ fake: plugin.fake })
+
+  expect([atStart, afterClearing, plugin.served.metadata()?.parent]).toEqual([SessionId.parse('starter'), undefined, SessionId.parse('adopter')])
+  expect(plugin.rows()).toHaveLength(1)
   plugin.close()
 })
 
@@ -3915,7 +3921,7 @@ test("a fork cmod launched resumes its copy and records the metadata it was star
   expect(await forkRows({ ...emptyConversation(SessionId.parse('fork-session')), metadata: recorded })).toEqual([])
 })
 
-test("a branch that wakes as a new process with no lineage in its metadata row records the forkedFrom and parent cmod serve holds, so a mod with an older copy of core reads them from the row", async () => {
+test("a branch that wakes as a new process with no forkedFrom in its metadata row records the one cmod serve holds, so a mod with an older copy of core reads it from the row", async () => {
   const rows = async (held: Record<string, unknown>) => {
     const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
     const router = createRouter()
@@ -3930,7 +3936,7 @@ test("a branch that wakes as a new process with no lineage in its metadata row r
     return fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)))
   }
 
-  expect(await rows({ forkedFrom: 'origin', parent: 'origin' })).toEqual([{ harness: claudeCodeHarness, forkedFrom: SessionId.parse('origin'), parent: SessionId.parse('origin'), isHeadless: false, metadata: {} }])
+  expect(await rows({ forkedFrom: 'origin', parent: 'origin' })).toEqual([{ harness: claudeCodeHarness, forkedFrom: SessionId.parse('origin'), isHeadless: false, metadata: {} }])
   expect(await rows({})).toEqual([])
 })
 

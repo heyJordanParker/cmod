@@ -806,10 +806,9 @@ export type SessionComputer = {
   discarded(id: MailId, reason: string, at: string): Promise<void>
   mail(session: SessionId, options: { readonly last?: number; readonly id?: MailId }): Promise<readonly Mail[]>
   keepTask(task: StartedTask): Promise<void>
-  keepStartedBy(session: SessionId, by: SessionId): Promise<void>
   profileOf(session: SessionId): string | undefined
   keepProfile(session: SessionId, profile: string): Promise<void>
-  keepStart(session: SessionId, started: { readonly task?: string; readonly openedBy?: string }): Promise<void>
+  keepStart(session: SessionId, started: { readonly by?: SessionId; readonly parent?: SessionId; readonly task?: string; readonly openedBy?: string }): Promise<void>
   moveTask(child: SessionId, move: (task: KeptTask) => TaskMove | undefined, sentAt: string): Promise<MovedTask | undefined>
   startRound(child: SessionId, sentAt: string): Promise<KeptTask | undefined>
   acknowledge(child: SessionId, reason: string): Promise<boolean>
@@ -1407,12 +1406,11 @@ export function routeSessions({
     }
     if (parent === null) {
       const [task] = await computer.tasks({ child: session })
-      if (task !== undefined) {
-        const isCancelled = await computer.cancelWake(session, `Cancelled: ${session} has no parent now.`)
-        await computer.forgetParent(session)
-        changed({ session: task.parent, part: 'tasks' })
-        if (isCancelled) changed({ session: task.parent, part: 'mail' })
-      }
+      const isCancelled = task !== undefined && (await computer.cancelWake(session, `Cancelled: ${session} has no parent now.`))
+      await computer.forgetParent(session)
+      changed({ session, part: 'metadata' })
+      if (task !== undefined) changed({ session: task.parent, part: 'tasks' })
+      if (task !== undefined && isCancelled) changed({ session: task.parent, part: 'mail' })
     }
     if (profile !== undefined) {
       await computer.keepProfile(session, profile)
@@ -1495,7 +1493,7 @@ export function routeSessions({
     if (!isObject(started) || typeof started['id'] !== 'string') return started
     const openedAt = typeof started['openedAt'] === 'string' ? started['openedAt'] : new Date(now()).toISOString()
     await computer.keepTask({ child: SessionId.parse(started['id']), parent, title: typeof started['title'] === 'string' ? started['title'] : '', openedAt })
-    await computer.keepStartedBy(SessionId.parse(started['id']), parent)
+    await computer.keepStart(SessionId.parse(started['id']), { by: parent, parent })
     return started
   }
 
@@ -1503,7 +1501,8 @@ export function routeSessions({
     if (computer.isBranch(session) || (await computer.tasks({ child: session })).length > 0) return
     const parent = await starterOf(pid)
     if (parent === undefined || parent === session) return
-    await computer.keepStartedBy(session, parent)
+    await computer.keepStart(session, { by: parent, parent })
+    changed({ session, part: 'metadata' })
     const [replaced] = replaces === undefined ? [] : await computer.tasks({ child: replaces })
     await computer.keepTask({ child: session, parent, title: replaced?.title ?? '', openedAt: new Date(now()).toISOString() })
     changed({ session: parent, part: 'tasks' })

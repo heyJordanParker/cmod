@@ -1,10 +1,11 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { appendFileSync, statSync } from 'node:fs'
-import { appendFile, readFile, rm } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
+import { openStore } from '../src/database.js'
 import { getSession, indexSessions, listSessions, openHistory, readReplies, readSession, readTasks, searchMessages, type History } from '../src/history.js'
 import { weekOf } from '../src/shards.js'
 import { NotConnected, type Source } from '../src/source.js'
@@ -16,6 +17,13 @@ afterAll(deleteTemporaryHomes)
 afterEach(stopServes)
 
 const metadataRow = (uuid: string, second: number, project: string, metadata: SessionMetadata) => ({ type: 'system', subtype: 'informational', uuid, timestamp: at(second), cwd: project, content: sessionMetadataText(metadata), isMeta: false, level: 'info' })
+
+async function startedUnder(home: string, session: string, parent: string): Promise<void> {
+  await mkdir(join(home, '.local/share/cmod'), { recursive: true })
+  const store = openStore(join(home, '.local/share/cmod/cmod.sqlite'))
+  store.create({ name: 'sessions', isReplicated: true }).put({ id: session, body: { started: { parent } }, base: null })
+  store.close()
+}
 
 test('reading an unchanged transcript takes no write lock on the index', async () => {
   const home = await temporaryHome()
@@ -104,7 +112,8 @@ test('a session an agent started empty and then sent mail lists with its parent,
   const project = join(home, 'work/app')
   const mail = '<cmod-message id="7" from="planner">\nReply OK.\n</cmod-message>'
   const mailRow = { type: 'attachment', uuid: 'n1', timestamp: at(2), cwd: project, attachment: { type: 'plugin_note', plugin: 'cmod', content: [{ type: 'text', text: mail }] } }
-  await writeFiles(home, { [`${projectFolder(project)}/s7.jsonl`]: lines([metadataRow('m1', 1, project, { harness: claudeCodeHarness, parent: SessionId.parse('planner'), isHeadless: false, metadata: {} }), mailRow]) })
+  await writeFiles(home, { [`${projectFolder(project)}/s7.jsonl`]: lines([metadataRow('m1', 1, project, { harness: claudeCodeHarness, isHeadless: false, metadata: {} }), mailRow]) })
+  await startedUnder(home, 's7', 'planner')
   await indexed(home)
 
   const listed = (await json(home, 'list', '--project', project)) as { id: string; parent?: string }[]
@@ -130,9 +139,10 @@ test('a session an agent started that never got a prompt lists with its parent, 
   const project = join(home, 'work/app')
   const noteRow = (uuid: string) => ({ type: 'attachment', uuid, timestamp: at(2), cwd: project, attachment: { type: 'hook_additional_context', hookName: 'SessionStart', content: ['<demo_mod>\nStarted.\n</demo_mod>'] } })
   await writeFiles(home, {
-    [`${projectFolder(project)}/s8.jsonl`]: lines([metadataRow('m1', 1, project, { harness: claudeCodeHarness, parent: SessionId.parse('planner'), isHeadless: false, metadata: {} }), noteRow('h1')]),
+    [`${projectFolder(project)}/s8.jsonl`]: lines([metadataRow('m1', 1, project, { harness: claudeCodeHarness, isHeadless: false, metadata: {} }), noteRow('h1')]),
     [`${projectFolder(project)}/s9.jsonl`]: lines([metadataRow('m2', 1, project, { harness: claudeCodeHarness, isHeadless: false, metadata: {} }), noteRow('h2')]),
   })
+  await startedUnder(home, 's8', 'planner')
   await indexed(home)
 
   const listed = (await json(home, 'list', '--project', project)) as { id: string; parent?: string }[]
@@ -140,23 +150,23 @@ test('a session an agent started that never got a prompt lists with its parent, 
   expect(listed.map(({ id, parent }) => ({ id, parent }))).toEqual([{ id: 's8', parent: 'planner' }])
 })
 
-test("the index reads each session's harness, parent, headless run, and metadata from its newest metadata row, and cmod/Sessions.sessions with metadata answers only the sessions whose entries hold it", async () => {
+test("the index reads each session's harness, headless run, and metadata from its newest metadata row, and cmod/Sessions.sessions with metadata answers only the sessions whose entries hold it", async () => {
   const home = await temporaryHome()
   const { project, other } = await writeHistory(home)
-  await appendFile(join(home, projectFolder(project), 's1.jsonl'), lines([metadataRow('m1', 7, project, { harness: claudeCodeHarness, parent: SessionId.parse('planner'), isHeadless: true, metadata: { anyhost: { effort: 'low' } } }), metadataRow('m2', 8, project, { harness: claudeCodeHarness, parent: SessionId.parse('planner'), isHeadless: true, metadata: { anyhost: { effort: 'xhigh', compactWindow: 200000 }, oneclaude: 'a@b.c' } })]))
+  await appendFile(join(home, projectFolder(project), 's1.jsonl'), lines([metadataRow('m1', 7, project, { harness: claudeCodeHarness, isHeadless: true, metadata: { anyhost: { effort: 'low' } } }), metadataRow('m2', 8, project, { harness: claudeCodeHarness, isHeadless: true, metadata: { anyhost: { effort: 'xhigh', compactWindow: 200000 }, oneclaude: 'a@b.c' } })]))
   await appendFile(join(home, projectFolder(other), 's9.jsonl'), lines([metadataRow('m3', 31, other, { harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'xhigh' } } })]))
   await indexed(home)
   const serve = serveChanges(home)
 
-  const listed = (await json(home, 'list', '--every-project')) as { id: string; harness: string; parent?: string; isHeadless: boolean; metadata: Record<string, unknown> }[]
+  const listed = (await json(home, 'list', '--every-project')) as { id: string; harness: string; isHeadless: boolean; metadata: Record<string, unknown> }[]
   const xhigh = (await serve.tell('cmod/Sessions', 'sessions', [{ everyProject: true, metadata: { anyhost: { effort: 'xhigh' } } }])) as { id: string }[]
   const windowed = (await serve.tell('cmod/Sessions', 'sessions', [{ everyProject: true, metadata: { anyhost: { effort: 'xhigh', compactWindow: 200000 }, oneclaude: 'a@b.c' } }])) as { id: string }[]
   const low = (await serve.tell('cmod/Sessions', 'sessions', [{ everyProject: true, metadata: { anyhost: { effort: 'low' } } }])) as { id: string }[]
 
-  expect(listed.map(({ id, harness, parent, isHeadless, metadata }) => ({ id, harness, parent, isHeadless, metadata })).toSorted((first, second) => first.id.localeCompare(second.id))).toEqual([
-    { id: 's0', harness: 'claude-code', parent: undefined, isHeadless: false, metadata: {} },
-    { id: 's1', harness: 'claude-code', parent: SessionId.parse('planner'), isHeadless: true, metadata: { anyhost: { effort: 'xhigh', compactWindow: 200000 }, oneclaude: 'a@b.c' } },
-    { id: 's9', harness: 'claude-code', parent: undefined, isHeadless: false, metadata: { anyhost: { effort: 'xhigh' } } },
+  expect(listed.map(({ id, harness, isHeadless, metadata }) => ({ id, harness, isHeadless, metadata })).toSorted((first, second) => first.id.localeCompare(second.id))).toEqual([
+    { id: 's0', harness: 'claude-code', isHeadless: false, metadata: {} },
+    { id: 's1', harness: 'claude-code', isHeadless: true, metadata: { anyhost: { effort: 'xhigh', compactWindow: 200000 }, oneclaude: 'a@b.c' } },
+    { id: 's9', harness: 'claude-code', isHeadless: false, metadata: { anyhost: { effort: 'xhigh' } } },
   ])
   expect(xhigh.map(({ id }) => id).toSorted()).toEqual(['s1', 's9'])
   expect(windowed.map(({ id }) => id)).toEqual(['s1'])

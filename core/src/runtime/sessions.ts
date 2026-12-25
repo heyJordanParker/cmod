@@ -66,7 +66,7 @@ export const conversationMethods = {
   starter: 'cmod:starter',
 } as const
 
-export type ToldMetadata = SessionMetadata & Pick<SessionData, 'roles' | 'roleSettings'> & { readonly session: SessionId; readonly agent?: string }
+export type ToldMetadata = SessionMetadata & Pick<SessionData, 'parent' | 'roles' | 'roleSettings'> & { readonly session: SessionId; readonly agent?: string }
 
 export type SessionColor = { readonly session: SessionId; readonly color?: string }
 
@@ -197,7 +197,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
 
   const colored = ({ color: _color, ...data }: SessionData): SessionData => (told.session === data.id && told.color !== undefined ? { ...data, color: told.color } : data)
 
-  const describedAs = (data: SessionData, { session: _session, ...metadata }: ToldMetadata): SessionData => ({ ...data, ...metadata })
+  const describedAs = ({ parent: _replaced, ...data }: SessionData, { session: _session, ...metadata }: ToldMetadata): SessionData => ({ ...data, ...metadata })
 
   const withMetadata = (data: SessionData): SessionData => (described?.session === data.id ? describedAs(data, described) : data)
 

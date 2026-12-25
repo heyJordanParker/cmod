@@ -3,6 +3,9 @@ import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, realpath, rm, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import type { JsonValue } from '@cmodjs/core/src/records.js'
+import { openStore } from '../src/database.js'
+import { connected } from './serving.js'
 import { captured, cmodWith, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, serveChanges, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -1051,4 +1054,109 @@ pragma user_version = 16;`)
   expect({ version: migrated.query('pragma user_version').get(), mail: migrated.query('select session, fromAgent, discarded from queue').all() }).toEqual({ version: { user_version: 43 }, mail: [{ session: 'worker', fromAgent: 'cto', discarded: null }] })
   expect((JSON.parse(read.stdout) as readonly Record<string, unknown>[]).map((mail) => [mail['session'], mail['text'], mail['discarded']])).toEqual([['worker', 'Rerun the deploy', undefined]])
   migrated.close()
+})
+
+const parentsListed = async (home: string) => {
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--every-project', '--json')
+  expect(listed.stderr).toBe('')
+  const rows = JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string; readonly startedBy?: string }[]
+  return Object.fromEntries(rows.map((row) => [row.id, [row.parent, row.startedBy]]))
+}
+
+test('a fork whose program never ran lists the session that asked for it as its parent and startedBy', async () => {
+  const home = await forkedHome()
+  const forked = '86d72aff-e50c-4788-84cb-17c40c607622'
+  await writeFiles(home, { 'bin/claude': '#!/bin/sh\nexit 1\n' })
+
+  const failed = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--id', forked, '--disable-plugins')
+
+  expect(failed.exitCode).toBe(1)
+  await cmodWith(home, {}, 'sessions', 'index')
+  expect((await parentsListed(home))[forked]).toEqual(['planner', 'planner'])
+})
+
+test('the first cmod serve records the parent of each older session from its task, else its transcript, else its start, else the session or agent that started it, once, and keeps the parent it already holds', async () => {
+  const home = await temporaryHome()
+  const work = join(home, 'work')
+  const prompt = { type: 'user', uuid: 'u1', timestamp: '2026-11-19T10:00:00.000Z', cwd: work, origin: { kind: 'human' }, message: { role: 'user', content: 'Add the login page.' } }
+  const transcript = (rows: readonly object[]) => rows.map((each) => `${JSON.stringify(each)}\n`).join('')
+  await writeFiles(home, {
+    [`${workProject(home)}/with-task.jsonl`]: transcript([prompt]),
+    [`${workProject(home)}/with-row.jsonl`]: transcript([prompt]),
+    [`${workProject(home)}/with-start.jsonl`]: transcript([prompt]),
+    [`${workProject(home)}/passed-on.jsonl`]: transcript([prompt]),
+    [`${workProject(home)}/by-session.jsonl`]: transcript([prompt]),
+    [`${workProject(home)}/by-agent.jsonl`]: transcript([prompt]),
+    [`${workProject(home)}/by-app.jsonl`]: transcript([prompt]),
+  })
+  const serving = async () => {
+    const serve = startCmod(home, 'serve')
+    await serve.firstLine()
+    return async () => {
+      serve.child.kill()
+      await serve.child.exited
+    }
+  }
+  const stopFirst = await serving()
+  await cmodWith(home, {}, 'sessions', 'index')
+  await stopFirst()
+  const index = new Database(join(home, '.local/share/cmod/history.sqlite'))
+  index.query("update sessions set metadata = ?1 where id in ('with-row', 'with-task')").run(JSON.stringify({ harness: 'claude-code', parent: 'by-row', isHeadless: false, metadata: {} }))
+  index.close()
+  const store = openStore(join(home, '.local/share/cmod/cmod.sqlite'))
+  const records = store.create({ name: 'sessions', isReplicated: true })
+  const keep = (id: string, body: Record<string, JsonValue>) => {
+    const found = records.get<Record<string, JsonValue>>(id)
+    records.put({ id, body: { ...found?.body, ...body }, base: found?.revision ?? null })
+  }
+  for (const id of ['with-task', 'with-row', 'with-start']) keep(id, { data: { id, parent: 'by-start' } })
+  for (const [id, by] of [['with-start', 'passed-on'], ['by-session', 'with-task'], ['by-agent', 'ag_abcdefgh2345'], ['by-app', 'some-app']]) keep(id as string, { started: { by: by as string } })
+  keep('passed-on', { started: { parent: 'by-record' } })
+  records.putLocal('parents-recorded', false)
+  store.close()
+  const mail = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  for (const [id, parent] of [['with-task', 'by-task'], ['passed-on', 'by-task']]) {
+    mail.query("insert into sessions (session, isTurnOpen, at, isKept, parent, title, openedAt, taskStatus, taskAt) values (?1, 0, ?3, 0, ?2, '', ?3, 'answered', ?3)").run(id as string, parent as string, '2026-11-19T10:00:00.000Z')
+  }
+  mail.close()
+
+  const stopSecond = await serving()
+  const recorded = await parentsListed(home)
+  const cleared = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'update', 'with-row', '--parent', '')
+  await stopSecond()
+  const stopThird = await serving()
+  const after = await parentsListed(home)
+  await stopThird()
+
+  expect(cleared.stderr).toBe('')
+  expect(recorded).toEqual({
+    'with-task': ['by-task', undefined],
+    'with-row': ['by-row', undefined],
+    'with-start': ['by-start', 'passed-on'],
+    'passed-on': ['by-record', undefined],
+    'by-session': ['with-task', 'with-task'],
+    'by-agent': ['ag_abcdefgh2345', 'ag_abcdefgh2345'],
+    'by-app': [undefined, 'some-app'],
+  })
+  expect(after).toEqual({ ...recorded, 'with-row': [undefined, undefined] })
+})
+
+test('a claude a session\'s shell started lists that session as its parent, until cmod sessions update clears it', async () => {
+  const home = await forkedHome()
+  const child = spawned(['sleep', '60'])
+  const session = '86d72aff-e50c-4788-84cb-17c40c607622'
+  await writeFiles(home, {
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'starter', cwd: join(home, 'work'), procStart: await procStartOf(process.pid), kind: 'interactive' }),
+    '.claude/sessions/2.json': JSON.stringify({ pid: child.pid, sessionId: session, cwd: join(home, 'work'), procStart: await procStartOf(child.pid), kind: 'interactive' }),
+  })
+  const changes = serveChanges(home)
+  const recorded = await changes.listen('cmod/Sessions', { session, part: 'metadata' })
+
+  await connected(home, async () => null).request('$/registerSession', { session, project: join(home, 'work'), cwd: join(home, 'work'), pid: child.pid })
+  await recorded()
+  const adopted = (await parentsListed(home))[session]
+  const cleared = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'update', session, '--parent', '')
+
+  expect(cleared.stderr).toBe('')
+  expect([adopted, (await parentsListed(home))[session]]).toEqual([['starter', 'starter'], [undefined, 'starter']])
 })
