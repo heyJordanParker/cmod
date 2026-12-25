@@ -296,18 +296,31 @@ test("a replicator that copies the board database through each cmod serve's cmod
 
 const uuid = () => globalThis.crypto.randomUUID()
 
+const saidBy = (session: string, content: string, at: string) => (home: string) => ({
+  'work/app/.keep': '',
+  [`.claude/projects/${join(home, 'work/app').replace(/[^a-zA-Z0-9]/g, '-')}/${session}.jsonl`]: `${JSON.stringify({ type: 'user', uuid: `${session}-u1`, timestamp: at, cwd: join(home, 'work/app'), origin: { kind: 'human' }, message: { role: 'user', content } })}\n`,
+})
+
+const sessionsOfLines = (stdout: string) => stdout.split('\n').map((line) => (line.startsWith('Also') ? line : (line.split('  ')[1] ?? '')))
+
+test('a search over two devices gives the messages that hold every word, as typed or near, before those of either that hold only one of the words', async () => {
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', saidBy('devbox-1', 'the repository is down', '2026-12-02T10:00:00.000Z'))
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', saidBy('mac-1', 'the breadguy repository', '2026-12-01T10:00:00.000Z'))
+  await listsDevices(mac, devbox)
+
+  const searched = await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'search', 'breadgy repository', '--every-project')
+
+  expect(sessionsOfLines(searched.stdout)).toEqual(['Also found: breadguy', 'mac-1', 'devbox-1', ''])
+})
+
 test('a search over two devices gives the matches as typed of both first, then those of a near word, and names it', async () => {
-  const saidBy = (session: string, content: string, at: string) => (home: string) => ({
-    'work/app/.keep': '',
-    [`.claude/projects/${join(home, 'work/app').replace(/[^a-zA-Z0-9]/g, '-')}/${session}.jsonl`]: `${JSON.stringify({ type: 'user', uuid: `${session}-u1`, timestamp: at, cwd: join(home, 'work/app'), origin: { kind: 'human' }, message: { role: 'user', content } })}\n`,
-  })
   const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', saidBy('devbox-1', 'breadgy is how I spelled it', '2026-12-01T10:00:00.000Z'))
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', saidBy('mac-1', 'the repository of breadguy', '2026-12-02T10:00:00.000Z'))
   await listsDevices(mac, devbox)
 
   const searched = await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'search', 'breadgy', '--every-project')
 
-  expect(searched.stdout.split('\n').map((line) => (line.startsWith('Also') ? line : (line.split('  ')[1] ?? '')))).toEqual(['Also found: breadguy', 'devbox-1', 'mac-1', ''])
+  expect(sessionsOfLines(searched.stdout)).toEqual(['Also found: breadguy', 'devbox-1', 'mac-1', ''])
 })
 
 async function toldSession(home: string, session: string, settings: Readonly<Record<string, unknown>> = {}) {

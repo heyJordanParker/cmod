@@ -10,6 +10,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A mod that follows a session with `subscribe` gets the session's new status with each `status` change, so it shows a question or a finished turn without reading the session again.
 - Every read of a post says which questions it answered, so an app can show the question over your answer, also after a refresh and on your phone. A mod reads them as `answersTo`.
 
+### Changed
+
+- When few messages hold every word you searched for, a search of sessions lists those first, and the ones with only some of the words last, so "breadgy repository" finds "the breadguy repository" above every other "repository".
+
 ### Fixed
 
 - A search of sessions that finds nothing now says so, and names the project it looked in and `--every-project`. Before, it printed nothing.
