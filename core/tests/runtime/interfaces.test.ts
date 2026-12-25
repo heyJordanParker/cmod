@@ -632,7 +632,52 @@ test("a mod tells the cmod plugin it started only after the listeners it added h
   await made.started('its setup threw')
 
   expect(toldBeforeListen).toBe(0)
-  expect(told.map(([method, input]) => [method, method === interfaceMethods.started ? input : undefined])).toEqual([[interfaceMethods.listen, undefined], [interfaceMethods.started, {}], [interfaceMethods.started, { error: 'its setup threw' }]])
+  const load = (told[0]?.[1] as { readonly load?: string } | undefined)?.load
+  expect(load).toMatch(/^[0-9a-f-]{36}$/)
+  expect(told.map(([method, input]) => [method, method === interfaceMethods.started ? input : undefined])).toEqual([[interfaceMethods.listen, undefined], [interfaceMethods.started, { load }], [interfaceMethods.started, { load, error: 'its setup threw' }]])
+})
+
+function loadingMods() {
+  const atServe: [string, string][] = []
+  const served = serveProviders({ serve: { request: async (method, params) => (atServe.push([method, (params as { readonly id: string }).id]), {} as never), notify: () => undefined }, listeners: interfaceListeners({ report: () => undefined }), tell: async (caller, { id }) => `${caller} ${id}`, sessionCode: () => ['rules'], after: () => ({ cancel: () => undefined }), report: () => undefined })
+  const listening = (id: string, load: string | undefined, over: object = {}) => ({ id, interface: 'demo/Rules', kind: 'before', event: 'Check', mod: 'rules', ...(load === undefined ? {} : { load }), ...over })
+  const listen = (caller: string, id: string, load?: string, over?: object) => served.answer(interfaceMethods.listen, listening(id, load, over), caller)
+  const asked = () => served.answer(interfaceMethods.ask, { interface: 'demo/Rules', event: 'Check', payload: {} }, 'rules')
+  const kept = () => served.listened().map(({ caller, listen }) => `${caller} ${listen.id}`)
+  return { served, listening, listen, asked, kept, atServe }
+}
+
+test("a mod that loads again drops what its earlier load listened to, so its before listener is asked once, while another mod's stays", async () => {
+  const { served, listening, listen, asked, kept } = loadingMods()
+  await listen('modes', 'demo/Rules#1', 'first')
+  await listen('boss', 'demo/Rules#1', 'only')
+  await listen('modes', 'demo/Rules#2', 'second')
+
+  await served.restore('modes', listening('demo/Rules#1', 'first') as never)
+
+  expect(await asked()).toEqual(['boss demo/Rules#1', 'modes demo/Rules#2'])
+  expect(kept()).toEqual(['boss demo/Rules#1', 'modes demo/Rules#2'])
+})
+
+test('a load that listens to nothing drops the earlier one once it started, here and at cmod serve', async () => {
+  const { served, listen, kept, atServe } = loadingMods()
+  await listen('modes', 'demo/Rules#1', 'first', { kind: 'on', program: 'rules' })
+  atServe.length = 0
+
+  await served.answer(interfaceMethods.started, { load: 'second' }, 'modes')
+
+  expect(kept()).toEqual([])
+  expect(atServe.filter(([method]) => method === unlistenMethod)).toHaveLength(1)
+})
+
+test('a mod built on an older library sends no load, so the listeners it adds stay', async () => {
+  const { served, listen, asked } = loadingMods()
+  await listen('modes', 'demo/Rules#1')
+  await listen('modes', 'demo/Rules#2')
+
+  await served.answer(interfaceMethods.started, {}, 'modes')
+
+  expect(await asked()).toEqual(['modes demo/Rules#1', 'modes demo/Rules#2'])
 })
 
 test("a session-code provider's ask returns what another mod's beforeCheck listener in the same session answers", async () => {

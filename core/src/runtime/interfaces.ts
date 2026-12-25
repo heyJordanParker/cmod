@@ -16,7 +16,7 @@ import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
 import { cmodAccount } from './account.js'
 import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerRestMs, listenerOf, longestMs, type Deadline } from './deadline.js'
-import { cmodPluginName, isInstalling, isNoMethod, passable, whileCmodInstalls } from './dependencies.js'
+import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, passable, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods, sessionMark } from './sessions.js'
 import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields, withStatus as withStatusFields } from './session-copies.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
@@ -209,7 +209,7 @@ export type ListenOptions = { readonly timeoutMs?: number; readonly onFailure?: 
 
 export type Provider = { readonly mod: string; readonly program: string; readonly address: string; readonly provides: readonly string[] }
 
-export const interfaceMethods = { providers: 'cmod:providers', provider: 'cmod:provider', provided: 'cmod:provided', listen: 'cmod:listenProvided', started: 'cmod:startedProvided', unlisten: 'cmod:unlistenProvided', tell: 'cmod:tellProvided', ask: 'cmod:askProvided', heard: 'cmod:heard' } as const
+export const interfaceMethods = { providers: 'cmod:providers', provider: 'cmod:provider', provided: 'cmod:provided', listen: 'cmod:listenProvided', started: 'cmod:startedProvided', unlisten: 'cmod:unlistenProvided', tell: 'cmod:tellProvided', ask: 'cmod:askProvided', listened: 'cmod:listenedProvided', heard: 'cmod:heard' } as const
 
 export const providerActs = { provide: '$/provide', unprovide: '$/unprovide', providers: '$/providers', provider: '$/provider', call: '$/call', link: '$/link' } as const
 
@@ -736,6 +736,8 @@ const isRefused = (error: unknown): error is RpcError => error instanceof RpcErr
 
 export const acceptMs = callDeadline.ms
 
+const serveCaller = 'cmod serve'
+
 export const drainGraceMs = 30_000
 
 export const registerWithinMs = 20_000
@@ -846,7 +848,7 @@ export type TaskMove = { readonly status: TaskState; readonly key?: string; read
 
 export type MovedTask = { readonly task: KeptTask; readonly isChanged: boolean; readonly mail?: MailId }
 
-export type TaskScope = { readonly parent: SessionId } | { readonly child: SessionId } | { readonly pausedWith: SessionId } | { readonly isElsewhere: true } | { readonly isOpen: true; readonly of?: SessionId } | { readonly isOwed: true; readonly of?: SessionId }
+export type TaskScope = { readonly parent: SessionId } | { readonly child: SessionId } | { readonly pausedWith: SessionId } | { readonly isElsewhere: true } | { readonly isOpen: true; readonly of: SessionId } | { readonly isOwed: true; readonly of: SessionId }
 
 export const settledTasks: readonly TaskState[] = ['answered', 'failed', 'stopped', 'ended', 'lost']
 
@@ -942,7 +944,7 @@ export async function findSession(ask: (method: string, args: readonly unknown[]
 }
 
 export function routeSessions({
-  computer: stored,
+  computer,
   device,
   now,
   after,
@@ -968,6 +970,7 @@ export function routeSessions({
   onAnswering = () => undefined,
   onPrompt = () => undefined,
   onFilesWatched = () => undefined,
+  onHandedToHook = () => undefined,
   cursors,
 }: {
   readonly computer: SessionComputer
@@ -996,35 +999,10 @@ export function routeSessions({
   readonly onAnswering?: (session: SessionId, unsent: readonly string[]) => void
   readonly onPrompt?: (session: SessionId) => void
   readonly onFilesWatched?: () => void | Promise<void>
+  readonly onHandedToHook?: (session: SessionId) => void
   readonly cursors?: CursorStore
 }): SessionRouting {
   type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number; readonly isEnded?: true }
-  let openTasks: Promise<{ readonly open: readonly KeptTask[]; readonly owed: readonly KeptTask[] }> | undefined
-  const writing =
-    <Args extends readonly unknown[], Result>(write: (...args: Args) => Promise<Result>) =>
-    async (...args: Args): Promise<Result> => {
-      openTasks = undefined
-      try {
-        return await write(...args)
-      } finally {
-        openTasks = undefined
-      }
-    }
-  const computer: SessionComputer = {
-    ...stored,
-    start: writing(stored.start),
-    remove: writing(stored.remove),
-    keepTask: writing(stored.keepTask),
-    keepStartedBy: writing(stored.keepStartedBy),
-    keepStart: writing(stored.keepStart),
-    moveTask: writing(stored.moveTask),
-    startRound: writing(stored.startRound),
-    acknowledge: writing(stored.acknowledge),
-    cancelWake: writing(stored.cancelWake),
-    delivered: writing(stored.delivered),
-    failed: writing(stored.failed),
-    discarded: writing(stored.discarded),
-  }
   const registrations = new Map<Pick<Peer, 'request' | 'notify'>, Registration>()
   const silentUntil = new WeakMap<object, Map<string, number>>()
   const lastTurns = new Map<string, NonNullable<Told['lastTurn']>>()
@@ -1135,7 +1113,6 @@ export function routeSessions({
   }
 
   const changed = ({ session, part }: SessionsChange) => {
-    if (part === 'tasks') openTasks = undefined
     if (part === 'status') onTurn(session, 'status', registrationOf(session)?.told.status !== 'ready')
     const life = counts.get(session) ?? { epoch: lifeEpoch(), count: 0 }
     const count = life.count + 1
@@ -1510,9 +1487,6 @@ export function routeSessions({
   const endAtQuestion = async (session: SessionId, end: SessionEnd, context: SessionContext) => {
     note(`end of session ${session}, which stands at a question, asked by ${await askedBy(context)}`)
     await askHeld(session)
-    await inOrder(session, async () => {
-      for (const mail of await computer.queued(session)) if (mail.via.length > 0) await notStarted({ ...mail, tries: Math.max(mail.tries ?? 0, 1) }, 'ended at a question')
-    })
     if (await computer.stop(session, end)) forgetAll(session)
     return { ends: 'now' }
   }
@@ -1721,10 +1695,10 @@ export function routeSessions({
     return out
   }
   const viewOf = async (data: SessionData, countsTasks = false): Promise<SessionData> => {
-    const [own, parents, rows] = await Promise.all([device(), countsTasks ? waitingParents(data.id) : new Set<string>(), keptRows(data.id)])
+    const [own, isWaiting, rows] = await Promise.all([device(), countsTasks && waitsForTask(data.id), keptRows(data.id)])
     const queued = new Set(await computer.queuedSessions())
     const view = await withTask(restoreOf(withStatus(withInstance(withAgent(data, own.id), own.id), registrationOf(data.id)), rows, queued), await claimedTasks())
-    return parents.has(data.id) && view.process !== undefined ? { ...view, process: { ...view.process, hasBackgroundWork: true } } : view
+    return isWaiting && view.process !== undefined ? { ...view, process: { ...view.process, hasBackgroundWork: true } } : view
   }
 
   const acknowledge = async (child: SessionId, reader: string) => {
@@ -1806,12 +1780,16 @@ export function routeSessions({
     }
   }
 
-  const refuseMail = async (mail: Mail, failure: string) => {
+  const failMail = async (mail: Mail, failure: string) => {
     handedOver(mail.id)
     await computer.failed(mail.id, failure)
     heardMail({ ...mail, failure })
     report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
     changed({ session: mail.session, part: 'mail' })
+  }
+
+  const refuseMail = async (mail: Mail, failure: string) => {
+    await failMail(mail, failure)
     const returnPath = mail.sender ?? mail.from
     if (returnPath === undefined) return
     await computer.queue({ session: returnPath, type: Note, text: `Mail ${mail.id} to session ${mail.to} was refused: ${failure}`, asUser: false, sentAt: new Date(now()).toISOString() })
@@ -2517,6 +2495,24 @@ export function routeSessions({
       await holdFor(mail, session, running.pid)
     }
     taker?.(texts.join('\n'))
+    onHandedToHook(session)
+  }
+
+  const leftAtEnd = async (session: SessionId, mail: Mail): Promise<boolean> => {
+    const end = (await computer.keptSessions(session))[0]?.end
+    if (end?.reason !== 'end' || Date.parse(mail.sentAt) >= Date.parse(end.at)) return false
+    if (mail.via.length > 0 && !mail.via.includes(session)) {
+      await notStarted({ ...mail, tries: Math.max(mail.tries ?? 0, 1) }, 'was ended')
+      return true
+    }
+    if (end.by === undefined || mail.post !== undefined || isPersons(mail)) return false
+    const why = 'the session was ended before it took this message'
+    const returnPath = mail.sender ?? mail.from
+    const senderEnd = returnPath === undefined ? undefined : (await computer.keptSessions(returnPath))[0]?.end
+    const isNoted = mail.task === undefined && mail.caller !== serveCaller && !(senderEnd?.reason === 'end' && senderEnd.by !== undefined)
+    if (isNoted) await refuseMail(mail, why)
+    else await failMail(mail, why)
+    return true
   }
 
   const deliver = (session: SessionId) =>
@@ -2552,6 +2548,7 @@ export function routeSessions({
         const registration = registrationOf(session)
         if (isDraining(registration)) break
         const route: Unheld | { readonly to: 'registration'; readonly registration: Registration } = registration === undefined ? (unheld ??= await unheldRoute(session)) : { to: 'registration', registration }
+        if ((route.to === 'wake' || route.to === 'nowhere') && (await leftAtEnd(session, mail))) continue
         if (route.to === 'nowhere') {
           if (mail.via.length === 0 || now() - Date.parse(mail.sentAt) <= longestMs) break
           await notStarted({ ...mail, tries: 1 })
@@ -2765,7 +2762,7 @@ export function routeSessions({
     changed({ session, part: 'running' })
     await didNotStart(session)
     if (startedBy === undefined) report(new Error(text))
-    else await send(startedBy, { type: Note, text, from: { session, title: '' } }, {})
+    else await send(startedBy, { type: Note, text, from: { session, title: '' } }, { caller: serveCaller })
   }
 
   const send = async (session: SessionId, input: unknown, context: SessionContext): Promise<SendReceipt & { readonly isHeld: boolean }> => {
@@ -2798,7 +2795,7 @@ export function routeSessions({
       const data = await viewOf(listed)
       const reached: WaitCondition = data.isRunning ? (data.process?.status ?? 'starting') : 'ended'
       if (!each.condition.includes(reached) || !notifying.delete(each)) continue
-      await send(each.caller, { type: Note, text: `Session ${session} reached ${reached}.`, from: { session, title: data.title } }, {})
+      await send(each.caller, { type: Note, text: `Session ${session} reached ${reached}.`, from: { session, title: data.title } }, { caller: serveCaller })
     }
   }
 
@@ -2825,23 +2822,14 @@ export function routeSessions({
     return task.wakeDeliveredAt === undefined || answeredAt === undefined || Date.parse(task.wakeDeliveredAt) > Date.parse(answeredAt)
   }
 
-  const readOpenTasks = () => {
-    const reading = Promise.all([computer.tasks({ isOpen: true }), computer.tasks({ isOwed: true })]).then(([open, owed]) => ({ open, owed }))
-    openTasks = reading
-    reading.catch(() => {
-      if (openTasks === reading) openTasks = undefined
-    })
-    return reading
-  }
-  const waitingParents = async (of?: SessionId): Promise<ReadonlySet<string>> => {
-    const { open: kept, owed } = await (openTasks ?? readOpenTasks())
-    const own = kept.filter((task) => of === undefined || task.parent === of)
+  const waitsForTask = async (parent: SessionId): Promise<boolean> => {
+    const [own, owed] = await Promise.all([computer.tasks({ isOpen: true, of: parent }), computer.tasks({ isOwed: true, of: parent })])
+    if (owed.some(owesWake)) return true
     const unregistered = own.filter((task) => registrationOf(task.child) === undefined)
     const here = unregistered.length === 0 ? undefined : (await device()).id
     const unheld = unregistered.filter((task) => task.device === undefined || task.device === here)
     const unheldRuns = new Set(await Promise.all(unheld.map(async (task) => ((await computer.status(task.child, toldAt())).process === undefined ? undefined : task))))
-    const open = own.filter((task) => !unheld.includes(task) || unheldRuns.has(task))
-    return new Set([...open, ...owed.filter(owesWake)].map((task) => task.parent).filter((parent) => of === undefined || parent === of))
+    return own.some((task) => !unheld.includes(task) || unheldRuns.has(task))
   }
 
   const processOf = async (session: SessionId) => withStatus({ id: session, ...(await computer.status(session, toldAt())) }, registrationOf(session)).process
@@ -4304,13 +4292,15 @@ export function routeProviders({
 
 export type ProviderList = { readonly mods: readonly string[]; readonly programs: readonly ProviderIdentity[]; readonly device?: Pick<Device, 'id' | 'name'> }
 
-export type ProvidedListen = Omit<Listening, 'id' | 'args' | 'after' | 'provider'> & ProviderIdentity & { readonly id: string }
+export type ProvidedListen = Omit<Listening, 'id' | 'args' | 'after' | 'provider'> & ProviderIdentity & { readonly id: string; readonly load?: string }
 
 export type ProvidedHeard = { readonly id: string; readonly payload: unknown; readonly replyTo?: string }
 
 export type ProvidedAskOptions = { readonly first?: boolean }
 
-export type ProvidedTell = { readonly interface: string; readonly event: string; readonly payload: unknown; readonly first?: boolean }
+export type ProvidedEvent = { readonly interface: string; readonly event: string }
+
+export type ProvidedTell = ProvidedEvent & { readonly payload: unknown; readonly first?: boolean; readonly takesUnheard?: true }
 
 type Asked = Pick<Listening, 'event' | 'timeoutMs' | 'onFailure'> & { readonly listener?: string; ask(signal: AbortSignal): Promise<unknown> }
 
@@ -4351,6 +4341,7 @@ type SessionCodeListeners = {
   listen(caller: string, listening: ProvidedListen): null
   unlisten(caller: string, id: string): null
   tell(provider: string, told: ProvidedTell): null
+  hears(provider: string, asked: ProvidedEvent): boolean
   ask(provider: string, asked: ProvidedTell): Promise<unknown[]>
 }
 
@@ -4371,6 +4362,7 @@ function sessionCodeListeners(hear: (caller: string, heard: ProvidedHeard, signa
       for (const { caller, listening } of heldFor(provider, told, 'on')) void hear(caller, { id: listening.id, payload: told.payload }, unaborted).catch(report)
       return null
     },
+    hears: (provider, { interface: named, event }) => [...held.values()].some(({ listening }) => listening.mod === provider && listening.interface === named && listening.event === event && listening.kind === 'before'),
     ask: (provider, asked) => askInTurn(heldFor(provider, asked, 'before').map(({ caller, listening }) => ({ ...listening, listener: caller, ask: (signal: AbortSignal) => hear(caller, { id: listening.id, payload: asked.payload }, signal) })), after, report, asked.first === true),
   }
 }
@@ -4417,6 +4409,9 @@ export function createProviders({ name, call, changed, after, report, held, sess
     const given = (await revived(args, sessionOf)) as readonly unknown[]
     return passable(`${named}.${method}`, marshalled((await held(`its ${named} provider's ${method}`, () => runs(...given))) ?? null), '')
   }
+  const unheard = new Set<string>()
+  const listenedSince = new Map<string, number>()
+  const load = globalThis.crypto.randomUUID()
   const replyingTo = new Map<string, AbortController>()
   const replying = async (replyTo: string, run: (signal: AbortSignal) => Promise<unknown>) => {
     const cancel = new AbortController()
@@ -4434,6 +4429,13 @@ export function createProviders({ name, call, changed, after, report, held, sess
       if (asked.replyTo === undefined || caller !== cmodPluginName) return run(signal)
       void replying(asked.replyTo, run)
       return Promise.resolve({ isReplying: true })
+    }
+    if (method === interfaceMethods.listened && caller === cmodPluginName) {
+      const { interface: named, event } = asked as unknown as ProvidedEvent
+      const key = `${named}\n${event}`
+      listenedSince.set(key, (listenedSince.get(key) ?? 0) + 1)
+      unheard.delete(key)
+      return Promise.resolve(null)
     }
     if (method === interfaceMethods.heard && caller === cmodPluginName) return answering(async (within) => (await held(`a listener of ${asked.id.split('#')[0] ?? ''}`, () => heard.get(asked.id)?.(asked.payload as never, within))) ?? null)
     return method === interfaceMethods.provided && asked.program === undefined ? answering(() => run(asked)) : undefined
@@ -4453,7 +4455,7 @@ export function createProviders({ name, call, changed, after, report, held, sess
       (kind, event, matcher, listener, options) => {
         const id = `${named}#${(nextListener += 1)}`
         heard.set(id, listener)
-        const ready = toCmod(interfaceMethods.listen, { id, interface: named, kind, event, ...identity, ...(matcher === undefined ? {} : { matcher: sentMatcher(matcher) }), ...options } satisfies ProvidedListen).then(
+        const ready = toCmod(interfaceMethods.listen, { id, interface: named, kind, event, ...identity, load, ...(matcher === undefined ? {} : { matcher: sentMatcher(matcher) }), ...options } satisfies ProvidedListen).then(
           () => undefined,
           (error: unknown) => {
             heard.delete(id)
@@ -4476,7 +4478,7 @@ export function createProviders({ name, call, changed, after, report, held, sess
     provided: () => [...provided.keys()],
     async started(error) {
       await Promise.allSettled([...listening.values()].flatMap((pending) => [...pending]))
-      await toCmod(interfaceMethods.started, error === undefined ? {} : { error }).catch((failure: unknown) => {
+      await toCmod(interfaceMethods.started, { load, ...(error === undefined ? {} : { error }) }).catch((failure: unknown) => {
         if (!isNoMethod(cmodPluginName, interfaceMethods.started, failure)) report(failure)
       })
     },
@@ -4485,13 +4487,21 @@ export function createProviders({ name, call, changed, after, report, held, sess
       checkInterfaceName(named)
       provided.set(named, methods)
       const ready = Promise.resolve(changed())
-      const send = (method: string, event: string, payload: unknown, options?: ProvidedAskOptions) => toCmod(method, { interface: named, event, payload, ...(options?.first === true ? { first: true } : {}) } satisfies ProvidedTell)
+      const send = (method: string, event: string, payload: unknown, options?: ProvidedAskOptions & { readonly takesUnheard?: true }) => toCmod(method, { interface: named, event, payload, ...(options?.first === true ? { first: true } : {}), ...(options?.takesUnheard === true ? { takesUnheard: true } : {}) } satisfies ProvidedTell)
       return {
         remove() {
           if (provided.get(named) === methods && provided.delete(named)) void changed()
         },
         tell: (event, payload) => void send(interfaceMethods.tell, event, payload).catch(report),
-        ask: (event, payload, options) => send(interfaceMethods.ask, event, payload, options) as Promise<unknown[]>,
+        async ask(event, payload, options) {
+          const key = `${named}\n${event}`
+          if (unheard.has(key)) return []
+          const since = listenedSince.get(key)
+          const answered = await send(interfaceMethods.ask, event, payload, { ...options, takesUnheard: true })
+          if (!isObject(answered) || answered['isUnheard'] !== true) return answered as unknown[]
+          if (listenedSince.get(key) === since) unheard.add(key)
+          return []
+        },
         ready,
       }
     },
@@ -4508,6 +4518,7 @@ export type KeptListen = { readonly caller: string; readonly listen: ProvidedLis
 
 export type ServedProviders = {
   listened(): readonly KeptListen[]
+  restore(caller: string, listening: ProvidedListen): Promise<unknown> | undefined
   providersChanged(name: string): Promise<void>
   forget(caller: string): void
   answer(method: string, input: unknown, caller: string | undefined): Promise<unknown> | undefined
@@ -4523,6 +4534,7 @@ export function serveProviders({
   listeners,
   provider,
   tell,
+  listened = async () => null,
   sessionCode,
   device,
   session,
@@ -4535,6 +4547,7 @@ export function serveProviders({
   readonly listeners: InterfaceListeners
   readonly provider?: ProviderIdentity
   readonly tell: (caller: string, heard: ProvidedHeard, signal: AbortSignal) => Promise<unknown>
+  readonly listened?: (mod: string, event: ProvidedEvent) => Promise<unknown>
   readonly sessionCode: (name: string) => readonly string[]
   readonly device?: () => Promise<Pick<Device, 'id' | 'name'>>
   readonly session?: () => string | undefined
@@ -4569,17 +4582,32 @@ export function serveProviders({
   }
   const sessionListeners = sessionCodeListeners(tell, after, report)
   const kept = new Map<string, KeptListen>()
+  const tellListened = ({ mod, interface: named, event }: ProvidedListen) =>
+    listened(mod, { interface: named, event }).then(
+      () => null,
+      (error: unknown) => {
+        if (!isNotInstalled(mod, error) && !isNoMethod(mod, interfaceMethods.listened, error)) reported(error)
+        return null
+      },
+    )
   const listenFor = (caller: string | undefined, listening: ProvidedListen) => {
     const answer = listening.program === undefined ? sessionListeners.listen(String(caller), listening) : listen(caller, listening)
     kept.set(`${caller}\n${listening.id}`, { caller: String(caller), listen: listening })
     changed()
-    return answer
+    return listening.program === undefined && listening.kind === 'before' ? tellListened(listening) : answer
   }
   const stopListening = (caller: string | undefined, id: string) => {
     sessionListeners.unlisten(String(caller), id)
     unlisten(caller, id)
     if (kept.delete(`${caller}\n${id}`)) changed()
     return null
+  }
+  // A listener is the code of one load of its mod, as VS Code drops what an extension host registered when that host ends.
+  const loads = new Map<string, string>()
+  const loaded = (caller: string | undefined, load: unknown) => {
+    if (typeof load !== 'string' || loads.get(String(caller)) === load) return
+    loads.set(String(caller), load)
+    for (const each of kept.values()) if (each.caller === caller && each.listen.load !== load) stopListening(caller, each.listen.id)
   }
   const ask = (name: string, event: string, payload: unknown, options?: ProvidedAskOptions) => askListeners(server, name, event, payload, after, report, options?.first === true)
   const listed = async (named: string): Promise<ProviderList> => {
@@ -4606,11 +4634,22 @@ export function serveProviders({
       const asked = isObject(input) ? input : {}
       if (method === interfaceMethods.providers) return listed(String(asked['name']))
       if (method === interfaceMethods.provider) return waitForProvider(asked)
-      if (method === interfaceMethods.listen) return new Promise((resolve) => resolve(listenFor(caller, input as ProvidedListen)))
-      if (method === interfaceMethods.started) return listeners.started(serve, String(caller), typeof asked['error'] === 'string' ? asked['error'] : undefined).then(() => null)
+      if (method === interfaceMethods.listen) {
+        return new Promise((resolve) => {
+          loaded(caller, asked['load'])
+          resolve(listenFor(caller, input as ProvidedListen))
+        })
+      }
+      if (method === interfaceMethods.started) {
+        loaded(caller, asked['load'])
+        return listeners.started(serve, String(caller), typeof asked['error'] === 'string' ? asked['error'] : undefined).then(() => null)
+      }
       if (method === interfaceMethods.unlisten) return Promise.resolve(stopListening(caller, String(asked['id'])))
       if (method === interfaceMethods.tell) return Promise.resolve(sessionListeners.tell(String(caller), input as ProvidedTell))
-      if (method === interfaceMethods.ask) return sessionListeners.ask(String(caller), input as ProvidedTell)
+      if (method === interfaceMethods.ask) {
+        const told = input as ProvidedTell
+        return told.takesUnheard === true && !sessionListeners.hears(String(caller), told) ? Promise.resolve({ isUnheard: true }) : sessionListeners.ask(String(caller), told)
+      }
       const call = asked as Partial<ProvidedCall>
       if (method !== interfaceMethods.provided || call.program === undefined || call.mod === undefined) return undefined
       if (call.interface === programsInterface && call.method !== 'changed' && caller !== undefined && caller !== cmodPluginName && Array.isArray(call.args) && call.args[0] !== caller) return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} reaches only its own programs, so it cannot reach ${String(call.args[0])}'s.`))
@@ -4637,6 +4676,11 @@ export function serveProviders({
     tell: (name, event, payload) => server.emit(name, event, payload),
     ask,
     listened: () => [...kept.values()],
+    restore(caller, listening) {
+      const newest = loads.get(caller)
+      if (newest !== undefined && newest !== listening.load) return undefined
+      return new Promise((resolve) => resolve(listenFor(caller, listening)))
+    },
     async providersChanged(name) {
       if (device === undefined) return
       const here = await device()
