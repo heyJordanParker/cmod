@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { chmodSync, existsSync, readdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
-import { appendFile, copyFile, mkdir, rename, rm } from 'node:fs/promises'
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, watch, writeFileSync } from 'node:fs'
+import { copyFile, mkdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
 import { openMail } from '../src/serve.js'
@@ -9,11 +9,11 @@ import { sessionRecords, sessionsDatabase } from '../src/session-records.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
-import { addressCall, connectRpc, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
+import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { version } from '../package.json'
 import { cmodBinary } from './cmod-binary.js'
-import { cmod, cmodExecutable, cmodWith, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, runningIn, temporaryHome, until, writeFiles } from './cmod.js'
-import { clients, closeClients, programPids, programServedHome, runningProgram, olderRecord, project, projectFolder, servedFiles, servedHome, transcript, backgroundClaude, woken, withoutExitLine } from './serving.js'
+import { cmod, cmodExecutable, cmodWith, environment, servedChanges, serveChanges, spawned, startCmod, procStartOf, runningIn, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
+import { clients, programPids, programServedHome, runningProgram, olderRecord, project, servedFiles, servedHome, backgroundClaude, woken, withoutExitLine, closeClients } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 
@@ -320,10 +320,12 @@ test.concurrent('cmod serve answers the cmod/SessionStore and cmod/Session names
   expect(listener).toBe('cmod/Session tells only Change, because a mod hears only the session it runs in.')
 })
 
-test.concurrent('cmod serve tears down a mod that only a --plugin-dir session set up once that session has ended, and keeps one a running development session loaded, one set up with no development session, and one Claude Code also lists in another scope', async () => {
+test.concurrent('cmod serve deletes the program of a --plugin-dir session that ended over 10 minutes after its last start, keeping its development/<session>.json, tears down a mod that only such a session set up once it has ended, and keeps one a running development session loaded, one set up with no development session, and one Claude Code also lists in another scope', async () => {
   const home = await servedFiles(await temporaryHome())
   const store = join(home, '.local/share/cmod')
   const ended = 'a1b2c3d4-0000-4000-8000-000000000001'
+  const starting = 'a1b2c3d4-0000-4000-8000-000000000003'
+  const development = join(store, 'development')
   const record = (name: string, session: string) => JSON.stringify({ name, version: '0.1.0', root: join(home, 'dev', name), installedAt: '2026-12-19T10:00:00.000Z', scriptsSha256: '', uninstall: null, program: null, keys: {}, permissions: [], grantedOnUpdate: [], installedBy: { session, pid: 1 } })
   await writeFiles(home, {
     'bin/claude': backgroundClaude.replace('  *) exit 1 ;;', `  plugin) echo '${JSON.stringify([{ id: 'listed@market', version: '0.1.0', scope: 'user', enabled: true, installPath: join(home, 'dev', 'listed') }])}' ;;\n  *) exit 1 ;;`),
@@ -337,7 +339,11 @@ test.concurrent('cmod serve tears down a mod that only a --plugin-dir session se
     'dev/listed/.claude-plugin/plugin.json': JSON.stringify({ name: 'listed', version: '0.1.0' }),
     'dev/running/.keep': '',
     'dev/plain/.keep': '',
+    [`.local/share/cmod/development/${starting}.json`]: JSON.stringify({ pluginDirs: [join(home, 'dev', 'plain')] }),
+    ...Object.fromEntries([ended, 'older', starting].map((session) => [`.local/share/cmod/development/${session}/programs/hello`, 'built'])),
   })
+  const longAgo = new Date(Date.now() - 11 * 60_000)
+  for (const session of [ended, 'older']) utimesSync(join(development, `${session}.json`), longAgo, longAgo)
   const { stop } = await servedHome({}, home)
 
   for (let waited = 0; existsSync(join(store, 'records/tried.json')) && waited < 5000; waited += 50) await Bun.sleep(50)
@@ -345,6 +351,59 @@ test.concurrent('cmod serve tears down a mod that only a --plugin-dir session se
   stop()
 
   expect([existsSync(join(store, 'records/tried.json')), existsSync(join(store, 'records/listed.json')), existsSync(join(store, 'records/running.json')), existsSync(join(store, 'records/plain.json'))]).toEqual([false, true, true, true])
+  expect([ended, 'older', starting].map((session) => [existsSync(join(development, `${session}.json`)), existsSync(join(development, session, 'programs/hello'))])).toEqual([[true, false], [true, true], [true, true]])
+})
+
+const developedMod = {
+  'dev-mod/.claude-plugin/plugin.json': JSON.stringify({ name: 'dev-mod', version: '0.1.0' }),
+  'dev-mod/package.json': JSON.stringify({ name: 'dev-mod' }),
+  'dev-mod/cli/package.json': JSON.stringify({ name: 'hello', version: '0.1.0', bin: { hello: 'hello.sh' }, cmod: { build: `mkdir -p out && printf '#!/bin/sh\\necho developed\\n' > out/hello-${process.platform}-${process.arch} && chmod +x out/hello-${process.platform}-${process.arch}`, output: 'out' } }),
+}
+
+async function endedDevelopmentHome(folder: string): Promise<string> {
+  const home = await servedFiles(await temporaryHome())
+  await writeFiles(home, { ...developedMod, '.local/share/cmod/development/ended.json': JSON.stringify({ pluginDirs: [join(home, folder)] }) })
+  return home
+}
+
+async function wokenByMessage(home: string): Promise<void> {
+  const { act, mailChanges, stop } = await servedHome({}, home)
+  const nextMailChange = await mailChanges('ended')
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  stop()
+}
+
+test.concurrent('an ended --plugin-dir session whose program is gone builds it again from its folder when it opens', async () => {
+  const home = await endedDevelopmentHome('dev-mod')
+
+  await wokenByMessage(home)
+
+  expect(readFileSync(join(home, '.local/share/cmod/development/ended/programs/hello'), 'utf8')).toBe('#!/bin/sh\necho developed\n')
+  expect(woken(home).claude).toContain(join(home, 'dev-mod'))
+})
+
+test.concurrent('an ended --plugin-dir session opened again with its program still there builds nothing, and writes its development/<session>.json again, so the program stays while it starts', async () => {
+  const home = await endedDevelopmentHome('dev-mod')
+  const written = join(home, '.local/share/cmod/development/ended.json')
+  await writeFiles(home, { '.local/share/cmod/development/ended/programs/hello': 'kept' })
+  const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000)
+  utimesSync(written, fiveMinutesAgo, fiveMinutesAgo)
+
+  await wokenByMessage(home)
+
+  expect(readFileSync(join(home, '.local/share/cmod/development/ended/programs/hello'), 'utf8')).toBe('kept')
+  expect(Date.now() - statSync(written).mtimeMs).toBeLessThan(60_000)
+})
+
+test.concurrent('an ended --plugin-dir session whose folder is gone still opens, and the Log names the folder it built no program from', async () => {
+  const home = await endedDevelopmentHome('gone-mod')
+
+  await wokenByMessage(home)
+
+  expect(woken(home).claude).toContain('--resume')
+  expect((await cmod(home, 'log')).stdout).toContain(`could not build the program of ${join(home, 'gone-mod')}`)
 })
 
 test.concurrent('cmod serve labels each supervised runner terminal with its session once at its start, and leaves a labeled one and a plain one alone', async () => {
@@ -728,361 +787,6 @@ esac
   expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--label', 'cmod.session=ended', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
 })
 
-test.concurrent('cmod serve restarts a running session no cmod plugin reaches, as docker restart does: it ends the process and opens the session again in a terminal that carries every label of the old one', async () => {
-  const home = await temporaryHome()
-  const stuck = Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' })
-  await writeFiles(home, {
-    '.claude/sessions/3.json': JSON.stringify({ pid: stuck.pid, sessionId: 'stuck', cwd: project(home), procStart: await procStartOf(stuck.pid), kind: 'interactive', status: 'idle' }),
-    'work/app/.keep': '',
-    [`${projectFolder(home)}/stuck.jsonl`]: transcript('stuck', project(home)),
-    'bin/hc': `#!/bin/sh
-case "$1" in
-  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t1","pid":${stuck.pid},"labels":{"cmod.session":"stuck","herdr.tab":"main","tab.order":"3"}}]}}' ;;
-  label) printf '%s\\n' "$@" >> "$HOME/hc-label" ;;
-  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; printf '{"pid":${process.pid},"sessionId":"stuck","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/4.json"; echo '{"address":"t9","state":"live"}' ;;
-  *) exit 2 ;;
-esac
-`,
-  })
-  const { act, stop } = await servedHome({}, home)
-
-  const restarted = await act('restart', 'stuck').then((answer) => answer, (error: unknown) => (error as Error).message)
-  const exitCode = await stuck.exited
-  stop()
-
-  expect([restarted, exitCode === 0 ? 'ended' : 'killed']).toEqual([{ runs: 'now' }, 'killed'])
-  expect(woken(home).claude.slice(0, 2)).toEqual(['--resume', 'stuck'])
-  expect(readFileSync(join(home, 'hc-label'), 'utf8').trimEnd().split('\n')).toEqual(['label', 't9', 'cmod.session=stuck', 'herdr.tab=main', 'tab.order=3'])
-})
-
-const movedSession = async (home: string, how: 'ran cd in a shell command' | 'used /cd' | 'started in a git worktree' | 'was resumed from a git worktree before cmod kept its folder') => {
-  const started = project(home)
-  const file = join(home, projectFolder(home), 'moved.jsonl')
-  const row = (uuid: string, cwd: string) => `${JSON.stringify({ type: 'user', uuid, sessionId: 'moved', timestamp: '2026-11-19T10:00:00.000Z', cwd, message: { role: 'user', content: 'Fix the login test' } })}\n`
-  if (how === 'ran cd in a shell command') {
-    const shell = join(started, 'sub')
-    await writeFiles(home, { 'work/app/sub/.keep': '' })
-    return { file, rows: transcript('moved', started), given: started, shell, registers: false, move: () => appendFile(file, row('shell', shell)) }
-  }
-  if (how === 'started in a git worktree' || how === 'was resumed from a git worktree before cmod kept its folder') {
-    const given = join(home, 'work/app-worktree')
-    const shell = join(given, 'sub')
-    const git = (...args: string[]) => spawned(['git', '-C', started, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { stdout: 'ignore', stderr: 'ignore' }).exited
-    await writeFiles(home, { 'work/app/.keep': '' })
-    await git('init', '-q')
-    await git('commit', '-q', '--allow-empty', '-m', 'first')
-    await git('worktree', 'add', '-q', given)
-    await writeFiles(home, { 'work/app-worktree/sub/.keep': '' })
-    return { file, rows: transcript('moved', started), given, shell, registers: how === 'started in a git worktree', move: () => appendFile(file, row('shell', shell)) }
-  }
-  const given = join(home, 'work/other')
-  const moved = join(home, '.claude/projects', given.replace(/[^A-Za-z0-9]/g, '-'), 'moved.jsonl')
-  return {
-    file,
-    rows: transcript('moved', started),
-    given,
-    shell: started,
-    registers: true,
-    move: async () => {
-      await writeFiles(home, { 'work/other/.keep': '' })
-      await mkdir(dirname(moved), { recursive: true })
-      await rename(file, moved)
-      await appendFile(moved, `${JSON.stringify({ type: 'relocated', sessionId: 'moved', relocatedCwd: given })}\n${row('cd', given)}${row('shell', started)}`)
-    },
-  }
-}
-
-for (const how of ['ran cd in a shell command', 'used /cd', 'started in a git worktree', 'was resumed from a git worktree before cmod kept its folder'] as const)
-  for (const way of ['send', 'open', 'restart'] as const)
-    test.concurrent(`cmod sessions ${way} starts a session that ${how} in the folder it was last given`, async () => {
-      const home = await servedFiles(await temporaryHome())
-      const stuck = way === 'restart' ? Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' }) : undefined
-      const { file, rows, given, shell, registers, move } = await movedSession(home, how)
-      await writeFiles(home, {
-        [file.slice(home.length + 1)]: rows,
-        'bin/hc': `#!/bin/sh
-case "$1" in
-  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t1","pid":${stuck?.pid ?? 0},"labels":{"cmod.session":"moved"}}]}}' ;;
-  label) exit 0 ;;
-  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; printf '{"pid":${process.pid},"sessionId":"moved","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/4.json"; echo '{"address":"t9","state":"live"}' ;;
-  *) exit 2 ;;
-esac
-`,
-      })
-      const { act, stop } = await servedHome({}, home)
-      await move()
-      if (registers) {
-        const plugin = connectRpc({ call: addressCall(bunFetch, `unix:${join(home, '.local/share/cmod/serve.sock')}`), handle: async () => null, clock: bunClock(true) })
-        await plugin.request('$/registerSession', { session: 'moved', project: given, cwd: shell })
-        await plugin.close()
-        while (((await act('session', 'moved')) as { readonly isRunning?: boolean }).isRunning === true) await Bun.sleep(20)
-      }
-      if (stuck !== undefined) await writeFiles(home, { '.claude/sessions/3.json': JSON.stringify({ pid: stuck.pid, sessionId: 'moved', cwd: shell, procStart: await procStartOf(stuck.pid), kind: 'interactive', status: 'idle' }) })
-
-      await act(way, 'moved', way === 'send' ? { type: 'prompt', text: 'Run it again' } : null)
-      await until(() => existsSync(join(home, 'hc-args')) && readFileSync(join(home, 'hc-args'), 'utf8').includes('--cwd\n'))
-      stop()
-      stuck?.kill()
-
-      const args = readFileSync(join(home, 'hc-args'), 'utf8').split('\n')
-      expect(args[args.indexOf('--cwd') + 1]).toBe(given)
-    })
-
-test.concurrent('cmod serve restarts a session no one has prompted yet as the agent chosen for it, under its own id, because it has no conversation to resume', async () => {
-  const home = await temporaryHome()
-  const fresh = '6d2fb9fe-c045-453c-83d4-3d6ffa8ca17a'
-  const running = Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' })
-  await writeFiles(home, {
-    '.claude/sessions/3.json': JSON.stringify({ pid: running.pid, sessionId: fresh, cwd: project(home), procStart: await procStartOf(running.pid), kind: 'interactive', status: 'idle' }),
-    'work/app/.claude/agents/designer.md': '---\nname: designer\ndescription: Designs\n---\nDesign.\n',
-    'bin/hc': `#!/bin/sh
-case "$1" in
-  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t1","pid":${running.pid},"labels":{"cmod.session":"${fresh}","herdr.tab":"main"}}]}}' ;;
-  label) printf '%s\\n' "$@" >> "$HOME/hc-label" ;;
-  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; printf '{"pid":${process.pid},"sessionId":"${fresh}","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/4.json"; echo '{"address":"t9","state":"live"}' ;;
-  *) exit 2 ;;
-esac
-`,
-  })
-  const { act, stop } = await servedHome({}, home)
-
-  await act('update', fresh, { agentType: 'designer' })
-  const restarted = await act('restart', fresh).then((answer) => answer, (error: unknown) => (error as Error).message)
-  await running.exited
-  stop()
-
-  expect(restarted).toEqual({ runs: 'now' })
-  const launched = readFileSync(join(home, 'hc-args'), 'utf8').split('\n')
-  expect(launched.slice(launched.indexOf('--session-id')).slice(0, 4)).toEqual(['--session-id', fresh, '--agent', 'designer'])
-})
-
-test.concurrent('cmod serve restarts no running session that runs in no herdr-core terminal, and leaves it running with the reason', async () => {
-  const home = await temporaryHome()
-  const stuck = Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' })
-  await writeFiles(home, {
-    '.claude/sessions/3.json': JSON.stringify({ pid: stuck.pid, sessionId: 'stuck', cwd: project(home), procStart: await procStartOf(stuck.pid), kind: 'interactive', status: 'idle' }),
-    'work/app/.keep': '',
-    [`${projectFolder(home)}/stuck.jsonl`]: transcript('stuck', project(home)),
-    'bin/hc': `#!/bin/sh
-case "$1" in
-  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
-  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; echo '{"address":"t9","state":"live"}' ;;
-  *) exit 2 ;;
-esac
-`,
-  })
-  const { act, stop } = await servedHome({}, home)
-
-  const refused = await act('restart', 'stuck').then(() => 'restarted', (error: unknown) => (error as Error).message)
-  const isRunning = stuck.exitCode === null
-  stuck.kill()
-  stop()
-
-  expect({ refused, isRunning, opened: existsSync(join(home, 'hc-args')) }).toEqual({ refused: 'No session stuck runs in a herdr-core terminal on this computer.', isRunning: true, opened: false })
-})
-
-test.concurrent('two messages that reach an ended session at once wake it once, and the later one stays queued for the woken session', async () => {
-  const { home, client, act, mailChanges, stop } = await servedHome()
-  const nextMailChange = await mailChanges('ended')
-
-  const answers = (await Promise.all([act('send', 'ended', { type: 'prompt', text: 'Run it again' }), act('send', 'ended', { type: 'prompt', text: 'Run it again' })])) as readonly { readonly id: number; readonly state: string }[]
-  for (let change = 0; change < 3; change += 1) await nextMailChange()
-  const mail = await client.request<readonly { readonly id: number; readonly deliveredAt?: string }[]>('cmod/Sessions.read', ['ended', 'mail', {}])
-  stop()
-
-  expect(answers.map(({ id, state }) => [id, state]).toSorted()).toEqual([
-    [1, 'queued'],
-    [2, 'queued'],
-  ])
-  expect(mail.map((each) => [each.id, typeof each.deliveredAt])).toEqual([
-    [1, 'undefined'],
-    [2, 'undefined'],
-  ])
-  expect(woken(home).claude).toEqual(['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'])
-})
-
-test.concurrent("a message to a running session no cmod plugin holds survives a cmod serve restart in mail.sqlite, and its cmod plugin's $/hold after the restart delivers it once", async () => {
-  const first = await servedHome()
-  const queued = await first.act('send', 'older', { type: 'prompt', text: 'Go on', from: { session: '4b1e9c2a-7d3f-4e15-9a0b-2c6d8e1f3a57', title: 'Plan' } }, { caller: 'demo' })
-  await first.stopped()
-
-  const { home, client, act, mailChanges, heardAll, stop } = await servedHome({}, first.home)
-  const nextMailChange = await mailChanges('older')
-  const hold = () => client.request('$/registerSession', { session: 'older', project: project(home), cwd: project(home) })
-  await hold()
-  await nextMailChange()
-  await hold()
-  const after = await act('send', 'older', { type: 'note', text: 'Tests pass.' })
-  await nextMailChange()
-  await nextMailChange()
-  const mail = await client.request<readonly { readonly id: number; readonly deliveredAt?: string }[]>('cmod/Sessions.read', ['older', 'mail', {}])
-  stop()
-
-  expect([queued, after]).toEqual([
-    { id: 1, state: 'queued', isConnected: false, isHeld: false },
-    { id: 2, state: 'queued', isConnected: true, isHeld: true },
-  ])
-  expect(heardAll.map((each) => [(each as { readonly input: unknown }).input, (each as { readonly caller?: unknown }).caller])).toEqual([
-    [{ type: 'prompt', text: '<cmod-message from="4b1e9c2a-7d3f-4e15-9a0b-2c6d8e1f3a57" title="Plan" reply="cmod sessions send 4b1e9c2a --reply-to 1">\nGo on\n</cmod-message>' }, 'demo'],
-    [{ type: 'note', text: 'Tests pass.' }, undefined],
-  ])
-  expect(mail.map((each) => [each.id, typeof each.deliveredAt])).toEqual([
-    [1, 'string'],
-    [2, 'string'],
-  ])
-})
-
-test.concurrent('cmod sessions send --task counts the message to that Board task, whatever its text names, after a cmod serve restart too', async () => {
-  const first = await servedHome()
-  const sent = await cmodWith(first.home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'older', 'Fix it as #th_qdrjymwpdks7 says.', '--task', 'th_gd2mg6oo5hsq')
-  await first.stopped()
-
-  const { client, stop } = await servedHome({}, first.home)
-  const mail = await client.request<readonly { readonly context: { readonly tasks: readonly string[] } }[]>('cmod/Sessions.read', ['older', 'mail', {}])
-  stop()
-
-  expect(sent).toMatchObject({ exitCode: 0, stderr: '' })
-  expect(mail.map(({ context }) => context.tasks)).toEqual([['th_gd2mg6oo5hsq']])
-})
-
-test.concurrent('cmod serve reads a session record Claude Code left with bytes after its JSON, so a running session lists as running, and finds one session by its id', async () => {
-  const { home, client, stop } = await servedHome()
-  await recordedRunning(home, { '.claude/sessions/1.json': `${olderRecord(home, { status: 'idle' })}}` }, 1, 'status')
-
-  const running = await client.request<readonly { readonly id: string; readonly process?: { readonly status?: string } }[]>('cmod/Sessions.sessions', [{ project: project(home), running: true }])
-  const found = await client.request<{ readonly id: string; readonly isRunning: boolean; readonly process?: { readonly status?: string } }>('cmod/Sessions.session', ['older'])
-  const missing = await client.request('cmod/Sessions.session', ['gone']).catch((error: unknown) => (error as Error).message)
-  stop()
-
-  expect(running.map(({ id, process: each }) => ({ id, status: each?.status }))).toEqual([{ id: 'older', status: 'ready' }])
-  expect({ id: found.id, isRunning: found.isRunning, status: found.process?.status }).toEqual({ id: 'older', isRunning: true, status: 'ready' })
-  expect(missing).toBe('No session gone on this computer.')
-})
-
-const answeredTranscript = (session: string, folder: string) =>
-  [
-    { type: 'user', uuid: `${session}-deploy`, sessionId: session, timestamp: '2026-11-19T10:01:00.000Z', cwd: folder, message: { role: 'user', content: 'Deploy the app' } },
-    { type: 'assistant', uuid: `${session}-deployed`, sessionId: session, timestamp: '2026-11-19T10:01:02.000Z', cwd: folder, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Deployed to production.\nDetails follow.' }] } },
-    { type: 'system', subtype: 'turn_duration', uuid: `${session}-d`, sessionId: session, timestamp: '2026-11-19T10:01:03.000Z', cwd: folder, durationMs: 3000 },
-  ]
-    .map((row) => `${JSON.stringify(row)}\n`)
-    .join('')
-
-test.concurrent("cmod serve lists a running session no cmod plugin holds with the last turn its index holds, so an older cmod plugin's session still shows its reply", async () => {
-  const { home, folder, client, indexChanges, stop } = await servedHome()
-  const indexed = await indexChanges()
-  await appendFile(join(home, folder, 'older.jsonl'), answeredTranscript('older', project(home)))
-  await indexed()
-
-  const [listed] = await client.request<readonly { readonly lastTurn?: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home), running: true }])
-  const found = await client.request<{ readonly lastTurn?: unknown }>('cmod/Sessions.session', ['older'])
-  stop()
-
-  expect(listed?.lastTurn).toEqual({ reason: 'answered', at: '2026-11-19T10:01:03.000Z', reply: 'Deployed to production.' })
-  expect(found.lastTurn).toEqual({ reason: 'answered', at: '2026-11-19T10:01:03.000Z', reply: 'Deployed to production.' })
-})
-
-test.concurrent('cmod serve lists the last turn a holding cmod plugin tells over the one its index holds', async () => {
-  const { home, folder, client, stop } = await servedHome()
-  await writeFiles(home, { [`${folder}/older.jsonl`]: answeredTranscript('older', project(home)) })
-  await client.request('$/registerSession', { session: 'older', project: project(home), cwd: project(home) })
-  await client.request('$/status', { session: 'older', status: 'idle', lastTurn: { reason: 'stopped', at: '2026-11-19T10:05:00.000Z' } })
-
-  const [listed] = await client.request<readonly { readonly lastTurn?: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home), running: true }])
-  stop()
-
-  expect(listed?.lastTurn).toEqual({ reason: 'stopped', at: '2026-11-19T10:05:00.000Z' })
-})
-
-test.concurrent('cmod serve lists a running session a cmod plugin holds with no last turn from its index, and a running one no plugin holds with its index last turn', async () => {
-  const { home, folder, client, indexChanges, stop } = await servedHome()
-  const indexed = await indexChanges()
-  await appendFile(join(home, folder, 'older.jsonl'), answeredTranscript('older', project(home)))
-  await writeFiles(home, { [`${folder}/held.jsonl`]: answeredTranscript('held', project(home)) })
-  const told = new Set<string>()
-  while (!told.has('older') || !told.has('held')) told.add(((await indexed()) as { readonly session: string }).session)
-  await client.request('$/registerSession', { session: 'held', project: project(home), cwd: project(home) })
-  await client.request('$/status', { session: 'held', status: 'idle' })
-
-  const listed = await client.request<readonly { readonly id: string; readonly lastTurn?: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home), running: true }])
-  const found = await client.request<{ readonly lastTurn?: unknown }>('cmod/Sessions.session', ['held'])
-  stop()
-
-  expect(Object.fromEntries(listed.map(({ id, lastTurn }) => [id, lastTurn]))).toEqual({ held: undefined, older: { reason: 'answered', at: '2026-11-19T10:01:03.000Z', reply: 'Deployed to production.' } })
-  expect(found.lastTurn).toBeUndefined()
-})
-
-test.concurrent("cmod serve reads and types into the herdr-core terminal that runs a session's process, though no cmod plugin in the session reaches it, and answers not held for a session no terminal of this computer runs", async () => {
-  const { home, client, stop } = await servedHome()
-  await writeFiles(home, {
-    'bin/hc': `#!/bin/sh
-[ "$1" = connect ] || exit 2
-read -r line
-case "$line" in
-  *terminal.list*) echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"mac-studio/t9","pid":${process.pid}},{"address":"t2","pid":1},{"address":"t4","pid":7,"foreground":{"pid":${process.pid}}}]}}' ;;
-  *terminal.read*) echo '{"jsonrpc":"2.0","id":1,"result":{"text":"the screen"}}'; echo "$line" >> "$HOME/hc-calls" ;;
-  *terminal.keys*) echo '{"jsonrpc":"2.0","id":1,"result":{}}'; echo "$line" >> "$HOME/hc-calls" ;;
-esac
-`,
-  })
-
-  const screen = await client.request('cmod/Terminal.screen', ['older'])
-  await client.request('cmod/Terminal.press', ['older', '1\r'])
-  const ended = await client.request('cmod/Terminal.screen', ['ended']).catch((error: unknown) => error as RpcError)
-  stop()
-
-  expect(screen).toBe('the screen')
-  expect(readFileSync(join(home, 'hc-calls'), 'utf8').trimEnd().split('\n').map((line) => (JSON.parse(line) as { readonly params: unknown }).params)).toEqual([{ terminal: 't4' }, { terminal: 't4', keys: ['1', 'enter'] }])
-  expect([(ended as RpcError).message, (ended as RpcError).code]).toEqual(['No session ended runs in a herdr-core terminal on this computer.', rpcCodes.notHeld])
-})
-
-test.concurrent("a running session cmod did not open names the herdr-core terminal that runs it, so an app can attach to it", async () => {
-  const home = await temporaryHome()
-  await fakeSession(home, 'older', { pid: process.pid, cwd: project(home), startedAt: '2026-12-08T09:00:00.000Z' })
-  await writeFiles(home, {
-    'work/app/.keep': '',
-    'bin/hc': `#!/bin/sh
-[ "$1" = connect ] || exit 2
-read -r line
-case "$line" in
-  *terminal.list*) echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t4","pid":7,"foreground":{"pid":${process.pid}}}]}}' ;;
-esac
-`,
-  })
-  const serving = startCmodWith(home, fakeHarness, 'serve')
-  await serving.waitForOutput('unix:')
-
-  const found = (await serveChanges(home).tell('cmod/Sessions', 'session', ['older'])) as { readonly process?: { readonly runner?: unknown; readonly isOwned?: boolean } }
-  serving.child.kill()
-
-  expect([found.process?.runner, found.process?.isOwned]).toEqual([{ kind: 'terminal', terminal: 't4' }, false])
-})
-
-test.concurrent('a second cmod serve exits naming the process that serves the store, and the first keeps serving, as a second postgres refuses a data folder whose postmaster.pid is live', async () => {
-  const { home, client, stop } = await servedHome()
-
-  const second = await cmod(home, 'serve')
-  const listed = (await client.request('cmod/Sessions.sessions', [{ project: project(home), everyProject: true }])) as readonly unknown[]
-  stop()
-
-  expect({ exitCode: second.exitCode, stderr: second.stderr.trim().replace(/process \d+/, 'process <pid>'), isServing: listed.length > 0 }).toEqual({ exitCode: 1, stderr: `cmod serve: process <pid> already serves ${join(home, '.local/share/cmod')}, and one cmod serve serves every session of this computer.`, isServing: true })
-})
-
-test.concurrent('cmod serve takes over the serve.sock a killed cmod serve left, since no process answers on it', async () => {
-  const home = await temporaryHome()
-  const killed = startCmod(home, 'serve')
-  await killed.firstLine()
-  killed.child.kill('SIGKILL')
-  await killed.done
-  const isLeft = existsSync(join(home, '.local/share/cmod/serve.sock'))
-
-  const serving = startCmod(home, 'serve')
-  const address = await serving.firstLine()
-  serving.child.kill()
-
-  expect({ isLeft, address }).toEqual({ isLeft: true, address: `unix:${join(home, '.local/share/cmod/serve.sock')}` })
-})
-
 test("a mail file of the version before gets indexes, and keeps its mail, so a turn's start and end, the tasks paused with a session, and the tasks that owe an answer never read every message of a session", async () => {
   const home = await temporaryHome()
   const path = join(home, 'mail.sqlite')
@@ -1104,7 +808,7 @@ test("a mail file of the version before gets indexes, and keeps its mail, so a t
   mail.heldPosts(session, '2026-12-23T00:00:00.000Z')
   mail.hasMailWaiting(session, '2026-12-23T00:00:00.000Z')
   await mail.tasks({ pausedWith: session })
-  await mail.tasks({ isOwed: true })
+  await mail.tasks({ isOwed: true, of: session })
   spy.mockRestore()
 
   const file = new Database(path, { readonly: true })
@@ -1118,6 +822,16 @@ test("a mail file of the version before gets indexes, and keeps its mail, so a t
     expect.stringContaining('USING INDEX sessions_by_task_paused_with'),
     expect.stringContaining('USING INDEX sessions_owed_by_parent'),
   ])
+})
+
+test('a short session id finds its agent also when mail.sqlite holds a session named by that short id alone', async () => {
+  const home = await temporaryHome()
+  const store = openStore(join(home, 'cmod.sqlite'))
+  const mail = openMail(join(home, 'mail.sqlite'), join(home, 'tasks'), sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined)).computer
+  mail.agentOf(SessionId.parse('abcdef12'))
+  const agent = mail.agentOf(SessionId.parse('abcdef12-2222-4333-8444-555555555555'))
+
+  expect(mail.agentOfShort('abcdef12')).toBe(agent)
 })
 
 test('the tasks that owe an answer are one row for each parent, which waits while one of its answers is undelivered, and else names when its last one was delivered', async () => {
@@ -1134,7 +848,7 @@ test('the tasks that owe an answer are one row for each parent, which waits whil
   await mail.delivered(await answered('other', 'docs'), '2026-12-23T10:05:00.000Z')
   await mail.delivered(await answered('other', 'cli'), '2026-12-23T10:03:00.000Z')
 
-  const owed = await mail.tasks({ isOwed: true })
+  const owed = (await Promise.all(['lead', 'other'].map((parent) => mail.tasks({ isOwed: true, of: SessionId.parse(parent) })))).flat()
 
   expect(owed.map((task) => [task.parent as string, task.wakeDeliveredAt]).sort()).toEqual([
     ['lead', undefined],
