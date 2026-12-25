@@ -1,16 +1,16 @@
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { providers, sessions } from '@cmodjs/core/src/mod.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import type { JsonValue } from '@cmodjs/core/src/records.js'
 import type { Document, RevisionsMissing } from '@cmodjs/core/src/store.js'
+import { providerActs, type ProviderIdentity } from '@cmodjs/core/src/runtime/interfaces.js'
 import { claudeCodeOf } from '@cmodjs/core/src/testing/claude-code.js'
 import { openStore } from '../src/database.js'
-import { closeClients, connected } from './serving.js'
-import { project } from './serving.js'
-import { cmodWith, deleteTemporaryHomes, fakeOnly, fakeRunning, spawningTestLimitMs, startCmod, startCmodWith, serveChanges, until } from './cmod.js'
+import { closeClients, connected, project } from './serving.js'
+import { cmodWith, deleteTemporaryHomes, fakeOnly, fakeRunning, spawningTestLimitMs, startCmod, startCmodWith, serveChanges, until, writeFiles } from './cmod.js'
 import { coreSource, connect, type DeviceHome, type Echo, servedHome, sessionOn, deviceHome, startProgram, listsDevices, elsewhereProgram, endedOn, ownerProgram, starterProgram, sessionsProvidersOn, stopAll } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -551,3 +551,56 @@ provide('cmod/Sessions', {
   },
 })
 `
+
+async function linkedWithEcho() {
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
+  await startProgram(devbox.home, 'echo-provider')
+  await listsDevices(mac, devbox)
+  const app = connect(mac.address).client
+  const changes = () => serveChanges(mac.home).listen('cmod/Providers', { interface: 'demo/Echo' })
+  const echoing = async () => (await app.request<readonly ProviderIdentity[]>(providerActs.providers, { interface: 'demo/Echo' })).map(({ device }) => device?.name)
+  return { devbox, mac, changes, echoing }
+}
+
+const toldOf = (devbox: DeviceHome) => ({ interface: 'demo/Echo', device: { id: devbox.device.id } })
+
+test('a computer that answers the providers list late is left out of it, then told of, and the next list has it', async () => {
+  const { devbox, changes, echoing } = await linkedWithEcho()
+  const nextChange = await changes()
+  devbox.serving.child.kill('SIGSTOP')
+
+  const without = await echoing().finally(() => devbox.serving.child.kill('SIGCONT'))
+
+  expect(without).toEqual([])
+  expect(await nextChange()).toMatchObject(toldOf(devbox))
+  expect(await echoing()).toEqual(['devbox'])
+})
+
+test('a linked computer whose answer to the providers list fails is asked again, and told of once it answers', async () => {
+  const { devbox, changes, echoing } = await linkedWithEcho()
+  const nextChange = await changes()
+  const broken = '.local/share/cmod/instances/demo/broken.json'
+  await writeFiles(devbox.home, { [broken]: '{' })
+
+  expect(await echoing()).toEqual([])
+  rmSync(join(devbox.home, broken))
+
+  expect(await nextChange()).toMatchObject(toldOf(devbox))
+  expect(await echoing()).toEqual(['devbox'])
+})
+
+test('a computer dropped while cmod waits for its providers list is told of again once it links again', async () => {
+  const { devbox, mac, changes, echoing } = await linkedWithEcho()
+  await sessionOn(mac.home).start()
+  const [list] = await providers('demo/DeviceList')
+  devbox.serving.child.kill('SIGSTOP')
+  await echoing()
+  await list?.forget(devbox.device.id).finally(() => devbox.serving.child.kill('SIGCONT'))
+  const nextChange = await changes()
+
+  await list?.remember()
+
+  expect(await nextChange()).toMatchObject({ device: { id: devbox.device.id } })
+  expect(await echoing()).toEqual(['devbox'])
+})

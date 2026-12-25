@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type BoardCall, type Provided, type Session } from '../../src/mod.js'
 import { noMethod, stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, startedMethod, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals, type TerminalRecord, NotTaken } from '../../src/runtime/interfaces.js'
-import { changeGapMs, deviceRestMs, deviceWaitMs, listenerMs, longestMs } from '../../src/runtime/deadline.js'
+import { callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, listenerMs, longestMs } from '../../src/runtime/deadline.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
@@ -2647,7 +2647,7 @@ function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Compu
   }
 }
 
-test("a providers list leaves out a device whose answer does not come within providerHoldMs, and asks it again at the next list", async () => {
+test("a providers list leaves out a device whose answer does not come within providerHoldMs, and asks it again once the device tells of its providers", async () => {
   const devices = linkedDevices()
   const session = devices.connect(devices.mac, 'boat')
   await devices.linked()
@@ -2667,6 +2667,30 @@ test("a providers list leaves out a device whose answer does not come within pro
   expect(withoutDevbox).toEqual([])
   expect(devices.mac.reported).toContain('Error: cmod serve lists no demo/Echo of devbox: The cmod serve of devbox did not list its demo/Echo providers within 2.5 s.')
   expect(withDevbox.map(({ mod, device }) => [mod, device?.name])).toEqual([['demo', 'devbox']])
+})
+
+test('a providers list joins the question a slow device has open, and nothing asks that device again once it is dropped', async () => {
+  const devices = linkedDevices()
+  const session = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  devices.silence(devboxDevice.id)
+  const questions = () => devices.sent.filter(({ from, message }) => from === macDevice.id && isObject(message) && message['method'] === providerActs.providers).length
+  const listedWithout = async () => {
+    const listing = session.client.request<readonly ProviderIdentity[]>(providerActs.providers, { interface: 'demo/Echo' })
+    await devices.settled()
+    devices.mac.clock.pass(providerHoldMs)
+    return listing
+  }
+
+  const lists = [await listedWithout(), await listedWithout()]
+  const askedBeforeDrop = questions()
+  await devices.relays.mac.forget()
+  devices.mac.clock.pass(callDeadline.ms * 4)
+  await devices.settled()
+  await devices.close()
+
+  expect(lists).toEqual([[], []])
+  expect([askedBeforeDrop, questions()]).toEqual([1, 1])
 })
 
 const devboxServe = { mod: 'cmod', program: 'cmod', device: devboxDevice }

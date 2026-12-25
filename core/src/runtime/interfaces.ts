@@ -3656,6 +3656,9 @@ type AddressServe = { readonly name: string; readonly listeners: InterfaceListen
 type MessageServe = { name: string; readonly listeners: InterfaceListeners; readonly carrier: ProviderEnd; link: RpcConnection; theirs: string | undefined }
 
 type DeviceServe = AddressServe | MessageServe
+type DeviceQuestion = { answer: Promise<ProviderIdentity[]>; isLeftOut: boolean }
+const askAgainMs = 5000
+const askAgainMostMs = 60_000
 
 type Hello = { readonly link: string; readonly answers?: string }
 
@@ -3709,11 +3712,12 @@ export function routeProviders({
   }
   const devices = new Map<DeviceId, DeviceServe>()
   const deviceListeners = new Map<DeviceId, InterfaceListeners>()
-  const deviceProviders = new Map<DeviceId, Map<string, Promise<ProviderIdentity[]>>>()
+  const deviceProviders = new Map<DeviceId, Map<string, DeviceQuestion>>()
   const listedBefore = new Map<DeviceId, Map<string, ProviderIdentity[]>>()
   const followed = new WeakSet<ProviderEnd>()
   let following: Promise<void> = Promise.resolve()
   const keyOf = ({ mod, program, session }: ProviderIdentity) => `${mod}\n${program ?? ''}\n${session ?? ''}`
+  const isSameList = (one: readonly ProviderIdentity[], other: readonly ProviderIdentity[]) => one.length === other.length && one.every((each) => other.some((found) => keyOf(found) === keyOf(each)))
   const named = ({ mod, program }: ProviderIdentity) => `${mod}'s ${program ?? mod} program`
   const deviceWaiters = new Set<() => void>()
   const changed: ChangedProviders = async (name, changedDevice) => {
@@ -3812,28 +3816,52 @@ export function routeProviders({
       ? { request: <Result>(method: string, params?: unknown, signal?: AbortSignal) => (each.theirs === undefined ? Promise.reject(new RpcUnreached(`The cmod serve of ${each.name} has not linked yet.`)) : each.link.request<Result>(method, params, signal)) }
       : each.client
 
+  const ask = (id: DeviceId, each: DeviceServe, name: string, question: DeviceQuestion, againMs: number) => {
+    const isOpen = () => deviceProviders.get(id)?.get(name) === question
+    question.answer = beforeDeadline({ after }, callDeadline, `$/providers of ${name} on ${each.name}`, (signal) => peerOf(each).request<ProviderIdentity[]>(providerActs.providers, { interface: name, device: id }, signal))
+    void question.answer.then(
+      (found) => {
+        if (!isOpen()) return
+        const before = listedBefore.get(id)?.get(name) ?? []
+        listedBefore.get(id)?.set(name, found)
+        if (question.isLeftOut && !isSameList(before, found)) void changed(name, { id, name: each.name })
+      },
+      (error: unknown) => {
+        if (!isOpen()) return
+        if (!isReached(each)) return void deviceProviders.get(id)?.delete(name)
+        report(new Error(`cmod serve asks ${each.name} for its ${name} providers again in ${againMs / 1000} s: ${messageOf(error)}`))
+        after(againMs, () => {
+          if (isOpen()) ask(id, each, name, question, Math.min(againMs * 2, askAgainMostMs))
+        })
+      },
+    )
+  }
+
   const providersOn = (id: DeviceId, each: DeviceServe, name: string): Promise<ProviderIdentity[]> => {
-    const known = deviceProviders.get(id) ?? new Map<string, Promise<ProviderIdentity[]>>()
+    const known = deviceProviders.get(id) ?? new Map<string, DeviceQuestion>()
     deviceProviders.set(id, known)
     const before = listedBefore.get(id) ?? new Map<string, ProviderIdentity[]>()
     listedBefore.set(id, before)
-    const kept = known.get(name)
-    if (kept !== undefined) return kept
-    const waited = new AbortController()
-    after(providerHoldMs, () => waited.abort())
-    const asked = peerOf(each)
-      .request<ProviderIdentity[]>(providerActs.providers, { interface: name, device: id }, waited.signal)
-      .then(
-        (found) => (before.set(name, found), found),
-        (error: unknown) => {
-          const last = before.get(name)
-          if (last !== undefined) return last
-          throw waited.signal.aborted ? new RpcUnreached(`The cmod serve of ${each.name} did not list its ${name} providers within ${providerHoldMs / 1000} s.`) : error
-        },
+    let question = known.get(name)
+    if (question === undefined) {
+      question = { answer: Promise.resolve([]), isLeftOut: false }
+      known.set(name, question)
+      ask(id, each, name, question, askAgainMs)
+    }
+    const open = question
+    return new Promise((resolve, reject) => {
+      const leaveOut = (error: unknown) => {
+        open.isLeftOut = true
+        const last = before.get(name)
+        if (last === undefined) reject(error)
+        else resolve(last)
+      }
+      const held = after(providerHoldMs, () => leaveOut(new RpcUnreached(`The cmod serve of ${each.name} did not list its ${name} providers within ${providerHoldMs / 1000} s.`)))
+      open.answer.then(
+        (found) => (held.cancel(), resolve(found)),
+        (error: unknown) => (held.cancel(), leaveOut(error)),
       )
-    known.set(name, asked)
-    void asked.catch(() => known.get(name) === asked && known.delete(name))
-    return asked
+    })
   }
 
   type CopiedProvider = ProviderIdentity & { readonly device: Pick<Device, 'id' | 'name'> }
