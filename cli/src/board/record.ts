@@ -74,6 +74,7 @@ export type Message = {
   asks?: Ask[]
   answered?: readonly string[]
   saysAnswers?: true
+  answersTo?: readonly string[]
   answers?: Answered[]
 }
 
@@ -351,6 +352,7 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
       deleted: false,
       ...(answered.length === 0 ? {} : { answered }),
       ...(saysAnswers ? { saysAnswers } : {}),
+      ...(payload.answers === undefined || payload.answers.length === 0 ? {} : { answersTo: payload.answers }),
     }
     log.messages.set(message.id, message)
     if (payload.re === null) log.threads.set(message.id, [])

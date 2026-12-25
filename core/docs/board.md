@@ -178,7 +178,7 @@ A thread can hold several open questions, and a person's post says which one it 
 - With several open, a reply under a question, to its post or to a post below it, ends that one, and wakes only its agent.
 - With several open, any other message wakes every agent that asked, and each question ends once its agent posts in the thread again.
 
-The `message.posted` event of the person's post holds `answers`, the questions it ended, and `mayAnswer`, the ones that wait for their agent's next post. A task blocked on the person goes on when its question ends.
+The `message.posted` event of the person's post holds `answers`, the questions it ended, and `mayAnswer`, the ones that wait for their agent's next post. Every read of that post, and every event that holds it, gives the ended questions' ids as `answersTo`, while `answers` of a message holds the answers given in its artifacts. A task blocked on the person goes on when its question ends.
 
 When a snooze ends, `cmod serve` tells every `board.onEvent` listener and Client an `item.woke` event at the snooze's time, with no read: `{ type: 'item.woke', payload: { thread, reader } }`, where `reader` is the actor id of the inbox, such as `person+<session id>`. Its `cursor` is empty, because no thread's log holds it. A snooze cleared or moved first tells nothing at its old time.
 

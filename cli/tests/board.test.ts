@@ -4559,6 +4559,40 @@ test('a message with an empty list of answers ends no question, and one that nam
   expect(open).toBe(asked.id)
 })
 
+test('a post gives the ids of the questions it ended, in its thread, in the list of threads, and in its event, also after the Board opens again', async () => {
+  const told: BoardEvent[] = []
+  const { board, clock, store } = await boardOn({ told: (event) => void told.push(event) })
+  const root = await board.post(null, 'dev', 'the checkout')
+  await clock.advance(1_000)
+  const asked = await board.reply(worker, root.id, '@[person] ship it? #question')
+  await clock.advance(1_000)
+
+  const answer = await board.reply(null, root.id, { text: 'yes', answers: [asked.id] })
+  const listed = (await board.threads(null, { channel: 'dev' })).threads[0]?.last?.answersTo
+  const reopened = await boardOn({ store, clock })
+
+  expect(answer.answersTo).toEqual([asked.id])
+  expect(listed).toEqual([asked.id])
+  expect(told.findLast((event) => event.type === 'message.posted')?.message?.answersTo).toEqual([asked.id])
+  expect((await reopened.board.thread(null, root.id)).replies.at(-1)?.answersTo).toEqual([asked.id])
+})
+
+test("a reply of the person that names no question gives the one open question it ended, and an empty list or an agent's post gives none", async () => {
+  const { board, clock } = await boardOn()
+  const root = await board.post(null, 'dev', 'the checkout')
+  await clock.advance(1_000)
+  const asked = await board.reply(worker, root.id, '@[person] ship it? #question')
+  await clock.advance(1_000)
+  const agents = await board.reply(lead, root.id, { text: 'the price is on page 2', answers: [asked.id] })
+  const none = await board.reply(null, root.id, { text: 'one note first', answers: [] })
+  await clock.advance(1_000)
+
+  const unnamed = await board.reply(null, agents.id, 'fine, ship it')
+
+  expect(unnamed.answersTo).toEqual([asked.id])
+  expect([agents.answersTo, none.answersTo, root.answersTo]).toEqual([undefined, undefined, undefined])
+})
+
 test('a new post of a channel ends the questions it names in that channel, and one for another channel is refused', async () => {
   const { board, clock, wakes, root, checkout, refund } = await threeAsked()
 

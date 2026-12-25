@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- Every read of a post says which questions it answered, so an app can show the question over your answer, also after a refresh and on your phone. A mod reads them as `answersTo`.
 - You can write to one agent in a direct message of the Board, which only the two of you see in lists. The agent gets each message with no tag. A mod opens one with `board.openDirect({ agent })`, and each row of `board.channels` holds `members`.
 
 ### Fixed
