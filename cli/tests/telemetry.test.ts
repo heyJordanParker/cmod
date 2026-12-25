@@ -5,15 +5,12 @@ import { join } from 'node:path'
 import { commitHooks } from '../src/commits.js'
 import { capture, run } from '../src/process.js'
 import { openTelemetry } from '../src/telemetry.js'
-import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles, freePort } from './cmod.js'
 import { deviceHome, listsDevices, stopAll } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterEach(stopAll)
 afterAll(deleteTemporaryHomes)
-
-let lastPort = 20_000 + (process.pid % 10_000)
-const freePort = () => String(++lastPort)
 
 const nanos = (at: string) => String(BigInt(Date.parse(at)) * 1_000_000n)
 

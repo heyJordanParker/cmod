@@ -886,6 +886,7 @@ export type SessionRouting = {
   shownAt(session: SessionId): number | undefined
   heldFor(session: SessionId): readonly string[]
   read(session: SessionId): Promise<SessionData | undefined>
+  heldAgent(session: SessionId): Promise<string | undefined>
   drain(session: SessionId): Promise<void>
   reword(session: SessionId, mail: MailId, rewrite: (text: string) => string): Promise<boolean>
   ownerHolds(session: SessionId): Promise<boolean | 'unknown' | undefined>
@@ -3459,6 +3460,10 @@ export function routeSessions({
     read: async (session) => {
       const found = await computer.session(session, registeredSession, toldAt(), 'routes')
       return found === undefined ? undefined : viewOf(found)
+    },
+    heldAgent: async (session) => {
+      const found = await computer.session(session, registeredSession, toldAt(), 'send')
+      return found === undefined ? undefined : computer.agentOf(session, found.forkedFrom)
     },
     reword,
     ownerHolds,

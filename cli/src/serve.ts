@@ -550,9 +550,10 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       },
       wake: async ({ session, text, post, key, byPerson }) => {
         if (session === cmodAccount.account) return
-        const sent = routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${agentNamed(session)}` }), ...(byPerson === undefined ? {} : { byPerson }) })
         const id = SessionId.parse(session)
         const isAway = records.newestElsewhere(id) !== undefined || (records.ranOn(id) !== undefined && !ranHere(id))
+        const keyed = key === undefined ? {} : { key: `${key}/${mail.computer.knownAgentOf(id) ?? (isAway || agentIdPattern.test(session) ? undefined : await routing.heldAgent(id)) ?? session}` }
+        const sent = routing.call(id, 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...keyed, ...(byPerson === undefined ? {} : { byPerson }) })
         if (isAway) void sent.catch((error: unknown) => report('missed a message of the Board', error, 'warning'))
         else await sent
       },
