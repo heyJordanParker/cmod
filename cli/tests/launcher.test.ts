@@ -224,20 +224,20 @@ test("the cmod plugin's SessionStart hook puts cmod's programs folder first in C
   expect(bash.stdout.toString()).toBe("cmod's ls\n")
 })
 
-test("the cmod plugin's hook after a tool call asks for messages only in a session cmod serve marked lost, and never for a subagent's call", async () => {
+test("the cmod plugin's hook on a change of the lost file asks for messages only while cmod serve marks the session lost", async () => {
   const home = await temporaryHome()
   const asked = join(home, 'asked')
   await writeFiles(home, { '.local/share/cmod/programs/cmod': `#!/bin/sh\necho "$@" >>"${asked}"\ncat >>"${asked}"\nexit 2\n`, '.local/share/cmod/lost/gone': '' })
   await chmod(join(home, '.local/share/cmod/programs/cmod'), 0o755)
   const hooks = JSON.parse(await readFile(join(checkout, 'hooks/hooks.json'), 'utf8'))
-  const [after] = hooks.hooks.PostToolUse[0].hooks as { command: string; asyncRewake: boolean }[]
-  const ran = (session: string, input: object) => Bun.spawnSync(['sh', '-c', after!.command], { env: { HOME: home, PATH: '/usr/bin:/bin', CLAUDE_CODE_SESSION_ID: session }, stdin: Buffer.from(JSON.stringify(input)) }).exitCode
+  const [changed] = hooks.hooks.FileChanged[0].hooks as { command: string; asyncRewake: boolean }[]
+  const ran = (session: string, event: string) => Bun.spawnSync(['sh', '-c', changed!.command], { env: { HOME: home, PATH: '/usr/bin:/bin', CLAUDE_CODE_SESSION_ID: session }, stdin: Buffer.from(JSON.stringify({ session_id: session, event })) }).exitCode
 
-  const quiet = [ran('here', { session_id: 'here' }), ran('', { session_id: '' }), ran('gone', { session_id: 'gone', agent_id: 'a1' })]
-  const lost = ran('gone', { session_id: 'gone', tool_response: { stdout: 'two\nlines, 100%' } })
+  const quiet = [ran('here', 'unlink'), ran('', 'add')]
+  const lost = ran('gone', 'change')
 
-  expect([...quiet, lost, after!.asyncRewake]).toEqual([0, 0, 0, 2, true])
-  expect(await readFile(asked, 'utf8')).toBe(`sessions take\n${JSON.stringify({ session_id: 'gone', tool_response: { stdout: 'two\nlines, 100%' } })}`)
+  expect([...quiet, lost, changed!.asyncRewake]).toEqual([0, 0, 2, true])
+  expect(await readFile(asked, 'utf8')).toBe(`sessions take\n${JSON.stringify({ session_id: 'gone', event: 'change' })}`)
 })
 
 test("the cmod plugin's SessionStart hook adds its PATH line once, however often the session starts, so Claude's Bash evaluates it once", async () => {

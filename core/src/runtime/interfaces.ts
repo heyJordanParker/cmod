@@ -945,6 +945,7 @@ export function routeSessions({
   onAnswering = () => undefined,
   onPrompt = () => undefined,
   onFilesWatched = () => undefined,
+  onHandedToHook = () => undefined,
   cursors,
 }: {
   readonly computer: SessionComputer
@@ -972,6 +973,7 @@ export function routeSessions({
   readonly onAnswering?: (session: SessionId, unsent: readonly string[]) => void
   readonly onPrompt?: (session: SessionId) => void
   readonly onFilesWatched?: () => void | Promise<void>
+  readonly onHandedToHook?: (session: SessionId) => void
   readonly cursors?: CursorStore
 }): SessionRouting {
   type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number; readonly isEnded?: true }
@@ -2463,6 +2465,7 @@ export function routeSessions({
       await holdFor(mail, session, running.pid)
     }
     taker?.(texts.join('\n'))
+    onHandedToHook(session)
   }
 
   const leftAtEnd = async (session: SessionId, mail: Mail): Promise<boolean> => {

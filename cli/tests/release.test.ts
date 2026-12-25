@@ -1,13 +1,13 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { readdir, readFile, rm } from 'node:fs/promises'
+import { readdir, readFile, rm, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { HarnessId, nativeOf, SessionId } from '@cmodjs/core/src/ids.js'
 import { releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { SessionEnd } from '@cmodjs/core/src/session/session.js'
-import { markLost, releaseIdle, restartLost, unreachedGraceMs, watchUnreached, type ReleaseWatch, type RestartWatch } from '../src/serve.js'
+import { markLost, releaseIdle, restartLost, rewriteLost, unreachedGraceMs, watchUnreached, type ReleaseWatch, type RestartWatch } from '../src/serve.js'
 import type { Launch } from '../src/session-records.js'
 import type { Running } from '../src/running.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
@@ -476,6 +476,33 @@ test('cmod serve keeps a file for each lost session, and removes it once that se
   await markLost(store, [])
 
   expect([both, one, await marked()]).toEqual([[owned, person].toSorted(), [person], []])
+})
+
+test('a handover to a session that is still lost writes its file again, and one to a session whose plugin is back writes none', async () => {
+  const store = await temporaryHome()
+  const before = new Date(readyAt)
+  await markLost(store, [owned, person])
+  await markLost(store, [owned])
+  await utimes(join(store, 'lost', owned), before, before)
+
+  await rewriteLost(store, owned)
+  await rewriteLost(store, person)
+
+  expect(await readdir(join(store, 'lost'))).toEqual([owned])
+  expect((await stat(join(store, 'lost', owned))).mtimeMs).toBeGreaterThan(before.getTime())
+})
+
+test("the cmod plugin runs no hook after a tool call, and its start hook watches the session's own lost file, in a folder it makes", async () => {
+  const home = await temporaryHome()
+  const root = join(import.meta.dir, '..', '..')
+  const { hooks } = JSON.parse(await readFile(join(root, 'hooks/hooks.json'), 'utf8'))
+  const [start] = hooks.SessionStart[0].hooks as { command: string }[]
+
+  const ran = Bun.spawnSync(['sh', '-c', start!.command], { env: { HOME: home, PATH: '/usr/bin:/bin', CLAUDE_PLUGIN_ROOT: root, CLAUDE_CODE_SESSION_ID: owned } })
+
+  expect(Object.keys(hooks)).not.toContain('PostToolUse')
+  expect(JSON.parse(ran.stdout.toString())).toEqual({ hookSpecificOutput: { hookEventName: 'SessionStart', watchPaths: [join(home, '.local/share/cmod/lost', owned)] } })
+  expect(existsSync(join(home, '.local/share/cmod/lost'))).toBe(true)
 })
 
 function restarting(options: { readonly isWaiting?: boolean; readonly status?: 'ready' | 'running' | 'waiting'; readonly shownAt?: number; readonly hasBackgroundWork?: boolean }) {
