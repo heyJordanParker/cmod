@@ -9,8 +9,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - An agent can publish a file of options, questions with options to choose from, with `cmod artifacts publish options.json`. A mod that draws artifacts sends a person's answer with `artifacts.get(id).answer(...)`, straight to the agent that asked, and it posts no message. The Board keeps each answer on the post it was given on, and `cmod board read` and `cmod artifacts read` print it. The web app and Claude Code draw the options once their mods update.
 - An app can send a message again after a lost answer, and it happens once. A `send` that carries the same `id` to the same session answers as the first one did and sends nothing.
 
+## [36.0.1] - 2026-12-25
+
 ### Fixed
 
+- A session keeps its name, parent, color, and agent while cmod reads its conversation again after an update. Before, it showed its first ones until the read ended, on the list and on every post of its agent.
 - A session moved to this computer opens here. Before, cmod refused to open it, because its record still named the computer it left. A late write from that computer no longer moves the session's record back.
 - A second post in a thread reaches a session at work at once, so the agent reads both together. It waited until the session had read the first.
 - A message enters a session sooner. Before cmod hands it over, it reads the end of the conversation, and it now decodes what it read about twenty times faster.
