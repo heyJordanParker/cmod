@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- A page of an artifact keeps what a person enters in it. `artifactPage(html, theme, stored)` gives the page a working `localStorage`, up to 200,000 characters, that starts with `stored` and sends `{ type: 'artifact.stored', items }` to the app at each change, and an app sends `{ type: 'artifact.theme', theme }` to give a loaded page new colors. `cmod artifacts publish` prints how to store when a page takes input and never uses `localStorage`, and publishes it all the same.
 - `mods.list` and `mods.onChange` read every mod and plugin on the computer and hear when one changes. `cmod list --json` prints the same rows, which now say whether each mod is on, linked, or removed, its hotkeys and web apps, and why it does not build, waits for `cmod update cmod`, or did not uninstall.
 - `cmod preferences` lists what cmod itself does for all your mods, and `cmod preferences set` turns one on or off.
 - `mods.pendingSteps` reads a running mod's open setup steps, and `mods.finishSteps` makes the mod ask the first of them.

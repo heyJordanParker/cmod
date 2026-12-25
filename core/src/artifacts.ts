@@ -4,7 +4,17 @@ export type ArtifactType = 'text/markdown' | 'text/html'
 
 export type ArtifactTheme = { readonly appearance: 'light' | 'dark'; readonly colors: Readonly<Record<string, string>> }
 
-export type ArtifactMessage = { readonly type: 'artifact.reply'; readonly text: string } | { readonly type: 'artifact.size'; readonly height: number }
+/** What a page tells its app. `artifact.stored` carries every item of the page's `localStorage` after each change. */
+export type ArtifactMessage =
+  | { readonly type: 'artifact.reply'; readonly text: string }
+  | { readonly type: 'artifact.size'; readonly height: number }
+  | { readonly type: 'artifact.stored'; readonly items: Readonly<Record<string, string>> }
+
+/** What an app tells a loaded page: new colors, so it need not load again. */
+export type ArtifactThemeMessage = { readonly type: 'artifact.theme'; readonly theme: ArtifactTheme }
+
+/** The most a page can store, in characters, as the browser's own store limits a website. */
+export const artifactStoreLimit = 200_000
 
 /** The color names a page may use as `var(--name)`, T3 Code's, so a page made for one app looks right in the other. */
 export const artifactColors = [
@@ -51,15 +61,19 @@ const isValue = /^[^;{}<>\\]+$/
 /** The page's content height, which its frame's own height does not hold up. */
 export const artifactHeightScript = 'Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height,document.body.getBoundingClientRect().bottom+parseFloat(getComputedStyle(document.body).marginBottom)))'
 
-const sizeScript = `(()=>{const send=(message)=>parent.postMessage(message,'*');window.artifact={reply:(text)=>send({type:'artifact.reply',text:String(text)})};const size=()=>send({type:'artifact.size',height:${artifactHeightScript}});addEventListener('load',size);new ResizeObserver(size).observe(document.documentElement)})()`
+const storeScript = (stored: Readonly<Record<string, string>>) => `let items=new Map(Object.entries(${JSON.stringify(stored).replaceAll('<', '\\u003c')}));const keep=(next)=>{const all=Object.fromEntries(next);if(JSON.stringify(all).length>${artifactStoreLimit})throw new DOMException('A page can store ${artifactStoreLimit} characters.','QuotaExceededError');items=next;send({type:'artifact.stored',items:all})};const store={getItem:(key)=>items.get(String(key))??null,setItem:(key,value)=>keep(new Map(items).set(String(key),String(value))),removeItem:(key)=>keep(new Map([...items].filter(([each])=>each!==String(key)))),clear:()=>keep(new Map()),key:(index)=>[...items.keys()][index]??null,get length(){return items.size}};Object.defineProperty(window,'localStorage',{value:new Proxy(store,{get:(_,key)=>key in store?store[key]:items.get(key),set:(_,key,value)=>(store.setItem(key,value),true),has:(_,key)=>key in store||items.has(key),deleteProperty:(_,key)=>(store.removeItem(key),true)})});`
 
-/** The page as a client loads it in a frame: the app's colors as `--name` variables, `artifact.reply(text)` for a button, and a message with the page's height at each change. */
-export function artifactPage(html: string, theme: ArtifactTheme): string {
+const themeScript = `addEventListener('message',({source,data})=>{if(source===parent&&data?.type==='artifact.theme'){const root=document.documentElement.style;root.setProperty('color-scheme',data.theme.appearance);for(const [name,value] of Object.entries(data.theme.colors))root.setProperty('--'+name,value)}});`
+
+const sizeScript = (stored: Readonly<Record<string, string>>) => `(()=>{const send=(message)=>parent.postMessage(message,'*');${storeScript(stored)}${themeScript}window.artifact={reply:(text)=>send({type:'artifact.reply',text:String(text)})};const size=()=>send({type:'artifact.size',height:${artifactHeightScript}});addEventListener('load',size);new ResizeObserver(size).observe(document.documentElement)})()`
+
+/** The page as a client loads it in a frame: the app's colors as `--name` variables, `artifact.reply(text)` for a button, a message with the page's height at each change, and a `localStorage` that starts with `stored` and tells the app every item at each change. The app answers a `{ type: 'artifact.theme', theme }` message with new colors. */
+export function artifactPage(html: string, theme: ArtifactTheme, stored: Readonly<Record<string, string>> = {}): string {
   const variables = Object.entries(theme.colors).map(([name, value]) => {
     if (!isName.test(name) || !isValue.test(value)) throw new Error(`The theme color ${JSON.stringify(name)} is not a color name and a value, such as "chart-1" and "#4f46e5".`)
     return `--${name}:${value}`
   })
-  const added = `<style>:where(body){font-family:system-ui,sans-serif}:root{color-scheme:${theme.appearance};${variables.join(';')}}body{background:var(--background);color:var(--foreground)}</style><script>${sizeScript}</script>`
+  const added = `<style>:where(body){font-family:system-ui,sans-serif}:root{color-scheme:${theme.appearance};${variables.join(';')}}body{background:var(--background);color:var(--foreground)}</style><script>${sizeScript(stored)}</script>`
   if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, `${added}</head>`)
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0]
   return doctype === undefined ? `<!doctype html>${added}${html}` : `${doctype}${added}${html.slice(doctype.length)}`
