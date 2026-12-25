@@ -21,6 +21,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod sessions release` answers at once and releases each session on its own, so an idle session no longer waits behind a busy one that owes its release, and neither does a move to a new model.
 - A version pinned with `cmod install <mod>@<version>` stays pinned, where `cmod serve` removed the pin as soon as it was set.
 - A session whose cmod plugin stopped takes its waiting messages after its next tool call, instead of only once its turn ends.
+- A mod's method that returns a `mod.state` value answers the mod that called it, where the call failed with `did not answer in time`. A mod has to be built again on this release to get it.
 
 ## [35.3.1] - 2026-12-25
 

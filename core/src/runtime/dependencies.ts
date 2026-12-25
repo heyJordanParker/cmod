@@ -15,10 +15,17 @@ export async function answerCall(name: string, api: { readonly [method: string]:
   const method = Object.hasOwn(api, e.method) ? api[e.method] : undefined
   if (method === undefined) return { deny: noMethod(name, e.method) }
   try {
-    return { value: await method(e.input as never) }
+    return { value: passable(e.method, await method(e.input as never), '') }
   } catch (error) {
     return { deny: `${name}: ${messageOf(error)}` }
   }
+}
+
+export function passable(method: string, value: unknown, path: string): unknown {
+  if (typeof value === 'function' || typeof value === 'symbol') throw new Error(`${method} returned a value Claude Code cannot pass between plugins: ${path === '' ? 'the answer' : path} is a ${typeof value}.`)
+  if (Array.isArray(value)) return value.map((item, index) => passable(method, item, `${path}[${index}]`))
+  if (typeof value !== 'object' || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value
+  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, passable(method, item, path === '' ? field : `${path}.${field}`)]))
 }
 
 export function dependencyCalls(claude: ModSession, within: (call: string, task: Promise<unknown>) => Promise<unknown>): CmodDependencies {
