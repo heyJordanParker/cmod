@@ -47,6 +47,9 @@ const unmovedView = `create temp view messages as select row, id, session, task,
 
 const unmoved = new WeakSet<Database>()
 
+// SQLite names each cause of a busy file with a code of its own, such as SQLITE_BUSY_RECOVERY after a crash.
+const isBusy = (error: unknown) => error instanceof SQLiteError && error.code?.startsWith('SQLITE_BUSY') === true
+
 function settled(db: Database): boolean {
   if (!unmoved.has(db) || db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version !== shardVersion) return false
   db.exec('pragma query_only = 0; drop view temp.messages; pragma query_only = 1')
@@ -100,7 +103,7 @@ export function openShards(folder: string | undefined, isReadOnly = false): Shar
           else moved.add(week)
           return isUnmoved
         } catch (error) {
-          if ((error as { readonly code?: string }).code === 'SQLITE_BUSY') return true
+          if (isBusy(error)) return true
           throw error
         } finally {
           probe.close()
@@ -189,7 +192,7 @@ export function switchToWal(db: Database): void {
       db.exec('pragma journal_mode = wal')
       return
     } catch (error) {
-      if (!(error instanceof SQLiteError && error.code === 'SQLITE_BUSY') || Date.now() > giveUpAt) throw error
+      if (!isBusy(error) || Date.now() > giveUpAt) throw error
       Bun.sleepSync(10)
     }
   }
