@@ -33,12 +33,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - A session whose cmod plugin stopped takes its waiting messages after its next tool call, instead of only once its turn ends.
 
-## [35.3.1] - 2026-12-25
-
-### Fixed
-
-- A session draws its conversation far fewer times while its mods start, so a reopened one takes its first message sooner. A mod that draws nothing there stops redrawing it once it is released on this `@cmodjs/core`.
-
 ### Changed
 
 - **Breaking:** cmod reads every conversation through the adapter of its harness. The conversation index starts again from the adapter's pages at its first start, so a computer with many sessions takes some minutes to read them again, and cmod needs cmod-claude-code 0.6.0 or newer, which `cmod update cmod-claude-code` installs. An older adapter is named, with that command, in the Log.
@@ -50,6 +44,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Removed
 
 - **Breaking:** `cmod sessions read ... --transcripts <folder>`. `--exports <file>...` reads the same copied conversations.
+
+## [35.3.1] - 2026-12-25
+
+### Fixed
+
+- A session draws its conversation far fewer times while its mods start, so a reopened one takes its first message sooner. A mod that draws nothing there stops redrawing it once it is released on this `@cmodjs/core`.
 
 ## [35.3.0] - 2026-12-25
 
