@@ -236,19 +236,50 @@ test('the requests an older cmod stored are kept, each with the price its harnes
   expect(kept.flat()).toEqual([{ session: 'worker', at: '2026-12-22T00:40:00.000Z', model: 'claude-opus-5-6', kind: 'turn', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000, isInferred: false }])
 })
 
-test('a request of the kind mod is kept with no trace of it, and every other kind stays', async () => {
+const modRequest = { model: 'claude-haiku-5-5', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000 } as const
+
+const eventAt = (id: string, at: string, trace = '') => ({ trace, id, parent: null, name: 'api_request', session: 'worker', start: at, end: at, attributes: { id } })
+
+const kindsRead = (kinds: Readonly<Record<string, 'mod' | 'other' | 'turn'>>) => async (attributes: Record<string, unknown>) => {
+  const kind = new Map(Object.entries(kinds)).get(String(attributes['id']))
+  return kind === undefined ? null : { ...modRequest, kind }
+}
+
+test('a request of the kind mod deletes its own span, and the events with no trace id and the other spans of its trace stay', async () => {
   const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
-  const request = { model: 'claude-haiku-5-5', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000 } as const
-  const span = (trace: string, id: string, session: string, at: string) => ({ trace, id, parent: null, name: 'api_request', session, start: at, end: at, attributes: { id } })
-  telemetry.record([span('mod made', 'summary', 'worker', '2026-12-20T10:00:05.000Z'), span('mod made', 'summary child', 'worker', '2026-12-20T10:00:06.000Z'), span('person asked', 'search', 'worker', '2026-12-20T10:01:05.000Z'), span('person asked', 'reply', 'worker', '2026-12-20T10:02:05.000Z')])
-  const kinds = { summary: 'mod', 'summary child': 'mod', search: 'other', reply: 'turn' } as const
-  await telemetry.translate(async (attributes) => ({ ...request, kind: kinds[attributes['id'] as keyof typeof kinds] }))
+  telemetry.record([eventAt('before', '2026-12-20T10:00:05.000Z'), eventAt('summary', '2026-12-20T10:00:06.000Z'), eventAt('after', '2026-12-20T10:00:07.000Z'), eventAt('model', '2026-12-20T10:01:05.000Z', 'mod made'), eventAt('tool', '2026-12-20T10:01:06.000Z', 'mod made'), eventAt('search', '2026-12-20T10:02:05.000Z', 'person asked')])
+  await telemetry.translate(kindsRead({ summary: 'mod', model: 'mod', search: 'other' }))
   const kept = (await Array.fromAsync(telemetry.requests({}))).flat().map(({ at, kind }) => [at, kind])
   const traced = telemetry.query({}).map(({ trace, id }) => [trace, id])
   telemetry.close()
 
-  expect(kept).toEqual([['2026-12-20T10:01:05.000Z', 'other'], ['2026-12-20T10:02:05.000Z', 'turn']])
-  expect(traced).toEqual([['person asked', 'search'], ['person asked', 'reply']])
+  expect(kept).toEqual([['2026-12-20T10:02:05.000Z', 'other']])
+  expect(traced).toEqual([['', 'before'], ['', 'after'], ['mod made', 'tool'], ['person asked', 'search']])
+})
+
+test('a request that arrives after the newest span was a request of the kind mod is counted', async () => {
+  const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
+  telemetry.record([eventAt('first', '2026-12-20T10:00:05.000Z'), eventAt('summary', '2026-12-20T10:00:06.000Z')])
+  await telemetry.translate(kindsRead({ first: 'turn', summary: 'mod', second: 'turn' }))
+  telemetry.record([eventAt('second', '2026-12-20T10:00:07.000Z')])
+  await telemetry.translate(kindsRead({ first: 'turn', summary: 'mod', second: 'turn' }))
+  const kept = (await Array.fromAsync(telemetry.requests({}))).flat().map(({ at }) => at)
+  telemetry.close()
+
+  expect(kept).toEqual(['2026-12-20T10:00:05.000Z', '2026-12-20T10:00:07.000Z'])
+})
+
+test('a request that arrives after prune deleted the newest span is counted', async () => {
+  const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
+  telemetry.record([{ ...eventAt('old', '2026-12-01T10:00:05.000Z'), session: 'quiet' }])
+  await telemetry.translate(kindsRead({ old: 'turn', fresh: 'turn' }))
+  const deleted = telemetry.prune('quiet', Date.parse('2026-12-10T00:00:00.000Z'))
+  telemetry.record([eventAt('fresh', '2026-12-20T10:00:07.000Z')])
+  await telemetry.translate(kindsRead({ old: 'turn', fresh: 'turn' }))
+  const kept = (await Array.fromAsync(telemetry.requests({}))).flat().map(({ at }) => at)
+  telemetry.close()
+
+  expect([deleted, kept]).toEqual([1, ['2026-12-20T10:00:07.000Z']])
 })
 
 test("a request keeps the turn it counts to, so each sum after the first reads no session's prompts again, and a sum of one task reads only its requests", async () => {
