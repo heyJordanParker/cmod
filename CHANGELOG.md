@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session moved to this computer opens here. Before, cmod refused to open it, because its record still named the computer it left. A late write from that computer no longer moves the session's record back.
 - A second post in a thread reaches a session at work at once, so the agent reads both together. It waited until the session had read the first.
 - A message enters a session sooner. Before cmod hands it over, it reads the end of the conversation, and it now decodes what it read about twenty times faster.
 
@@ -39,7 +40,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
-- A session moved to this computer opens here. Before, cmod refused to open it, because its record still named the computer it left.
 - A session an agent's start left behind no longer lists as yours. `cmod serve` names the agent that asked for it before anything of the session starts, so a start that fails or times out stays the agent's. Sessions from before this update name their agent too, once `cmod serve` starts.
 - On a new computer, sessions no longer wait 30 s before their answer and then reach no other session. cmod's service now takes the place of a `cmod serve` a command started.
 - `claude -p` no longer stays open after its answer while cmod waits on its server or lists its Log. A session reads the Log only once Settings show it.

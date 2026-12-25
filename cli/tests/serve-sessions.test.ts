@@ -10,7 +10,7 @@ import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { cmodBinary } from './cmod-binary.js'
-import { cmod, cmodWith, startCmod, startCmodWith, environment, spawned, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
+import { cmod, cmodWith, serveChanges, startCmod, startCmodWith, environment, spawned, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
 import { coreSource } from './interfaces-kit.js'
 import { clients, programPids, programServedHome, runningProgram, project, servedFiles, servedHome, closeClients } from './serving.js'
 
@@ -358,21 +358,23 @@ test("cmod serve answers cmod board inbox of 5 copies starting at once, each dec
   expect(printed.map(({ stderr }) => stderr)).toEqual(['', '', '', '', ''])
 })
 
-test('a session moved here opens once the program that moves sessions says this computer holds it, and the start writes this computer into its record', async () => {
+const macbook = { id: DeviceId.parse('33333333-3333-3333-3333-333333333333'), name: 'macbook' }
+
+const movedHere = async () => {
   const { home, endPrograms } = await programServedHome()
   const here = (JSON.parse((await cmod(home, 'device', '--json')).stdout) as { readonly id: string }).id
   await writeFiles(home, {
+    holds: here,
     'holder.ts': `import { connect } from '${coreSource}/rpc.ts'
 import { provide } from '${coreSource}/mod.ts'
 await connect()
-provide('cmod/Sessions', { session: (id) => ({ id, device: { id: '${here}', name: 'studio' } }) })
+provide('cmod/Sessions', { session: async (id) => ({ id, device: { id: await Bun.file(process.env.HOME + '/holds').text(), name: 'studio' } }) })
 `,
     'bin/holder': `#!/bin/sh\nexec "${process.execPath}" "$HOME/holder.ts"\n`,
   })
-  const { client, act, stopped } = await servedHome({}, home)
-  const holder = startCmod(home, 'program', 'anyhost', '--no-wait', '--', 'holder')
-  await holder.firstLine()
-  const macbook = { id: DeviceId.parse('33333333-3333-3333-3333-333333333333'), name: 'macbook' }
+  const { client, act, stopped, mailChanges } = await servedHome({}, home)
+  const holding = startCmod(home, 'program', 'anyhost', '--no-wait', '--', 'holder')
+  await holding.firstLine()
   const database = openStore(':memory:').create({ name: sessionsDatabase, isReplicated: true })
   const there = sessionRecords(database, macbook)
   const moved = SessionId.parse('ended')
@@ -380,16 +382,72 @@ provide('cmod/Sessions', { session: (id) => ({ id, device: { id: '${here}', name
   there.claimLaunch(moved, { harness: 'claude-code', cwd: project(home) }, () => false)
   there.launched(moved, { pid: 1 })
   there.ran(moved, macbook, project(home))
-  there.stopAsked(moved, { reason: 'end' })
-  there.endLaunch(moved)
   await replicate()
 
-  await act('open', moved)
-  const record = await client.request<{ readonly body: { readonly device?: { readonly id: string } } }>('cmod/Database.get', [sessionsDatabase, moved])
-  holder.child.kill()
-  await holder.done
-  await stopped()
-  await endPrograms()
+  const record = async () => (await client.request<{ readonly body: { readonly device?: { readonly id: string } } }>('cmod/Database.get', [sessionsDatabase, moved])).body.device?.id
+  const endsOnTheOldComputer = async () => {
+    for (const pid of [2, 3, 4, 5, 6, 7]) there.launched(moved, { pid })
+    there.stopAsked(moved, { reason: 'end' })
+    there.endLaunch(moved)
+    await replicate()
+  }
+  const close = async () => {
+    holding.child.kill()
+    await holding.done
+    await stopped()
+    await endPrograms()
+  }
+  const holds = (device: string) => writeFiles(home, { holds: device })
+  return { home, here, moved, client, act, mailChanges, holds, record, endsOnTheOldComputer, close }
+}
 
-  expect(record.body.device?.id).toBe(here)
+test('a session moved here opens once the program that moves sessions says this computer holds it, and the start writes this computer into its record', async () => {
+  const { here, act, moved, record, endsOnTheOldComputer, close } = await movedHere()
+  await endsOnTheOldComputer()
+
+  await act('open', moved)
+  const after = await record()
+  await close()
+
+  expect(after).toBe(here)
+})
+
+test("a session moved here has this computer written into its record again when the old computer's end arrives after the open and wins, so release and mail reach it here", async () => {
+  const { home, here, act, moved, client, mailChanges, record, endsOnTheOldComputer, close } = await movedHere()
+  await act('open', moved)
+  const written = await serveChanges(home).listen('cmod/Database', { database: sessionsDatabase })
+
+  await endsOnTheOldComputer()
+  let named = await record()
+  while (named !== here) {
+    await written()
+    named = await record()
+  }
+  const resumes = () => readFileSync(join(home, 'hc-args'), 'utf8').split('\n').filter((each) => each === '--resume').length
+  const running = await serveChanges(home).listen('cmod/Sessions', { session: moved, part: 'running' })
+  await client.request('cmod/Sessions.release', [moved, null])
+  while ((await client.request<{ readonly isRunning: boolean }>('cmod/Sessions.session', [moved])).isRunning) await running()
+  const nextMailChange = await mailChanges(moved)
+  await act('send', moved, { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  const woken = resumes()
+  await close()
+
+  expect(woken).toBe(2)
+})
+
+test('a session whose old end arrives and wins keeps the other computer in its record while the program that moves sessions says that one holds it', async () => {
+  const { home, act, moved, holds, record, endsOnTheOldComputer, close } = await movedHere()
+  await act('open', moved)
+  await holds(macbook.id)
+  const heard = await serveChanges(home).listen('cmod/Sessions', { session: moved, part: 'status' })
+
+  await endsOnTheOldComputer()
+  await writeFiles(home, { '.claude/sessions/4.json': JSON.stringify({ pid: programPids(home).at(-1), sessionId: moved, cwd: '/work', kind: 'interactive', status: 'busy', startedAt: Date.now() }) })
+  await heard()
+  const named = await record()
+  await close()
+
+  expect(named).toBe(macbook.id)
 })

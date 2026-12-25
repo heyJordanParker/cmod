@@ -56,9 +56,14 @@ const awaitsRestart = (record: SessionRecord) => record.restartOwedAt !== undefi
 
 export function sessionRecords(database: Database, here: SessionDevice | undefined) {
   const records = new Map<SessionId, SessionRecord>(database.all().map(({ id, body }) => [id as SessionId, body as SessionRecord]))
+  let taken: (session: SessionId, held: SessionRecord) => void = () => undefined
   const stopHearing = database.onChange(({ document }) => {
-    if (document.isDeleted) records.delete(document.id as SessionId)
-    else records.set(document.id as SessionId, document.body as SessionRecord)
+    const session = document.id as SessionId
+    const held = records.get(session)
+    if (document.isDeleted) return void records.delete(session)
+    const record = document.body as SessionRecord
+    records.set(session, record)
+    if (held?.device !== undefined && held.device.id === here?.id && record.device !== undefined && record.device.id !== here.id) taken(session, held)
   })
   const recordOf = (session: SessionId): SessionRecord => records.get(session) ?? {}
   const change = (session: SessionId, edit: (record: SessionRecord) => SessionRecord): SessionRecord => {
@@ -91,6 +96,12 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
 
   return {
     ranOn: (session: SessionId): SessionDevice | undefined => recordOf(session).device,
+    onTaken(listener: (session: SessionId, held: SessionRecord) => void): void {
+      taken = listener
+    },
+    retake(session: SessionId, held: SessionRecord): void {
+      change(session, (record) => ({ ...record, ...held }))
+    },
     rootOf(session: SessionId): string | undefined {
       const record = recordOf(session)
       return isHome(record) ? record.root : undefined
