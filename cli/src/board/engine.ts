@@ -311,16 +311,53 @@ export function createLocalBoard(options: BoardOptions) {
     stream.observe([lastKey])
   }
 
+  const taken = <Key, Value>(into: Map<Key, Value>, from: Map<Key, Value>) => {
+    for (const [key, value] of from) into.set(key, value)
+  }
+
+  // An entry that arrives late changes its own thread, so only that thread is folded again, with the entries of no thread. An entry of no thread, or an answer to a post, reaches further.
+  const refoldThreads = (late: readonly Streamed<BoardEntry>[]): boolean => {
+    const { log } = place
+    const threads = new Set<string>()
+    for (const { entry } of late) {
+      const thread = threadOfEntry(entry)
+      if (thread === undefined) return false
+      threads.add(thread)
+    }
+    const scratch = emptyLog(options.canon)
+    const held = ['', ...threads].flatMap((thread) => log.threadSequences.get(thread) ?? [])
+    for (const each of stream.get<BoardEntry>([...held, ...late.map(({ sequence }) => sequence)])) foldEntry(scratch, { ...each.entry, seq: each.sequence })
+    if (scratch.settled.size > 0 || [...scratch.messages.keys()].some((id) => log.settled.has(id))) return false
+    taken(log.messages, scratch.messages)
+    taken(log.threads, scratch.threads)
+    taken(log.edits, scratch.edits)
+    taken(log.labelChanges, scratch.labelChanges)
+    taken(log.adopted, scratch.adopted)
+    taken(log.touched, scratch.touched)
+    taken(log.answers, scratch.answers)
+    for (const thread of threads) log.threadSequences.set(thread, scratch.threadSequences.get(thread) ?? [])
+    for (const [alias, id] of scratch.aliases) if (!log.aliases.has(alias)) log.aliases.set(alias, id)
+    for (const message of scratch.messages.values()) {
+      if (message.task?.claim) log.claimed.add(message.id)
+      else log.claimed.delete(message.id)
+    }
+    log.seq = Math.max(log.seq, scratch.seq)
+    return true
+  }
+
   const foldIn = (arrived: readonly Streamed<BoardEntry>[]): BoardEntry[] => {
     const sorted = [...arrived].sort(byKey)
     const entries = sorted.map(({ sequence, entry }) => ({ ...entry, seq: sequence }))
     const first = sorted[0]
     if (first === undefined) return entries
-    if (first.id > lastKey) {
-      for (const entry of entries) foldEntry(place.log, entry)
-      notePosts(sorted)
-      lastKey = sorted.at(-1)?.id ?? lastKey
-    } else refold()
+    if (first.id > lastKey) for (const entry of entries) foldEntry(place.log, entry)
+    else if (!refoldThreads(sorted)) {
+      refold()
+      return entries
+    }
+    notePosts(sorted)
+    const newest = sorted.at(-1)?.id ?? lastKey
+    if (newest > lastKey) lastKey = newest
     return entries
   }
 
