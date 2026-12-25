@@ -78,7 +78,7 @@ a search, until the page is full
 
 - **The next page** goes on in the step where the last one ended, so its cursor names the step.
 - **How near, with Algolia's numbers:** one wrong, missing, extra, or swapped letter from 4 letters on, and two from 8 on. A wrong first letter counts as two. A quoted phrase stays as typed. Of the near words, the 5 with the fewest changes are used, and among equals those that stand in the most messages.
-- **`word*`, the beginning of a word, finds every exact match it finds today,** from SQLite's own index and never from the list. One case changes its order: when the word as typed stands in 5,000 messages by itself, those come first, the newest first, and the longer words after them. "th*" took over 9 s because SQLite joined every longer word before the first answer. This way "co*" took 2 ms on his index, and "se*", the slowest I tried, 356 ms.
+- **`word*`, the beginning of a word, finds every exact match it finds today.** SQLite joins every longer word before its first answer, which took "th*" over 9 s and "sessi*" 6.3 s. So a common beginning gets its first pages another way. cmod asks for the word as typed and the 20 most used words of the list that begin so. When those stand in 5,000 messages, they come first, the newest first, and SQLite's own `word*` goes on after them with the rest. When they stand in fewer, SQLite's own `word*` answers alone, as today, because then it has little to join.
 - **The beginning with a typo** is compared with the beginnings of the listed words, by the same numbers.
 - **`words(word, messages)`, in the index of sessions:** each word with 4 letters in a row, up to 40 characters, and in how many messages it stands. That leaves out numbers and most ids, and keeps a name somebody wrote once. The writer counts the words of each message it stores. The weeks before come once from the list SQLite already holds for each, one at a time while cmod runs. Four of his weeks took 40 s to read and gave 119,000 words.
 - **`words`, in the text file of the Board:** the same for posts, filled when the text index is built.
@@ -291,6 +291,7 @@ Each red first, in the tests of the two searches:
 - A message that says "breadguy" is found by "breadgy", after one that says "breadgy", and `near` names "breadguy".
 - One changed, missing, extra, or swapped letter is found. A word of 3 letters and a quoted phrase are not changed.
 - "php*", "r2*", "36.2*", and the start of a commit find each message they find today, also when more than 20 words begin so.
+- A beginning whose longer words are common gives the newest of them first, and the pages after them reach a message that holds only a rare one, with no message twice.
 - "constuc*" finds "constructor". "yelemetry" finds "telemetry", and "yeploy" does not find "deploy".
 - A word that stands in one message alone is found with a typo in it.
 - A full page of exact matches asks for no near word.
@@ -298,7 +299,7 @@ Each red first, in the tests of the two searches:
 - "slop lint" finds a post with "ai-slop-lint", and `"slop lint"` in quotes does not.
 - An index of the version before gets its words without a session being read again.
 
-On Jordan's Mac: "breadgy", "constuc*", "th*", "php*", "yelemetry", and "slop lint" in both searches, three times each, at its own load.
+On Jordan's Mac: "breadgy", "constuc*", "th*", "php*", "sessi*", "desig*", "agen*", "messa*", "compon*", "yelemetry", and "slop lint" in both searches, three times each, at its own load.
 
 ## Done when
 
@@ -307,6 +308,7 @@ On Jordan's Mac: "breadgy", "constuc*", "th*", "php*", "yelemetry", and "slop li
 
 ## Revisions
 
+- 4: a common beginning starts from its most used words. Refused in 3, because "sessi*" and others that are no word themselves stayed slow.
 - 3: the exact matches of `word*` come from SQLite's index as today. Refused in 2, because the list has no short words, numbers, or ids.
 - 2: beginnings of words, words written once, the whole text of a post first, and a wrong first letter. Refused in 1 for those four.
 - 1: the first.
