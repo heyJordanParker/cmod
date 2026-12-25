@@ -279,7 +279,8 @@ export function createScheduler(options: SchedulerOptions) {
       if (output.isSilent) return await skip(schedule, 'its command printed nothing')
       const acting = { by: schedule.by, author: authorOf(schedule.by.actor) }
       const target = schedule.re === null ? { channel: schedule.channel } : { re: schedule.re }
-      const posted: BoardMessage = await board.send(acting, target, { text: output.text, labels: schedule.labels, noSync: schedule.noSync, key: `${schedule.id}:${n}`, attachments: schedule.attachments ?? [] }, { id: schedule.id, n })
+      const text = schedule.run === null ? output.text : await board.settle(schedule.holder, output.text, false)
+      const posted: BoardMessage = await board.send(acting, target, { text, labels: schedule.labels, noSync: schedule.noSync, key: `${schedule.id}:${n}`, attachments: schedule.attachments ?? [] }, { id: schedule.id, n })
       await record(schedule, { type: 'schedule.fired', payload: { n, message: posted.id, next: nextAfter(schedule, n, Date.parse(schedule.next as string)), exit: output.exit, log: output.log } })
       arm(schedule)
     } finally {
@@ -397,7 +398,7 @@ export function createScheduler(options: SchedulerOptions) {
         if (folder === null) return refuse('invalid_request', 400, 'run: a command runs in a folder: give `folder`')
         if (holder.kind === 'session' && (await options.holds(holder.session)) !== true) return refuse('not_held', 409, `a run schedule is made on the device where session ${holder.session} runs`)
       }
-      const created: Created = { channel: root?.channel ?? (hasChannel ? target : ''), re: thread, text: text === null ? null : board.settle(holder, text), run, folder: run === null ? null : folder, labels, noSync: input['noSync'] === true, ...(attachmentsOf(input['attachments']).length === 0 ? {} : { attachments: attachmentsOf(input['attachments']) }), first: iso(first), every: every ?? null, cron: cronText ?? null, until: stop === null ? null : iso(stop), times: times ?? null, by }
+      const created: Created = { channel: root?.channel ?? (hasChannel ? target : ''), re: thread, text: text === null ? null : await board.settle(holder, text), run, folder: run === null ? null : folder, labels, noSync: input['noSync'] === true, ...(attachmentsOf(input['attachments']).length === 0 ? {} : { attachments: attachmentsOf(input['attachments']) }), first: iso(first), every: every ?? null, cron: cronText ?? null, until: stop === null ? null : iso(stop), times: times ?? null, by }
       const index = counts.get(holderKey(holder)) ?? 0
       counts.set(holderKey(holder), index + 1)
       const id = scheduleIdOf(holder, index)
@@ -452,7 +453,7 @@ export function createScheduler(options: SchedulerOptions) {
         type: 'schedule.edited',
         payload: {
           by: byOf(as),
-          ...(text === undefined ? {} : { text: board.settle(schedule.holder, text) }),
+          ...(text === undefined ? {} : { text: await board.settle(schedule.holder, text) }),
           ...(every === undefined ? (cronText === undefined ? {} : { every: null }) : { every, cron: null }),
           ...(cronText === undefined ? {} : { cron: cronText }),
           ...(next === undefined ? {} : { next: iso(next) }),

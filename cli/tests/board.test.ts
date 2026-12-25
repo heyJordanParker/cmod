@@ -2386,6 +2386,33 @@ test('the shell of a schedule counts as the session that owns the schedule while
   expect([during.map(String), [...sessionShells.values()].map(String)]).toEqual([['planner'], []])
 })
 
+const printedBy = async (output: string) => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock, sessions: jarvises([worker]), run: async () => ({ exit: 0, output }) })
+  const root = await board.post(lead, 'work', 'watch')
+  await board.schedule(worker, { re: root.id }, { run: 'cat tick', folder: '/work', in: '5m' })
+  await clock.advance(5 * 60_000)
+  return { posted: await repliesOf(board, root.id), woken: (await board.inboxItems(agent, { unread: true })).items.map((item) => item['thread']), root: root.id }
+}
+
+test("a schedule whose command prints the short id of its writer's agent stores the agent's id and wakes that agent", async () => {
+  const { posted, woken, root } = await printedBy('@11111111 tick\n')
+
+  expect([posted, woken]).toEqual([[`@[person+${agent}] tick\n`], [root]])
+})
+
+test("a schedule whose command prints @[person+<short id>] of its writer's agent stores the agent's id and wakes that agent", async () => {
+  const { posted, woken, root } = await printedBy('@[person+11111111] tick\n')
+
+  expect([posted, woken]).toEqual([[`@[person+${agent}] tick\n`], [root]])
+})
+
+test('a schedule whose command prints a tag of nobody posts the output as it was printed', async () => {
+  const { posted, woken } = await printedBy('@deadbeef and @[person+deadbeef] in a log line\n')
+
+  expect([posted, woken]).toEqual([['@deadbeef and @[person+deadbeef] in a log line\n'], []])
+})
+
 test("a run schedule whose command prints nothing posts nothing and counts a skipped send, as cron mails nothing for a job that prints nothing, and a failing run still posts its exit", async () => {
   const clock = fakeClock()
   const outputs = [{ exit: 0, output: '' }, { exit: 0, output: '@lead has work\n' }, { exit: 2, output: '' }]
