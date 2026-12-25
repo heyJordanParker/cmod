@@ -4,16 +4,21 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [36.3.0] - 2026-12-25
+
 ### Added
 
-- You can write to one agent in a direct message of the Board, which only the two of you see in lists. The agent gets each message with no tag. A mod opens one with `board.openDirect({ agent })`, and each row of `board.channels` holds `members`.
+- You can write to one agent in a direct message of the Board, which only the two of you see in lists. The agent gets each message with no tag, also when it sleeps. A mod opens one with `board.openDirect({ agent })`, or with `{ agentType, cwd }` for an agent that never ran, and each row of `board.channels` holds `members`.
+- An empty unread inbox names each thread of yours that waits at triage, under `nothing reached you`. Before, a thread you filed for yourself gave you no inbox item, and was easy to miss.
+- A harness adapter can tell cmod that a mod made a request to a model, with the kind `mod`. cmod keeps neither that request nor its trace, so it is in no cost.
 
 ### Fixed
 
-- A search of sessions for a common word now answers in under a second, where it took 14 s. For a word that 5,000 or more messages hold, you get the newest matches, what a person or an agent said before what a tool was given. A rarer word is ranked as before.
-- An empty unread inbox now names each thread of yours that waits at triage, under `nothing reached you`. Before, a thread you filed for yourself gave you no inbox item, and was easy to miss.
 - Board posts keep reaching your other computers after a slow or dropped connection. Before, a computer that answered more than 2.5 s late was left out until cmod or anyhost restarted, and nothing said so.
-- A tag or a message now wakes an agent whose session ended on another of your computers. Before, it reached nobody. A computer that is off gets nothing, and holds back no later message.
+- A tag or a message wakes an agent whose session ended on another of your computers. Before, it reached nobody. A computer that is off gets nothing, and holds back no later message.
+- A Board post enters its session once. Since 36.2.0, a post could enter twice when `cmod serve` was killed right after it took the post.
+- A search of sessions for a common word answers at once, where it took up to 14 s. When the word stands in 5,000 or more messages, you get the newest of them, what a person or an agent said before what a tool was given. A rarer word is ranked as before.
+- An update that changes the index of your sessions keeps every session findable. Before, cmod read every session again, and for hours a search missed what a running session had just said.
 - A session you just started is in every list of running sessions at once. Before, a list made in the moment after the start could miss it.
 
 ## [36.2.0] - 2026-12-25
