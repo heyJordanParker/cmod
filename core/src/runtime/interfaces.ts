@@ -2237,7 +2237,7 @@ export function routeSessions({
     const behind = new Set<string>()
     const waiting = queued.filter((mail) => {
       const isNew = mail.state !== 'starting' && mail.handedAt === undefined && !asked.has(`${mail.id}@${mail.session}`)
-      if (!isNew && !isWithProcess(mail, registration.pid)) behind.add(orderOf(mail))
+      if (!isNew && (mail.state === 'starting' || !isWithProcess(mail, registration.pid))) behind.add(orderOf(mail))
       return isNew && !behind.has(orderOf(mail))
     })
     if (registration.asksMail !== true || waiting.length < 2) return answers
@@ -2531,7 +2531,7 @@ export function routeSessions({
           if (isWithProcess(mail, registrationOf(session)?.pid)) {
             if (mail.state === 'held' && !handing.has(mail.id)) hand(mail, session, Date.parse(mail.stateAt ?? mail.sentAt))
             watch(session)
-            inFlight.add(order)
+            if (mail.state === 'starting' || registrationOf(session) === undefined) inFlight.add(order)
             continue
           }
           handedOver(mail.id)
@@ -2601,7 +2601,6 @@ export function routeSessions({
         refused.delete(mail.id)
         if (isHanded || (route.to === 'registration' && route.registration.tellsHeld === true)) {
           await holdFor(mail, session)
-          inFlight.add(order)
           continue
         }
         if (mail.type === Prompt && (route.to === 'wake' || (route.to === 'registration' && route.registration.asksMail === true))) handedPrompt(session)

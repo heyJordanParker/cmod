@@ -5260,38 +5260,93 @@ test('a mail the session was started with is not sent to it again when it connec
   serve.close()
 })
 
-test("a thread's posts reach a restarted session in order, and none passes one the old process had", async () => {
-  const watched = watchedMail()
-  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', false) : undefined) } })
-  const answer = (input: unknown, action: string) => (action === 'askMail' ? { sent: true } : action === 'askMails' ? (input as { readonly asks: unknown[] }).asks.map(() => ({ sent: true })) : null)
-  const registered = { session: 'worker', project: '/work/app', cwd: '/work/app', acceptsMail: true, asksMail: true, tellsTook: true, tellsHeld: true }
-  let heardBatch = () => undefined as void
-  const batched = new Promise<void>((resolve) => (heardBatch = resolve))
-  const old = heldBy(fetch, 'worker', (input, action) => {
-    if (action === 'askMails') heardBatch()
-    return action === 'askHeld' ? { 1: 'held' } : answer(input, action)
+const askingPlugin = { session: 'worker', project: '/work/app', cwd: '/work/app', acceptsMail: true, asksMail: true, tellsTook: true, tellsHeld: true }
+
+const enteredBy = (fetch: HttpFetch, last: string) => {
+  const entered: string[] = []
+  let done = () => undefined as void
+  const reached = new Promise<void>((resolve) => (done = resolve))
+  type Ask = { readonly mail: { readonly text: string } }
+  const held = heldBy(fetch, 'worker', (input, action) => {
+    const texts = action === 'askMails' ? (input as { readonly asks: Ask[] }).asks.map((ask) => ask.mail.text) : action === 'askMail' ? [(input as Ask).mail.text] : action === 'send' ? [(input as { readonly text: string }).text.replace(/<\/?cmod-message[^>]*>/g, '').trim()] : []
+    entered.push(...texts)
+    if (texts.includes(last)) done()
+    return action === 'askMails' ? texts.map(() => ({ sent: true })) : action === 'askMail' ? { sent: true } : null
   })
-  await old.plugin.request('$/registerSession', { ...registered, pid: 1 })
+  return { ...held, entered, reached }
+}
+
+test('a session at work that holds a post is handed the next post of its thread at once, and both enter in the order sent', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = enteredBy(fetch, 'Other')
+  await worker.plugin.request('$/registerSession', askingPlugin)
   const { app, send } = appOn(fetch)
   await send('worker', { type: 'prompt', text: 'One', post: 'th_a-1' })
   await watched.stated('held')
+
   await send('worker', { type: 'prompt', text: 'Two', post: 'th_a-2' })
-  await send('worker', { type: 'prompt', text: 'Three', post: 'th_a-3' })
-  await batched
+  await send('worker', { type: 'prompt', text: 'Other', post: 'th_b-1' })
+  await worker.reached
+  const second = (await computer.mail(SessionId.parse('worker'), {}))[1]!.state
+
+  expect(worker.entered).toEqual(['One', 'Two', 'Other'])
+  expect(second).toBe('held')
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test.each([
+  ['while it holds every post', true],
+  ['after it was handed the first post', false],
+] as const)('a session killed %s gets each post of the thread once after its restart, in order', async (_when, isSecondHeld) => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', false) : undefined) } })
+  const old = enteredBy(fetch, isSecondHeld ? 'Three' : 'One')
+  await old.plugin.request('$/registerSession', { ...askingPlugin, pid: 1 })
+  const { app, send } = appOn(fetch)
+  await send('worker', { type: 'prompt', text: 'One', post: 'th_a-1' })
+  await watched.stated('held')
+  const sendLater = async () => {
+    await send('worker', { type: 'prompt', text: 'Two', post: 'th_a-2' })
+    await send('worker', { type: 'prompt', text: 'Three', post: 'th_a-3' })
+  }
+  if (isSecondHeld) await sendLater()
+  await old.reached
   await old.plugin.close()
-  let handed: (action: string) => void = () => undefined
-  const first = new Promise<string>((resolve) => (handed = resolve))
-  const restarted = heldBy(fetch, 'worker', (input, action) => {
-    if (action === 'send' || action === 'askMails') handed(action)
-    return action === 'askHeld' ? { 1: 'not here' } : answer(input, action)
-  })
+  if (!isSecondHeld) await sendLater()
+  const restarted = enteredBy(fetch, 'Three')
 
-  await restarted.plugin.request('$/registerSession', { ...registered, pid: 2 })
+  await restarted.plugin.request('$/registerSession', { ...askingPlugin, pid: 2 })
+  await restarted.reached
 
-  expect(await first).toBe('send')
+  expect(restarted.entered).toEqual(['One', 'Two', 'Three'])
   expect(reported).toEqual([])
   await app.close()
   await restarted.plugin.close()
+  serve.close()
+})
+
+test('a session that opens with a post is not asked about the next posts of its thread while that one is starting', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', false) : undefined), unheld: async () => undefined } })
+  const { app, send } = appOn(fetch)
+  await send('worker', { type: 'prompt', text: 'One', post: 'th_a-1' })
+  await watched.stated('starting')
+  await send('worker', { type: 'prompt', text: 'Two', post: 'th_a-2' })
+  await send('worker', { type: 'prompt', text: 'Three', post: 'th_a-3' })
+  const worker = enteredBy(fetch, 'Other')
+
+  await worker.plugin.request('$/registerSession', askingPlugin)
+  await send('worker', { type: 'prompt', text: 'Other', post: 'th_b-1' })
+  await worker.reached
+
+  expect(worker.entered).toEqual(['Other'])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
   serve.close()
 })
 
@@ -8888,7 +8943,7 @@ test('a session that ended and one that was deleted leave no entry in the per-se
   await app.close()
 })
 
-test('a session whose report of a message is dropped is asked 30 s later, so the message turns taken once and the next one of its thread enters', async () => {
+test('a session whose report of a message is dropped is asked 30 s later, so the message turns taken once', async () => {
   const watched = watchedMail()
   const { fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
   const worker = heldBy(fetch, 'worker', (input, action) => (action === 'askHeld' ? Object.fromEntries((input as { readonly mails: readonly { readonly id: number }[] }).mails.map(({ id }) => [id, 'taken'])) : null))
@@ -8896,17 +8951,16 @@ test('a session whose report of a message is dropped is asked 30 s later, so the
   const { app, send } = appOn(fetch)
 
   await send('worker', { type: 'prompt', text: 'One', post: 'th_a-1' })
-  await send('worker', { type: 'prompt', text: 'Two', post: 'th_a-2' })
   await watched.stated('held')
   await app.request(methodName(sessionsInterface, 'read'), ['worker', 'mail'])
   const beforeAsk = (worker.acted as readonly (readonly [string, unknown])[]).map(([action]) => action)
   clock.pass(30_000)
-  await worker.actedTimes(3)
+  await watched.deliveredTimes(1)
   const states = (await computer.mail(SessionId.parse('worker'), {})).map((mail) => mail.state)
 
   expect(beforeAsk).toEqual(['send'])
-  expect((worker.acted as readonly (readonly [string, unknown])[]).map(([action]) => action)).toEqual(['send', 'askHeld', 'send'])
-  expect(states[0]).toBe('taken')
+  expect((worker.acted as readonly (readonly [string, unknown])[]).map(([action]) => action)).toEqual(['send', 'askHeld'])
+  expect(states).toEqual(['taken'])
   await app.close()
   await worker.plugin.close()
 })
