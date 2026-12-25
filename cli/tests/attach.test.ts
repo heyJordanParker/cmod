@@ -68,7 +68,7 @@ async function releasedInTerminal() {
 
 const attached = async (home: string) => (await readFile(join(home, 'hc-attached'), 'utf8')).trim().split('\n')
 
-test('cmod sessions attach on a session whose process runs in a terminal runs hc attach on that terminal', async () => {
+test.concurrent('cmod sessions attach on a session whose process runs in a terminal runs hc attach on that terminal', async () => {
   const home = await fakeRunningInTerminal()
 
   const attaching = await cmod(home, 'sessions', 'attach', 'owned')
@@ -77,7 +77,7 @@ test('cmod sessions attach on a session whose process runs in a terminal runs hc
   expect(await attached(home)).toEqual(['t7'])
 })
 
-test('cmod sessions attach labels its own herdr-core terminal with the session while it runs, so a Herdr dock shows that session, and takes the label off when it exits', async () => {
+test.concurrent('cmod sessions attach labels its own herdr-core terminal with the session while it runs, so a Herdr dock shows that session, and takes the label off when it exits', async () => {
   const home = await fakeRunningInTerminal()
 
   const attaching = await startCmodWith(home, { HC_TERMINAL_ID: 't3' }, 'sessions', 'attach', 'owned').done
@@ -86,7 +86,7 @@ test('cmod sessions attach labels its own herdr-core terminal with the session w
   expect((await readFile(join(home, 'hc-labels'), 'utf8')).trim().split('\n')).toEqual(['t3 cmod.session=owned', 't3 cmod.session='])
 })
 
-test('cmod sessions start --attach outside Claude Code opens an empty session in a terminal cmod owns and attaches this terminal to it, as a terminal app runs it for its claude command', async () => {
+test.concurrent('cmod sessions start --attach outside Claude Code opens an empty session in a terminal cmod owns and attaches this terminal to it, as a terminal app runs it for its claude command', async () => {
   const home = await temporaryHome()
   await writeFiles(home, {
     'work/.keep': '',
@@ -105,7 +105,7 @@ cp "$HOME/hc-terminals-t9.json" "$HOME/hc-terminals.json"`,
   expect(args.filter((arg) => arg === '--name')).toEqual([])
 })
 
-test('hc attach returning while the process still runs makes attach exit 0 and attach nothing again', async () => {
+test.concurrent('hc attach returning while the process still runs makes attach exit 0 and attach nothing again', async () => {
   const home = await fakeRunningInTerminal()
 
   const attaching = await cmod(home, 'sessions', 'attach', 'owned')
@@ -115,7 +115,7 @@ test('hc attach returning while the process still runs makes attach exit 0 and a
   expect(await attached(home)).toEqual(['t7'])
 })
 
-test('attach started while cmod serve is down waits for it, then shows its session', async () => {
+test.concurrent('attach started while cmod serve is down waits for it, then shows its session', async () => {
   const home = await releasedInTerminal()
   servings.get(home)?.child.kill()
   await servings.get(home)?.done
@@ -131,7 +131,7 @@ test('attach started while cmod serve is down waits for it, then shows its sessi
   expect([finished.exitCode, finished.stderr]).toEqual([0, ''])
 })
 
-test('after the process ends, attach draws the session title and last reply, and enter opens it and runs hc attach on the new terminal', async () => {
+test.concurrent('after the process ends, attach draws the session title and last reply, and enter opens it and runs hc attach on the new terminal', async () => {
   const home = await releasedInTerminal()
   const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
 
@@ -149,7 +149,7 @@ test('after the process ends, attach draws the session title and last reply, and
   expect(await readFile(join(home, 'hc-args'), 'utf8')).toContain('--resume\nowned')
 })
 
-test('attach on a session with no process opens it and attaches to its new terminal with no key pressed, as a click on a sleeping session does', async () => {
+test.concurrent('attach on a session with no process opens it and attaches to its new terminal with no key pressed, as a click on a sleeping session does', async () => {
   const home = await temporaryHome()
   await writeFiles(home, {
     'work/.keep': '',
@@ -169,7 +169,7 @@ test('attach on a session with no process opens it and attaches to its new termi
   await rm(join(home, '.claude/sessions/777.json'), { force: true })
 })
 
-test('a process another client opens while attach draws the session is attached in the same run', async () => {
+test.concurrent('a process another client opens while attach draws the session is attached in the same run', async () => {
   const home = await releasedInTerminal()
   const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
   await attaching.waitForOutput('enter: open')
@@ -183,7 +183,7 @@ test('a process another client opens while attach draws the session is attached 
   await rm(join(home, '.claude/sessions/777.json'), { force: true })
 })
 
-test('a restart that lists the new process before the old terminal ends leaves the pane attached to the new terminal', async () => {
+test.concurrent('a restart that lists the new process before the old terminal ends leaves the pane attached to the new terminal', async () => {
   const home = await runningInTerminal()
   await writeFiles(home, { 'hc-attach-effect-t7': 'until [ -e "$HOME/hc-go" ]; do /bin/sleep 0.05; done; rm "$HOME/.claude/sessions/1.json"; touch "$HOME/hc-finished-t7"' })
   const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
@@ -212,7 +212,7 @@ test('a restart that lists the new process before the old terminal ends leaves t
   await rm(join(home, '.claude/sessions/777.json'), { force: true })
 })
 
-test('an open attach pane stays through a restart of cmod serve, and the next open of its session attaches there', async () => {
+test.concurrent('an open attach pane stays through a restart of cmod serve, and the next open of its session attaches there', async () => {
   const home = await releasedInTerminal()
   const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
   await attaching.waitForOutput('enter: open')
@@ -228,7 +228,7 @@ test('an open attach pane stays through a restart of cmod serve, and the next op
   await rm(join(home, '.claude/sessions/777.json'), { force: true })
 })
 
-test('after a session opens on another device, attach waits for that device\'s copy to show its process before it draws the follow screen', async () => {
+test.concurrent('after a session opens on another device, attach waits for that device\'s copy to show its process before it draws the follow screen', async () => {
   let reads = 0
   const sessions = { get: async () => ({ id: 'owned', process: ++reads < 4 ? undefined : { id: 'p1' } }) } as unknown as Sessions
   expect((await sessionWithProcess(sessions, 'owned' as never)).process?.id).toBe('p1' as never)
