@@ -116,9 +116,10 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
         provider.onChange(() => void relistComputers()),
       ])
       for (const key of computerDrawn.keys()) if (!listed.some((each) => each.key === key)) computerDrawn.delete(key)
+      const isShowing = computerViews.length > 0 || listed.length > 0
       computerViews = listed
       if (!listed.some((each) => each.key === mod.state.session.shown) && mod.state.session.shown.startsWith(computerPrefix)) mod.state.session.shown = dashboardTab
-      invalidate()
+      if (isShowing) invalidate()
     }).catch((error: unknown) => warn('computer-views', 'could not list the computer views', error)))
 
   const drawComputer = (view: ComputerView, columns: number, surface: Surface): JSX.Element => {

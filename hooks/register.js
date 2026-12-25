@@ -617,7 +617,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "35.3.0";
+var coreVersion = "35.3.1";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -7405,7 +7405,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   const paneReads = new Set;
   const markdownRenders = new Map;
   const rowRenders = new Map;
-  const heldReplies = new Set;
+  const heldReplies = new Map;
   let read;
   let stylers = [];
   let stylersSeen = 0;
@@ -7979,7 +7979,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   };
   const rowDrawing = async ({ row, props, surface, columns }) => {
     if (row === "commandOutput" && typeof props["text"] === "string") {
-      for (const held of heldReplies) {
+      for (const held of heldReplies.keys()) {
         const data = await held(props["text"]);
         if (data !== undefined)
           return () => elementOf(data, `${name}/command:`, () => {
@@ -8115,11 +8115,12 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     markdownIn,
     markdownDrawing,
     rowDrawing,
-    keepReplies(held) {
-      heldReplies.add(held);
+    keepReplies(held, isAnyKept) {
+      heldReplies.set(held, isAnyKept);
       send({ parts: partList() });
     },
     restyled: (stylers) => hear(stylers, true),
+    drawsOnScreen: async () => name === cmodPluginName || styles.size > 0 || panes.size > 0 || (await Promise.all([...heldReplies.values()].map((isAnyKept) => isAnyKept()))).includes(true),
     told: async () => {
       if (queued === undefined)
         return;
@@ -8482,6 +8483,7 @@ function createToaster(claude, name, version) {
       sent.clear();
     else
       sent.delete(String(id));
+    const shownBefore = entries.size;
     for (const entry of entries.values()) {
       if (id !== undefined && entry.id !== id && !entry.merged.has(String(id)))
         continue;
@@ -8490,7 +8492,8 @@ function createToaster(claude, name, version) {
       disarm(entry);
       entries.delete(entry.id);
     }
-    changed();
+    if (entries.size < shownBefore)
+      changed();
   };
   const put = (type, message, options, actions, hides) => {
     const id = options.id ?? (lastId += 1);
@@ -9181,17 +9184,20 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
     }
     redraw();
   };
-  const reload = async () => {
-    stored = await read();
+  const placeChanged = () => {
     if (JSON.stringify(withNewWidgets(stored)) !== JSON.stringify(layout))
       place();
+  };
+  const reload = async () => {
+    stored = await read();
+    placeChanged();
   };
   saving = (async () => {
     stored = await read().catch((error) => {
       report("widgets:layout", "Could not read the widget layout", error);
       return stored;
     });
-    place();
+    placeChanged();
   })().catch((error) => report("widgets:layout", "Could not list the widgets of the mods", error));
   const widgetOf = (key) => placed().find((widget) => widget.key === key);
   const cacheKey = (key, area, { columns, surface }, turn) => `${key}\x00${area}\x00${columns}\x00${surface}\x00${turn?.prompt.id ?? ""}`;
@@ -10471,7 +10477,8 @@ function createLifecycle(definition, permissionRoutes = () => {
       const failed = (error) => void toastFailure({ id: `listens:${String(call.caller)}`, message: `${String(call.caller)} hears nothing from this session`, error });
       activeRouter.dispatch("cmod.call", call, async () => ({ deny: noMethod(definition.name, call.method) })).then((answer) => ("deny" in answer) ? failed(new Error(answer.deny)) : undefined, failed);
     }
-    runtime.claude.ui.invalidate("ui.render");
+    const { claude: engine } = runtime;
+    active.area.drawsOnScreen().then((isDrawing) => void (isDrawing && engine.ui.invalidate("ui.render")), report);
     runSteps(active.mod).catch((error) => toastFailure({ id: "cmod:steps", message: "Its installer stopped", error, isCritical: true }));
     const missed = missedSessionStart;
     missedSessionStart = undefined;
@@ -14087,7 +14094,7 @@ function serveCommandReplies({ claude, router, name, data, command, registered, 
     }
     return;
   };
-  keepReplies(kept);
+  keepReplies(kept, async () => isObject(await values.get(await claude.session.id(), "commandReplies")));
   router.add("classic.UserPromptSubmit", async (e, next) => {
     isTurnRunning = true;
     return next(e);
@@ -14227,7 +14234,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eH9YeC/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-KOV2UC/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -14662,7 +14669,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eH9YeC/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-KOV2UC/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14852,7 +14859,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eH9YeC/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-KOV2UC/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14920,10 +14927,12 @@ function sidebar(mod, settings, history) {
     for (const key of computerDrawn.keys())
       if (!listed.some((each) => each.key === key))
         computerDrawn.delete(key);
+    const isShowing = computerViews.length > 0 || listed.length > 0;
     computerViews = listed;
     if (!listed.some((each) => each.key === mod.state.session.shown) && mod.state.session.shown.startsWith(computerPrefix))
       mod.state.session.shown = dashboardTab;
-    invalidate();
+    if (isShowing)
+      invalidate();
   }).catch((error) => warn("computer-views", "could not list the computer views", error));
   const drawComputer = (view, columns, surface) => {
     const request = `${columns}:${surface}`;
@@ -15201,7 +15210,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eH9YeC/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-KOV2UC/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ruleFolders: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15937,7 +15946,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-eH9YeC/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-KOV2UC/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
