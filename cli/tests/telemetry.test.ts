@@ -1,6 +1,6 @@
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commitHooks } from '../src/commits.js'
 import { capture, run } from '../src/process.js'
@@ -288,4 +288,67 @@ test('cmod telemetry sum counts each request to the thread its turn works on, a 
   expect(await summed('--by', 'commit')).toEqual([[{ commit: 'none' }, 49, 3, 3000], [{ commit: 'b0b' }, 10, 2, 2000], [{ commit: 'a11ce' }, 4, 1, 1000]])
   expect(await summed('--task', checkout, '--by', 'project,model')).toEqual([[{ project: 'work', model: 'claude-opus-5-6' }, 26, 3, 3000]])
   expect(await summed('--commit', 'a11')).toEqual([[{}, 4, 1, 1000]])
+})
+
+const shared = { 'service.name': 'claude-code', 'service.version': '2.1.358', 'host.arch': 'arm64', 'os.type': 'darwin', 'os.version': '27.2.0', 'user.id': 'u'.repeat(64), 'organization.id': '11111111-1111-1111-1111-111111111111', 'user.account_uuid': '22222222-2222-2222-2222-222222222222', 'terminal.type': 'xterm-256color', plan: 'subscription', 'workspace.host_paths': ['/Users/someone/Developer/project'], 'session.id': 'worker' }
+
+const event = (index: number, attributes: Record<string, string | number | boolean | readonly string[]> = {}) => {
+  const at = new Date(Date.parse('2026-12-20T10:00:00.000Z') + index * 1000).toISOString()
+  return { trace: 't1', id: `e${String(index).padStart(4, '0')}`, parent: null, name: 'api_request', session: 'worker', start: at, end: at, attributes: { ...shared, input_tokens: index, 'event.sequence': index, ...attributes } }
+}
+
+const attributesRead = (telemetry: ReturnType<typeof openTelemetry>, attributes: Record<string, string | number> = {}) => telemetry.query({ attributes }).map((span) => span.attributes)
+
+test('1,000 events of one session that differ in time and tokens take less than half of the bytes of their attributes, and each reads back whole', async () => {
+  const path = join(await temporaryHome(), 'telemetry.sqlite')
+  const events = Array.from({ length: 1000 }, (_, index) => event(index))
+  const written = openTelemetry(path)
+  written.record(events)
+  const read = attributesRead(written)
+  const bySharedAndOwn = attributesRead(written, { plan: 'subscription', input_tokens: 7 })
+  const byShared = attributesRead(written, { 'os.type': 'darwin' })
+  const byNeither = attributesRead(written, { 'os.type': 'linux' })
+  written.close()
+  const { size } = await stat(path)
+
+  expect(size).toBeLessThan(events.reduce((bytes, each) => bytes + JSON.stringify(each.attributes).length, 0) / 2)
+  expect(read).toEqual(events.map((each) => each.attributes))
+  expect(bySharedAndOwn).toEqual([events[7]!.attributes])
+  expect(byShared.length).toBe(1000)
+  expect(byNeither).toEqual([])
+})
+
+test('an attribute that changes in the middle of a session reads right before and after the change, also across a restart of the store', async () => {
+  const path = join(await temporaryHome(), 'telemetry.sqlite')
+  const events = [event(0), event(1), event(2, { plan: 'api', 'terminal.type': 'dumb' }), event(3, { plan: 'api' }), event(4), event(5, { extra: true })]
+  const first = openTelemetry(path)
+  first.record(events.slice(0, 2))
+  first.record(events.slice(2, 4))
+  first.close()
+  const second = openTelemetry(path)
+  second.record(events.slice(4))
+  const read = attributesRead(second)
+  const onApi = attributesRead(second, { plan: 'api' })
+  second.close()
+
+  expect(read).toEqual(events.map((each) => each.attributes))
+  expect(onApi).toEqual([events[2]!.attributes, events[3]!.attributes])
+})
+
+test('the events an older cmod stored read as before, beside the new ones, and a new event is translated with every attribute', async () => {
+  const path = join(await temporaryHome(), 'telemetry.sqlite')
+  const older = new Database(path)
+  older.exec("create table spans (trace text not null, span text not null, parent text, name text not null, session text, start integer not null, end integer not null, attributes text not null, primary key (trace, span))")
+  const old = event(0)
+  older.query('insert into spans values (?, ?, ?, ?, ?, ?, ?, ?)').run(old.trace, old.id, old.parent, old.name, old.session, Date.parse(old.start), Date.parse(old.end), JSON.stringify(old.attributes))
+  older.close()
+  const telemetry = openTelemetry(path)
+  telemetry.record([event(1), event(2)])
+  const read = attributesRead(telemetry)
+  const translated: unknown[] = []
+  await telemetry.translate(async (attributes) => (translated.push(attributes), null))
+  telemetry.close()
+
+  expect(read).toEqual([old, event(1), event(2)].map((each) => each.attributes))
+  expect(translated).toEqual(read)
 })
