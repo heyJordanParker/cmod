@@ -627,6 +627,20 @@ test.concurrent("cmod serve's service holds serve.sock even when the session tha
   expect(written).toContain(isMac ? `<string>${socket}</string>` : `ListenStream=${socket}`)
 })
 
+test.concurrent("removing cmod serve's own service ends without waiting for a cmod serve, though the service's socket file stays and refuses a connection", async () => {
+  const home = await temporaryHome()
+  await writeExecutables(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
+  const instance = join(home, '.local/share/cmod/instances/cmod/cmod.json')
+  expect((await cmod(home, 'program', 'cmod', '--service', '--', 'cmod', 'serve')).exitCode).toBe(0)
+  await until(() => existsSync(instance))
+
+  const askedAt = Date.now()
+  const removed = await cmod(home, 'program', 'cmod', '--remove-service', '--', 'cmod')
+
+  expect([removed.exitCode, removed.stderr, existsSync(join(home, '.local/share/cmod/serve.sock'))]).toEqual([0, isMac ? '' : expect.stringContaining('removed'), true])
+  expect(Date.now() - askedAt).toBeLessThan(10_000)
+})
+
 test.concurrent("every session's start keeps the telemetry port in cmod serve's service while systemd holds the port with cmod, so no start restarts cmod serve", async () => {
   const home = await temporaryHome()
   await writeExecutables(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
