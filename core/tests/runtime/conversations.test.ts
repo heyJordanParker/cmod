@@ -306,6 +306,83 @@ test('a session asked to compact compacts once its turn ends, keeping what it wa
   ])
 })
 
+for (const [asked, action, input, command] of [
+  ['a compaction', 'compact', {}, 'compact'],
+  ['a new title', 'rename', 'Parser', 'rename'],
+  ['a reload', 'reload', null, 'reload-plugins'],
+] as const) {
+  test(`${asked} asked for during a turn runs once it ends, before the messages that waited and those that come while it runs, which then enter in their order`, async () => {
+    const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+    const code = claudeCodeOf(tested)
+    const ran: string[] = []
+    let finish = () => undefined as void
+    const finished = new Promise<void>((resolve) => (finish = resolve))
+    tested.fakes.command.run = async (run) => {
+      ran.push(run.command)
+      if (run.command === command) await finished
+      return {}
+    }
+    tested.fakes.prompt.submit = async ({ text }) => {
+      ran.push(text)
+      return { text }
+    }
+    await code.fire('SessionStart', { source: 'startup' })
+    const act = (name: string, value: unknown) => code.fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: name, input: value }, caller: 'cmod' } as never)
+    const send = (text: string, as?: 'person') => act('send', { type: 'prompt', text, ...(as === undefined ? {} : { as }) })
+    await code.fire('turn.start', { text: 'Plan the parser', turnId: 'turn-1' } as never)
+    await act(action, input)
+    await send('One')
+    await send('Two', 'person')
+    await send('Three')
+
+    await code.fire('Stop', { stop_hook_active: false, last_assistant_message: 'Planned.' } as never)
+    await code.fire('turn.complete', { turnId: 'turn-1', reason: 'answer', isAborted: false } as never)
+    await tested.settle()
+    await send('Four', 'person')
+    await send('Five')
+    await tested.settle()
+    const whileItRuns = ran.filter((each) => /^[A-Z]/.test(each))
+    finish()
+    await tested.settle()
+
+    expect(whileItRuns).toEqual([])
+    expect(ran.slice(ran.indexOf(command))).toEqual([command, 'One', 'Two', 'Three', 'Four', 'Five'])
+  })
+}
+
+test('messages that waited for a compaction Claude Code fails still enter once the turn ends', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  tested.fakes.command.run = async () => {
+    throw new Error('not enough messages to compact')
+  }
+  await code.fire('SessionStart', { source: 'startup' })
+  const act = (name: string, value: unknown) => code.fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: name, input: value }, caller: 'cmod' } as never)
+  await code.fire('turn.start', { text: 'Plan the parser', turnId: 'turn-1' } as never)
+  await act('compact', {})
+  await act('send', { type: 'prompt', text: 'One' })
+
+  await code.fire('Stop', { stop_hook_active: false, last_assistant_message: 'Planned.' } as never)
+  await code.fire('turn.complete', { turnId: 'turn-1', reason: 'answer', isAborted: false } as never)
+  await tested.settle()
+
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'One' }])
+})
+
+test('messages that waited for a restart asked for during a turn enter neither before it nor while the session stops, so cmod serve hands them to the one that runs again', async () => {
+  const plugin = await connected(fakeServe(() => ({ restart: async () => undefined }), { device: async () => testDevice }), 'test-session')
+  const act = (action: string, input: unknown) => plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action, input }, caller: 'cmod' })
+  await plugin.router.dispatch('turn.start', { text: 'Plan the parser', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
+  await act('restart', null)
+  await act('send', { type: 'prompt', text: 'One' })
+
+  await plugin.router.dispatch('classic.Stop', { stop_hook_active: false } as never, async () => ({}))
+  await plugin.router.dispatch('turn.complete', { turnId: 'turn-1', reason: 'answer', isAborted: false } as never, async () => ({}) as never)
+  await settled(plugin)
+
+  expect(plugin.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
+})
+
 test("a compaction a mod's beforeContextEnd refused sends no prompt that the conversation was compacted, and reports the refusal to the Log", async () => {
   const plugin = await connected(fakeServe(() => ({}), { device: async () => testDevice }), 'test-session')
   plugin.fake.fakes.harness.compact = async () => plugin.router.dispatch('session.compact', { trigger: 'manual', messages: [] } as never, async () => ({ skip: 'totalrecall: its program is unreachable' }))
