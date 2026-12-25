@@ -1044,7 +1044,7 @@ test("a mail file of the version before gets indexes, and keeps its mail, so a t
   mail.heldPosts(session, '2026-12-23T00:00:00.000Z')
   mail.hasMailWaiting(session, '2026-12-23T00:00:00.000Z')
   await mail.tasks({ pausedWith: session })
-  await mail.tasks({ isOwed: true })
+  await mail.tasks({ isOwed: true, of: session })
   spy.mockRestore()
 
   const file = new Database(path, { readonly: true })
@@ -1074,7 +1074,7 @@ test('the tasks that owe an answer are one row for each parent, which waits whil
   await mail.delivered(await answered('other', 'docs'), '2026-12-23T10:05:00.000Z')
   await mail.delivered(await answered('other', 'cli'), '2026-12-23T10:03:00.000Z')
 
-  const owed = await mail.tasks({ isOwed: true })
+  const owed = (await Promise.all(['lead', 'other'].map((parent) => mail.tasks({ isOwed: true, of: SessionId.parse(parent) })))).flat()
 
   expect(owed.map((task) => [task.parent as string, task.wakeDeliveredAt]).sort()).toEqual([
     ['lead', undefined],

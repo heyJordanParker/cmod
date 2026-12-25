@@ -3423,6 +3423,39 @@ test('a prompt to an answered child starts a follow-up round whose answer wakes 
   serve.close()
 })
 
+test("a turn change of one task reads no task of another parent", async () => {
+  const watched = watchedMail()
+  const asked: string[] = []
+  const readParents: string[] = []
+  const tasks: typeof watched.mailbox.tasks = async (scope) => {
+    const found = await watched.mailbox.tasks(scope)
+    if ('isOpen' in scope || 'isOwed' in scope) {
+      asked.push(String(scope.of))
+      readParents.push(...found.map((task) => task.parent))
+    }
+    return found
+  }
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, tasks, session: (id: string) => (['planner', 'worker'].includes(id) ? withProcess(id) : undefined), start: startsWorker } as never })
+  const { app } = appOn(fetch)
+  const arrived = arrivals()
+  const planner = heldBy(fetch, 'planner', arrived.take)
+  await planner.hold(true)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  await watched.mailbox.keepTask({ child: SessionId.parse('tester'), parent: SessionId.parse('reviewer'), title: 'Review', openedAt: '2026-12-09T10:00:00.000Z' })
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', hasBackgroundWork: false, lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await arrived.times(1)
+
+  expect({ asked: [...new Set(asked)], readParents }).toEqual({ asked: ['worker'], readParents: [] })
+  expect(reported).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
 test('an answer while the child has background work wakes nothing, and the status that clears it wakes the parent with the reply', async () => {
   const watched = watchedMail()
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (['planner', 'worker'].includes(id) ? withProcess(id) : undefined), start: startsWorker } as never })

@@ -18,6 +18,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod serve` reads one session's tasks to answer about one session, where it read every open task of the computer each time.
 - `cmod sessions search` in a project reads each week's matches once, so it no longer takes several times longer than a search of every project.
 - A session you end stays ended. A message another session sent before the end no longer starts it again, and its sender is told.
 - Opening a session whose conversation is gone from the computer it last ran on says so, where the error named that computer as if the session ran there.

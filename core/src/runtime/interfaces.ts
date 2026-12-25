@@ -847,7 +847,7 @@ export type TaskMove = { readonly status: TaskState; readonly key?: string; read
 
 export type MovedTask = { readonly task: KeptTask; readonly isChanged: boolean; readonly mail?: MailId }
 
-export type TaskScope = { readonly parent: SessionId } | { readonly child: SessionId } | { readonly pausedWith: SessionId } | { readonly isElsewhere: true } | { readonly isOpen: true; readonly of?: SessionId } | { readonly isOwed: true; readonly of?: SessionId }
+export type TaskScope = { readonly parent: SessionId } | { readonly child: SessionId } | { readonly pausedWith: SessionId } | { readonly isElsewhere: true } | { readonly isOpen: true; readonly of: SessionId } | { readonly isOwed: true; readonly of: SessionId }
 
 export const settledTasks: readonly TaskState[] = ['answered', 'failed', 'stopped', 'ended', 'lost']
 
@@ -925,7 +925,7 @@ export async function findSession(ask: (method: string, args: readonly unknown[]
 }
 
 export function routeSessions({
-  computer: stored,
+  computer,
   device,
   now,
   after,
@@ -982,32 +982,6 @@ export function routeSessions({
   readonly cursors?: CursorStore
 }): SessionRouting {
   type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number; readonly isEnded?: true }
-  let openTasks: Promise<{ readonly open: readonly KeptTask[]; readonly owed: readonly KeptTask[] }> | undefined
-  const writing =
-    <Args extends readonly unknown[], Result>(write: (...args: Args) => Promise<Result>) =>
-    async (...args: Args): Promise<Result> => {
-      openTasks = undefined
-      try {
-        return await write(...args)
-      } finally {
-        openTasks = undefined
-      }
-    }
-  const computer: SessionComputer = {
-    ...stored,
-    start: writing(stored.start),
-    remove: writing(stored.remove),
-    keepTask: writing(stored.keepTask),
-    keepStartedBy: writing(stored.keepStartedBy),
-    keepStart: writing(stored.keepStart),
-    moveTask: writing(stored.moveTask),
-    startRound: writing(stored.startRound),
-    acknowledge: writing(stored.acknowledge),
-    cancelWake: writing(stored.cancelWake),
-    delivered: writing(stored.delivered),
-    failed: writing(stored.failed),
-    discarded: writing(stored.discarded),
-  }
   const registrations = new Map<Pick<Peer, 'request' | 'notify'>, Registration>()
   const silentUntil = new WeakMap<object, Map<string, number>>()
   const lastTurns = new Map<string, NonNullable<Told['lastTurn']>>()
@@ -1118,7 +1092,6 @@ export function routeSessions({
   }
 
   const changed = ({ session, part }: SessionsChange) => {
-    if (part === 'tasks') openTasks = undefined
     if (part === 'status') onTurn(session, 'status', registrationOf(session)?.told.status !== 'ready')
     const life = counts.get(session) ?? { epoch: lifeEpoch(), count: 0 }
     const count = life.count + 1
@@ -1700,10 +1673,10 @@ export function routeSessions({
     return out
   }
   const viewOf = async (data: SessionData, countsTasks = false): Promise<SessionData> => {
-    const [own, parents, rows] = await Promise.all([device(), countsTasks ? waitingParents(data.id) : new Set<string>(), keptRows(data.id)])
+    const [own, isWaiting, rows] = await Promise.all([device(), countsTasks && waitsForTask(data.id), keptRows(data.id)])
     const queued = new Set(await computer.queuedSessions())
     const view = await withTask(restoreOf(withStatus(withInstance(withAgent(data, own.id), own.id), registrationOf(data.id)), rows, queued), await claimedTasks())
-    return parents.has(data.id) && view.process !== undefined ? { ...view, process: { ...view.process, hasBackgroundWork: true } } : view
+    return isWaiting && view.process !== undefined ? { ...view, process: { ...view.process, hasBackgroundWork: true } } : view
   }
 
   const acknowledge = async (child: SessionId, reader: string) => {
@@ -2825,23 +2798,14 @@ export function routeSessions({
     return task.wakeDeliveredAt === undefined || answeredAt === undefined || Date.parse(task.wakeDeliveredAt) > Date.parse(answeredAt)
   }
 
-  const readOpenTasks = () => {
-    const reading = Promise.all([computer.tasks({ isOpen: true }), computer.tasks({ isOwed: true })]).then(([open, owed]) => ({ open, owed }))
-    openTasks = reading
-    reading.catch(() => {
-      if (openTasks === reading) openTasks = undefined
-    })
-    return reading
-  }
-  const waitingParents = async (of?: SessionId): Promise<ReadonlySet<string>> => {
-    const { open: kept, owed } = await (openTasks ?? readOpenTasks())
-    const own = kept.filter((task) => of === undefined || task.parent === of)
+  const waitsForTask = async (parent: SessionId): Promise<boolean> => {
+    const [own, owed] = await Promise.all([computer.tasks({ isOpen: true, of: parent }), computer.tasks({ isOwed: true, of: parent })])
+    if (owed.some(owesWake)) return true
     const unregistered = own.filter((task) => registrationOf(task.child) === undefined)
     const here = unregistered.length === 0 ? undefined : (await device()).id
     const unheld = unregistered.filter((task) => task.device === undefined || task.device === here)
     const unheldRuns = new Set(await Promise.all(unheld.map(async (task) => ((await computer.status(task.child, toldAt())).process === undefined ? undefined : task))))
-    const open = own.filter((task) => !unheld.includes(task) || unheldRuns.has(task))
-    return new Set([...open, ...owed.filter(owesWake)].map((task) => task.parent).filter((parent) => of === undefined || parent === of))
+    return own.some((task) => !unheld.includes(task) || unheldRuns.has(task))
   }
 
   const processOf = async (session: SessionId) => withStatus({ id: session, ...(await computer.status(session, toldAt())) }, registrationOf(session)).process

@@ -209,12 +209,12 @@ export function memoryMail(): Mailbox {
     cancelWake: async (child, reason) => cancel(child, reason),
     tasks: async (scope) => {
       if ('isOwed' in scope) {
-        return [...tasks.values()].filter((task) => scope.of === undefined || task.parent === scope.of).flatMap((task) => {
+        return [...tasks.values()].filter((task) => task.parent === scope.of).flatMap((task) => {
           const mail = task.wake === undefined ? undefined : kept[task.wake - 1]
           return mail !== undefined && mail.failure === undefined && settledTasks.includes(task.status) ? [{ ...task, ...(mail.deliveredAt === undefined ? {} : { wakeDeliveredAt: mail.deliveredAt }) }] : []
         })
       }
-      return [...tasks.values()].filter((task) => ('parent' in scope ? task.parent === scope.parent : 'child' in scope ? task.child === scope.child : 'pausedWith' in scope ? task.pausedWith === scope.pausedWith : 'isOpen' in scope ? openTasks.includes(task.status) && (scope.of === undefined || task.parent === scope.of) : task.device !== undefined && task.status !== 'ended'))
+      return [...tasks.values()].filter((task) => ('parent' in scope ? task.parent === scope.parent : 'child' in scope ? task.child === scope.child : 'pausedWith' in scope ? task.pausedWith === scope.pausedWith : 'isOpen' in scope ? openTasks.includes(task.status) && task.parent === scope.of : task.device !== undefined && task.status !== 'ended'))
     },
     pauseTask: async (child, pausedWith) => {
       const task = tasks.get(child)
