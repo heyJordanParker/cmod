@@ -48,3 +48,14 @@ test('artifactViewportHeight lets pass the same words in text, a comment, a pict
 test('artifactPage sets the system font under the page, so one that names a font keeps it', () => {
   expect(artifactPage('<p>hi</p>', { appearance: 'light', colors: {} })).toContain(':where(body){font-family:system-ui,sans-serif}')
 })
+
+test('artifactPage keeps stored text that reads like a replacement pattern whole, in a page with a </head> and in one without', () => {
+  const text = "pay $$50, not $& or $'x"
+  const theme = { appearance: 'light', colors: {} } as const
+
+  for (const html of ['<html><head></head><body>x</body></html>', '<p>x</p>']) {
+    const page = artifactPage(html, theme, { vote: text })
+    expect(page).toContain(JSON.stringify({ vote: text }).replaceAll('<', '\\u003c'))
+    expect(page.endsWith(html.slice(html.indexOf('</head>') < 0 ? 0 : html.indexOf('</head>')))).toBe(true)
+  }
+})
