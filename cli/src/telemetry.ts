@@ -47,12 +47,13 @@ export type TelemetryFilter = {
   readonly limit?: number
 }
 
-type SpanRow = { trace: string; span: string; parent: string | null; name: string; session: string | null; start: number; end: number; attributes: string }
+type SpanRow = { trace: string; span: string; parent: string | null; name: string; session: string | null; start: number; end: number; attributes: string; sharedAttributes: string | null }
 
 const schema = `
 create table if not exists spans (trace text not null, span text not null, parent text, name text not null, session text, start integer not null, end integer not null, attributes text not null, primary key (trace, span));
 create index if not exists spans_by_start on spans (start);
 create index if not exists spans_by_session on spans (session, start);
+create table if not exists shared (id integer primary key, attributes text not null unique);
 create table if not exists requests (trace text not null, span text not null, session text not null, at integer not null, model text not null, kind text not null, input integer not null, output integer not null, cacheRead integer not null, cacheCreation integer not null, costUsd real, durationMs integer, isInferred integer not null default 0, primary key (trace, span));
 create index if not exists requests_by_at on requests (at);
 create index if not exists requests_by_session on requests (session, at);
@@ -65,7 +66,53 @@ create table if not exists imported (id integer primary key check (id = 1), upto
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
-const spanOf = (row: SpanRow): Span => ({ trace: row.trace, id: row.span, parent: row.parent, name: row.name, session: row.session, start: iso(row.start), end: iso(row.end), attributes: JSON.parse(row.attributes) as Attributes })
+const attributesIn = ({ attributes, sharedAttributes }: SpanRow): Attributes => ({ ...(sharedAttributes === null ? {} : (JSON.parse(sharedAttributes) as Attributes)), ...(JSON.parse(attributes) as Attributes) })
+
+const spanOf = (row: SpanRow): Span => ({ trace: row.trace, id: row.span, parent: row.parent, name: row.name, session: row.session, start: iso(row.start), end: iso(row.end), attributes: attributesIn(row) })
+
+const spanRows = 'select spans.rowid as row, spans.*, shared.attributes as sharedAttributes from spans left join shared on shared.id = spans.shared'
+
+const quietSessionMs = 3_600_000
+
+type Shared = { attributes: Attributes; text: string; id?: number }
+
+type Heard = { at: number; readonly names: Map<string, Shared> }
+
+const isSame = (one: JsonValue | undefined, other: JsonValue | undefined) => one === other || (typeof one === 'object' && JSON.stringify(one) === JSON.stringify(other))
+
+const sharedByTheSession = () => {
+  const sessions = new Map<string | null, Heard>()
+  return ({ session, name, attributes }: Span): Shared | undefined => {
+    const now = Date.now()
+    for (const [each, { at }] of sessions) {
+      if (now - at < quietSessionMs) break
+      sessions.delete(each)
+    }
+    const heard = sessions.get(session) ?? { at: now, names: new Map<string, Shared>() }
+    heard.at = now
+    sessions.delete(session)
+    sessions.set(session, heard)
+    const shared = heard.names.get(name)
+    if (shared === undefined) {
+      heard.names.set(name, { attributes: { ...attributes }, text: '' })
+      return undefined
+    }
+    let differs = shared.text === ''
+    for (const key in shared.attributes) differs ||= !isSame(attributes[key], shared.attributes[key])
+    if (differs) {
+      shared.attributes = Object.fromEntries(Object.entries(shared.attributes).filter(([key, value]) => isSame(attributes[key], value)))
+      shared.text = JSON.stringify(shared.attributes)
+      delete shared.id
+    }
+    return shared.text === '{}' ? undefined : shared
+  }
+}
+
+const without = (attributes: Attributes, { attributes: shared }: Shared) => {
+  const own: Record<string, JsonValue> = {}
+  for (const key in attributes) if (!Object.hasOwn(shared, key)) own[key] = attributes[key]!
+  return own
+}
 
 const translatedAtOnce = 1000
 
@@ -98,9 +145,13 @@ export function openTelemetry(path: string) {
   sqlite.exec(schema)
   const columns = new Set(sqlite.query<{ name: string }, []>("select name from pragma_table_info('requests')").all().map(({ name }) => name))
   for (const [name, type] of [['isInferred', 'integer not null default 0'], ['turnSession', 'text'], ['turnAt', 'integer'], ['tasks', 'text']] as const) if (!columns.has(name)) sqlite.exec(`alter table requests add column ${name} ${type}`)
+  if (sqlite.query("select 1 from pragma_table_info('spans') where name = 'shared'").get() === null) sqlite.exec('alter table spans add column shared integer')
   sqlite.exec('create index if not exists requests_by_tasks on requests (tasks, at)')
   sqlite.exec('create index if not exists requests_unlabelled on requests (session, at) where tasks is null')
-  const insert = sqlite.query('insert or replace into spans (trace, span, parent, name, session, start, end, attributes) values (?, ?, ?, ?, ?, ?, ?, ?)')
+  const insert = sqlite.query('insert or replace into spans (trace, span, parent, name, session, start, end, attributes, shared) values (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  const sharedSet = sqlite.query<{ id: number }, [string]>('select id from shared where attributes = ?')
+  const keepShared = sqlite.query<{ id: number }, [string]>('insert into shared (attributes) values (?) returning id')
+  let commonTo = sharedByTheSession()
   const keepRequest = sqlite.query('insert or replace into requests (trace, span, session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, durationMs) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const keepPast = sqlite.query("insert or ignore into requests (trace, span, session, at, model, kind, input, output, cacheRead, cacheCreation, costUsd, isInferred) values ('inferred', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)")
   return {
@@ -121,9 +172,20 @@ export function openTelemetry(path: string) {
       sqlite.query('insert or replace into imported values (1, ?)').run(Date.parse(upto))
     },
     record(spans: readonly Span[]): void {
-      sqlite.transaction(() => {
-        for (const span of spans) insert.run(span.trace, span.id, span.parent, span.name, span.session, Date.parse(span.start), Date.parse(span.end), JSON.stringify(span.attributes))
-      })()
+      const stored = sqlite.transaction(() => {
+        for (const span of spans) {
+          const common = commonTo(span)
+          const own = common === undefined ? span.attributes : without(span.attributes, common)
+          if (common !== undefined) common.id ??= (sharedSet.get(common.text) ?? keepShared.get(common.text))!.id
+          insert.run(span.trace, span.id, span.parent, span.name, span.session, Date.parse(span.start), Date.parse(span.end), JSON.stringify(own), common?.id ?? null)
+        }
+      })
+      try {
+        stored()
+      } catch (error) {
+        commonTo = sharedByTheSession()
+        throw error
+      }
     },
     query({ since, sessions, name, attributes = {}, limit = 1000 }: TelemetryFilter): Span[] {
       const clauses = ['start >= ?']
@@ -137,20 +199,20 @@ export function openTelemetry(path: string) {
         values.push(name)
       }
       for (const [key, value] of Object.entries(attributes)) {
-        clauses.push('json_extract(attributes, ?) = json_extract(?, ?)')
-        values.push(`$."${key}"`, JSON.stringify({ value }), '$.value')
+        clauses.push('coalesce(json_extract(spans.attributes, ?), json_extract(shared.attributes, ?)) = json_extract(?, ?)')
+        values.push(`$."${key}"`, `$."${key}"`, JSON.stringify({ value }), '$.value')
       }
       return sqlite
-        .query<SpanRow, (string | number)[]>(`select * from spans where ${clauses.join(' and ')} order by start limit ?`)
+        .query<SpanRow, (string | number)[]>(`${spanRows} where ${clauses.join(' and ')} order by start limit ?`)
         .all(...values, limit)
         .map(spanOf)
     },
     async translate(translated: (record: Attributes) => Promise<ModelRequest | null>): Promise<readonly string[]> {
       const upto = sqlite.query<{ upto: number }, []>('select upto from translated').get()?.upto ?? 0
-      const rows = sqlite.query<SpanRow & { row: number }, [number, number]>('select rowid as row, * from spans where rowid > ? order by rowid limit ?').all(upto, translatedAtOnce)
+      const rows = sqlite.query<SpanRow & { row: number }, [number, number]>(`${spanRows} where spans.rowid > ? order by spans.rowid limit ?`).all(upto, translatedAtOnce)
       const last = rows.at(-1)
       if (last === undefined) return []
-      const found = (await Promise.all(rows.map(async (row) => ({ row, request: row.session === null ? null : await translated(JSON.parse(row.attributes) as Attributes) })))).flatMap(({ row, request }) => (row.session === null || request === null ? [] : [{ row, session: row.session, request }]))
+      const found = (await Promise.all(rows.map(async (row) => ({ row, request: row.session === null ? null : await translated(attributesIn(row)) })))).flatMap(({ row, request }) => (row.session === null || request === null ? [] : [{ row, session: row.session, request }]))
       sqlite.transaction(() => {
         for (const { row, session, request } of found) keepRequest.run(row.trace, row.span, session, row.start, request.model, request.kind, request.input, request.output, request.cacheRead, request.cacheCreation, request.costUsd, request.durationMs)
         sqlite.query('update translated set upto = ?').run(last.row)
