@@ -4,6 +4,59 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [36.0.0] - 2026-12-25
+
+### Added
+
+- `cmod sessions answer <session> <number | words>` answers the question a session is stopped at. A number presses that choice, and words decline it and reach the session as your message.
+- An agent with several roles gets what each of them sets, and its own file overrides them. A role takes `model`, `effort`, `tools`, and `color` as an agent file does, `Role` in the library carries them, and `cmod roles` names a value of the wrong type with its file.
+- A page of an artifact keeps what a person enters in it. `artifactPage(html, theme, stored)` gives the page a working `localStorage`, up to 200,000 characters, that starts with `stored` and sends `{ type: 'artifact.stored', items }` to the app at each change, and an app sends `{ type: 'artifact.theme', theme }` to give a loaded page new colors. `cmod artifacts publish` prints how to store when a page takes input and never uses `localStorage`, and publishes it all the same.
+- `mods.list` and `mods.onChange` read every mod and plugin on the computer and hear when one changes. `cmod list --json` prints the same rows, which now say whether each mod is on, linked, or removed, its hotkeys and web apps, and why it does not build, waits for `cmod update cmod`, or did not uninstall.
+- `cmod preferences` lists what cmod itself does for all your mods, and `cmod preferences set` turns one on or off.
+- `mods.pendingSteps` reads a running mod's open setup steps, and `mods.finishSteps` makes the mod ask the first of them.
+- A mod can draw the setup steps of every other mod. `mods.onAsk` hears a step open, change, or close, and a mod that asks for Settings, `mods.openSteps` lists the open ones, `mods.drawStep` draws one, and `mods.closeStep` closes it as "Not now". Installed mods need no new build.
+- `mods.needsReload` names each linked mod whose new build the session has not loaded, and `mods.onAsk` hears one begin and end, so a mod that draws the screens can offer Reload.
+- A mod in a session calls `cmod:screens` to read that cmod draws its screens, where you put each widget, and the tabs that session's Sidebar has open.
+- `cmod board accounts create <name>` makes a test user, which sees your Board with a copy of your inbox. `cmod board --as test+<name>` runs a command as it, and nothing it writes reaches you, your agents, or another computer.
+- A `cmod/Board` or `cmod/Sessions` call can name who makes it, and for you the press or the typing that made it.
+
+### Changed
+
+- A session that stops at a question asks the session that started it, with the question, its choices, and the command that answers it.
+- cmod writes nothing on your Board by itself. A question no longer goes to the channel `questions` after a minute, and a message no session has had for an hour is one failure in cmod's Log, where cmod filed a task for it.
+- When two roles of an agent set a list, a map, or a field no mod declares, the agent now gets both values, where the later one replaced the earlier. A role also adds to what the `default` role sets, so a mod that reads such a setting can get a list.
+- A schedule that runs a command now posts as `schedule`, not as whoever made it, so what a command prints is no longer shown as your own words.
+- A command a schedule runs with no session acts as the app `schedule`, so a `cmod board` command in it no longer acts as you.
+- A button an agent presses with `cmod ui press` posts as that agent, not as you.
+- Every Board call a mod makes names its account, such as `{ account: 'person+<session>' }`. A mod's test with a fake `cmod/Board` reads that where it read a session id or `null`, and a mod that calls `cmod/Board` itself passes it. A mod built before this release runs as it did, and a mod built on it needs cmod 36.0.0.
+- A session's `lastAt` is the time of the last thing said or done in it, where the index took the time of any row of its file. A session whose file gained only an attachment row no longer moves up `cmod sessions list`.
+- Updating from 35.4.0 keeps every session its index holds. `cmod sessions list`, `read`, and `search` answer from the first minute and never wait for the index to move its files, which it does one week at a time, oldest first, and a session whose file was rewritten since shows its old messages, without the output of its tool results, until its weeks have moved. A session's title is the one you set, its goal stays empty until the session is read again, and a session whose files grew since the last index is read again in the background while its old rows stay listed.
+
+### Fixed
+
+- A session an agent's start left behind no longer lists as yours. `cmod serve` names the agent that asked for it before anything of the session starts, so a start that fails or times out stays the agent's. Sessions from before this update name their agent too, once `cmod serve` starts.
+- On a new computer, sessions no longer wait 30 s before their answer and then reach no other session. cmod's service now takes the place of a `cmod serve` a command started.
+- `claude -p` no longer stays open after its answer while cmod waits on its server or lists its Log. A session reads the Log only once Settings show it.
+- A read for the messages after one no longer brings back earlier ones, so History shows each command of a running turn once.
+- A session on another device can be compacted, restarted, forked, and moved, and its commands read, on a computer where another mod provides sessions, such as anyhost. Each failed with `This program answers no cmod/Sessions.<name>`.
+- `cmod try --home <folder>` leaves no service behind. Each trial left its own `cmod serve` running, and once you deleted the folder, the computer kept trying to start it.
+- `cmod sessions search` in a project reads each week's matches once, so it no longer takes several times longer than a search of every project.
+- `cmod sessions release` answers at once and releases each session on its own, so an idle session no longer waits behind a busy one that owes its release, and neither does a move to a new model.
+- A version pinned with `cmod install <mod>@<version>` stays pinned, where `cmod serve` removed the pin as soon as it was set.
+- A mod's method that returns a `mod.state` value answers the mod that called it, where the call failed with `did not answer in time`. A mod has to be built again on this release to get it.
+- A command that changes what cmod holds, such as removing cmod's own service, no longer waits 30 s, or fails, when no `cmod serve` runs.
+- Starting cmod's service no longer waits 30 s when the service takes the socket of a `cmod serve` already running.
+- `cmod sessions restart` right after a change of model, effort, or agent no longer starts the session twice, which could fail the restart or drop its terminal's labels.
+- `cmod update`, also the one `cmod serve` runs by itself, sets up each mod from the copy `cmod setup` picks, where it set up the released copy it had updated over your linked checkout.
+- `cmod program` prints why it exits when another process holds a web app's target port, and names that process, so the session's failure shows it too.
+- `cmod serve` no longer starts 15 s late after it was killed with a harness adapter, such as by a crash.
+- A session you leave open no longer slows down as plugins update. Each reload of a mod left its old listeners behind, and they went on answering every event. A mod has to be built again on this release to get it.
+- A `cmod` command no longer waits for a computer that is asleep or does not answer. It asks only the harness adapter of the computer it runs on.
+- `cmod sessions list` answers right after `cmod serve` starts, before a harness adapter has connected.
+- An agent's first Board post on a new computer no longer fails while two `cmod serve` start at once.
+- `cmod serve` keeps the texts of old posts on disk, so it holds about 110 MB less in memory, and it answers while it indexes them.
+- `cmod sessions start` prints the session's id as soon as cmod holds it, also for a fork of a long conversation on a busy computer. It no longer fails after 30 s and leaves a copy that nobody holds. A start that fails later ends that session and tells the session that asked for it.
+
 ## [35.5.0] - 2026-12-25
 
 ### Added
@@ -42,6 +95,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - A session whose cmod plugin stopped takes its waiting messages after its next tool call, instead of only once its turn ends.
+
+### Changed
+
+- **Breaking:** cmod reads every conversation through the adapter of its harness. The conversation index starts again from the adapter's pages at its first start, so a computer with many sessions takes some minutes to read them again, and cmod needs cmod-claude-code 0.7.2 or newer, which `cmod update cmod-claude-code` installs. An adapter that lacks a call cmod needs is named, with that command, in the Log.
+- `cmod sessions index` and `cmod sessions follow` ask cmod serve's adapters for the sessions, so they need cmod serve, as every other `cmod sessions` command does.
+- `cmod sessions read state` and the start of a session id work through cmod serve, with no copy of the conversation read in the command itself.
+- `cmod serve` runs the adapter of each mod whose record names a harness, and no program it finds by the name `cmod-claude-code`. A `cmod sessions start` and a `cmod task start` with no `--harness` use the one harness a computer has, and ask for `--harness` when it has several. `CMOD_HARNESSES` is gone.
+- Changing a session's title, model, effort, agent, or metadata, and deleting a session, go through the adapter.
+- The Board stores a new post's references with `@`, also one typed with `#`: `@th_…`, `@channel:…`, `@project:…`, and `@time:…`. `references` still reads the `#` form of older posts, and the cmod plugin's reply rules teach the `@` form.
+
+### Removed
+
+- **Breaking:** `cmod sessions read ... --transcripts <folder>`. `--exports <file>...` reads the same copied conversations.
+- **Breaking:** `board.labels().agents` holds no `person` key. `board.labels().people` holds the person, and a `label.changed` event of kind `agent` no longer names the person.
 
 ## [35.3.1] - 2026-12-25
 

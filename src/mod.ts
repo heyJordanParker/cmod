@@ -1,10 +1,10 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
-import { agents, defineMod, device, fs, longestMs, messageOf, process, Prompt, provide, providers, roles, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
-import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
+import { agents, defineMod, device, fs, longestMs, messageOf, mods, process, Prompt, provide, providers, roles, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
+import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pendingStepsMethod, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/held.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
-import { isNotInstalled, isStillInstalling, isUnanswered, loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
+import { isNotInstalled, isStillInstalling, isUnanswered, loadedMethod, modPendingStepsMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import type { Parts } from '../node_modules/@cmodjs/core/runtime/parts.js'
 import { partMethods, type PartList } from '../node_modules/@cmodjs/core/runtime/ui.js'
@@ -18,7 +18,7 @@ import { formatExit } from '../node_modules/@cmodjs/core/utils/text.js'
 import { sessionFiles } from '../node_modules/@cmodjs/core/runtime/session-files.js'
 import { sessionKeyOf } from '../node_modules/@cmodjs/core/runtime/state.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
-import { configRootOf, failureLog, readJson, refreshPreferences, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
+import { configRootOf, failureLog, readJson, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
 import { history, historyMemory, historySession, type HistoryState } from './history.js'
 import { sidebar, sidebarSession, type SidebarState } from './sidebar.js'
 
@@ -57,6 +57,11 @@ const unloaded = new Set<string>()
 let toldParts: Pick<Parts, 'declared'> | undefined
 
 let loading: Promise<unknown> = Promise.resolve()
+
+function namedIn({ name }: { readonly name?: unknown }, method: string): string {
+  if (typeof name !== 'string') throw new Error(`${method} takes the name of a mod, as { name: 'my-mod' }.`)
+  return name
+}
 
 export const isLoaded = async (name: string): Promise<boolean> => {
   await loading
@@ -321,6 +326,11 @@ export const cmodPlugin = defineMod({
     const changedLinked = ({ linked }: typeof loadedState) => [...linked].filter(([name, at]) => loadedState.linked.get(name) !== at && at > (startedAt.get(name) ?? -Infinity))
     let isLinkedCheckDue = false
     let linkedWait: Timer | undefined
+    let needingReload: readonly string[] = []
+    const needReload = (names: readonly string[]) => {
+      needingReload = names
+      parts?.needsReload(names)
+    }
     let isReloadDue = false
     let reloadWait: Timer | undefined
     const reloadAfter = (ms: number, readsRecord = false) => {
@@ -388,18 +398,21 @@ export const cmodPlugin = defineMod({
     const checkChanges = async () => {
       const state = await pluginsState()
       if ((await claude.session.surfaces()).length === 0) return
-      const linked = changedLinked(state)
+      const linked = changedLinked(state).map(([name, at]) => ({ name, at }))
+      needReload(needingReload.filter((name) => linked.some((each) => each.name === name)))
       if (state.plugins === loadedState.plugins) {
         if (linked.length === 0) return withdrawOffer()
         if (isWorking) return void (isLinkedCheckDue = true)
-        const waitMs = Math.max(...linked.map(([, at]) => at)) + linkedWaitMs - (await claude.clock.now())
+        const waitMs = Math.max(...linked.map(({ at }) => at)) + linkedWaitMs - (await claude.clock.now())
         if (waitMs > 0) {
           linkedWait?.stop()
           linkedWait = mod.after(waitMs, checkChanges)
           return
         }
       }
-      if (!isReloadDue) await offerReload(linked.map(([name]) => name))
+      const names = linked.map(({ name }) => name)
+      needReload(names)
+      if (!isReloadDue) await offerReload(names)
     }
     parts?.onStart((name) => {
       settled(name)
@@ -414,8 +427,10 @@ export const cmodPlugin = defineMod({
     parts?.onDeclare(() => {
       void shown.refreshSettings()
     })
+    mods.onChange(() => void shown.refreshSettings())
     const reloaded = (state: typeof loadedState) => {
       loadedState = state
+      needReload([])
       loading = keepLoaded().then(() => widgets.recheck(new Set(unloaded)))
     }
     const reloadNow = async () => {
@@ -566,7 +581,7 @@ export const cmodPlugin = defineMod({
       }
       if (isAll || part === 'pluginsOff') followPluginsOff()
       if (isAll || part === 'buildFailures') void followBuildFailures()
-      const reads = [isAll || part === 'widgets' ? widgets.reload() : undefined, isAll || part === 'plugins' || part === 'links' ? checkChanges() : undefined, isAll || part === 'preferences' ? refreshPreferences(mod) : undefined, isAll || part === 'preferences' ? shown.refreshSettings() : undefined]
+      const reads = [isAll || part === 'widgets' ? widgets.reload() : undefined, isAll || part === 'plugins' || part === 'links' ? checkChanges() : undefined, isAll || part === 'preferences' ? shown.refreshSettings() : undefined]
       void Promise.all(reads).catch((error: unknown) => report({ id: 'store', message: 'Could not read the cmod store again', error }))
     })
     settings.onChange({ source: 'user' }, () => checkChanges())
@@ -652,10 +667,16 @@ export const cmodPlugin = defineMod({
       mod.state.session.rules = held
       return below
     })
+    // A prompt waits at most this long for the sync, because the sync goes through cmod serve and a serve that does not answer would hold the prompt. The notes of a late sync reach the next prompt.
+    const rulesWaitMs = 2000
+    let owed: string[] = []
     const keepRules = async (): Promise<readonly string[]> => {
-      let notes: readonly string[] = []
-      following = following.then(async () => void (notes = await followRules())).catch((error: unknown) => report({ id: 'rules', message: "Could not link the mods' rules", error }))
-      await following
+      following = following.then(async () => void (owed = [...owed, ...(await followRules())])).catch((error: unknown) => report({ id: 'rules', message: "Could not link the mods' rules", error }))
+      let timer: { cancel(): void } | undefined
+      await Promise.race([following, new Promise<void>((resolve) => void (timer = claude.clock.after(rulesWaitMs, resolve)))])
+      timer?.cancel()
+      const notes = owed
+      owed = []
       return notes
     }
     // The roles of this session's agent as they stand, read when the session starts and again after a role or an agent file changed.
@@ -740,6 +761,10 @@ export const cmodPlugin = defineMod({
         const owners = tipKeyOf(mod.name, tip, '')
         return (await claude.store.keys()).flatMap((key) => (key.startsWith(owners) ? [key.slice(owners.length)] : [])).find((session) => session !== current) ?? null
       },
+      async ['cmod:screens']() {
+        await widgets.reload()
+        return { isDrawn: true, widgets: widgets.layout(), tabs: mod.state.session.tabs, shown: mod.state.session.shown }
+      },
       async updateSettings(input: { readonly mod: string; readonly source: string; readonly project: string; readonly values: Readonly<Record<string, unknown>> }) {
         await runCmod(claude, ['settings', 'update', input.mod, input.source, JSON.stringify(input.values), '--project', input.project], await claude.session.id())
         return null
@@ -748,9 +773,19 @@ export const cmodPlugin = defineMod({
         if (failure.isCritical) settled(failure.mod)
         return logFailure(failure)
       },
+      async [modPendingStepsMethod](input: { readonly name?: unknown }) {
+        const name = namedIn(input, modPendingStepsMethod)
+        if (name === mod.name) return []
+        return claude.cmod.call({ to: name, method: pendingStepsMethod, input: null }).then(
+          (titles) => (Array.isArray(titles) ? titles : []),
+          (error: unknown) => {
+            if (isStillInstalling(name, error) || isNotInstalled(name, error)) return []
+            throw error
+          },
+        )
+      },
       async [loadedMethod](input: { readonly name?: unknown }) {
-        const { name } = input
-        if (typeof name !== 'string') throw new Error(`${loadedMethod} takes the name of a mod, as { name: 'my-mod' }.`)
+        const name = namedIn(input, loadedMethod)
         if (await isLoaded(name)) return true
         return claude.cmod.call({ to: name, method: partMethods.list, input: null }).then(
           (listing) => (parts?.update(name, { parts: listing as PartList }), true),

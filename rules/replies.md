@@ -10,7 +10,7 @@ Example: `Press <kbd>ctrl+o</kbd>. The flag is <del>--all</del> <ins>--every-pro
 
 ### Name a Board thread, message, agent, channel, project, or time in the Board's form
 Each draws as a chip with its name, and a time in the reader's own zone, in Claude Code, the browser app, and Herdr, as it does on the Board.
-Example: `#th_u433li6gtpsc`, `#th_u433li6gtpsc-gur`, `@[person+<session id>]`, `#channel:cmod`, `#project:heyJordanParker/cmod`, `#time:2026-12-20T03:30Z`.
+Example: `@th_u433li6gtpsc`, `@th_u433li6gtpsc-gur`, `@[person+<session id>]`, `@channel:cmod`, `@project:heyJordanParker/cmod`, `@time:2026-12-20T03:30Z`.
 Never: a bare or backticked id, which stays plain text, or a raw date or clock time.
 
 ### Show what belongs to what as a nested list

@@ -317,7 +317,11 @@ function parseRecord(text, path) {
   const installedBy = value["installedBy"] ?? null;
   if (installedBy !== null && !(isObject(installedBy) && (installedBy["session"] === null || typeof installedBy["session"] === "string") && typeof installedBy["pid"] === "number"))
     throw new Error(`${path} has an "installedBy" that names no session and process. ${fix}`);
+  const uninstallError = value["uninstallError"];
+  if (uninstallError !== undefined && typeof uninstallError !== "string")
+    throw new Error(`${path} has an "uninstallError" that is not text. ${fix}`);
   return {
+    ...uninstallError === undefined ? {} : { uninstallError },
     name: value["name"],
     version: value["version"],
     root: value["root"],
@@ -512,17 +516,6 @@ function parsePreferences(value, path) {
   const until = saved["profileServeUntil"];
   return { showsInstalledModErrors: saved["showsInstalledModErrors"] === true, servesTailnet: saved["servesTailnet"] !== false, servesApi: saved["servesApi"] === true, roundsBarEnds: saved["roundsBarEnds"] === true, ...typeof until === "string" && !Number.isNaN(Date.parse(until)) ? { profileServeUntil: until } : {} };
 }
-function tailnetFolder(store, mod) {
-  return `${store}/tailnet/${checkedName(mod)}`;
-}
-function parseTailnetRecord(value, path) {
-  if (value === undefined)
-    return;
-  const isRecord = isObject(value) && (value["port"] === null || Number.isInteger(value["port"])) && (value["url"] === null || typeof value["url"] === "string") && (value["reason"] === null || typeof value["reason"] === "string");
-  if (!isRecord)
-    throw new Error(`${path} is not the tailnet address cmod keeps for a web app. Delete it, and the web app's next start writes it again.`);
-  return { port: value["port"], url: value["url"], reason: value["reason"] };
-}
 var nerdFontTerminals = ["herdr", "ghostty", "WezTerm"];
 function isNerdFontTerminal({ program, ...set }) {
   return nerdFontTerminals.includes(program ?? "") || Object.values(set).some((value) => (value ?? "") !== "");
@@ -617,8 +610,8 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "35.5.0";
-var oldestCmodVersion = "20.13.0";
+var coreVersion = "36.0.0";
+var oldestCmodVersion = "36.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
 }
@@ -792,7 +785,7 @@ function sessionMetadataFrom(value) {
   if (!isObject(value) || !HarnessId.is(value["harness"]) || typeof value["isHeadless"] !== "boolean")
     return;
   const metadata = isObject(value["metadata"]) ? value["metadata"] : {};
-  return { harness: value["harness"], ...SessionId.is(value["parent"]) ? { parent: value["parent"] } : {}, ...SessionId.is(value["forkedFrom"]) ? { forkedFrom: value["forkedFrom"] } : {}, isHeadless: value["isHeadless"], metadata, ...isObject(value["settings"]) ? { settings: value["settings"] } : {} };
+  return { harness: value["harness"], ...SessionId.is(value["forkedFrom"]) ? { forkedFrom: value["forkedFrom"] } : {}, isHeadless: value["isHeadless"], metadata, ...isObject(value["settings"]) ? { settings: value["settings"] } : {} };
 }
 function isTextList(value) {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -1132,7 +1125,7 @@ function attachedPathOf(text) {
 var Notice = "notice";
 // node_modules/@cmodjs/core/artifacts.js
 var artifactHeightScript = "Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height,document.body.getBoundingClientRect().bottom+parseFloat(getComputedStyle(document.body).marginBottom)))";
-var sizeScript = `(()=>{const send=(message)=>parent.postMessage(message,'*');window.artifact={reply:(text)=>send({type:'artifact.reply',text:String(text)})};const size=()=>send({type:'artifact.size',height:${artifactHeightScript}});addEventListener('load',size);new ResizeObserver(size).observe(document.documentElement)})()`;
+var sizeScript = `(()=>{const size=()=>parent.postMessage({type:'artifact.size',height:${artifactHeightScript}},'*');addEventListener('load',size);new ResizeObserver(size).observe(document.documentElement)})()`;
 // node_modules/@cmodjs/core/references.js
 var monthLength = 30 * 86400000;
 // node_modules/@cmodjs/core/runtime/deadline.js
@@ -1218,15 +1211,31 @@ function beforeDeadline(clock, { ms, job }, call, run) {
 }
 // node_modules/@cmodjs/core/runtime/dependencies.js
 var loadedMethod = "cmod:isLoaded";
+var modPendingStepsMethod = "cmod:modPendingSteps";
+var modFinishStepsMethod = "cmod:modFinishSteps";
+var openStepsMethod = "cmod:openSteps";
+var needsReloadMethod = "cmod:needsReload";
+var drawStepMethod = "cmod:drawStep";
+var pressStepMethod = "cmod:pressStep";
+var closeStepMethod = "cmod:closeStep";
 async function answerCall(name, api, e) {
   const method = Object.hasOwn(api, e.method) ? api[e.method] : undefined;
   if (method === undefined)
     return { deny: noMethod(name, e.method) };
   try {
-    return { value: await method(e.input) };
+    return { value: passable(e.method, await method(e.input), "") };
   } catch (error) {
     return { deny: `${name}: ${messageOf(error)}` };
   }
+}
+function passable(method, value, path) {
+  if (typeof value === "function" || typeof value === "symbol")
+    throw new Error(`${method} returned a value Claude Code cannot pass between plugins: ${path === "" ? "the answer" : path} is a ${typeof value}.`);
+  if (Array.isArray(value))
+    return value.map((item, index) => passable(method, item, `${path}[${index}]`));
+  if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype)
+    return value;
+  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, passable(method, item, path === "" ? field : `${path}.${field}`)]));
 }
 function dependencyCalls(claude, within) {
   const methodsOf = (to) => new Proxy({}, { get: (_methods, method) => typeof method === "string" && method !== "then" ? (input) => within(`mod.dependencies.${to}.${method}`, whileInstalling(to, () => claude.cmod.call({ to, method, input }), claude.clock.after, callDeadline.ms)) : undefined });
@@ -1363,6 +1372,18 @@ var device = {
 };
 var clipboard = {
   write: (text) => bound().clipboard.write(text)
+};
+var mods = {
+  isLoaded: (name) => bound().mods.isLoaded(name),
+  list: (options) => bound().mods.list(options),
+  onChange: (listener) => bound().mods.onChange(listener),
+  pendingSteps: (name) => bound().mods.pendingSteps(name),
+  finishSteps: (name) => bound().mods.finishSteps(name),
+  openSteps: () => bound().mods.openSteps(),
+  needsReload: () => bound().mods.needsReload(),
+  onAsk: (listener) => bound().mods.onAsk(listener),
+  drawStep: (name, props) => bound().mods.drawStep(name, props),
+  closeStep: (name) => bound().mods.closeStep(name)
 };
 var provide = (name, methods) => bound().provide(name, methods);
 var providers = (name) => bound().providers(name);
@@ -2897,6 +2918,7 @@ function locatingPrograms(claude) {
 }
 
 // node_modules/@cmodjs/core/runtime/agents.js
+var oneValueTypes = new Set(["string", "number", "boolean"]);
 function catalogPatterns(home, root) {
   return [...agentsFilesOf(home, root), ...basesOf(home, root).flatMap((base) => [`${base}/.agents/roles/*.md`, ...["*.md", "*/AGENT.md", "*/INSTRUCTIONS.md", "*/instructions/*.md"].map((pattern) => `${base}/.agents/agents/${pattern}`)])];
 }
@@ -3033,15 +3055,18 @@ function createListing({ claude, agents, files, places, watches, run, report }) 
   };
 }
 
+// node_modules/@cmodjs/core/runtime/account.js
+var ofSession = "person+";
+var sessionAccount = (session) => ({ account: `${ofSession}${session}` });
+
 // node_modules/@cmodjs/core/runtime/board.js
-function createModBoard({ served, session, isPersonActing }) {
+function createModBoard({ served, session, acting }) {
   let deciding = 0;
   const asCaller = async () => {
-    if (deciding === 0)
-      return session();
-    return { session: await session(), isDeciding: true };
+    const own = sessionAccount(await session());
+    return deciding === 0 ? own : { ...own, isDeciding: true };
   };
-  const writer = async () => isPersonActing() ? null : await asCaller();
+  const writer = async () => acting() ?? await asCaller();
   const proof = ({ epoch, token }) => ({ epoch, token });
   return {
     upload: async ({ data, name, type }) => served().upload(await asCaller(), { data: base64Of(data), name, ...type === undefined ? {} : { type } }),
@@ -3137,16 +3162,17 @@ function bytesOf(base64) {
 }
 
 // node_modules/@cmodjs/core/runtime/artifacts.js
-function createModArtifacts({ served, session, isPersonActing }) {
-  const writer = async () => isPersonActing() ? null : await session();
+function createModArtifacts({ served, session, acting }) {
+  const own = async () => sessionAccount(await session());
+  const writer = async () => acting() ?? await own();
   return {
     publish: async ({ data, name }, options) => served().artifactPublish(await writer(), { data: base64Of(data), name, ...options }),
     get: (id) => ({
-      read: async (options) => (await served().artifactRead(await session(), id, options)).text,
-      versions: async () => served().artifactVersions(await session(), id),
+      read: async (options) => (await served().artifactRead(await own(), id, options)).text,
+      versions: async () => served().artifactVersions(await own(), id),
       delete: async () => void await served().artifactDelete(await writer(), id)
     }),
-    list: async () => served().artifacts(await session()),
+    list: async () => served().artifacts(await own()),
     onPublish: (listener) => served().onEvent({ type: "artifact.published" }, (event) => listener({ id: event.payload["id"], title: event.payload["title"], type: event.payload["type"], version: event.payload["version"] }))
   };
 }
@@ -3833,8 +3859,8 @@ var taskVariable = "CMOD_TASK";
 var headlessEntrypoint = /^sdk-/;
 function startedMetadata(env, isHeadless) {
   const asked = isObject(env) ? env[taskVariable] : undefined;
-  const { session, forkedFrom, metadata, settings } = typeof asked === "string" ? JSON.parse(asked) : {};
-  return { harness: claudeCodeHarness, ...SessionId.is(session) ? { parent: session } : {}, ...SessionId.is(forkedFrom) ? { forkedFrom } : {}, isHeadless, metadata: isObject(metadata) ? metadata : {}, ...isObject(settings) ? { settings } : {} };
+  const { forkedFrom, metadata, settings } = typeof asked === "string" ? JSON.parse(asked) : {};
+  return { harness: claudeCodeHarness, ...SessionId.is(forkedFrom) ? { forkedFrom } : {}, isHeadless, metadata: isObject(metadata) ? metadata : {}, ...isObject(settings) ? { settings } : {} };
 }
 function startedColor(env) {
   const asked = isObject(env) ? env[taskVariable] : undefined;
@@ -4706,7 +4732,9 @@ function isInScope(scope, session, change, isUnder) {
 function withoutPermissionCheck(name, hearer) {
   return `${name}: ${hearer} hears Claude Code's permission check, so hooks/register.ts must call registerPermissionCheck(addHook) after registerMod.`;
 }
-function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes, pace }) {
+function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes, pace, account = async () => {
+  return;
+} }) {
   const call = async (method, input) => await claude.cmod.call({ to: cmodPluginName, method, input });
   const listening = new Map;
   const deciding = new Map;
@@ -4719,7 +4747,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
   let described;
   const ownOnly = (method) => new Error(`${name}: ${method} works only in a mod's own session.`);
   const colored = ({ color: _color, ...data }) => told.session === data.id && told.color !== undefined ? { ...data, color: told.color } : data;
-  const describedAs = (data, { session: _session, ...metadata }) => ({ ...data, ...metadata });
+  const describedAs = ({ parent: _replaced, ...data }, { session: _session, ...metadata }) => ({ ...data, ...metadata });
   const withMetadata = (data) => described?.session === data.id ? describedAs(data, described) : data;
   const relist = (told) => {
     const listed = known.get(told.session);
@@ -4931,7 +4959,11 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       return change.offer;
     return change.goal;
   };
-  const act = (session, action, input, owned) => call(conversationMethods.act, { session: owned?.session ?? session, action, input, ...owned === undefined ? {} : { task: owned.task } });
+  const actor = async () => {
+    const as = await account();
+    return as === undefined ? {} : { as };
+  };
+  const act = async (session, action, input, owned) => call(conversationMethods.act, { session: owned?.session ?? session, action, input, ...owned === undefined ? {} : { task: owned.task }, ...await actor() });
   const sendHere = async ({ type, text, as }) => {
     if (type === Note) {
       if (as !== undefined)
@@ -5329,7 +5361,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       },
       list: async (options = {}) => (await call(conversationMethods.sessions, options)).map(listed),
       harnesses: () => call(conversationMethods.harnesses, {}),
-      start: async (start) => listed(await call(conversationMethods.start, { ...startWireOf(start), ...start.metadata === undefined ? {} : { metadata: withMetadataEntry({}, name, start.metadata) } }).catch((error) => Promise.reject(new Error(`${name}: ${messageOf(error)}`)))),
+      start: async (start) => listed(await call(conversationMethods.start, { ...await actor(), ...startWireOf(start), ...start.metadata === undefined ? {} : { metadata: withMetadataEntry({}, name, start.metadata) } }).catch((error) => Promise.reject(new Error(`${name}: ${messageOf(error)}`)))),
       get: async (id) => listed(await call(conversationMethods.session, { session: id })),
       search: (text, matcher, options = {}) => searched({ text, ...searchOptionsOf(options) }, matcher)
     },
@@ -6014,6 +6046,18 @@ function httpAddressOf(address) {
     return { url: "http://localhost", socketPath };
   return { url: /^https?:\/\//.test(address) ? address.replace(/\/+$/, "") : `http://${address}` };
 }
+function streamingGets({ fetch, stream }) {
+  return async (url, init) => {
+    if (init.method !== "GET")
+      return fetch(url, init);
+    const pieces = stream(url, init, init.signal === undefined ? {} : { signal: init.signal });
+    let text = "";
+    let piece = await pieces.next();
+    for (;piece.done !== true; piece = await pieces.next())
+      text += piece.value.text;
+    return { status: piece.value.status, text };
+  };
+}
 function addressCall(fetch, address) {
   const { url: base, socketPath } = httpAddressOf(address);
   return async (path, init) => {
@@ -6022,7 +6066,7 @@ function addressCall(fetch, address) {
   };
 }
 var longestRetryMs = 30000;
-function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, beacons = [], clock, fetchClock = wallClock, retryMs = 1000, random = Math.random, keepsConnecting = false, pollWaitMs }) {
+function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, beacons = [], clock, fetchClock = wallClock, retryMs = 1000, random = Math.random, keepsConnecting = false, resends = true, pollWaitMs }) {
   let current;
   let connecting;
   let isClosed = false;
@@ -6214,7 +6258,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, beacon
       try {
         return await answer;
       } catch (error) {
-        if (sent === undefined || !link.undelivered.has(sent) || !isConnectionGone(error))
+        if (!resends || sent === undefined || !link.undelivered.has(sent) || !isConnectionGone(error))
           throw error;
         return client.request(method, params, signal);
       }
@@ -6257,7 +6301,8 @@ var syncedMethod = "$/synced";
 var sessionsInterface = "cmod/Sessions";
 var harnessInterface = "cmod/Harness";
 var harnessSessionInterface = "cmod/HarnessSession";
-var longHarnessCalls = new Set(["changePlugin", "link", "unlink", "test", "types"]);
+var longHarnessCalls = new Set(["changePlugin", "link", "unlink", "validate", "test", "types", "fork"]);
+var providerDeadline = (named, method) => named === harnessInterface && longHarnessCalls.has(method) ? { ms: longestMs } : callDeadline;
 var devicesInterface = "cmod/Devices";
 var styleInterface = "cmod/Style";
 var uiInterface = "cmod/UI";
@@ -6284,6 +6329,7 @@ var sessionActs = {
 var providersInterface = "cmod/Providers";
 var storeInterface = "cmod/Store";
 var telemetryInterface = "cmod/Telemetry";
+var modsInterface = "cmod/Mods";
 var agentsInterface = "cmod/Agents";
 var programsInterface = "cmod/Programs";
 var filesInterface = "cmod/Files";
@@ -6770,15 +6816,6 @@ async function revived(value, sessionOf) {
     return value;
   return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([field, item]) => [field, await revived(item, sessionOf)])));
 }
-function passable(method, value, path) {
-  if (typeof value === "function" || typeof value === "symbol")
-    throw new Error(`${method} returned a value Claude Code cannot pass between plugins: ${path === "" ? "the answer" : path} is a ${typeof value}.`);
-  if (Array.isArray(value))
-    return value.map((item, index) => passable(method, item, `${path}[${index}]`));
-  if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype)
-    return value;
-  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, passable(method, item, path === "" ? field : `${path}.${field}`)]));
-}
 function createProviders({ name, call, changed, after, report, held, sessionOf }) {
   const provided = new Map;
   const heard = new Map;
@@ -6793,6 +6830,7 @@ function createProviders({ name, call, changed, after, report, held, sessionOf }
   };
   const unheard = new Set;
   const listenedSince = new Map;
+  const load = globalThis.crypto.randomUUID();
   const replyingTo = new Map;
   const replying = async (replyTo, run) => {
     const cancel = new AbortController;
@@ -6825,14 +6863,14 @@ ${event}`;
   const listening = new Map;
   const client = (named, identity) => providerClient(named, identity, (method, args) => {
     const asked = { interface: named, method, args: marshalled(args), ...identity };
-    return beforeDeadline({ after }, callDeadline, methodName(named, method), async () => {
+    return beforeDeadline({ after }, providerDeadline(named, method), methodName(named, method), async () => {
       await Promise.all(listening.get(named) ?? []);
       return revived(await (identity.mod === name && identity.program === undefined ? run(asked) : call(identity.program === undefined ? identity.mod : cmodPluginName, interfaceMethods.provided, asked)), sessionOf);
     });
   }, (kind, event, matcher, listener, options) => {
     const id = `${named}#${nextListener += 1}`;
     heard.set(id, listener);
-    const ready = toCmod(interfaceMethods.listen, { id, interface: named, kind, event, ...identity, ...matcher === undefined ? {} : { matcher: sentMatcher(matcher) }, ...options }).then(() => {
+    const ready = toCmod(interfaceMethods.listen, { id, interface: named, kind, event, ...identity, load, ...matcher === undefined ? {} : { matcher: sentMatcher(matcher) }, ...options }).then(() => {
       return;
     }, (error) => {
       heard.delete(id);
@@ -6854,7 +6892,7 @@ ${event}`;
     provided: () => [...provided.keys()],
     async started(error) {
       await Promise.allSettled([...listening.values()].flatMap((pending) => [...pending]));
-      await toCmod(interfaceMethods.started, error === undefined ? {} : { error }).catch((failure) => {
+      await toCmod(interfaceMethods.started, { load, ...error === undefined ? {} : { error } }).catch((failure) => {
         if (!isNoMethod(cmodPluginName, interfaceMethods.started, failure))
           report(failure);
       });
@@ -6951,6 +6989,24 @@ ${id}`))
       changed();
     return null;
   };
+  const loads = new Map;
+  const replacedLoads = new Set;
+  const isCurrentLoad = (caller, load) => {
+    if (typeof load !== "string")
+      return true;
+    if (replacedLoads.has(load))
+      return false;
+    const newest = loads.get(String(caller));
+    if (newest === load)
+      return true;
+    if (newest !== undefined)
+      replacedLoads.add(newest);
+    loads.set(String(caller), load);
+    for (const each of kept.values())
+      if (each.caller === caller && each.listen.load !== load)
+        stopListening(caller, each.listen.id);
+    return true;
+  };
   const ask = (name, event, payload, options) => askListeners(server, name, event, payload, after, report, options?.first === true);
   const listed = async (named) => {
     const mods = sessionCode(named);
@@ -6979,10 +7035,16 @@ ${id}`))
         return listed(String(asked["name"]));
       if (method === interfaceMethods.provider)
         return waitForProvider(asked);
-      if (method === interfaceMethods.listen)
-        return new Promise((resolve) => resolve(listenFor(caller, input)));
-      if (method === interfaceMethods.started)
+      if (method === interfaceMethods.listen) {
+        return new Promise((resolve) => {
+          resolve(isCurrentLoad(caller, asked["load"]) ? listenFor(caller, input) : null);
+        });
+      }
+      if (method === interfaceMethods.started) {
+        if (!isCurrentLoad(caller, asked["load"]))
+          return Promise.resolve(null);
         return listeners.started(serve, String(caller), typeof asked["error"] === "string" ? asked["error"] : undefined).then(() => null);
+      }
       if (method === interfaceMethods.unlisten)
         return Promise.resolve(stopListening(caller, String(asked["id"])));
       if (method === interfaceMethods.tell)
@@ -7024,6 +7086,12 @@ ${id}`))
     tell: (name, event, payload) => server.emit(name, event, payload),
     ask,
     listened: () => [...kept.values()],
+    restore(caller, listening) {
+      const newest = loads.get(caller);
+      if (newest !== undefined && newest !== listening.load)
+        return;
+      return new Promise((resolve) => resolve(listenFor(caller, listening)));
+    },
     async providersChanged(name) {
       if (device === undefined)
         return;
@@ -7338,7 +7406,8 @@ var partMethods = {
   shown: "cmod:shown",
   changed: "cmod:partsChanged",
   stylers: "cmod:markdownStylers",
-  readResource: "cmod:readResource"
+  readResource: "cmod:readResource",
+  asked: "cmod:asked"
 };
 var stalePress = "that button drew before the last redraw. Press the one it shows now.";
 var drawnRows = ["prompt", "notice", "commandOutput"];
@@ -7493,6 +7562,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   let isResizeQueued = false;
   const widgets = new Map;
   const parts = new Map;
+  const askListeners = new Set;
   let shownParts = { open: [], shown: null, isFocused: false };
   const draws = new Map;
   const latestDraws = new Map;
@@ -7504,6 +7574,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   let collected;
   let collecting = 0;
   let pressing = 0;
+  const pressers = [];
   let handOff;
   let pressLeft;
   let queued;
@@ -7516,8 +7587,18 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       widgets: [...widgets.values()].map(({ id, title, areas: listed, place }) => ({ id, title, areas: listed, ...place === undefined ? {} : { place } })),
       pages: [...parts.values()].map(({ init, place }) => ({ id: init.id, title: init.title, ...place === undefined ? {} : { place }, ...init.app === undefined ? {} : { app: { uri: init.app, fallback: init.fallback } } })),
       ...provides.length === 0 ? {} : { provides },
-      ...rows.length === 0 ? {} : { rows }
+      ...rows.length === 0 ? {} : { rows },
+      ...askListeners.size === 0 ? {} : { hearsAsks: true }
     };
+  };
+  const heard = (asks) => {
+    if (asks.length === 0)
+      return;
+    claude.clock.after(0, () => {
+      for (const asked of asks)
+        for (const listener of askListeners)
+          Promise.resolve().then(() => listener(asked)).catch((error) => report({ id: "ask", message: "Its onAsk listener failed", error }));
+    });
   };
   const hear = (listed, isRestyled) => {
     if (!Array.isArray(listed))
@@ -8115,6 +8196,10 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     if (caller !== cmodPluginName && known.id !== "markdown")
       throw new Error(`${name}: ${caller} pressed a button only the cmod plugin draws.`);
     const pressed = async () => {
+      const last = args.at(-1);
+      const presser = isObject(last) && typeof last["account"] === "string" ? last["account"] : undefined;
+      if (presser !== undefined)
+        pressers.push(presser);
       pressing += 1;
       try {
         await run(...args);
@@ -8122,6 +8207,8 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
         report({ id: known.id, message: "Its button failed", error, isCritical: true });
       } finally {
         pressing -= 1;
+        if (presser !== undefined)
+          pressers.splice(pressers.lastIndexOf(presser), 1);
       }
     };
     if (caller === cmodPluginName)
@@ -8152,7 +8239,12 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       }
       await pressLeft;
     },
-    isPersonActing: () => askedDepth > 0 || collecting > 0 || pressing > 0,
+    acting() {
+      const presser = pressers.at(-1);
+      if (presser !== undefined)
+        return { account: presser };
+      return askedDepth > 0 || collecting > 0 || pressing > 0 ? { account: Person, by: "press" } : undefined;
+    },
     async answerInput(run, passInput) {
       const before = unheldRequests;
       const answer = await asked(run);
@@ -8186,6 +8278,10 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
           return Promise.reject(new Error(`${name} has no resource ${String(uri)}.`));
         return Promise.resolve().then(() => resource.read(uri)).then((value) => ({ value }));
       }
+      if (method === partMethods.asked) {
+        heard([input]);
+        return Promise.resolve({ value: null });
+      }
       if (method === partMethods.stylers) {
         hear(input, true);
         return Promise.resolve({ value: null });
@@ -8212,6 +8308,19 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       const told = send({ parts: partList() });
       return isStarting ? new Promise((resolve) => startWaiters.push(resolve)) : told ?? Promise.resolve();
     },
+    onAsk(listener) {
+      askListeners.add(listener);
+      if (askListeners.size === 1)
+        send({ parts: partList() });
+      return {
+        remove: () => {
+          if (askListeners.delete(listener) && askListeners.size === 0)
+            send({ parts: partList() });
+        }
+      };
+    },
+    hearsAsks: () => askListeners.size > 0,
+    heard,
     started() {
       const held = merged(beforeStart ?? []);
       beforeStart = undefined;
@@ -9600,9 +9709,10 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
   let isTouched = true;
   let isActive = true;
   let resting;
+  const nothingShown = { open: [], shown: null, isFocused: false };
+  const shownTo = (mod, shown) => ({ ...shown, inApps: inApps.get(mod) ?? [], isActive, isVisible: canSee });
   const tellShown = (mod) => {
-    const shown = { ...shownBy.get(mod) ?? { open: [], shown: null, isFocused: false }, inApps: inApps.get(mod) ?? [], isActive, isVisible: canSee };
-    claude.cmod.call({ to: mod, method: partMethods.shown, input: plain(shown) }).catch((error) => claude.ui.warn(`pages:shown:${mod}`, `cmod: ${mod} did not hear which of its views and pages show: ${messageOf(error)}`));
+    claude.cmod.call({ to: mod, method: partMethods.shown, input: plain(shownTo(mod, shownBy.get(mod) ?? nothingShown)) }).catch((error) => claude.ui.warn(`pages:shown:${mod}`, `cmod: ${mod} did not hear which of its views and pages show: ${messageOf(error)}`));
   };
   let wasTold = { isActive: true, isVisible: true };
   const settleActive = () => {
@@ -9665,6 +9775,10 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
   router.add("command.run", (e, next) => wrapped(async () => waiting.length > 0 ? {} : next(e)));
   router.add("ui.press", (e, next) => wrapped(() => next(e)));
   const declare = (mod, listing) => {
+    if (isObject(listing) && listing["hearsAsks"] === true)
+      askListeners.add(mod);
+    else
+      askListeners.delete(mod);
     const before = declared.get(mod);
     const after = partsOf(mod, listing);
     declared.set(mod, after);
@@ -9735,9 +9849,88 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
     tellUi("Open", { mod, id, isAsked: true });
     return true;
   };
-  const update = (mod, { parts: listing, redraw, changed, isPaced, resources, requests, isAsked, isStart }) => {
+  const openSteps = new Set;
+  let needingReload = new Set;
+  const askListeners = new Set;
+  const heldAsks = new Map;
+  const stepAsk = (mod, is) => ({ mod, asks: "step", is });
+  const showsStep = (shown) => shown.open.some((each) => each.id === installView);
+  const asksOf = (mod, { requests = [], changed }) => {
+    const asks = requests.flatMap((request) => {
+      if ("settings" in request)
+        return [{ mod, asks: "settings" }];
+      if ("open" in request && request.open === installView) {
+        openSteps.add(mod);
+        return [stepAsk(mod, "opened")];
+      }
+      return "close" in request && request.close === installView && openSteps.delete(mod) ? [stepAsk(mod, "closed")] : [];
+    });
+    const isRedrawn = changed?.includes(installView) === true && openSteps.has(mod) && !asks.some((each) => each.asks === "step");
+    return isRedrawn ? [...asks, stepAsk(mod, "changed")] : asks;
+  };
+  const tellAsk = (listener, asked) => claude.cmod.call({ to: listener, method: partMethods.asked, input: asked }).catch((error) => {
+    if (isNotInstalled(listener, error))
+      askListeners.delete(listener);
+    else if (!isStillInstalling(listener, error))
+      claude.ui.warn(`asks:${listener}`, `cmod: ${listener} did not hear what ${asked.mod} asked: ${messageOf(error)}`);
+  });
+  const tellAsks = (asks) => {
+    if (asks.length === 0)
+      return;
+    for (const held of heldAsks.values())
+      held.push(...asks);
+    for (const listener of askListeners)
+      if (!heldAsks.has(listener))
+        claude.clock.after(0, () => asks.forEach((asked) => void tellAsk(listener, asked)));
+  };
+  const answeringAsks = async (caller, run) => {
+    const asks = [];
+    heldAsks.set(caller, asks);
+    try {
+      await run();
+    } finally {
+      heldAsks.delete(caller);
+    }
+    return asks;
+  };
+  const closeStep = async (mod) => {
+    if (!openSteps.has(mod))
+      return;
+    const shown = shownBy.get(mod) ?? nothingShown;
+    const others = shown.open.filter((each) => each.id !== installView);
+    for (const open of [[...others, { id: installView, params: undefined }], others])
+      await claude.cmod.call({ to: mod, method: partMethods.shown, input: plain(shownTo(mod, { ...shown, open })) });
+    update(mod, { requests: [{ close: installView }] });
+  };
+  const finishSteps = async (mod) => {
+    if (mod === cmodPluginName)
+      return;
+    const opened = await claude.cmod.call({ to: mod, method: finishStepsMethod, input: null });
+    if (isObject(opened))
+      update(mod, opened);
+  };
+  const steps = (method, input, caller) => {
+    const { name, props, press: pressed, hearsAsks } = isObject(input) ? input : {};
+    if (method === openStepsMethod || method === needsReloadMethod) {
+      if (hearsAsks === true)
+        askListeners.add(caller);
+      return Promise.resolve([...method === openStepsMethod ? openSteps : needingReload]);
+    }
+    if (method === drawStepMethod)
+      return claude.cmod.call({ to: name, method: partMethods.draw, input: { ...props, page: installView } });
+    if (method === pressStepMethod)
+      return answeringAsks(caller, () => press(name, pressed));
+    if (method === modFinishStepsMethod)
+      return answeringAsks(caller, () => finishSteps(name));
+    if (method === closeStepMethod)
+      return answeringAsks(caller, () => closeStep(name));
+    return;
+  };
+  const update = (mod, listed) => {
+    const { parts: listing, redraw, changed, isPaced, resources, requests, isAsked, isStart } = listed;
     if (isStart === true)
       started(mod);
+    tellAsks(asksOf(mod, listed));
     if (requests !== undefined && requests.length > 0)
       touch();
     for (const uri of resources ?? [])
@@ -9929,11 +10122,11 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
         throw new Error(`${host} answered no resource ${uri}.`);
       return answer;
     },
-    async press(_session, handler, { surface, key, value, kind, link }) {
+    async press(_session, handler, { surface, key, value, kind, link, account }) {
       const known = pressable.get(handler);
       if (known === undefined)
         throw new Error(`cmod: ${stalePress}`);
-      const pressed = { plugin: known.mod, element: key ?? "", component: known.component, requestId: known.id, surface, ...kind === undefined ? {} : { kind }, ...value === undefined ? {} : { value }, ...link === undefined ? {} : { link } };
+      const pressed = { plugin: known.mod, element: key ?? "", component: known.component, requestId: known.id, surface, ...kind === undefined ? {} : { kind }, ...value === undefined ? {} : { value }, ...link === undefined ? {} : { link }, ...account === undefined ? {} : { account } };
       await known.run(...link !== undefined ? [link, pressed] : value !== undefined ? [value, pressed] : [pressed]);
       return null;
     },
@@ -9979,8 +10172,18 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
     touch,
     revealed,
     tell(mod, shown) {
+      const wasShowingStep = showsStep(shownBy.get(mod) ?? nothingShown);
       shownBy.set(mod, shown);
       tellShown(mod);
+      if (wasShowingStep && !showsStep(shown) && openSteps.delete(mod))
+        tellAsks([stepAsk(mod, "closed")]);
+    },
+    steps,
+    needsReload(mods) {
+      const before = needingReload;
+      needingReload = new Set(mods);
+      const reloadAsk = (is) => (mod) => ({ mod, asks: "reload", is });
+      tellAsks([...[...needingReload].filter((mod) => !before.has(mod)).map(reloadAsk("opened")), ...[...before].filter((mod) => !needingReload.has(mod)).map(reloadAsk("closed"))]);
     },
     apply(listener) {
       applyTo = listener;
@@ -11062,7 +11265,11 @@ async function createMod(definition, runtime) {
     hookOn: (hook, listener, failed) => hookOn(hook, listener, failed),
     routeOn: (event, hook, failed) => router.add(event, hook, failed),
     permissionRoutes: runtime.permissionRoutes,
-    pace: runtime.redraw
+    pace: runtime.redraw,
+    account: () => {
+      const acting = area.acting();
+      return acting === undefined ? claude.session.id().then(sessionAccount) : Promise.resolve(acting);
+    }
   });
   let followed;
   const watches = createWatches(() => provided.serveProvider(filesInterface), report);
@@ -11114,6 +11321,7 @@ async function createMod(definition, runtime) {
     return below;
   });
   const servedTelemetry = () => provided.serveProvider(telemetryInterface);
+  const servedMods = () => provided.serveProvider(modsInterface);
   const imports = {
     sessions: client.sessions,
     commands: {
@@ -11219,10 +11427,29 @@ async function createMod(definition, runtime) {
         return listener({ session: SessionId.parse(session) });
       })
     },
-    artifacts: createModArtifacts({ served: () => provided.serveProvider(boardInterface), session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
-    board: createModBoard({ served: () => provided.serveProvider(boardInterface), session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
+    artifacts: createModArtifacts({ served: () => provided.serveProvider(boardInterface), session: () => claude.session.id(), acting: () => area.acting() }),
+    board: createModBoard({ served: () => provided.serveProvider(boardInterface), session: () => claude.session.id(), acting: () => area.acting() }),
     mods: {
-      isLoaded: async (name) => await claude.cmod.call({ to: cmodPluginName, method: loadedMethod, input: { name } }) === true
+      isLoaded: async (name) => await claude.cmod.call({ to: cmodPluginName, method: loadedMethod, input: { name } }) === true,
+      pendingSteps: async (name) => await claude.cmod.call({ to: cmodPluginName, method: modPendingStepsMethod, input: { name } }),
+      finishSteps: async (name) => area.heard(await claude.cmod.call({ to: cmodPluginName, method: modFinishStepsMethod, input: { name } })),
+      openSteps: async () => await claude.cmod.call({ to: cmodPluginName, method: openStepsMethod, input: { hearsAsks: area.hearsAsks() } }),
+      needsReload: async () => await claude.cmod.call({ to: cmodPluginName, method: needsReloadMethod, input: { hearsAsks: area.hearsAsks() } }),
+      onAsk: (listener) => area.onAsk((asked) => {
+        bind(imports);
+        return listener(asked);
+      }),
+      drawStep: async (name, props) => {
+        const drawn = await claude.cmod.call({ to: cmodPluginName, method: drawStepMethod, input: { name, props } });
+        const press = (handler, args) => void claude.cmod.call({ to: cmodPluginName, method: pressStepMethod, input: { name, press: { draw: drawn.draw, handler, args } } }).then((asks) => area.heard(asks), (error) => report({ id: `press:${name}`, message: `${name} did not take the press`, error, isCritical: true }));
+        return elementOf(drawn.tree, `${name}/${installView}:`, press);
+      },
+      closeStep: async (name) => area.heard(await claude.cmod.call({ to: cmodPluginName, method: closeStepMethod, input: { name } })),
+      list: async (options) => servedMods().list(options?.folder ?? await claude.session.root()),
+      onChange: (listener) => servedMods().onChange(() => {
+        bind(imports);
+        return listener();
+      })
     },
     provide: (name, methods) => provided.provide(name, methods),
     providers: (name) => provided.providers(name)
@@ -11506,6 +11733,9 @@ async function createMod(definition, runtime) {
       }
       return { value: { isHeld: servedParts.update(call.caller, update), stylers: servedParts.stylers() } };
     }
+    const stepped = call.caller === undefined ? undefined : servedParts?.steps(e.method, e.input, call.caller);
+    if (stepped !== undefined)
+      return stepped.then((value) => ({ value }), (error) => ({ deny: `${definition.name}: ${messageOf(error)}` }));
     if (call.caller !== undefined) {
       const turn = e.method === partMethods.draw ? e.input.turn : undefined;
       const answered = area.answer(e.method, turn === undefined ? e.input : { ...e.input, turn: client.turn(turn) }, call.caller);
@@ -12261,7 +12491,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       const startedAt = performance.now();
       if (init.method === "POST")
         posts.hopMs = Math.max(posts.hopMs, startedAt - askedAt);
-      claude.http.fetch(url, init).then((answer) => (init.method === "POST" && (posts.fetchMs = Math.max(posts.fetchMs, performance.now() - startedAt)), resolve(answer)), reject);
+      streamingGets(claude.http)(url, init).then((answer) => (init.method === "POST" && (posts.fetchMs = Math.max(posts.fetchMs, performance.now() - startedAt)), resolve(answer)), reject);
     }));
   }, address);
   const held = interfaceListeners({ report: (error) => report("listen", "Missed a change a sessions provider told", error), ...keepsConnecting ? { clock: claude.clock } : {} });
@@ -12428,26 +12658,31 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   });
   const otherProviders = async () => (await local.client.request(providerActs.providers, { interface: sessionsInterface })).map((identity) => ({ identity, peer: providerPeer(local.client, identity) }));
   async function* serveFirst() {
-    yield local.client;
-    for (const other of await otherProviders())
-      yield other.peer;
+    yield { peer: local.client };
+    yield* await otherProviders();
   }
   const isNotHeld = (error) => error instanceof RpcError && error.code === rpcCodes.notHeld;
+  const isUnknownMethod = (error) => error instanceof RpcError && error.code === rpcCodes.methodNotFound;
+  const isCmodServe = ({ identity }) => identity === undefined || identity.mod === cmodPluginName;
   const sessionsAsk = (client) => (method, args) => client.request(`${sessionsInterface}.${method}`, args);
   const firstHolding = async (items, ask) => {
     let last = new RpcError(rpcCodes.notHeld, "No sessions provider answers.");
+    let lacked;
     for await (const item of items) {
       try {
         return await ask(item);
       } catch (error) {
-        if (!isNotHeld(error))
+        if (isNotHeld(error))
+          last = error;
+        else if (!isUnknownMethod(error))
           throw error;
-        last = error;
+        else if (isCmodServe(item))
+          lacked ??= error;
       }
     }
-    throw last;
+    throw lacked ?? last;
   };
-  const read = async (id, part, options = {}) => firstHolding(serveFirst(), (client) => client.request(`${sessionsInterface}.read`, [id, part, { project: project(), ...options }])).catch((error) => {
+  const read = async (id, part, options = {}) => firstHolding(serveFirst(), ({ peer }) => peer.request(`${sessionsInterface}.read`, [id, part, { project: project(), ...options }])).catch((error) => {
     throw isNotHeld(error) ? new Error(`no session ${id} on any of your devices.`) : error;
   });
   const timeoutOf = (request) => typeof request["timeoutMs"] === "number" ? request["timeoutMs"] : undefined;
@@ -12502,7 +12737,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const seen = new Set;
     return { sessions: [here, ...there.items].flat().filter((each) => !seen.has(each.id) && Boolean(seen.add(each.id))), skipped: there.skipped };
   };
-  const actOn = async (target, action, input, context) => firstHolding(serveFirst(), (client) => client.request(`${sessionsInterface}.${action}`, [target, input, { project: project(), ...context }]));
+  const actOn = async (target, action, input, context) => firstHolding(serveFirst(), ({ peer }) => peer.request(`${sessionsInterface}.${action}`, [target, input, { project: project(), ...context }]));
   let color = { session: noSession };
   let onColor = () => {
     return;
@@ -12594,7 +12829,7 @@ ${target}`))
       const listening = served.listened();
       for (const { caller, listen } of read.provided ?? [])
         if (!listening.some((each) => each.caller === caller && each.listen.id === listen.id))
-          served.answer(interfaceMethods.listen, listen, caller)?.catch((error) => report("listeners", `Could not listen again for ${caller} on ${listen.interface}`, error));
+          served.restore(caller, listen)?.catch((error) => report("listeners", `Could not listen again for ${caller} on ${listen.interface}`, error));
     });
   };
   const hear = (caller, id, list) => {
@@ -12700,7 +12935,9 @@ ${target}`;
   });
   const listenToServe = () => {
     serveChanges?.remove();
-    serveChanges = listened.listen(local.client, listeningOf(sessionsInterface, "on", "Change", [session], { part: ["tasks", "goal"] }), (change) => {
+    serveChanges = listened.listen(local.client, listeningOf(sessionsInterface, "on", "Change", [session], { part: ["tasks", "goal", "metadata"] }), (change) => {
+      if (change.part === "metadata")
+        retell(session).catch((error) => report("metadata", `Could not read the parent of session ${session}`, error));
       if (change.part === "tasks")
         readEndedTasks();
       if (change.part === "goal")
@@ -12775,7 +13012,7 @@ ${target}`;
     const known = records.get(id);
     if (known !== undefined)
       return known;
-    const asked = findSession(sessionsAsk(local.client), id).then((found) => ({ ...found?.agent === undefined ? {} : { agent: found.agent }, ...found?.roles === undefined ? {} : { roles: found.roles }, ...found?.roleSettings === undefined ? {} : { roleSettings: found.roleSettings } }), (error) => (report("agent", `Could not read the agent of session ${id} from cmod serve`, error), {}));
+    const asked = findSession(sessionsAsk(local.client), id).then((found) => ({ ...found?.parent === undefined ? {} : { parent: found.parent }, ...found?.agent === undefined ? {} : { agent: found.agent }, ...found?.roles === undefined ? {} : { roles: found.roles }, ...found?.roleSettings === undefined ? {} : { roleSettings: found.roleSettings } }), (error) => (report("agent", `Could not read the agent of session ${id} from cmod serve`, error), {}));
     records.set(id, asked);
     return asked;
   };
@@ -12789,6 +13026,11 @@ ${target}`;
     describedWaiters.clear();
     onMetadata(described);
     return described;
+  };
+  const retell = async (id) => {
+    records.delete(id);
+    await describedAtStart;
+    await tellMetadata(id);
   };
   let describing = Promise.resolve();
   const describe = (change) => {
@@ -12815,26 +13057,23 @@ ${target}`;
   const describeStart = async (id, isNew) => {
     const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()]);
     const started = startedMetadata(env, !isInteractive);
-    const isUnwritten = !isStateUnread && conversation.state.metadata === undefined && (started.parent !== undefined || Object.keys(started.metadata).length > 0);
+    const isUnwritten = !isStateUnread && conversation.state.metadata === undefined && Object.keys(started.metadata).length > 0;
     if (isNew || isUnwritten || started.forkedFrom !== undefined && (await heldMetadata()).forkedFrom !== started.forkedFrom) {
-      const parent = started.parent ?? await starter(await processId()).catch((error) => (report("metadata", `Could not find which session started session ${id}`, error), undefined));
       if (session === id)
-        await describe(() => ({ ...started, ...parent === undefined ? {} : { parent } }));
+        await describe(() => started);
       const color = startedColor(env);
       if (session === id && color !== undefined)
         await claude.command.run({ command: settingCommands.color, args: color });
     } else
-      await recordLineage(id).catch((error) => report("lineage", `Could not read the parent of session ${id} from cmod serve`, error));
+      await recordFork(id).catch((error) => report("lineage", `Could not read which session ${id} was forked from`, error));
     await tellMetadata(id);
   };
-  const recordLineage = async (id) => {
-    const held = await heldMetadata();
-    if (held.forkedFrom !== undefined && held.parent !== undefined)
+  const recordFork = async (id) => {
+    if ((await heldMetadata()).forkedFrom !== undefined)
       return;
-    const found = await findSession(sessionsAsk(local.client), id);
-    const lineage = { ...held.forkedFrom === undefined && found?.forkedFrom !== undefined ? { forkedFrom: found.forkedFrom } : {}, ...held.parent === undefined && found?.parent !== undefined ? { parent: found.parent } : {} };
-    if (session === id && Object.keys(lineage).length > 0)
-      await describe((metadata) => ({ ...metadata, ...lineage }));
+    const forkedFrom = (await findSession(sessionsAsk(local.client), id))?.forkedFrom;
+    if (session === id && forkedFrom !== undefined)
+      await describe((metadata) => ({ ...metadata, forkedFrom }));
   };
   const update = async (caller, input) => {
     const changes = updateOf(input);
@@ -12854,7 +13093,7 @@ ${target}`;
         await claude.command.run({ command, args: value });
     }
     if (changes.parent === null)
-      await describe(({ parent: _parent, ...held }) => held);
+      await retell(session);
     if (metadata === undefined)
       return null;
     return describe((held) => ({ ...held, metadata: withMetadataEntry(held.metadata, caller, metadata) }));
@@ -13229,7 +13468,7 @@ ${target}`;
     const folder = typeof settings["cwd"] === "string" ? settings["cwd"] : undefined;
     const here = await claude.session.cwd();
     const fork = forkedFrom === undefined ? undefined : { source: forkedFrom, ...at === undefined ? {} : { at } };
-    const opened = await sessionsAsk(local.client)("start", [{ ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...task.device === undefined ? { cwd: folder === undefined ? here : resolve5(here, folder) } : folder === undefined ? {} : { cwd: folder }, parent: session, ...fork === undefined ? {} : { fork } }]);
+    const opened = await sessionsAsk(local.client)("start", [{ as: sessionAccount(session), ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...task.device === undefined ? { cwd: folder === undefined ? here : resolve5(here, folder) } : folder === undefined ? {} : { cwd: folder }, parent: session, startedBy: session, ...fork === undefined ? {} : { fork } }]);
     return startedSubagent(asked, opened);
   };
   const askedSubagent = (title, fresh, forkedFrom) => ({ id: unsavedTask, title, ...forkedFrom === undefined ? {} : { forkedFrom }, ...fresh.agentType === undefined ? {} : { agentType: fresh.agentType }, ...fresh.model === undefined ? {} : { model: fresh.model }, openedBy: "", openedAt: new Date().toISOString(), isBackground: true });
@@ -13267,8 +13506,28 @@ ${target}`;
     return opened;
   };
   const merged = (saved, kept, key) => {
-    const keptKeys = new Set(kept.map(key));
-    return [...saved.filter((item) => !keptKeys.has(key(item))), ...kept];
+    const live = new Map(kept.map((item) => [key(item), item]));
+    const savedKeys = new Set(saved.map(key));
+    const leading = [];
+    const following = new Map;
+    let group = leading;
+    let firstShared;
+    for (const item of kept) {
+      const id = key(item);
+      if (!savedKeys.has(id)) {
+        group.push(item);
+        continue;
+      }
+      firstShared ??= id;
+      group = [];
+      following.set(id, group);
+    }
+    const ordered = saved.flatMap((item) => {
+      const id = key(item);
+      const held = live.get(id);
+      return held === undefined ? [item] : [...id === firstShared ? leading : [], held, ...following.get(id) ?? []];
+    });
+    return firstShared === undefined ? [...ordered, ...leading] : ordered;
   };
   const liveTurns = (task) => {
     const turn = typeof task === "string" ? conversation.state.taskTurns[task] : conversation.state.turn;
@@ -13308,8 +13567,8 @@ ${target}`;
     return { ...found, ...metadata, isRunning: true };
   };
   const sessionNamed = async (id, asking) => {
-    for await (const client of serveFirst()) {
-      const ask = sessionsAsk(client);
+    for await (const { peer } of serveFirst()) {
+      const ask = sessionsAsk(peer);
       const found = await findSession((method, args) => ask(method, asking === undefined ? args : [...args, { asking }]), id);
       if (found !== undefined)
         return asHeld(found);
@@ -13330,8 +13589,7 @@ ${target}`;
     [conversationMethods.session]: (request, caller) => sessionNamed(String(request["session"]), caller),
     async[conversationMethods.subscribeSession](request) {
       const id = String(request["session"]);
-      const holders = [{ peer: local.client }, ...(await otherProviders()).filter(({ identity }) => identity.mod === cmodPluginName)];
-      const subscribed = await firstHolding(holders, async ({ peer, identity }) => ({
+      const subscribed = await firstHolding(serveFirst(), async ({ peer, identity }) => ({
         ...await peer.request(`${sessionsInterface}.subscribe`, [id, ...request["after"] === undefined ? [] : [request["after"]]]),
         ...identity === undefined ? {} : { provider: identity }
       })).catch((error) => {
@@ -13353,23 +13611,42 @@ ${target}`;
     async[conversationMethods.messages](request) {
       const id = String(request["session"]);
       const options = fields(request, ["turn", "task", "after", "limit", "last", "around", "surrounding", "reader"]);
-      const saved = async () => {
-        if (["limit", "last", "around"].some((key) => options[key] !== undefined))
-          return read(id, "messages", options);
+      const saved = async (asked) => {
+        if (["limit", "last", "around"].some((key) => asked[key] !== undefined))
+          return read(id, "messages", asked);
         const messages = [];
-        for await (const page of messagePages((asked) => read(id, "messages", asked), options))
+        for await (const page of messagePages((paged) => read(id, "messages", paged), asked))
           messages.push(...page);
         return messages;
       };
       if (id !== session || request["around"] !== undefined || request["limit"] !== undefined)
-        return saved();
+        return saved(options);
       await starting;
       const fits = (message) => (request["turn"] === undefined || message.turn === request["turn"]) && message.task === request["task"];
-      const after = typeof request["after"] === "string" ? live.findIndex((message) => message.id === request["after"]) : -1;
-      const kept = live.slice(after + 1).filter(fits);
-      if (after >= 0 || isHeld(kept, request["last"]))
-        return lastOf(kept, request["last"]);
-      return lastOf(merged(await saved(), kept, (message) => message.id), request["last"]);
+      const named = typeof request["after"] === "string" ? request["after"] : undefined;
+      const at = named === undefined ? -1 : live.findIndex((message) => message.id === named);
+      const sinceNamed = live.slice(at + 1).filter(fits);
+      if (at >= 0 || named === undefined && isHeld(sinceNamed, request["last"]))
+        return lastOf(sinceNamed, request["last"]);
+      const older = await saved(options);
+      const kept = live.filter(fits);
+      const key = (message) => message.id;
+      const oldest = kept[0];
+      if (named === undefined || oldest === undefined)
+        return lastOf(merged(older, kept, key), request["last"]);
+      const liveAfterNamed = async () => {
+        const olderKeys = new Set(older.map(key));
+        const shared = kept.findIndex((message) => olderKeys.has(message.id));
+        if (shared >= 0)
+          return kept.slice(shared);
+        const sinceOldest = await saved({ ...fields(request, ["turn", "task", "reader"]), after: oldest.id });
+        const found = sinceOldest.findIndex((message) => message.id === named);
+        if (found < 0)
+          return kept;
+        const before = new Set([oldest, ...sinceOldest.slice(0, found)].map(key));
+        return kept.slice(kept.findLastIndex((message) => before.has(message.id)) + 1);
+      };
+      return lastOf(merged(older, await liveAfterNamed(), key), request["last"]);
     },
     async[conversationMethods.turns](request) {
       const id = String(request["session"]);
@@ -13474,9 +13751,10 @@ ${target}`;
       if (target === await claude.session.id())
         return perform(caller, action, request["input"], task);
       const input = action === "send" && task === undefined ? await fromHere(request["input"]) : request["input"];
-      return actOn(target, action, input, { caller, ...task === undefined ? {} : { task } });
+      return actOn(target, action, signedSend(input, request["as"]), { caller, ...task === undefined ? {} : { task }, ...request["as"] === undefined ? {} : { as: request["as"] } });
     }
   };
+  const signedSend = (input, as) => isObject(input) && input["as"] === Person && isObject(as) && as["account"] === Person ? { ...input, as } : input;
   const fromHere = async (input) => {
     if (!isObject(input) || input["as"] !== Session || input["from"] !== undefined)
       return input;
@@ -13662,7 +13940,7 @@ function claudeCodeOf($, isInteractive) {
       exists: (path) => $.fs.exists(path),
       stat: (path, options) => $.fs.stat(path, options)
     },
-    http: { fetch: (url, init) => $.http.fetch(url, init) },
+    http: { fetch: (url, init) => $.http.fetch(url, init), stream: (url, init, options) => $.http.stream(url, init, options) },
     settings: { read: (args) => $.settings.read(args) },
     config: { list: () => $.config.list() },
     store: {
@@ -14331,8 +14609,8 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-MUw0nU/release/src/settings.ts
-var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
+// ../../../../../tmp/cmod-publish-cmod-4Jd1CX/release/src/settings.ts
+var settingsMemory = { removing: null, views: [], log: null, reporting: null, preferences: [] };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
   [AbovePrompt]: "Above the prompt",
@@ -14348,12 +14626,6 @@ var moves = [
   { move: "right", hotkey: "l", label: "→ right" }
 ];
 var logPageSize = 10;
-var preferenceTitles = {
-  showsInstalledModErrors: "Show errors from installed mods",
-  servesTailnet: "Open web apps from your other devices, through Tailscale",
-  servesApi: "Let agents on your tailnet reach your sessions, with the token cmod serve status prints",
-  roundsBarEnds: "Round the ends of bars in every terminal, for a font with Nerd Font symbols."
-};
 var viewSection = "view:";
 var panelColumns = 4;
 var shownVersions = 5;
@@ -14403,9 +14675,6 @@ async function readPreferences(mod) {
   const path = preferencesPath(await storeOf(mod));
   return parsePreferences(await readJson2(path), path);
 }
-async function refreshPreferences(mod) {
-  mod.state.memory.preferences = await readPreferences(mod);
-}
 function failureLog(mod) {
   const { claude } = engineOf(mod);
   let writing = Promise.resolve();
@@ -14422,7 +14691,9 @@ function failureLog(mod) {
     await fs.write(path, `${JSON.stringify(kept, null, 2)}
 `);
     const [counted] = kept;
-    mod.state.memory.log = [counted, ...mod.state.memory.log.filter((each) => !sameFailure(entry)(each))].slice(0, loggedFailures);
+    const { log } = mod.state.memory;
+    if (log !== null)
+      mod.state.memory.log = [counted, ...log.filter((each) => !sameFailure(entry)(each))].slice(0, loggedFailures);
   };
   return async (failure) => {
     if (!isLogEntry(failure) || !isText(failure.root) || typeof failure.isCritical !== "boolean")
@@ -14446,16 +14717,6 @@ async function isInside(mod, folder) {
   const { claude } = engineOf(mod);
   const real = async (path) => (await claude.fs.stat(path, { resolve: true }).catch(ifMissing(undefined)))?.realPath ?? path;
   return relativePath(await real(folder), await real(await claude.session.root())) !== undefined;
-}
-async function writePreference(mod, key, isOn) {
-  const store = await storeOf(mod);
-  const path = preferencesPath(store);
-  const saved = await readJson2(path);
-  parsePreferences(saved, path);
-  await fs.write(path, `${JSON.stringify({ ...isObject(saved) ? saved : {}, [key]: isOn }, null, 2)}
-`);
-  await fs.write(storeChangedPath(store), "");
-  engineOf(mod).storeChanged("preferences");
 }
 function timeOf(at) {
   const date = new Date(at);
@@ -14498,73 +14759,64 @@ function settings2(mod) {
       throw new Error("cmod draws no Settings, because the cmod plugin started without its pages and widgets.");
     const read = (path) => fs.read(path).catch(ifMissing(undefined));
     const roots = new Map;
-    const viewOf = async (store, name, root, version, isOn, rows, combos) => {
-      const readIn = async (file) => root === undefined ? undefined : read(`${root}/${file}`);
-      const manifest = await readIn("package.json").then((text) => text === undefined ? undefined : JSON.parse(text));
-      const plugin = await readIn(".claude-plugin/plugin.json").then((text) => text === undefined ? undefined : JSON.parse(text));
-      const steps = isObject(manifest) ? readSteps(manifest) : undefined;
+    const viewOf = async (name, root, version, row, options) => {
+      const plugin = root === undefined ? undefined : await read(`${root}/.claude-plugin/plugin.json`).then((text) => text === undefined ? undefined : JSON.parse(text));
       const known = mod.state.memory.views.find((each) => each.name === name);
       roots.set(name, root);
       return {
         name,
         version,
         description: isObject(plugin) && typeof plugin["description"] === "string" ? plugin["description"] : undefined,
-        isOn,
-        hotkeys: Object.entries(steps?.hotkeys ?? {}).map(([hotkey, { title }]) => ({ name: hotkey, title, combo: combos.get(hotkeyCommand(name, hotkey)) })),
-        options: rows.filter((row) => row.key.startsWith(`${name}.`)),
+        isOn: name === mod.name || (row?.isEnabled ?? true),
+        hotkeys: row?.hotkeys ?? [],
+        options: options.filter((option) => option.key.startsWith(`${name}.`)),
         pendingSteps: known?.pendingSteps ?? [],
         changelog: known?.changelog ?? [],
-        isService: (await fs.list(serviceFolder(store, name)).catch(ifMissing([]))).some((entry) => entry.name.endsWith(".json")),
-        webApps: await webAppsOf(store, name)
+        isService: (row?.services?.length ?? 0) > 0,
+        webApps: row?.webApps ?? []
       };
     };
     const pendingStepsOf = async ({ name, isOn }) => {
-      if (name === mod.name || !isOn)
+      if (!isOn)
         return [];
-      const answer = await claude.cmod.call({ to: name, method: pendingStepsMethod, input: null }).catch((error) => {
-        if (!isStillInstalling(name, error) && !isNotInstalled(name, error))
-          claude.ui.warn(`settings:${name}:${pendingStepsMethod}`, `cmod: ${name} did not answer ${pendingStepsMethod}: ${messageOf(error)}`);
-        return;
+      return mods.pendingSteps(name).catch((error) => {
+        claude.ui.warn(`settings:${name}:pendingSteps`, `cmod: ${name} did not answer its pending setup steps: ${messageOf(error)}`);
+        return [];
       });
-      return Array.isArray(answer) ? answer : [];
     };
     const fill = async (view) => {
       const root = roots.get(view.name);
       const [pendingSteps, changelog] = await Promise.all([pendingStepsOf(view), root === undefined ? undefined : read(`${root}/CHANGELOG.md`)]);
       mod.state.memory.views = mod.state.memory.views.map((each) => each.name === view.name ? { ...each, pendingSteps, changelog: changelogSections(changelog ?? "") } : each);
     };
-    const webAppsOf = async (store, name) => {
-      const folder = tailnetFolder(store, name);
-      const files = (await fs.list(folder).catch(ifMissing([]))).filter((entry) => entry.name.endsWith(".json"));
-      const views = await Promise.all(files.map(async (file) => ({ name: file.name.slice(0, -".json".length), record: parseTailnetRecord(await readJson2(`${folder}/${file.name}`), `${folder}/${file.name}`) })));
-      return views.flatMap(({ name: program, record }) => record === undefined ? [] : [{ name: program, url: record.url, reason: record.reason }]);
-    };
     const load = async () => {
       const store = await storeOf(mod);
-      const rows = await claude.config.list();
-      const combos = await readCombos(claude, await configRootOf(mod));
-      const enabledPlugins = (await claude.settings.read())["enabledPlugins"];
-      const enabled = Object.entries(isObject(enabledPlugins) ? enabledPlugins : {}).map(([id, isEnabled]) => ({ name: id.replace(/@[^@]*$/, ""), isEnabled }));
-      const turnedOff = enabled.filter(({ name, isEnabled }) => isEnabled === false && !enabled.some((each) => each.name === name && each.isEnabled === true)).map(({ name }) => name);
+      const options = await claude.config.list();
+      const listed = new Map((await mods.list()).toSorted((left, right) => Number(left.isEnabled) - Number(right.isEnabled)).map((row) => [row.name.replace(/@[^@]*$/, ""), row]));
       const records = (await Promise.all((await setUpMods(mod)).map((name) => readRecord(read, store, name)))).filter((record) => record !== undefined);
       const own = JSON.parse(await read(`${mod.folder}/.claude-plugin/plugin.json`) ?? "{}");
-      const cmod = await viewOf(store, mod.name, mod.folder, own.version ?? "", true, [], combos);
+      const cmod = await viewOf(mod.name, mod.folder, own.version ?? "", listed.get(mod.name), []);
       const told = parts.declared().filter((each) => each.mod !== mod.name && !records.some((record) => record.name === each.mod));
       const loaded = [...records, ...told.map((each) => ({ name: each.mod, root: undefined, version: "" }))];
-      const views = await Promise.all(loaded.map(({ name, root, version }) => viewOf(store, name, root, version, !turnedOff.includes(name), rows, combos)));
+      const views = await Promise.all(loaded.map(({ name, root, version }) => viewOf(name, root, version, listed.get(name), options)));
       return [cmod, ...views.sort((left, right) => left.name.localeCompare(right.name))];
     };
     let isStale = false;
     let isFilled = false;
+    const readPreferenceRows = async () => {
+      const { exitCode, stdout, stderr } = await process.run(["cmod", "preferences", "--json"]);
+      if (exitCode !== 0)
+        throw new Error(cmodError(stderr, "preferences"));
+      mod.state.memory.preferences = JSON.parse(stdout);
+    };
     const reload = async () => {
       isStale = false;
       const failed = (what) => (error) => void (mod.state.session.notice = `${what} did not load: ${messageOf(error)}`);
       await load().then((views) => void (mod.state.memory.views = views), failed("The mods"));
-      await readLog(mod).then((log) => void (mod.state.memory.log = log), failed("The Log"));
-      await readPreferences(mod).then((preferences) => void (mod.state.memory.preferences = preferences), failed("The preferences"));
       isFilled = isShown();
-      if (isFilled)
-        await Promise.all(mod.state.memory.views.map(fill));
+      if (!isFilled)
+        return;
+      await Promise.all([readLog(mod).then((log) => void (mod.state.memory.log = log), failed("The Log")), readPreferenceRows().catch(failed("The preferences")), ...mod.state.memory.views.map(fill)]);
     };
     const refresh = async () => {
       if (isShown())
@@ -14599,6 +14851,8 @@ function settings2(mod) {
     };
     const failuresLog = () => {
       const { log, reporting } = mod.state.memory;
+      if (log === null)
+        return Box({ flexDirection: "column" });
       if (log.length === 0)
         return Text({ dimColor: true, children: "No mod has failed." });
       const copy = (entry) => act(async () => {
@@ -14655,14 +14909,7 @@ function settings2(mod) {
       });
     };
     const section = (key, title, children) => Box({ key: `section:${key}`, flexDirection: "column", children: Panel({ title, children }) });
-    const preferences = () => Object.entries(preferenceTitles).map(([key, title]) => {
-      const isOn = mod.state.memory.preferences[key];
-      const turn = async () => {
-        await writePreference(mod, key, !isOn);
-        return;
-      };
-      return Toggle({ label: title, checked: isOn, onChange: () => act(turn) });
-    });
+    const preferences = () => mod.state.memory.preferences.map(({ name, title, value }) => Toggle({ label: title, checked: value, onChange: () => act(() => runCmod(["preferences", "set", name, String(!value)], "").then((notice) => notice || undefined)) }));
     const optionRows = (view) => view.options.map((row) => row.isLocked ? ListItem({ key: `option:${row.key}`, label: row.label, description: `${String(row.value)} · set by your organization` }) : Input({ key: `option:${row.key}`, label: row.label, value: Array.isArray(row.value) ? row.value.join(", ") : String(row.value), submitLabel: "save", onSubmit: (text) => setOption(view.name, row, text) }));
     const hotkeyRows = (view) => view.hotkeys.map((hotkey) => Input({ key: `hotkey:${hotkey.name}`, label: hotkey.title, value: hotkey.combo ?? "", placeholder: "Unbound", submitLabel: "bind", onSubmit: (combo) => bind(view.name, hotkey, combo) }));
     const changes = (view) => {
@@ -14675,9 +14922,7 @@ function settings2(mod) {
       }));
     };
     const finishSetup = (view) => act(async () => {
-      const opened = await claude.cmod.call({ to: view.name, method: finishStepsMethod, input: null });
-      if (isObject(opened))
-        parts.update(view.name, opened);
+      await mods.finishSteps(view.name);
       return;
     });
     const detail = (view, columns, isFocused, surface) => {
@@ -14685,7 +14930,7 @@ function settings2(mod) {
       const { notice, viewParams } = mod.state.session;
       const isCmod = view.name === mod.name;
       const actions = isCmod || removing === view.name ? undefined : [filledButton({ key: "turn", label: view.isOn ? "Turn off" : "Turn on", onPress: () => turn(view.name, !view.isOn) }), filledButton({ key: "remove", label: "Remove", onPress: () => void (mod.state.memory.removing = view.name) })];
-      const facts = [...view.isService ? ["Runs as a service of this computer"] : [], ...view.webApps.flatMap((app) => app.url !== null ? [`${app.name} opens from your other devices at ${app.url}`] : app.reason !== null ? [`${app.name} is not on your tailnet: ${app.reason}`] : [])];
+      const facts = [...view.isService ? ["Runs as a service of this computer"] : [], ...view.webApps.flatMap((app) => app.url !== null ? [`${app.program} opens from your other devices at ${app.url}`] : app.reason !== null ? [`${app.program} is not on your tailnet: ${app.reason}`] : [])];
       const removal = removing === view.name ? [Banner({ tone: "warning", children: `Remove ${view.name}? Its uninstall step runs, and Claude Code deletes it.`, actions: [filledButton({ key: "keep", variant: "primary", label: "Keep", onPress: () => void (mod.state.memory.removing = null) }), filledButton({ key: "remove-confirmed", label: "Remove", onPress: () => remove(view.name) })] })] : [];
       const attention = [
         ...view.isOn ? [] : [Banner({ tone: "warning", children: "Off: Claude Code does not load it." })],
@@ -14766,7 +15011,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-MUw0nU/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-4Jd1CX/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14956,7 +15201,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-MUw0nU/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-4Jd1CX/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15307,7 +15552,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-MUw0nU/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-4Jd1CX/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ruleFolders: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -15324,6 +15569,11 @@ var isMod = (dependencies) => Array.isArray(dependencies) && dependencies.some((
 var unloaded = new Set;
 var toldParts;
 var loading = Promise.resolve();
+function namedIn({ name }, method) {
+  if (typeof name !== "string")
+    throw new Error(`${method} takes the name of a mod, as { name: 'my-mod' }.`);
+  return name;
+}
 var isLoaded = async (name) => {
   await loading;
   return Object.keys(loaded).some((id) => nameOf2(id) === name) || !unloaded.has(name) && toldParts?.declared().some((told) => told.mod === name) === true;
@@ -15559,6 +15809,11 @@ var cmodPlugin = defineMod({
     const changedLinked = ({ linked }) => [...linked].filter(([name, at]) => loadedState.linked.get(name) !== at && at > (startedAt.get(name) ?? -Infinity));
     let isLinkedCheckDue = false;
     let linkedWait;
+    let needingReload = [];
+    const needReload = (names) => {
+      needingReload = names;
+      parts?.needsReload(names);
+    };
     let isReloadDue = false;
     let reloadWait;
     const reloadAfter = (ms, readsRecord = false) => {
@@ -15630,21 +15885,24 @@ var cmodPlugin = defineMod({
       const state = await pluginsState();
       if ((await claude.session.surfaces()).length === 0)
         return;
-      const linked = changedLinked(state);
+      const linked = changedLinked(state).map(([name, at]) => ({ name, at }));
+      needReload(needingReload.filter((name) => linked.some((each) => each.name === name)));
       if (state.plugins === loadedState.plugins) {
         if (linked.length === 0)
           return withdrawOffer();
         if (isWorking)
           return void (isLinkedCheckDue = true);
-        const waitMs = Math.max(...linked.map(([, at]) => at)) + linkedWaitMs - await claude.clock.now();
+        const waitMs = Math.max(...linked.map(({ at }) => at)) + linkedWaitMs - await claude.clock.now();
         if (waitMs > 0) {
           linkedWait?.stop();
           linkedWait = mod.after(waitMs, checkChanges);
           return;
         }
       }
+      const names = linked.map(({ name }) => name);
+      needReload(names);
       if (!isReloadDue)
-        await offerReload(linked.map(([name]) => name));
+        await offerReload(names);
     };
     parts?.onStart((name) => {
       settled(name);
@@ -15656,8 +15914,10 @@ var cmodPlugin = defineMod({
     parts?.onDeclare(() => {
       shown.refreshSettings();
     });
+    mods.onChange(() => void shown.refreshSettings());
     const reloaded = (state) => {
       loadedState = state;
+      needReload([]);
       loading = keepLoaded().then(() => widgets.recheck(new Set(unloaded)));
     };
     const reloadNow = async () => {
@@ -15825,7 +16085,7 @@ var cmodPlugin = defineMod({
         followPluginsOff();
       if (isAll || part === "buildFailures")
         followBuildFailures();
-      const reads = [isAll || part === "widgets" ? widgets.reload() : undefined, isAll || part === "plugins" || part === "links" ? checkChanges() : undefined, isAll || part === "preferences" ? refreshPreferences(mod) : undefined, isAll || part === "preferences" ? shown.refreshSettings() : undefined];
+      const reads = [isAll || part === "widgets" ? widgets.reload() : undefined, isAll || part === "plugins" || part === "links" ? checkChanges() : undefined, isAll || part === "preferences" ? shown.refreshSettings() : undefined];
       Promise.all(reads).catch((error) => report({ id: "store", message: "Could not read the cmod store again", error }));
     });
     settings.onChange({ source: "user" }, () => checkChanges());
@@ -15921,10 +16181,15 @@ var cmodPlugin = defineMod({
       mod.state.session.rules = held;
       return below;
     });
+    const rulesWaitMs = 2000;
+    let owed = [];
     const keepRules = async () => {
-      let notes = [];
-      following = following.then(async () => void (notes = await followRules())).catch((error) => report({ id: "rules", message: "Could not link the mods' rules", error }));
-      await following;
+      following = following.then(async () => void (owed = [...owed, ...await followRules()])).catch((error) => report({ id: "rules", message: "Could not link the mods' rules", error }));
+      let timer;
+      await Promise.race([following, new Promise((resolve) => void (timer = claude.clock.after(rulesWaitMs, resolve)))]);
+      timer?.cancel();
+      const notes = owed;
+      owed = [];
       return notes;
     };
     let rolesNow;
@@ -16016,6 +16281,10 @@ ${text}`]),
         const owners = tipKeyOf(mod.name, tip, "");
         return (await claude.store.keys()).flatMap((key) => key.startsWith(owners) ? [key.slice(owners.length)] : []).find((session) => session !== current) ?? null;
       },
+      async["cmod:screens"]() {
+        await widgets.reload();
+        return { isDrawn: true, widgets: widgets.layout(), tabs: mod.state.session.tabs, shown: mod.state.session.shown };
+      },
       async updateSettings(input) {
         await runCmod(claude, ["settings", "update", input.mod, input.source, JSON.stringify(input.values), "--project", input.project], await claude.session.id());
         return null;
@@ -16025,10 +16294,18 @@ ${text}`]),
           settled(failure.mod);
         return logFailure(failure);
       },
+      async[modPendingStepsMethod](input) {
+        const name = namedIn(input, modPendingStepsMethod);
+        if (name === mod.name)
+          return [];
+        return claude.cmod.call({ to: name, method: pendingStepsMethod, input: null }).then((titles) => Array.isArray(titles) ? titles : [], (error) => {
+          if (isStillInstalling(name, error) || isNotInstalled(name, error))
+            return [];
+          throw error;
+        });
+      },
       async[loadedMethod](input) {
-        const { name } = input;
-        if (typeof name !== "string")
-          throw new Error(`${loadedMethod} takes the name of a mod, as { name: 'my-mod' }.`);
+        const name = namedIn(input, loadedMethod);
         if (await isLoaded(name))
           return true;
         return claude.cmod.call({ to: name, method: partMethods.list, input: null }).then((listing) => (parts?.update(name, { parts: listing }), true), (error) => {
@@ -16043,7 +16320,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-MUw0nU/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-4Jd1CX/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

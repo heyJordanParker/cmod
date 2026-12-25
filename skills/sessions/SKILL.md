@@ -1,6 +1,6 @@
 ---
 name: sessions
-description: Talk to and drive other Claude Code sessions on any of the person's devices with the cmod command. Find one, message it, start or fork a background session on a task, stop its turn, end it, compact it, reload its plugins or skills, restart it, delete it, or answer a dialog in its terminal. TRIGGER when work needs another session, such as handing off a task, asking a running session something, checking on a worker, or answering a session that waits on a permission dialog. DO NOT TRIGGER to search or read what past sessions did; use /cmod:search-history.
+description: Talk to and drive other Claude Code sessions on any of the person's devices with the cmod command. Find one, message it, start or fork a background session on a task, stop its turn, end it, compact it, reload its plugins or skills, restart it, delete it, answer the question it is stopped at, or answer a dialog in its terminal. TRIGGER when work needs another session, such as handing off a task, asking a running session something, checking on a worker, or answering a session that is stopped at a question. DO NOT TRIGGER to search or read what past sessions did; use /cmod:search-history.
 allowed-tools: Bash(cmod sessions:*), Bash(cmod terminal:*), Bash(cmod run:*)
 ---
 
@@ -36,7 +36,10 @@ Name the goal and the check that proves it done, such as a command and its resul
 Example: `cmod sessions start "The parser drops a trailing comma. Fix it. Done when bun test tests/parser.test.ts passes with a test for that comma." --title "Trailing comma"`
 
 ### Wait for the wake, never poll
-A session you start wakes you with a message when it answers, asks the person something, fails, or ends. So never poll it or sleep waiting for it. Reading its finished answer yourself with `cmod sessions read messages <id>` before the wake arrives cancels the wake. A message to a finished task starts a new round that wakes you again.
+A session you start wakes you with a message when it answers, stops at a question, fails, or ends. So never poll it or sleep waiting for it. Reading its finished answer yourself with `cmod sessions read messages <id>` before the wake arrives cancels the wake. A message to a finished task starts a new round that wakes you again.
+
+### Answer the question a session is stopped at
+It goes on only once the question is answered. `cmod sessions answer <session> <number>` presses that choice, and `cmod sessions answer <session> "<your own words>"` declines the question and sends the session your words.
 
 ## 4. Drive it
 
@@ -50,7 +53,7 @@ Each command acts on the session's own cmod plugin:
 
 ## 5. Answer a dialog in its terminal
 
-A session that waits on a dialog lists as `waiting for <dialog>`. `cmod terminal screen <session>` prints its screen, `cmod terminal press <session> "1\r"` types keys into it, where `\r` is Enter and `\e` is Esc, and `cmod terminal show <session>` shows it in a pane of the app that runs it. A session `claude --bg` started has no terminal.
+A session that waits on a dialog lists as `waiting for <dialog>`. A dialog that asks no question, so that `cmod sessions answer` refuses it, is answered in its terminal. `cmod terminal screen <session>` prints its screen, `cmod terminal press <session> "1\r"` types keys into it, where `\r` is Enter and `\e` is Esc, and `cmod terminal show <session>` shows it in a pane of the app that runs it. A session `claude --bg` started has no terminal.
 
 ### Read the screen before you press
 Read the dialog with `cmod terminal screen`, decide as the person would, then press.
