@@ -40,6 +40,7 @@ import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSess
 import { lockWaitMs, switchToWal } from './shards.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { keptWhenListFailed, runningOf, type Running } from './running.js'
+import { openQuestions } from './questions.js'
 import { installedPlugin, personOptions } from './commands/options.js'
 import { stepNotes, timedStep, workLine } from './worklog.js'
 import { sessionShells } from './board/schedules.js'
@@ -216,6 +217,15 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
   const runs = (session: string) => running.some((each) => each.session === session)
   const pidOf = (session: string) => newestRunning(session)?.pid
   const pidSettled = async (session: string) => (await refreshRunning(), pidOf(session))
+  const questions = openQuestions(
+    async (session, listed = newestRunning(session)) => {
+      const launched = records.launchOf(session)
+      const terminal = launched?.terminal ?? (await terminalOfPid(listed?.pid))
+      const harness = listed?.native.harness ?? launched?.harness
+      return terminal === undefined || harness === undefined ? undefined : { terminal, harness: await harnessNamed(localHarnesses, harness) }
+    },
+    (error) => report('read no question from the terminal of a session', error, 'warning'),
+  )
 
   let policy = defaultReleasePolicy
   let owners: { readonly runners: ReadonlyMap<number, string>; readonly at: number; readonly running: string } = { runners: new Map(), at: 0, running: '' }
@@ -404,6 +414,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     titles.delete(session)
     titleAnswered.delete(session)
     touched.delete(session)
+    questions.forget(session)
   }
   const retitled = (session: string, title: string) => {
     if (title !== '') titles.set(session, title)
@@ -857,6 +868,16 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
         const record = newestRunning(session)
         return withProcess(statusOf(record, told, session), record)
       },
+      asks: (session) => {
+        const asked = questions.of(session)?.asked
+        return asked === undefined ? undefined : { question: asked.text, choices: asked.choices.map(({ label }) => label) }
+      },
+      readQuestion: (session) => questions.read(session),
+      async answer(session, answer) {
+        await harnessesStarted
+        await questions.answer(session, answer)
+        await refreshRunning()
+      },
       async indexed(session) {
         await index.indexSessions([session])
       },
@@ -1174,7 +1195,11 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     const carried = variables.map((variable) => new RegExp(`(?:^|[\\s\\0])${variable}=([^\\s\\0]+)`).exec(environment)?.[1]).find((value) => SessionId.is(value))
     return carried === undefined ? undefined : SessionId.parse(carried)
   }
-  const summaryOf = (each: Running) => ({ status: JSON.stringify([each.status, each.waitingFor]), name: each.title })
+  const summaryOf = (each: Running) => ({ status: JSON.stringify([each.status, each.waitingFor, questions.of(each.session)?.asked.text]), name: each.title })
+  const startingStatusOf = ({ session, listedAt }: Launch) => {
+    const held = listedAt === undefined ? questions.of(session) : undefined
+    return held === undefined ? { status: 'starting' as const } : { status: 'waiting' as const, statusSince: held.since, waitingFor: { dialog: 'a question at its start' } }
+  }
   let known = new Map<SessionId, ReturnType<typeof summaryOf>>()
   const runningListeners = new Set<() => void>()
   let isBaseline = true
@@ -1191,7 +1216,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       return { ...each, pid: listed.pid, listedAt }
     })
     const live = launches.filter((each) => isLive(each, next))
-    const opened = [...live, ...records.unlaunched().filter((each) => isLive(each, next))].flatMap((each) => (each.pid === undefined || listedByHarness.has(each.session) || next.some((entry) => entry.pid === each.pid) ? [] : [{ session: each.session, native: { harness: HarnessId.parse(each.harness), id: NativeId.parse(each.session) }, pid: each.pid, startedAt: each.openedAt, status: 'starting' as const, hasBackgroundWork: false, cwd: each.cwd, isHosted: false }]))
+    const opened = [...live, ...records.unlaunched().filter((each) => isLive(each, next))].flatMap((each) => (each.pid === undefined || listedByHarness.has(each.session) || next.some((entry) => entry.pid === each.pid) ? [] : [{ session: each.session, native: { harness: HarnessId.parse(each.harness), id: NativeId.parse(each.session) }, pid: each.pid, startedAt: each.openedAt, ...startingStatusOf(each), hasBackgroundWork: false, cwd: each.cwd, isHosted: false }]))
     running = [...next.map((each) => {
       const own = live.find((launch) => launch.pid === each.pid && launch.session === each.session)
       return own === undefined ? each : { ...each, startedAt: own.openedAt }
@@ -1309,9 +1334,20 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     const heard = runningOf(listed.flat())
     await followListed(heard)
     await endGoneLaunches()
-    readRunning(keptWhenListFailed(heard, running, hasFailed), heard)
+    const next = keptWhenListFailed(heard, running, hasFailed)
+    const startsToWait = next.filter((each) => each.status === 'waiting' && !running.some((before) => before.session === each.session && before.status === 'waiting' && before.statusSince === each.statusSince))
+    await Promise.all(startsToWait.map((each) => questions.read(each.session, each)))
+    readRunning(next, heard)
     if (!isBaseline) void restartOwed()
   })
+  const readOpenQuestions = async () => {
+    const unlisted = launches.filter((each) => each.listedAt === undefined && each.terminal !== undefined && isLive(each, running))
+    const unread = running.filter((each) => each.status === 'waiting' && questions.of(each.session) === undefined)
+    const asking = [...new Set([...unlisted, ...unread].map((each) => each.session))]
+    if (asking.length === 0) return
+    await Promise.all(asking.map((session) => questions.read(session)))
+    await refreshRunning()
+  }
   const refreshForRead = waitAtMost(readWaitMs, refreshRunning)
   let batching: Timer | undefined
   const refreshSoon = () => {
@@ -1579,6 +1615,8 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
     )
   }, releaseCheckMs)
   releasing.unref()
+  const readingQuestions = setInterval(() => void readOpenQuestions().catch((error: unknown) => report('missed a question a session asks', error, 'warning')), questionReadMs)
+  readingQuestions.unref()
 
   return {
     ...routing,
@@ -1603,6 +1641,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       isClosed = true
       updating.abort()
       clearInterval(releasing)
+      clearInterval(readingQuestions)
       clearInterval(pruning)
       clearTimeout(forgettingFirst)
       clearInterval(forgetting)
@@ -1621,6 +1660,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
 }
 
 const releaseCheckMs = 30_000
+const questionReadMs = 10_000
 
 const telemetryPruneMs = 60 * 60_000
 const forgetEndedFirstMs = 30_000

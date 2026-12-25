@@ -337,6 +337,10 @@ export type HarnessRunning = {
   readonly isHosted: boolean
 }
 
+export type HarnessQuestion = { readonly text: string; readonly choices: readonly { readonly label: string; readonly keys: string }[]; readonly decline: string }
+
+export type QuestionAnswer = { readonly question: string } & ({ readonly choice: number } | { readonly text: string })
+
 type StartSettings = {
   readonly model?: string
   readonly effort?: string
@@ -392,7 +396,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly visitedAt?: string
   readonly device?: Pick<Device, 'id' | 'name'>
   readonly process?: SessionProcess
-  readonly waitingFor?: { readonly dialog: string; readonly tool?: string; readonly input?: Readonly<Record<string, unknown>>; readonly question?: string }
+  readonly waitingFor?: { readonly dialog: string; readonly tool?: string; readonly input?: Readonly<Record<string, unknown>>; readonly question?: string; readonly choices?: readonly string[] }
   readonly lastTurn?: { readonly reason: 'answered' | 'stopped' | 'failed'; readonly at: string; readonly failure?: string; readonly reply?: string }
   readonly openCall?: { readonly tool: string; readonly summary: string }
   readonly restore?: { readonly continuesTurn: boolean; readonly pausedWith?: SessionId }

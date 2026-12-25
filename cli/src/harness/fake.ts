@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { HarnessId, NativeId } from '@cmodjs/core/src/ids.js'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
-import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec, ProcessStatus } from '@cmodjs/core/src/session/session.js'
+import type { HarnessCapabilities, HarnessChange, HarnessQuestion, HarnessRunning, LaunchIntent, LaunchSpec, ProcessStatus } from '@cmodjs/core/src/session/session.js'
 import { writeAtomically } from '../files.js'
 import { exportFormat, exportVersion } from '../launch.js'
 import { observe } from '../observer.js'
@@ -82,6 +82,10 @@ export function list(): HarnessRunning[] {
       ...(session.carries === undefined ? {} : { carries: session.carries }),
       isHosted: true,
     }))
+}
+
+export function question(screen: string): HarnessQuestion | null {
+  return screen.startsWith('{') ? (JSON.parse(screen) as HarnessQuestion) : null
 }
 
 export function launch(intent: LaunchIntent): LaunchSpec {

@@ -5,7 +5,7 @@ import type { Contact } from '../records.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { BoundKey, LinkedRules, Plugin, PluginChange, Release, SettingChange, TextFile } from '../plugins.js'
 import type { Device } from '../session/context/turn/device.js'
-import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, HeldSession, ChangePage, ProcessStatus, Refusal } from '../session/session.js'
+import type { Job as SessionJob, SessionStartWire, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, HarnessQuestion, QuestionAnswer, HeldSession, ChangePage, ProcessStatus, Refusal } from '../session/session.js'
 import type { Unplaced } from '../session/context/turn/message/message.js'
 import type { Attributes, Request } from '../telemetry.js'
 import type { Workspace, WorkspaceAnswer, WorkspaceChange, WorkspaceChanged } from '../workspace.js'
@@ -113,6 +113,7 @@ declare module 'claude-code' {
         visit(session: string, at?: string): void
         repository(folder: string): { repository?: string; repositoryUrl?: string; root?: string; isGuarded?: true } | null
         delete(session: string, input?: null, context?: { project?: string; caller?: string }): void
+        answer(session: string, answer: QuestionAnswer, context?: { project?: string; caller?: string }): void
       }
       events: { Change: { readonly session: string; readonly part: 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'metadata' | 'deleted' | 'messages' | 'indexed' | 'mail' | 'release'; readonly data?: SessionWire; readonly status?: Pick<SessionWire, 'process' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall' | 'activity'> } }
     }
@@ -122,6 +123,7 @@ declare module 'claude-code' {
         end(session: SessionWire): { isEnded: boolean }
         translate(record: Attributes): Request | null
         list(profile?: string): HarnessRunning[]
+        question(screen: string): HarnessQuestion | null
         sessions(): HeldSession[]
         changes(native: string, options: { after: string | null }): ChangePage
         messages(native: string, places: string[]): (Unplaced | null)[]
