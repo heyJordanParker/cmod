@@ -77,6 +77,7 @@ test('an index of version 32 lists, opens and searches every session after the m
       expect(listed.map((session) => [session.id, session.title]).toSorted()).toEqual([['s0', 'Add the tree pane'], ['s1', 'Tree pane rename'], ['s9', '']])
       expect(ids(await index.readMessages({ session: s1 }))).toEqual(['u1', 'a1:0', 'a1:1', 'r1', 'p1'])
       expect(ids(await index.searchMessages('tree', anywhere)).toSorted()).toEqual(['o1', 'u1'])
+      await index.indexSessions(undefined)
     },
     {
       waitMs: 0,

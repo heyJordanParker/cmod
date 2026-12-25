@@ -69,8 +69,7 @@ function carryCatalog(db: Database): void {
     alter table sessions rename to old_sessions;
     ${sessionsTable}insert into sessions (id, project, cwd, model, title, color, agent_type, effort, started_at, last_at, forked_from, is_prompted, is_fork_checked, metadata, built, is_rebuilding, repository, repository_url, repository_root)
       select id, project, cwd, model, coalesce(nullif(custom_title, ''), title), color, agent_type, effort_choice, started_at, last_at, forked_from, is_prompted, is_fork_checked, metadata, built, is_rebuilding, repository, repository_url, repository_root from old_sessions;
-    drop table old_sessions; drop table files; drop table folders; drop table reply_backfill;
-    create index replies_by_task on replies (session, task, at);`)
+    drop table old_sessions; drop table files; drop table folders; drop table reply_backfill;`)
 }
 
 const numberedIndex = /^history-\d+\.sqlite(-wal|-shm)?$/
@@ -646,9 +645,10 @@ export function sweepSessions(history: History, budgetMs: number): { readonly ch
 
 const moved = new WeakSet<History>()
 
-// The week files an index of the 35.4.0 cmod holds move one by one, newest first, before the sweep reads a session. A read that reaches one first moves it too.
+// The week files an index of the 35.4.0 cmod holds move one by one, newest first, before the sweep reads a session. A read that reaches one first moves it too. The index over the replies takes 10 s to build over a long index, so the sweep builds it, where the first list would wait for it.
 function moveWeeks(history: History, deadline: number): boolean {
   if (moved.has(history)) return true
+  history.catalog.exec('create index if not exists replies_by_task on replies (session, task, at)')
   const weeks = history.shards.weeks().toReversed()
   for (const [index, week] of weeks.entries()) {
     history.shards.shard(week)
