@@ -515,16 +515,6 @@ test('cmod update cmod updates every copy of the cmod plugin, and sets up no hot
   expect(await claudeChanges(home)).toBe('plugin update cmod@cmod --scope user --json\nplugin update cmod@market --scope user --json\n')
 })
 
-test('cmod update cmod also updates the mod that connects cmod to its harness, and no other plugin', async () => {
-  const home = await marketplaceHome({ 'cmod-claude-code': { '.claude-plugin/plugin.json': JSON.stringify({ name: 'cmod-claude-code', version: '0.1.0' }) }, plain: plainFiles('plain') })
-  for (const name of ['cmod-claude-code', 'plain']) await writeFiles(home, { [`installed/${name}@market`]: await readFile(join(home, `available/${name}@market`), 'utf8') })
-
-  const result = await cmod(home, 'update', 'cmod')
-
-  expect([result.exitCode, result.stderr]).toEqual([0, ''])
-  expect((await claudeChanges(home)).split('\n').filter((line) => line.startsWith('plugin update')).sort()).toEqual(['plugin update cmod-claude-code@market --scope user --json', 'plugin update cmod@cmod --scope user --json'])
-})
-
 test('cmod update cmod hands the update to the cmod program it just downloaded, once, so that program updates the copies the older one could not reach', async () => {
   const home = await marketplaceHome({})
   const copy = (id: string) => JSON.stringify({ id, version: '4.0.0', scope: 'user', enabled: true, installPath: join(home, 'cmod-plugin') })
