@@ -23,7 +23,7 @@ import { metadataOf, searchLimit, type ContextData, type GoalData, type SessionD
 import { firstLine, leadingJson, messageOf } from '@cmodjs/core/src/utils/text.js'
 import { DeviceId, MessageId, noSession, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import type { IndexReads, IndexWrites } from './history-worker.js'
-import { bridgeTo, NotHeld, type AsyncSource, type Source } from './source.js'
+import { bridgeTo, NotConnected, NotHeld, type AsyncSource, type Source } from './source.js'
 import { boundWal, busyTimeoutMs, forgetNames, nameId, openShards, switchToWal, walLimitBytes, weekEndMs, weekOf, type Shards } from './shards.js'
 import { cachedRepository, isGuarded, type Repository } from './repository.js'
 import { storePath } from './store.js'
@@ -506,6 +506,7 @@ function readOrForget(history: History, session: SessionId, deadline: number, re
   try {
     return readSession(history, session, deadline, revision)
   } catch (error) {
+    if (error instanceof NotConnected) return { isChanged: false, isDone: true }
     if (!(error instanceof NotHeld)) throw error
     const isKnown = history.catalog.query<{ id: string }, [string]>('select id from sessions where id = ?').get(session) !== null
     if (isKnown) removeSession(history, session)

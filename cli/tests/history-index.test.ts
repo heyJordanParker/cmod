@@ -7,6 +7,7 @@ import { claudeCodeHarness, sessionMetadataText, type SessionMetadata } from '@c
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { getSession, indexSessions, listSessions, openHistory, readReplies, readSession, readTasks, searchMessages, type History } from '../src/history.js'
 import { weekOf } from '../src/shards.js'
+import { NotConnected, type Source } from '../src/source.js'
 import { deleteTemporaryHomes, serveChanges, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
 import { adapterSource, at, cmod, conversation, ids, indexed, json, lines, projectFolder, s1, s2, stopServes, storedIds, withHistory, withIndex, writeHistory, writeLockOn } from './history-kit.js'
 
@@ -318,6 +319,49 @@ test("a reader that finds another reader saved its page first drops it, so no ro
       expect([saved.length > 0, new Set(saved).size === saved.length]).toEqual([true, true])
     },
     { isInMemory: false },
+  )
+})
+
+const failing = (source: Source, failure: () => Error | undefined): Source => {
+  const checked = <Value>(read: () => Value): Value => {
+    const error = failure()
+    if (error !== undefined) throw error
+    return read()
+  }
+  return { sessions: () => checked(source.sessions), changes: (native, after) => checked(() => source.changes(native, after)), messages: (native, places) => checked(() => source.messages(native, places)) }
+}
+
+test('with no adapter connected, a read of one session answers what the index holds, or nothing, and a sweep forgets no session', async () => {
+  const home = await temporaryHome()
+  await writeHistory(home)
+  let failure: Error | undefined
+
+  await withIndex(
+    home,
+    async (index) => {
+      const read = async (session: SessionId) => (await index.getSession({ session, held: [], harnessRunning: [], by: 'test' }))?.id
+      await index.indexSessions()
+      failure = new NotConnected('No adapter is connected.')
+      const swept = await index.indexSessions().then(() => 'swept', (error: unknown) => (error as Error).message)
+
+      expect([swept, await read(SessionId.parse('s7')), await read(s1), await read(s2)]).toEqual(['No adapter is connected.', undefined, s1, undefined])
+    },
+    { watching: (source) => failing(source, () => failure) },
+  )
+})
+
+test('a read of a session the index does not hold names the failure of a connected adapter', async () => {
+  const home = await temporaryHome()
+  await writeHistory(home)
+
+  await withIndex(
+    home,
+    async (index) => {
+      const read = index.getSession({ session: SessionId.parse('s7'), held: [], harnessRunning: [], by: 'test' })
+
+      expect(await read.then(() => 'answered', (error: unknown) => (error as Error).message)).toBe('The adapter cannot read its files.')
+    },
+    { watching: (source) => failing(source, () => new Error('The adapter cannot read its files.')) },
   )
 })
 

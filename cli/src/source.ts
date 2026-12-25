@@ -18,10 +18,13 @@ export type HeldSource = AsyncSource & { holds(native: string): Promise<boolean>
 
 type Call = { readonly id: number; readonly method: string; readonly args: readonly unknown[] }
 
-type Answer = { readonly id: number; readonly value?: unknown; readonly error?: string; readonly isNotHeld?: boolean }
+type Answer = { readonly id: number; readonly value?: unknown; readonly error?: string; readonly isNotHeld?: boolean; readonly isNotConnected?: boolean }
 
 // No adapter holds the session now, as `docker inspect` finds no container.
 export class NotHeld extends Error {}
+
+// No adapter is connected to say whether one holds a session, so what the index holds stays as it is.
+export class NotConnected extends Error {}
 
 export type Bridge = { readonly port: MessagePort; readonly flag: SharedArrayBuffer }
 
@@ -40,7 +43,7 @@ export function bridgedCall(bridge: Bridge): (method: string, args: readonly unk
       if (received === undefined) continue
       const answer = received.message as Answer
       if (answer.id !== last) continue
-      if (answer.error !== undefined) throw answer.isNotHeld === true ? new NotHeld(answer.error) : new Error(answer.error)
+      if (answer.error !== undefined) throw answer.isNotHeld === true ? new NotHeld(answer.error) : answer.isNotConnected === true ? new NotConnected(answer.error) : new Error(answer.error)
       return answer.value
     }
   }
@@ -64,7 +67,7 @@ export function bridgeTo(target: object): { readonly worker: Bridge; close(): vo
     const run = (target as Readonly<Record<string, (...args: readonly unknown[]) => Promise<unknown>>>)[call.method] as (...args: readonly unknown[]) => Promise<unknown>
     void run(...call.args).then(
       (value) => ({ id: call.id, value }) satisfies Answer,
-      (error: unknown) => ({ id: call.id, error: messageOf(error), ...(error instanceof NotHeld ? { isNotHeld: true } : {}) }) satisfies Answer,
+      (error: unknown) => ({ id: call.id, error: messageOf(error), ...(error instanceof NotHeld ? { isNotHeld: true } : {}), ...(error instanceof NotConnected ? { isNotConnected: true } : {}) }) satisfies Answer,
     ).then((answer) => {
       port1.postMessage(answer)
       Atomics.store(cell, 0, 1)
