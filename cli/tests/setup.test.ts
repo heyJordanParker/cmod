@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path'
 import { readRecord } from '@cmodjs/core/src/records.js'
 import { readText } from '../src/files.js'
 import { cmodBinary } from './cmod-binary.js'
-import { cmod, cmodOnPath, createMod, environment, createProgramMod, deleteTemporaryHomes, fourStepInstall, hashOf, helloBuild, isGone, platform, release, serveRelease, sha256Sums, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
+import { claudeCodeProgram, cmod, cmodOnPath, createMod, environment, createProgramMod, deleteTemporaryHomes, fourStepInstall, hashOf, helloBuild, isGone, platform, release, serveRelease, sha256Sums, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 
@@ -423,6 +423,26 @@ test('setup downloads the named program for this platform, checks it against SHA
   expect(JSON.parse(await readFile(join(home, '.local/share/cmod/records/hello-mod.json'), 'utf8'))).toMatchObject({ program: 'hello', uninstall: null })
   expect(existsSync(join(home, '.local/share/cmod/uninstall/hello-mod'))).toBe(false)
   expect(await new Response(spawned([entry], { stdout: 'pipe' }).stdout).text()).toBe('hello 0.2.0\n')
+})
+
+test('setup of an adapter in a home with no adapter registers it, because the harness it needs is the adapter itself, and cmod list then shows it', async () => {
+  const home = await temporaryHome()
+  await rm(join(home, '.local/share/cmod/records/cmod-claude-code.json'))
+  await rm(join(home, '.local/share/cmod/programs/cmod-claude-code'))
+  const build = { [`cmod-claude-code-${platform}`]: claudeCodeProgram.replace('\n', '\n[ "$1" = --version ] && echo 0.2.0 && exit 0\n') }
+  using server = serveRelease({ ...build, SHA256SUMS: sha256Sums(build) })
+  const root = join(home, 'cmod-claude-code')
+  await writeFiles(root, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'cmod-claude-code', version: '0.2.0', repository: `${server.url.origin}/owner/hello-mod` }),
+    'package.json': JSON.stringify({ name: 'cmod-claude-code', cmod: { program: 'cmod-claude-code', harness: 'claude-code' } }),
+  })
+
+  const setup = await cmod(home, 'setup', root, '--events')
+  const listed = await cmod(home, 'list', '--json')
+
+  expect([setup.exitCode, setup.exitCode === 0 ? '' : setup.stderr]).toEqual([0, ''])
+  expect(JSON.parse(await readFile(join(home, '.local/share/cmod/records/cmod-claude-code.json'), 'utf8'))).toMatchObject({ program: 'cmod-claude-code', harness: 'claude-code', keys: {} })
+  expect((JSON.parse(listed.stdout) as { name: string }[]).map((row) => row.name)).toContain('cmod-claude-code')
 })
 
 test('a download whose SHA-256 differs from SHA256SUMS fails and installs nothing', async () => {
