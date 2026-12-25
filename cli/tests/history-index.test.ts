@@ -5,6 +5,7 @@ import { appendFile, mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
+import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { openStore } from '../src/database.js'
 import { harnessSource } from '../src/harness-source.js'
 import { getSession, indexSessions, listSessions, openHistory, openIndex, readReplies, readSession, readTasks, searchMessages, type History } from '../src/history.js'
@@ -881,15 +882,23 @@ test("a search of one project reads each week's ranked matches once, however man
   )
 })
 
+const overTheWire = async <Answer>(ask: () => Answer): Promise<Answer> => {
+  try {
+    return await ask()
+  } catch (error) {
+    throw new RpcError(rpcCodes.internal, (error as Error).message)
+  }
+}
+
 const countedAdapter = (home: string) => {
   const adapter: { lists: number; isConnected: boolean; failure?: Error } = { lists: 0, isConnected: true }
   const harness = {
     sessions: async () => ((adapter.lists += 1), sessions()),
     changes: async (native: string, { after }: { readonly after: string | null }) => {
       if (adapter.failure !== undefined) throw adapter.failure
-      return changes(native, { after }, join(home, 'reads'))
+      return overTheWire(() => changes(native, { after }, join(home, 'reads')))
     },
-    messages: async (native: string, places: readonly string[]) => messages(native, places),
+    messages: async (native: string, places: readonly string[]) => overTheWire(() => messages(native, places)),
     state: async (native: string) => state(native),
   } as unknown as Harness
   return { adapter, source: harnessSource(async () => [harness], async () => adapter.isConnected) }
@@ -910,6 +919,48 @@ const withCounted = async (run: (index: ReturnType<typeof openIndex>, adapter: R
 }
 
 const readOne = async (index: ReturnType<typeof openIndex>, session: SessionId) => (await index.getSession({ session, held: [], harnessRunning: [], by: 'test' }))?.id
+
+const failingAdapter = (error: Error) => {
+  const asked: string[] = []
+  const harness = {
+    sessions: async () => [{ native: 's1', revision: '1' }],
+    changes: async () => {
+      asked.push('changes')
+      throw error
+    },
+    messages: async () => {
+      asked.push('messages')
+      throw error
+    },
+    state: async () => {
+      asked.push('state')
+      return null
+    },
+  } as unknown as Harness
+  return { asked, source: harnessSource(async () => [harness], async () => true) }
+}
+
+const unanswered = [new Error('cmod/Harness.messages passed its 30 s deadline'), new RpcError(rpcCodes.cancelled, 'cmod/Harness.messages was cancelled.'), new RpcError(rpcCodes.closed, 'The connection closed: the adapter stopped')]
+
+test('a read whose call the adapter did not answer fails with that error, and asks the adapter nothing more', async () => {
+  const outcomes: unknown[] = []
+  for (const error of unanswered) {
+    const page = failingAdapter(error)
+    const failedPage = await page.source.messages('s1', []).catch((failed: unknown) => failed)
+    const step = failingAdapter(error)
+    await step.source.sessions()
+    const failedStep = await step.source.changes('s1', null).catch((failed: unknown) => failed)
+    outcomes.push([failedPage === error, page.asked, failedStep === error, step.asked])
+  }
+
+  expect(outcomes).toEqual(unanswered.map(() => [true, ['messages'], true, ['changes']]))
+})
+
+test('a session whose adapter answers its messages with an error of its own, and no state, counts as not held', async () => {
+  const { source } = failingAdapter(new RpcError(rpcCodes.internal, 'The adapter cannot read its files.'))
+
+  expect(await source.holds('s1')).toBe(false)
+})
 
 test('a question about a session no adapter holds lists no conversation', () =>
   withCounted(async (index, adapter) => {
