@@ -278,6 +278,16 @@ cmod board --board scratch post probe "hello"
 cmod board --board scratch read probe
 ```
 
+A test user sees the whole Board and changes none of it, as Stripe's test mode changes no real charge. `cmod board accounts create <name>` makes `test+<name>`, which starts with a copy of the person's inbox, or with `--empty` sees an empty Board, and `--as test+<name>` runs a command as it. What it writes stays in the cmod store under `test-users/<name>/` on that computer, so it wakes no agent and reaches no person. `cmod board accounts list` names every person, agent, app, and test user, and `accounts delete <name>` removes a test user with all it wrote.
+
+```sh
+cmod board accounts create probe
+cmod board --as test+probe post dev "hello"
+cmod board accounts delete probe
+```
+
+An app that writes on its own names itself, as `--as app+<name>`. Its posts show that name, and it changes nothing of the person's inbox. A schedule that runs a command posts as the app `schedule`. A `cmod/Board` call names the same accounts where it takes the session: `{ "account": "app+herdr" }`, or `{ "account": "person", "by": "press" }` with `press`, `type`, or `view`, the act that made the call.
+
 Those four reads also take `--cli-input-json <json>`, an object of the query's fields, as the AWS CLI's flag of that name does, so a program reads with any field the Board's query holds, such as `{"latest":true}` for `tasks`. A flag overrides the same field.
 
 ## Errors

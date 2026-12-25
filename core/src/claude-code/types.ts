@@ -1,6 +1,6 @@
 import type { AgentSettings as ClaudeAgentSettings, CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
 import type { AgentDefinition, AgentRecord, File, Folder, Hook as HarnessHook, Listed, Project, SkillDefinition, Tool } from '../agent.js'
-import type { Artifact, ArtifactRead, ArtifactVersion, BoardAttachment, BoardBlockedBy, BoardCall, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
+import type { Artifact, ArtifactRead, ArtifactVersion, BoardAccount, BoardAttachment, BoardBlockedBy, BoardCall, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Contact, SessionMetadata } from '../records.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { BoundKey, LinkedRules, ModRow, Plugin, PluginChange, Release, SettingChange, TextFile } from '../plugins.js'
@@ -27,6 +27,9 @@ declare module 'claude-code' {
     }
     'cmod/Board': {
       methods: {
+        accountsList(as: string | null): BoardAccount[]
+        accountsCreate(as: string | null, name: string, options?: { empty?: boolean }): { id: string }
+        accountsDelete(as: string | null, name: string): { ok: true }
         upload(as: string | null, file: { data: string; name: string; type?: string }): BoardAttachment
         download(as: string | null, id: string): BoardAttachment & { data: string }
         post(as: string | null, channel: string, input: BoardPost): BoardMessage

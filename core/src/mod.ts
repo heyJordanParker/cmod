@@ -157,6 +157,8 @@ export type SessionWire = { id: string; title: string; color?: string; project: 
 
 export type BoardActor = { actor: string; principal: string; profile: string | null }
 
+export type BoardAccount = { id: string; kind: string; name: string; createdAt: string }
+
 export type BoardAttachment = { id: string; name: string; type: string; size: number }
 
 export type BoardArtifact = { id: ArtifactId; title: string; type: ArtifactType; version: number }
@@ -226,7 +228,7 @@ export type BoardWriteAnswer = { text?: string; labels?: Record<string, string> 
 
 export type BoardWriteListener = (write: BoardWrite, signal: AbortSignal) => BoardWriteAnswer | void | Promise<BoardWriteAnswer | void>
 
-type BoardMethods = Omit<CmodInterfaces['cmod/Board']['methods'], 'versions' | 'inboxRestoreFollows' | 'inboxMarkPosts' | 'tasksBlockedBy'>
+type BoardMethods = Omit<CmodInterfaces['cmod/Board']['methods'], 'versions' | 'inboxRestoreFollows' | 'inboxMarkPosts' | 'tasksBlockedBy' | 'accountsList' | 'accountsCreate' | 'accountsDelete'>
 
 type BoardMethodName = Extract<keyof BoardMethods, string>
 

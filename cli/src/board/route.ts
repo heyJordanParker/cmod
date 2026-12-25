@@ -12,7 +12,8 @@ import { boardDatabase, deviceOfKey, type Streamed } from './stream.js'
 import { attachmentShape, createLocalBoard, type BoardSource, type LocalBoard } from './engine.js'
 export type { BoardRepository } from './pictures.js'
 import type { BoardRepository } from './pictures.js'
-import { byOf, isActor, person, sessionOfActor } from './identity.js'
+import { byOf, callerOf, isActor, namedAccountOf, person, sessionOfActor } from './identity.js'
+import { createTestUser, deleteTestUser, pullBoard, recordAccount, recordedAccounts, testUserNamed, testUsers, type Account, type TestUser } from './accounts.js'
 import { createInbox, type Inbox, type Arrival } from './inbox.js'
 import { isModChannel, isThreadId, type Holder } from './ids.js'
 import { directoryOf, type Directory, type KnownAgent } from './directory.js'
@@ -22,7 +23,7 @@ import { createChecks } from './blockers.js'
 import { createScheduler, runInShell, type Ran, type Scheduler, type Stored } from './schedules.js'
 import { createAliases } from './aliases.js'
 import { canonicalActorOf } from './canon.js'
-import { boardActor, cursorText, eventView, isCursor, inboxFields, mentionsOf, messageView, parseCursor, pickerOf, refuse, taskFields, type Author, type PlacedArtifact } from './views.js'
+import { boardActor, cursorText, eventView, isCursor, inboxFields, messageView, parseCursor, pickerOf, refuse, taskFields, type Author, type PlacedArtifact } from './views.js'
 import { titleOf as wholeTitle } from '@cmodjs/core/src/references.js'
 import { createStatuses } from './status.js'
 import { waitingOf } from './waiting.js'
@@ -102,10 +103,12 @@ const queuedSeq = 'board-queued'
 
 const queueRetryMs = 1000
 
-const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, agentOfShort?: (short: string) => string | undefined, artifactOf?: (id: string) => PlacedArtifact | undefined, artifactTextOf?: (id: string) => string | undefined) => {
+const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, agentOfShort?: (short: string) => string | undefined, artifactOf?: (id: string) => PlacedArtifact | undefined) => {
   const owner = userInfo().username
   const known = new Map<string, { readonly author: Author; readonly at: number }>()
   const author = (actor: string): Author => {
+    const account = namedAccountOf(actor)
+    if (account !== undefined) return { kind: account.kind, handle: account.name, name: account.name, avatar: null }
     const session = sessionOfActor(actor)
     if (session === undefined) return { kind: 'person', handle: owner, name: personName() ?? owner, avatar: null }
     const held = known.get(actor)
@@ -116,10 +119,10 @@ const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: (
     known.set(actor, { author: named, at: now() })
     return named
   }
-  return Object.assign(author, { forget: (actor: string) => known.delete(actor), agentOfShort, artifactOf, artifactTextOf })
+  return Object.assign(author, { forget: (actor: string) => known.delete(actor), agentOfShort, artifactOf })
 }
 
-export type ReadBoard = Pick<InterfaceProvider<typeof boardInterface>, 'thread' | 'threads' | 'tasksList' | 'inboxItems' | 'schedules'>
+export type ReadBoard = Pick<InterfaceProvider<typeof boardInterface>, 'thread' | 'threads' | 'tasksList' | 'inboxItems' | 'schedules'> & { close(): Promise<void> }
 
 export async function readBoard(options: { readonly store: string; readonly device: string; readonly now?: () => number }): Promise<ReadBoard> {
   const now = options.now ?? Date.now
@@ -134,10 +137,12 @@ export async function readBoard(options: { readonly store: string; readonly devi
   await engine.open()
   await inbox.open()
   await scheduler.open()
-  opened.close()
-  await rm(copy, { recursive: true, force: true })
   const reads = readsOf({ engine, inbox, scheduler })
   return {
+    close: async () => {
+      opened.close()
+      await rm(copy, { recursive: true, force: true })
+    },
     thread: async (as, id, range) => reads.thread(as, id, range),
     threads: async (as, query) => reads.threads(as, query),
     tasksList: async (as, query) => {
@@ -156,12 +161,12 @@ export async function readBoard(options: { readonly store: string; readonly devi
 
 export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
-  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName(), sessions.agentOfShort, (id) => engine.artifactPlaced(id), (id) => engine.artifactTextOf(id))
+  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName(), sessions.agentOfShort, (id) => engine.artifactPlaced(id))
   const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session))
   const taken = new Map<string, readonly { readonly post: string; readonly text: string }[]>()
   const mentionedIn = (message: Message, known: readonly string[]) =>
     new Set(
-      [...mentionsOf(message.text)]
+      message.mentions
         .flatMap((named) =>
           named.startsWith(person)
             ? [canon(named)]
@@ -278,7 +283,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
     const threads = entries.filter(isThreadEntry)
-    const telling = { authorOf, cursorOf: (entry: BoardEntry) => cursorText({ [engine.deviceKey]: entry.seq }), agentOf: sessions.agentOf ?? ((session: string) => session), titleOf: engine.titleOf }
+    const telling = { authorOf, cursorOf: (entry: BoardEntry) => cursorText({ [engine.deviceKey]: entry.seq }), agentOf: sessions.agentOf ?? ((session: string) => session), titleOf: engine.titleOf, textOf: engine.textOf }
     for (const wake of wakesOf(log, threads, arrivals, (session) => running.has(session), telling)) await send(wake)
     for (const entry of threads) if (entry.type === 'message.edited') await correct(log, entry, telling)
     options.database.putLocal(queuedSeq, Math.max(queuedUpTo(), ...entries.map((entry) => entry.seq)))
@@ -294,7 +299,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const post = aliases.out(entry.payload.id)
     const mails = (sessions.mailsOf?.(post) ?? []).filter((mail) => mail.state !== 'failed' && mail.state !== 'withdrawn')
     const renewed = (text: string) =>
-      text.startsWith('<board-event>') ? `<board-event>${JSON.stringify({ ...JSON.parse(text.slice('<board-event>'.length, -'</board-event>'.length)), message: messageView(message, authorOf, engine.titleOf) })}</board-event>` : text
+      text.startsWith('<board-event>') ? `<board-event>${JSON.stringify({ ...JSON.parse(text.slice('<board-event>'.length, -'</board-event>'.length)), message: messageView(message, engine.textOf(message), authorOf, engine.titleOf) })}</board-event>` : text
     const waiting = new Set<string>()
     for (const mail of mails) if (mail.state === 'queued' && (await sessions.reword?.(mail.session, mail.id, renewed))) waiting.add(telling.agentOf(mail.session))
     if (entry.payload.by.profile !== null) return
@@ -338,7 +343,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
       const message = isThreadEntry(entry) ? log.messages.get(entry.payload.id) : undefined
-      told(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf, engine.titleOf), authorOf)))
+      told(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, engine.textOf(message), authorOf, engine.titleOf), authorOf)))
     }
     for (const entry of entries) {
       if (!isThreadEntry(entry)) continue
@@ -400,6 +405,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
     hasScheduler = true
     own = readsOf({ engine, inbox, scheduler })
     await engine.open()
+    recordAccount(options.database, person, new Date(now()).toISOString())
+    const indexPosts = () => {
+      if (!closing.signal.aborted && !engine.indexPage()) after(0, indexPosts)
+    }
+    after(0, indexPosts)
     engine.startPictures()
     await inbox.open()
     if (options.database.getLocal(queuedSeq) === null) options.database.putLocal(queuedSeq, options.database.info().sequence)
@@ -794,6 +804,81 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxMarkAll: (as) => inbox.markAll(actor(as as string | null)),
     inboxFollow: (as, target) => local.inboxFollow(as, target),
     inboxMarkPosts: (as, posts) => local.inboxMarkPosts(as, posts),
+    accountsList: () => accountsNow(),
+    accountsCreate: async (_as, name, given) => {
+      const isEmpty = (given as { readonly empty?: boolean } | undefined)?.empty === true
+      await createTestUser(options.store, options.database, name as string, { isEmpty, createdAt: new Date(now()).toISOString() })
+      return { id: `test+${name as string}` }
+    },
+    accountsDelete: async (_as, name) => {
+      const user = await testUserNamed(options.store, name as string)
+      await (await testBoards.get(user.name))?.close()
+      testBoards.delete(user.name)
+      await deleteTestUser(user)
+      return { ok: true }
+    },
+  }
+
+  async function accountsNow(): Promise<readonly Account[]> {
+    await titlesReady()
+    const held = new Map(recordedAccounts(options.database).map((account) => [account.id, account]))
+    for (const holder of engine.holders()) {
+      for (const { by, createdAt } of engine.logOf(holder)?.messages.values() ?? []) {
+        const id = canon(by.actor)
+        if (!held.has(id)) held.set(id, { id, kind: namedAccountOf(id)?.kind ?? 'agent', createdAt })
+      }
+    }
+    const tested = (await testUsers(options.store)).map(({ name, createdAt }) => ({ id: `test+${name}`, kind: 'test', createdAt }))
+    return [...held.values(), ...tested].map((account) => ({ ...account, name: authorOf(account.id).name }))
+  }
+
+  const remember = (named: unknown) => {
+    const account = typeof named === 'object' && named !== null ? (named as { readonly account?: unknown }).account : named
+    if (typeof account !== 'string') return
+    const id = account === person || namedAccountOf(account) !== undefined ? account : canon(actorOf(account.startsWith(`${person}+`) ? account.slice(person.length + 1) : account))
+    recordAccount(options.database, id, new Date(now()).toISOString())
+  }
+
+  type TestBoard = { readonly served: ServedBoard; readonly pull: () => void; readonly close: () => Promise<void> }
+  const testBoards = new Map<string, Promise<TestBoard>>()
+
+  async function openTestBoard(user: TestUser): Promise<TestBoard> {
+    const store = openStore(join(user.folder, 'cmod.sqlite'))
+    const database = store.create({ name: boardDatabase, isReplicated: false })
+    const pull = user.isEmpty ? () => undefined : () => pullBoard(options.database, database, user.copied)
+    pull()
+    const served = openBoard({
+      store: user.folder,
+      database,
+      device: Promise.resolve(user.device),
+      now,
+      after,
+      report: options.report,
+      sessions: { ...sessions, wake: async () => undefined, replied: () => undefined, holds: async () => false, forbids: async () => null, reword: async () => false },
+      ...(options.run === undefined ? {} : { run: options.run }),
+      fetchFull: async (_device, id) => {
+        const file = (await methods['download']?.(null, id)) as { readonly data: string } | undefined
+        return file === undefined ? undefined : Buffer.from(file.data, 'base64')
+      },
+    })
+    await served.opened
+    return {
+      served,
+      pull,
+      close: async () => {
+        await served.close()
+        store.close()
+      },
+    }
+  }
+
+  async function asTestUser(name: string, method: string, given: readonly unknown[]): Promise<unknown> {
+    const user = await testUserNamed(options.store, name)
+    let opening = testBoards.get(user.name)
+    if (opening === undefined) testBoards.set(user.name, (opening = openTestBoard(user)))
+    const tested = await opening
+    tested.pull()
+    return (tested.served.implementation as Methods)[method]?.(null, ...given)
   }
 
   async function claimWithin(as: unknown, target: unknown, given: unknown, until: number): Promise<unknown> {
@@ -821,7 +906,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const actorOf = (session: string) => `person+${sessions.actingAs?.(session) ?? session}`
   const threadWrites: readonly string[] = ['edit', 'label', 'tasksClaim', 'tasksComplete', 'tasksFail', 'tasksBlock', 'tasksUnblock', 'tasksCancel', 'tasksReopen', 'tasksAssign']
   const showWork = (name: string, session: unknown, target: unknown, answer: unknown) => {
-    if (typeof session !== 'string' || (name !== 'reply' && !threadWrites.includes(name))) return
+    if (typeof session !== 'string' || namedAccountOf(session) !== undefined || (name !== 'reply' && !threadWrites.includes(name))) return
     const id = typeof target === 'string' ? target : (answer as BoardClaim | null)?.task.id
     const log = id === undefined ? undefined : engine.logFor(id)
     const root = id === undefined || log === undefined ? undefined : rootOf(log, id)
@@ -831,11 +916,17 @@ export function openBoard(options: BoardOptions): ServedBoard {
     ...Object.fromEntries(
       Object.entries(methods).map(([name, method]) => [
         name,
-        answered(async (as, ...given) => {
-          const answer = await method(typeof as === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(as) : as, ...((await asWritten[name]?.(as, ...given)) ?? given))
-          showWork(name, as, given[0], answer)
-          return answer
-        }),
+        async (named: unknown, ...given: unknown[]) => {
+          const as = callerOf(name, named, given)
+          const account = typeof as === 'string' ? namedAccountOf(as) : undefined
+          if (account?.kind === 'test') return asTestUser(account.name, name, given)
+          return answered(async (caller, ...args) => {
+            const answer = await method(typeof caller === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(caller) : caller, ...((await asWritten[name]?.(caller, ...args)) ?? args))
+            remember(named)
+            showWork(name, caller, args[0], answer)
+            return answer
+          })(as, ...given)
+        },
       ]),
     ),
     versions: answered((id) => onHolder(id as string, 'versions', [id])),
@@ -887,6 +978,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     refreshed: (session) => statuses.refresh(session),
     close: async () => {
       closing.abort()
+      await Promise.all([...testBoards.values()].map(async (tested) => (await tested).close()))
       if (hasScheduler) {
         checks.close()
         await scheduler.close()

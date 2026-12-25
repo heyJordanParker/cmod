@@ -1,5 +1,5 @@
 import { isClosed } from './blockers.js'
-import { sessionOfActor } from './identity.js'
+import { namedAccountOf, sessionOfActor } from './identity.js'
 import type { Arrival } from './inbox.js'
 import { rootOf, type BoardEntry, type Log, type ThreadEntry } from './record.js'
 import { eventView, messageView, titlesIn, type Author, type Titles } from './views.js'
@@ -56,7 +56,7 @@ export function wakesOf(log: Log, entries: readonly ThreadEntry[], arrivals: rea
     const root = rootOf(log, entry.payload.id)
     if (root === undefined || root.id === entry.payload.id) continue
     const reader = sessionOfActor(root.task?.for ?? '') ?? root.by.profile
-    if (reader !== null) wake(entry, reader)
+    if (reader !== null && namedAccountOf(reader) === undefined) wake(entry, reader)
   }
   return wakes
 }

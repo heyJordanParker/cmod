@@ -16,7 +16,7 @@ import { emptyLog, foldEntry, isThreadEntry, rootOf, threadOf, threadOfEntry, ty
 import { canonicalEmoji } from './emoji.js'
 import { hashtagChanges } from './asks.js'
 import { causesOf, isAnswer, isClosed, isFinished as finished, keyOf, nameOf, type Post } from './blockers.js'
-import { actorIdOf as namedActor, byOf, person } from './identity.js'
+import { actorIdOf as namedActor, byOf, namedAccountOf, person } from './identity.js'
 import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, titlesIn, wordsOf, refuse, type Author, type Cursor, type Filters } from './views.js'
 
 export type Acting = { readonly by: By; readonly author: Author }
@@ -330,6 +330,7 @@ export function createLocalBoard(options: BoardOptions) {
   const settled = (log: Log, text: string): string => {
     const known = new Map<string, string[]>()
     for (const message of log.messages.values()) {
+      if (namedAccountOf(message.by.actor) !== undefined) continue
       const handle = authorOf(message.by.actor).handle.toLowerCase()
       const ids = known.get(handle) ?? []
       if (!ids.includes(message.by.actor)) known.set(handle, [...ids, message.by.actor])
