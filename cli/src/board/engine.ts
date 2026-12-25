@@ -315,7 +315,7 @@ export function createLocalBoard(options: BoardOptions) {
     for (const [key, value] of from) into.set(key, value)
   }
 
-  // An entry that arrives late changes its own thread, so only that thread is folded again, with the entries of no thread. An entry of no thread, or an answer to a post, reaches further.
+  // An entry that arrives late changes its own thread, so only that thread is folded again, with the entries of no thread. An entry of no thread, or an answer from another thread, reaches further.
   const refoldThreads = (late: readonly Streamed<BoardEntry>[]): boolean => {
     const { log } = place
     const threads = new Set<string>()
@@ -327,7 +327,9 @@ export function createLocalBoard(options: BoardOptions) {
     const scratch = emptyLog(options.canon)
     const held = ['', ...threads].flatMap((thread) => log.threadSequences.get(thread) ?? [])
     for (const each of stream.get<BoardEntry>([...held, ...late.map(({ sequence }) => sequence)])) foldEntry(scratch, { ...each.entry, seq: each.sequence })
-    if (scratch.settled.size > 0 || [...scratch.messages.keys()].some((id) => log.settled.has(id))) return false
+    const answeredOutside = [...scratch.settled.keys()].some((id) => !scratch.messages.has(id)) || [...scratch.messages.keys()].some((id) => (log.settled.get(id)?.length ?? 0) > (scratch.settled.get(id)?.length ?? 0))
+    if (answeredOutside) return false
+    taken(log.settled, scratch.settled)
     taken(log.messages, scratch.messages)
     taken(log.threads, scratch.threads)
     taken(log.edits, scratch.edits)

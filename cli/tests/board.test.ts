@@ -1494,7 +1494,8 @@ test('replies two devices write to one thread while apart reach both, in the sam
 
 test("an entry that arrives late from another device is folded into its thread, and the Board is not read whole again", async () => {
   const { mac, devbox, clock, sync } = await linkedDevices()
-  const root = await mac.board.post(lead, 'dev', 'checkout times out')
+  const root = await mac.board.post(lead, 'dev', '@[person] checkout times out, do I retry it? #question')
+  await mac.board.reply(you, root.id, 'retry it once')
   sync()
 
   await devbox.board.reply(worker, root.id, 'devbox first')
@@ -1505,7 +1506,7 @@ test("an entry that arrives late from another device is folded into its thread, 
   const read = spyOn(mac.database, 'allDocs')
   sync()
 
-  expect(await repliesOf(mac.board, root.id)).toEqual(['devbox first', 'mac second'])
+  expect(await repliesOf(mac.board, root.id)).toEqual(['retry it once', 'devbox first', 'mac second'])
   expect((await mac.board.thread(you, root.id)).message.labels).toMatchObject({ status: 'fixed' })
   expect(read.mock.calls.flatMap(([asked]) => ('prefix' in asked && asked.prefix === 'e/' ? [asked] : []))).toEqual([])
 })
