@@ -117,6 +117,10 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
       const record = recordOf(session)
       return isHome(record) ? undefined : record.agent
     },
+    newestElsewhere(agent: string): SessionId | undefined {
+      const [newest] = [...records].filter(([, record]) => record.agent === agent).toSorted(([first, one], [second, other]) => (other.state?.startedAt ?? 0) - (one.state?.startedAt ?? 0) || first.localeCompare(second))
+      return newest === undefined || isHome(newest[1]) ? undefined : newest[0]
+    },
     keepAgent(session: SessionId, agent: string): void {
       const found = recordOf(session)
       if (here !== undefined && found.device?.id === here.id && found.agent !== agent) change(session, (record) => ({ ...record, agent }))

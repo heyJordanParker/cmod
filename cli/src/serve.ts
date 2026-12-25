@@ -548,7 +548,14 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         const sessions = agentIdPattern.test(given) ? mail.computer.agentSessions(given) : [given]
         return (await Promise.all(sessions.map(async (session) => SessionId.is(session) && (await routing.works(session))))).includes(true)
       },
-      wake: ({ session, text, post, key, byPerson }) => session === cmodAccount.account ? Promise.resolve() : routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${agentNamed(session)}` }), ...(byPerson === undefined ? {} : { byPerson }) }),
+      wake: async ({ session, text, post, key, byPerson }) => {
+        if (session === cmodAccount.account) return
+        const sent = routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...(key === undefined ? {} : { key: `${key}/${agentNamed(session)}` }), ...(byPerson === undefined ? {} : { byPerson }) })
+        const id = SessionId.parse(session)
+        const isAway = records.newestElsewhere(id) !== undefined || (records.ranOn(id) !== undefined && !ranHere(id))
+        if (isAway) void sent.catch((error: unknown) => report('missed a message of the Board', error, 'warning'))
+        else await sent
+      },
       holds: async (given) => {
         const session = routing.resolvedSession(SessionId.parse(given))
         return runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || ((await routing.ownerHolds(SessionId.parse(session))) ?? (await holdsConversation(SessionId.parse(session))))
@@ -1181,6 +1188,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       },
       isSingleInstance: (agentType, cwd) => resolveAgent(catalogFor(cwd), agentType).settings['cmod']?.['singleInstance'] === true,
       ranOn: (session) => records.ranOn(session),
+      newestElsewhere: (agent) => records.newestElsewhere(agent),
       ran: async (session, root) => {
         const here = device.device
         if (here === undefined) return

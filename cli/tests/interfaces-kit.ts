@@ -273,7 +273,7 @@ provide('cmod/Sessions', {
 })
 `
 
-export const endedOn = (home: string) => ({ 'bin/claude': devboxClaude, 'work/app/.keep': '', [`.claude/projects/${join(home, 'work/app').replace(/[^A-Za-z0-9]/g, '-')}/devbox-1.jsonl`]: transcript('devbox-1', join(home, 'work/app')) })
+export const endedOn = (home: string, session = 'devbox-1') => ({ 'bin/claude': devboxClaude, 'work/app/.keep': '', [`.claude/projects/${join(home, 'work/app').replace(/[^A-Za-z0-9]/g, '-')}/${session}.jsonl`]: transcript(session, join(home, 'work/app')) })
 
 export const ownerProgram = `import { appendFileSync } from 'node:fs'
   import { connect, NotHeld } from '${coreSource}/rpc.ts'

@@ -261,6 +261,7 @@ const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   profileOf: () => undefined,
   keepProfile: async () => {},
   ranOn: () => undefined,
+  newestElsewhere: () => undefined,
   ran: async () => undefined,
   sessions: () => [],
   session: () => undefined,
@@ -401,6 +402,7 @@ export function fakeServe(
       profileOf: (...args) => answer('profileOf')(...args),
       keepProfile: (...args) => answer('keepProfile')(...args),
       ranOn: (...args) => answer('ranOn')(...args),
+      newestElsewhere: (...args) => answer('newestElsewhere')(...args),
       ran: (...args) => answer('ran')(...args),
       sessions: (...args) => answer('sessions')(...args),
       session: async (session, registeredSession, told) => {
