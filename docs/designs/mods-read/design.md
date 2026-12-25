@@ -6,7 +6,7 @@ Jordan, on 20 December:
 
 > cmod should stop drawing anything in claude code
 
-Every fact that only cmod's own screens can read today becomes a call. cmod-claude-code draws from those calls, and nothing of Jordan's Settings goes missing when cmod stops.
+Every fact that only cmod's own screens can read today becomes a call. cmod-claude-code draws from those calls, so Jordan's Settings stay whole when cmod stops.
 
 > (it should stop knowing about claude code fundamentally - this logic all moves & gets redesigned in cmod-claude-code)
 
@@ -24,17 +24,19 @@ On 22 December, about cmod:
 
 > make sure that your entire app is F*CKING FAST
 
-So one answer of `cmod serve` serves every session.
+So one answer of `cmod serve` serves every session, and no read of the list starts a program, also right after a change.
 
 ## Problem
 
-cmod-claude-code has built Settings and the Log. It can't draw a mod's hotkeys, its open setup steps, the four preferences, or the address its web app opens at, because only the cmod plugin can read them. It also can't tell a person that a linked mod does not build. Jordan would lose each at the switch.
+cmod-claude-code has built Settings and the Log. It can't draw a mod's hotkeys, its open setup steps, the four preferences, its web app's address, or three of the four notices, because only the cmod plugin can read them. Jordan would lose each at the switch.
 
-`cmod list --json` is the call a screen has today. It took 1.8 and 2.1 seconds on Jordan's Mac, and each session would run its own after every change.
+`cmod list --json` is the call a screen has today. It took 1.3 to 2.1 seconds on Jordan's Mac, and each session would run its own after every change.
+
+Nearly all of that is one step: the adapter starts `claude plugin list --json`, 1.3 to 3.9 seconds. cmod's own files for all 86 plugins took 0.04 to 0.12 seconds, one plugin's 3 to 23 ms, and the hotkeys 2 to 6 ms. So the time goes to asking the harness, also when only a file of a checkout changed, which its answer does not hold.
 
 ## Why
 
-Jordan keeps all of Settings while cmod lets go of Claude Code. An app for another harness draws the same Settings from the same calls.
+Jordan keeps all of Settings while cmod lets go of Claude Code, and an app for another harness can draw the same.
 
 ## Goal
 
@@ -42,19 +44,17 @@ none
 
 ## Current state
 
-The cmod plugin draws Settings in each session, and reads cmod's files in the store by itself.
+The cmod plugin draws Settings in each session from cmod's files.
 
 ## Solution
 
-- `cmod serve` keeps one list of the mods, and answers it to every mod and to `cmod list`. Each row gains whether the mod is on, linked, or removed, its hotkeys, its web apps, and what went wrong with it.
+- `cmod serve` keeps one list of the mods, and answers it at once to every mod and to `cmod list`. It asks the harness again only when the harness's own plugins changed. Each row gains whether the mod is on, linked, or removed, its hotkeys, its web apps, and what went wrong with it.
 - `cmod preferences` reads and sets the four preferences.
 - `mods.pendingSteps` and `mods.finishSteps` ask a running mod about its setup.
 
 ## User's perspective
 
-A person sees no change until cmod-claude-code draws. `cmod list` answers sooner. They give up nothing.
-
-A mod author reads what Settings reads.
+`cmod list` answers sooner, and `cmod update cmod` also updates the mod that connects cmod to their harness. No screen changes until cmod-claude-code draws, and a person gives up nothing.
 
 ## UX
 
@@ -67,7 +67,21 @@ servesTailnet            on   Open web apps from your other devices, through Tai
 $ cmod preferences set servesTailnet false
 ```
 
-It prints all four, with the titles Settings shows today. No UX.md changes.
+It prints all four, with the titles Settings shows today.
+
+`cmod update cmod`, typed or pressed in a notice, updates cmod alone today:
+
+```diff
+ $ cmod update cmod
+ Updated cmod@cmod through Claude Code
++Updated cmod-claude-code@cmod-claude-code through Claude Code
+```
+
+Jordan asked for the release in which cmod stops drawing. Without the second line, it takes Settings and the Sidebar away from a person who updates cmod alone. A linked copy is skipped, and a failed update is named with exit 1, as for every plugin today.
+
+Today's four notices keep their words and buttons, and each goes once its field of the row is empty: `buildError`, `needsCmod`, `isRemoved`, and `uninstallError`.
+
+No UX.md changes.
 
 ## Architecture
 
@@ -76,10 +90,13 @@ store files, each with its one writer
 ├── install record   cmod setup, cmod teardown + uninstallError
 ├── tailnet/         each program's holder
 ├── build-failures, plugins-changed   cmod watch
+├── plugins-off      cmod serve, the mods still off after it updated cmod for them
 └── preferences      - the cmod plugin   + cmod preferences
 
 cmod serve
-└── + cmod/Mods   one list per folder, made once, dropped on a change
+└── + cmod/Mods   one list per folder, always held
+    ├── the harness's part   asked again when the harness's plugins change
+    ├── cmod's part          one row's files read again when that row changes
     ├── cmod list --json   prints it
     └── mods.list          every mod reads it
 
@@ -88,11 +105,16 @@ cmod plugin, in each session
 └── + cmod:screens   says whether it draws, for the switch
 ```
 
-**The fault today:** the facts of a mod stand in files that only cmod's own screens know how to read. The rule: `cmod serve` answers what cmod knows, the adapter answers what the harness knows, and a screen keeps only where things sit.
+**The fault today:** only cmod's own screens know how to read the files that hold a mod's facts. The rule: `cmod serve` answers what cmod knows, the adapter answers what the harness knows, and a screen keeps only where things sit.
 
-**When the list is made again.** Each writer above already tells `cmod/Store` `Change`, and `cmod/Mods` drops its list then. A change made by Claude Code's own `/plugin` reaches no writer of cmod, so the adapter tells `cmod/Store` `changed('plugins')` when it sees one. The next reader makes the list, and readers that ask meanwhile wait for the same one.
+**What a change costs.** The list has two parts, and only the slow one asks the harness.
 
-**Load.** With 40 sessions open, a change costs one reading of the plugins in place of 40. A read of a list already made is one call to `cmod serve`, with no process started.
+- **cmod's part**, the files of one mod: a save in a linked checkout, a build failure, a web app's address. Its writer already tells `cmod/Store` `Change`. `cmod/Mods` reads that one row again, in milliseconds, and asks the harness nothing.
+- **The harness's part**, which plugins it has, which are on, and why one is off. `cmod/Mods` asks for it when a plugin or a checkout's `plugin.json` changed, and not at the next read. The adapter tells `changed('plugins')` for a change made in Claude Code itself.
+
+**A read never waits for a change.** It gets the list that stands, and `Change` is told once the new one does, as VS Code's `extensions.all` and `onDidChange` do. A `cmod` command that changes a plugin ends only once the new list stands, so a read after it sees its change. Only a read right after `cmod serve` started waits, for its first list.
+
+**Load.** 40 sessions in one folder start `claude` once per change in place of 40 times. A folder's list goes once no session runs in it.
 
 **Setup steps** are code of the mod, with its own `isDone`, so only a session that runs the mod can answer. The two calls go from mod to mod, as `mods.isLoaded` does.
 
@@ -121,6 +143,7 @@ none
  - A person can try a mod before they install it.
  - A person can change a mod's options and hotkeys, and give it a secret.
 +- A person can change what cmod itself does for all their mods.
++- A person can update cmod together with the mod that connects it to their harness.
  - A person can see every failure of their mods.
  - A mod author can create a mod.
  - A mod author can work on a mod in the sessions of its own folder.
@@ -211,17 +234,19 @@ Every command stays. These change:
 +     webApps         { program, url, reason }[]
 +     changedAt       when a linked checkout last changed, or null
 +     buildError      why a linked mod does not build, or null
++     needsCmod       why it is off until cmod update cmod runs, or null
 +     uninstallError  why its uninstall step failed, or null
 + cmod preferences [--json]              { name, title, value }[]
 + cmod preferences set <name> <true|false>
+  cmod enable, disable, install, remove, update   end once the new list stands
   cmod update cmod
-+   also updates the mod of each registered harness
++   also updates the mod of each registered harness, unless it is linked
 ```
 
 ### Depends on
 
 - `@cmodjs/core`, as today.
-- cmod-claude-code, for `plugins` and `hotkeys` as today, and for telling a change of the plugins.
+- cmod-claude-code, for `plugins`, `hotkeys`, and a change of either.
 
 ## The mod library, `core`
 
@@ -278,7 +303,7 @@ Every other call stays.
 +   Change
 ```
 
-`finishSteps` answers the view of that mod that asks its next step, for the screen to open. It answers null when no step is left. `ModRow` is the row of `cmod list --json`. Its `state` stays a sentence for a person, and no caller reads a fact out of it.
+`finishSteps` answers the view of that mod that asks its next step, for the screen to open. It answers null when no step is left. `ModRow` is the row of `cmod list --json`.
 
 ### Depends on
 
@@ -328,7 +353,7 @@ VS Code's workbench, until its screens go.
 ## Overlaps
 
 - Whether an organization locks an option: cmod-claude-code. Every mod already reads `isLocked` from `config.list()`.
-- Which plugins a session loaded, and the offer to reload: cmod-claude-code. It compares that with `changedAt` and `version`.
+- Which plugins a session loaded, and the offer to reload: cmod-claude-code, from `changedAt` and `version`.
 - Where a widget, a view, or a tab sits: the screen that draws it.
 
 ## Plan
@@ -336,18 +361,18 @@ VS Code's workbench, until its screens go.
 1. `cmod/Mods`, `mods.list`, `mods.onChange`, and the new fields. `cmod list` and today's Settings read them.
 2. `cmod preferences`, `mods.pendingSteps`, and `mods.finishSteps`. Today's Settings uses all three.
 3. `cmod:screens`, and `cmod update cmod` with the harness's mod. cmod-claude-code can draw everything now.
-4. A build of cmod that draws nothing, on a branch and never released, for Jordan's try of the new screens. Its keys for the Sidebar, Settings, and History stay bound and do nothing.
+4. A build of cmod that draws nothing, on a branch and never released, for Jordan's try of the new screens.
 
 ## Verification
 
 Each red first:
 
-- A script outside the cmod plugin reads each new field of a test mod: on, off, linked, and removed, a hotkey bound to another combo, a web app with an address and one with a reason, a checkout that changed, one that does not build, and an uninstall step that failed.
-- 40 readers ask at once after a change: the fake harness hears `plugins` once.
-- `cmod preferences set servesTailnet false`: the holder takes its web app off the tailnet, as from Settings today, and an unknown key in the file stays.
+- A script outside the cmod plugin reads each new field of a test mod: on, off, linked, and removed, a hotkey bound to another combo, a web app with an address and one with a reason, a changed checkout, and each of the four notices as it comes and goes.
+- A file of a linked checkout is saved while the fake harness holds every `plugins` call: `mods.list` answers the new `changedAt`, and the harness hears no `plugins`. With a new version in `plugin.json`, it hears one.
+- A plugin is turned off while the harness holds `plugins`: 40 reads answer at once, it hears `plugins` once, and `cmod disable` ends with the new list.
+- `cmod preferences set servesTailnet false`: the holder takes its web app off the tailnet.
 - A mod with two open steps: `pendingSteps` names both, and `finishSteps` opens the first.
 - A home with cmod 35.2.0 and an older adapter runs `cmod update cmod`: both are new after it.
-- Settings of today draws the same rows as before.
 
 `cmod check` and both suites pass, in no more time than before.
 
@@ -355,11 +380,12 @@ Each red first:
 
 On an installed cmod, in a test session:
 
-- a script reads the hotkeys, web apps, setup steps, preferences, and build failures of every mod
-- `cmod list --json` answers in under 200 ms when nothing changed since the last
+- a script reads the hotkeys, web apps, setup steps, and preferences of every mod, and what each of the four notices says
+- `cmod list --json` answers in under 200 ms, also right after a linked checkout is saved and right after `cmod disable` ends
 - cmod-claude-code says that no part of Settings or its notices lacks a call
 
 ## Revisions
 
-- 2: a row says by itself whether the mod is on, linked, or removed, which cmod-claude-code read out of a sentence.
+- 3: names the cause of the 2 seconds and takes it away, where revision 2 cached it. Adds `needsCmod`, and says what `cmod update cmod` adds.
+- 2: a row says whether the mod is on, linked, or removed.
 - 1: the first.
