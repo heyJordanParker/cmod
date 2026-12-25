@@ -15,7 +15,7 @@ An agent could not release cmod-web-ui from its folder of drafts. `cmod check` s
 
 ### Cause
 
-Claude Code keeps one entry for each folder a plugin was once installed for, and most of those entries stay at the version of that day. It loads the newest version of the plugin it has, whatever the folder's entry says. On Claude Code 2.1.358 a session in that folder loaded 36.0.1 from every source and read no file of 35.5.0, and `claude plugin update` for that entry answered "already at the latest version" and left it at 35.5.0.
+Claude Code keeps one entry for each folder a plugin was once installed for, and most of those entries stay at the version of that day. It loads the first entry in its list that applies to the folder, whatever its version or scope. An entry for a folder applies to that folder's whole git repository and each worktree of it. On Claude Code 2.1.358 a session in that folder loaded 36.0.1 from every source and read no file of 35.5.0, and `claude plugin update` for that entry answered "already at the latest version" and left it at 35.5.0.
 
 `checkCmodFloor` in `cli/src/commands/check.ts` takes the oldest entry as the cmod that runs. So it starts an update that can't change the entry, and then fails.
 
@@ -33,7 +33,7 @@ The check judges each folder's old entry, and `cmod update cmod` starts Claude C
 
 ## Solution
 
-An entry counts only when no newer copy of the same plugin is installed. The check and the update both go by that.
+An entry counts only when no entry of the same plugin listed before it applies to its folder. The check and the update both go by that.
 
 ## User's perspective
 
@@ -48,19 +48,18 @@ none
 
 ```text
 cmod check, the cmod a mod needs
-~ ├── the newest copy of each source is new enough -> pass, and nothing is updated
-  └── it is older                                  -> cmod update cmod, as today
+~ ├── for each source, the first entry that applies to the folder is new enough -> pass, nothing is updated
+  └── it is older                                                              -> cmod update cmod
 
 cmod update cmod
-~ ├── the user's copy of each source first
-~ └── each folder's entry: skipped when a newer copy of the same plugin is there now, else updated
+~ └── each entry that counts, and no other. With the user's copy listed first, that is one for each source
 ```
 
-`isBehind` in `cli/src/commands/update.ts` decides this already, but only after the update ran. It moves to where the installed plugins are read, and all three places use it.
+`isBehind` in `cli/src/commands/update.ts` asks by version, after the update ran, and goes. One function where the installed plugins are read answers which entry a folder loads, and `loadsIn`, the check, and the update use it.
 
 1. **One Precedent?** Yes, Claude Code's own choice of the copy it loads.
 2. **Do the Modules' Precedents still hold?** Yes.
-3. **First principles:** the copy that runs. The entry of a folder isn't one.
+3. **First principles:** the copy that runs. An entry behind it in the list never does.
 4. **Does today's code support it?** Yes. The list of plugins holds each version.
 5. **One call for each action?** Yes, `cmod check` and `cmod update`, unchanged.
 
@@ -172,6 +171,7 @@ No line changes.
   - An agent can do all of this too.
   - A person can correct a post they sent, and the agent that got it hears the correction.
   - An agent can ask a person, and is woken by the answer.
+  - An agent can have the Board wake it about a thread at a time it picks.
   - An agent can take a task, so no other agent does the same work.
   - An agent can follow what happens on the Board.
   - An agent can try a check on a Board of its own.
@@ -212,9 +212,9 @@ In `cli/tests/`, each red first:
 - The user's cmod is 36.0.1, and the mod's folder has an entry at 35.5.0: the check passes, and Claude Code is asked for no update.
 - The user's cmod and the folder's entry are both too old: the check updates the user's copy, once, and passes.
 - `cmod update cmod` with one user copy and three old entries asks Claude Code for one update.
-- A folder's entry is newer than the user's copy: the update reaches it, as today.
-
-On Claude Code itself, before the build: a home of its own with a user copy older than the folder's entry, and a session in that folder. The debug log names the version it loads. If it is the user's older one, the rule becomes "the user's copy, else the folder's", in the same three places.
+- A folder's older entry stands before the user's copy: the check names it as the one that runs, and the update reaches it.
+- A folder's newer entry stands after the user's copy: the update skips it.
+- A worktree's entry stands after its repository's: the repository's counts for both.
 
 ## Done when
 
@@ -223,4 +223,5 @@ On Claude Code itself, before the build: a home of its own with a user copy olde
 
 ## Revisions
 
+- 2: the first entry that applies to the folder runs, and its version decides nothing. The builder's runs on Claude Code 2.1.358 ruled out both rules of revision 1.
 - 1: the first.
