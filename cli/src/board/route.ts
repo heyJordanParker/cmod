@@ -141,24 +141,25 @@ export async function readBoard(options: { readonly store: string; readonly devi
   await inbox.open()
   await scheduler.open()
   const reads = readsOf({ engine, inbox, scheduler })
+  const reader = (as: unknown) => callerOf('thread', as, []) as string | null
   return {
     close: async () => {
       opened.close()
       await rm(copy, { recursive: true, force: true })
     },
-    thread: async (as, id, range) => reads.thread(as, id, range),
-    threads: async (as, query) => reads.threads(as, query),
+    thread: async (as, id, range) => reads.thread(reader(as), id, range),
+    threads: async (as, query) => reads.threads(reader(as), query),
     tasksList: async (as, query) => {
       const pick = pickerOf(query?.['fields'], taskFields)
-      const page = engine.tasksList(as, query)
+      const page = engine.tasksList(reader(as), query)
       return { ...page, tasks: pick(page.tasks) }
     },
     inboxItems: async (as, query) => {
       const pick = pickerOf(query?.['fields'], inboxFields)
-      const page = await reads.inboxItems(as, query)
+      const page = await reads.inboxItems(reader(as), query)
       return { items: pick(page.items), older: page.older, mentions: page['mentions'] ?? 0, unread: page['unread'] ?? 0, questions: page['questions'] ?? 0 }
     },
-    schedules: async (as, query) => reads.schedules(as, query),
+    schedules: async (as, query) => reads.schedules(reader(as), query),
   }
 }
 
@@ -910,7 +911,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
           const account = typeof as === 'string' ? namedAccountOf(as) : undefined
           if (account?.kind === 'test') return asTestUser(account.name, name, given)
           return answered(async (caller, ...args) => {
-            const answer = await method(typeof caller === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(caller) : caller, ...((await asWritten[name]?.(caller, ...args)) ?? args))
+            const answer = await method(typeof caller === 'string' && namedAccountOf(caller) === undefined && sessions.actingAs !== undefined ? sessions.actingAs(caller) : caller, ...((await asWritten[name]?.(caller, ...args)) ?? args))
             remember(named)
             showWork(name, caller, args[0], answer)
             return answer

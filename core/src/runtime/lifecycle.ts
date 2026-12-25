@@ -23,6 +23,7 @@ import type { PermissionRoutes } from './permission-check.js'
 import { cmodError, cmodStore, heldCmodVersion, locatingPrograms, newestCmodVersion, readLines, runCmod, spawnCmod, type Programs } from './programs.js'
 import { createListing } from './listing.js'
 import { createModArtifacts } from './artifacts.js'
+import { sessionAccount } from './account.js'
 import { createModBoard } from './board.js'
 import { createModFiles, resolvedPath, type Places } from './metadata.js'
 import { fitsOption } from '../options.js'
@@ -988,6 +989,10 @@ async function createMod<State extends object, Declared extends Options>(definit
     routeOn: (event: RoutedEvent, hook: unknown, failed?: unknown) => router.add(event, hook as never, failed as never),
     permissionRoutes: runtime.permissionRoutes,
     pace: runtime.redraw,
+    account: () => {
+      const acting = area.acting()
+      return acting === undefined ? claude.session.id().then(sessionAccount) : Promise.resolve(acting)
+    },
   })
   let followed: Parameters<typeof client.follow>[0] | undefined
   const watches = createWatches(() => provided.serveProvider(filesInterface) as unknown as FilesWatcher, report)
@@ -1151,8 +1156,8 @@ async function createMod<State extends object, Declared extends Options>(definit
         return listener({ session: SessionId.parse(session) })
       }),
     },
-    artifacts: createModArtifacts({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
-    board: createModBoard({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
+    artifacts: createModArtifacts({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id(), acting: () => area.acting() }),
+    board: createModBoard({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id(), acting: () => area.acting() }),
     mods: {
       isLoaded: async (name) => (await claude.cmod.call({ to: cmodPluginName, method: loadedMethod, input: { name } })) === true,
       pendingSteps: async (name) => (await claude.cmod.call({ to: cmodPluginName, method: modPendingStepsMethod, input: { name } })) as readonly string[],

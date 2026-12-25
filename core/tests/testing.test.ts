@@ -4,7 +4,7 @@ import type { Fakes, TestCall } from '@cmodjs/core/testing.js'
 import { permissions } from '../src/jobs/permissions.js'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
-import { artifacts, BelowPrompt, board, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type ModAsk, type ModRow, type PaneInit } from '../src/mod.js'
+import { artifacts, BelowPrompt, board, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, Person, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type ModAsk, type ModRow, type PaneInit } from '../src/mod.js'
 import type { ModSession } from '../src/harness.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type TestOptions } from '../src/testing.js'
@@ -556,7 +556,23 @@ test("a press in a view posts to the Board as the person, also after the handler
 
   await tested.shown.view.press('Answer')
 
-  expect(actors).toEqual([null])
+  expect(actors).toEqual([{ account: 'person', by: 'press' }])
+})
+
+test("a message a person's press sends to another session is recorded as the person's", async () => {
+  const sends = async () => void (await (await sessions.get(SessionId.parse('worker'))).send({ type: Prompt, text: 'go', as: Person }))
+  const sending = defineMod({
+    name: 'demo',
+    setup(mod) {
+      void mod.views.add({ id: 'send', title: 'Send', render: () => Button({ label: 'Send', onPress: sends }) }).open()
+    },
+  })
+  const tested = testMod(sending, { sessions: [{ id: 'worker', isRunning: true }] })
+  await tested.start()
+
+  await tested.shown.view.press('Send')
+
+  expect(tested.shown.sent).toEqual([{ session: SessionId.parse('worker'), type: Prompt, text: 'go', as: Person }])
 })
 
 test('artifacts.publish and get().read reach the Board as the session, and a person pressing publishes as the person', async () => {
@@ -577,8 +593,8 @@ test('artifacts.publish and get().read reach the Board as the session, and a per
   await tested.shown.view.press('Publish')
   const text = await artifacts.get('ar_abcdefghijkl').read({ version: 1 })
 
-  expect(calls[0]).toEqual([null, { data: btoa('<p>hi</p>'), name: 'tests.html', title: 'Tests' }])
-  expect(calls[1]).toEqual([expect.any(String), 'ar_abcdefghijkl', { version: 1 }])
+  expect(calls[0]).toEqual([{ account: 'person', by: 'press' }, { data: btoa('<p>hi</p>'), name: 'tests.html', title: 'Tests' }])
+  expect(calls[1]).toEqual([{ account: 'person+test-session' }, 'ar_abcdefghijkl', { version: 1 }])
   expect(text).toBe('<p>hi</p>')
 })
 

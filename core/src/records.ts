@@ -619,7 +619,7 @@ function readAgentSettings(declared: unknown): Steps {
 
 export const coreVersion = '35.5.0'
 
-export const oldestCmodVersion = '20.13.0'
+export const oldestCmodVersion = '36.0.0'
 
 export function hotkeyCommand(mod: string, hotkey: string): string {
   return `${mod}--${hotkey}`

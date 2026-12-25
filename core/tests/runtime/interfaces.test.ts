@@ -349,6 +349,23 @@ const turns = async () => {
   await new Promise<void>((resolve) => void setTimeout(resolve, 5))
 }
 
+test("board.beforeCall hears a call that names its session's account, and not the call its own decision makes", async () => {
+  const { plugin, ask, copy, calls } = await boardOfCopies()
+  const heard: string[] = []
+  await plugin('jarvis', (call) => {
+    heard.push(`${call.session} ${call.method}`)
+    return { refuse: 'another session answers this thread' }
+  })
+  await copy('copy')
+  await plugin('copy')
+
+  const refused = await ask('label', { account: 'person+copy' }, 'th_theirs', {})
+  await ask('label', { account: 'person+copy', isDeciding: true }, 'th_mine', {})
+
+  expect(refused).toBe('A beforeCall listener refused label: another session answers this thread')
+  expect([heard, calls]).toEqual([['copy label'], [['label', 'copy', 'th_mine', {}]]])
+})
+
 test("board.beforeCall in the agent's own session answers a copy's inbox, changes its arguments, and refuses its label, and no call of another agent or method reaches it", async () => {
   const { plugin, ask, copy, calls } = await boardOfCopies()
   const heard: BoardCall[] = []
@@ -3033,7 +3050,7 @@ test("a session list shows the task its agent holds a claim on, asking the Board
     [['worker', null], ['other', null]],
     [['worker', null], ['other', null]],
   ])
-  expect(asked).toEqual(Array.from({ length: 4 }, () => [null, { state: 'claimed', limit: 500 }]))
+  expect(asked).toEqual(Array.from({ length: 4 }, () => [{ account: 'app+cmod' }, { state: 'claimed', limit: 500 }]))
   serve.close()
 })
 

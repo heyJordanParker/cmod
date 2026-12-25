@@ -1,18 +1,20 @@
 import { base64Of } from './board.js'
-import type { BoardArtifact, BoardEvent, Imports, InterfaceProvider } from '../mod.js'
+import type { ActingAccount, BoardArtifact, BoardEvent, Imports, InterfaceProvider } from '../mod.js'
+import { sessionAccount } from './account.js'
 
 type Served = InterfaceProvider<'cmod/Board'>
 
-export function createModArtifacts({ served, session, isPersonActing }: { readonly served: () => Served; readonly session: () => Promise<string>; readonly isPersonActing: () => boolean }): Imports['artifacts'] {
-  const writer = async () => (isPersonActing() ? null : await session())
+export function createModArtifacts({ served, session, acting }: { readonly served: () => Served; readonly session: () => Promise<string>; readonly acting: () => ActingAccount | undefined }): Imports['artifacts'] {
+  const own = async () => sessionAccount(await session())
+  const writer = async () => acting() ?? (await own())
   return {
     publish: async ({ data, name }, options) => served().artifactPublish(await writer(), { data: base64Of(data), name, ...options }),
     get: (id) => ({
-      read: async (options) => (await served().artifactRead(await session(), id, options)).text,
-      versions: async () => served().artifactVersions(await session(), id),
+      read: async (options) => (await served().artifactRead(await own(), id, options)).text,
+      versions: async () => served().artifactVersions(await own(), id),
       delete: async () => void (await served().artifactDelete(await writer(), id)),
     }),
-    list: async () => served().artifacts(await session()),
+    list: async () => served().artifacts(await own()),
     onPublish: (listener) => served().onEvent({ type: 'artifact.published' }, (event: BoardEvent) => listener({ id: event.payload['id'], title: event.payload['title'], type: event.payload['type'], version: event.payload['version'] } as BoardArtifact)),
   }
 }

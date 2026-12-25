@@ -199,7 +199,7 @@ const settingsView = 'settings'
 
 export type UiTell = <Event extends keyof UiEvent>(event: Event, payload: UiEvent[Event]) => void
 
-export type UiPress = { readonly surface: Surface; readonly key?: string; readonly value?: string; readonly kind?: 'change' | 'submit'; readonly link?: { readonly href: string } }
+export type UiPress = { readonly surface: Surface; readonly key?: string; readonly value?: string; readonly kind?: 'change' | 'submit'; readonly link?: { readonly href: string }; readonly account?: string }
 
 export type Parts = {
   declared(): readonly ModParts[]
@@ -686,10 +686,10 @@ export function serveParts({
       if (!isObject(answer)) throw new Error(`${host} answered no resource ${uri}.`)
       return answer
     },
-    async press(_session: string, handler: number, { surface, key, value, kind, link }: UiPress) {
+    async press(_session: string, handler: number, { surface, key, value, kind, link, account }: UiPress) {
       const known = pressable.get(handler)
       if (known === undefined) throw new Error(`cmod: ${stalePress}`)
-      const pressed = { plugin: known.mod, element: key ?? '', component: known.component, requestId: known.id, surface, ...(kind === undefined ? {} : { kind }), ...(value === undefined ? {} : { value }), ...(link === undefined ? {} : { link }) }
+      const pressed = { plugin: known.mod, element: key ?? '', component: known.component, requestId: known.id, surface, ...(kind === undefined ? {} : { kind }), ...(value === undefined ? {} : { value }), ...(link === undefined ? {} : { link }), ...(account === undefined ? {} : { account }) }
       await known.run(...(link !== undefined ? [link, pressed] : value !== undefined ? [value, pressed] : [pressed]))
       return null
     },

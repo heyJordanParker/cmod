@@ -2,7 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmod, deleteTemporaryHomes, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -69,8 +69,10 @@ test.concurrent("cmod ui lists a session's views, draws one, presses its handler
   const widget = await cmod(home, 'ui', 'draw', 'worker', 'demo', 'branch', '--surface', 'herdr', '--area', 'belowPrompt')
   const pressed = await cmod(home, 'ui', 'press', 'worker', '3', '{"surface":"herdr","key":"demo/runs:rerun"}')
   const opened = await cmod(home, 'ui', 'open', 'worker', 'demo', 'runs')
+  const byAgent = await startCmodWith(home, { CLAUDE_CODE_SESSION_ID: 'lead' }, 'ui', 'press', 'worker', '3', '{"surface":"herdr"}').done
   stop()
 
+  expect(byAgent.stderr).toBe('')
   expect(listed).toEqual({ exitCode: 0, stdout: '[{"mod":"demo","id":"runs","title":"Runs"}]\n', stderr: '' })
   expect(JSON.parse(drawn.stdout)).toEqual(runsDrawing)
   expect([widget.exitCode, pressed, opened]).toEqual([
@@ -84,7 +86,19 @@ test.concurrent("cmod ui lists a session's views, draws one, presses its handler
     ['draw', 'worker', { mod: 'demo', id: 'branch' }, { columns: 80, surface: 'herdr', area: 'belowPrompt' }],
     ['press', 'worker', 3, { surface: 'herdr', key: 'demo/runs:rerun' }],
     ['open', 'worker', { mod: 'demo', id: 'runs' }],
+    ['press', 'worker', 3, { surface: 'herdr', account: 'person+lead' }],
   ])
+})
+
+test.concurrent('cmod sessions changes a session as the account its command runs as', async () => {
+  const { home, stop } = await servedSession({})
+  const asTestUser = { CMOD_AS: 'test+probe' }
+
+  const ended = await startCmodWith(home, asTestUser, 'sessions', 'end', 'worker').done
+  const started = await startCmodWith(home, asTestUser, 'sessions', 'start', 'Go.').done
+  stop()
+
+  expect([ended.stderr, started.stderr]).toEqual([expect.stringContaining('A test user changes nothing real'), expect.stringContaining('A test user changes nothing real')])
 })
 
 test.concurrent("cmod ui draws for a session named by the start of its id, as cmod sessions takes it", async () => {

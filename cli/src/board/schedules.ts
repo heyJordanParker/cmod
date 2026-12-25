@@ -488,8 +488,8 @@ export function createScheduler(options: SchedulerOptions) {
 export const sessionShells = new Map<number, SessionId>()
 
 export async function runInShell(command: string, folder: string, limitMs: number, session?: string): Promise<Ran> {
-  const { CLAUDE_CODE_SESSION_ID: _, ...env } = process.env
-  const child = Bun.spawn([process.env['SHELL'] ?? '/bin/sh', '-lc', command], { cwd: folder, env: session === undefined ? env : { ...env, CLAUDE_CODE_SESSION_ID: session }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+  const { CLAUDE_CODE_SESSION_ID: _, CMOD_AS: __, ...env } = process.env
+  const child = Bun.spawn([process.env['SHELL'] ?? '/bin/sh', '-lc', command], { cwd: folder, env: session === undefined ? { ...env, CMOD_AS: scheduleApp } : { ...env, CLAUDE_CODE_SESSION_ID: session }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
   if (session !== undefined && SessionId.is(session)) sessionShells.set(child.pid, session)
   const timer = setTimeout(() => child.kill('SIGKILL'), limitMs)
   const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])

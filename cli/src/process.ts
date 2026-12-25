@@ -1,13 +1,26 @@
 import { closeSync, constants, openSync, readFileSync, writeSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import type { ActingAccount } from '@cmodjs/core/src/mod.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { parseEvent, type RunnerEvent } from '@cmodjs/core/src/records.js'
 import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
+import { sessionAccount } from '@cmodjs/core/src/runtime/account.js'
+import { Person } from '@cmodjs/core/src/session/context/turn/message/sender.js'
 
 export function currentSession(env: Readonly<Record<string, string | undefined>>): SessionId | undefined {
   const id = env['CLAUDE_CODE_SESSION_ID']
   return id === undefined || id === '' ? undefined : SessionId.parse(id)
 }
+
+export function callerAccount(env: Readonly<Record<string, string | undefined>>, isTyped: boolean): ActingAccount | undefined {
+  const session = currentSession(env)
+  if (session !== undefined) return sessionAccount(session)
+  const named = env['CMOD_AS']
+  if (named !== undefined && named !== '') return { account: named }
+  return isTyped ? { account: Person, by: 'type' } : undefined
+}
+
+export const commandAccount = () => callerAccount(process.env, process.stdin.isTTY === true || process.stdout.isTTY === true)
 
 type Line = { stream: 'stdout' | 'stderr'; text: string }
 

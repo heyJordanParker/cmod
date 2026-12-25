@@ -372,6 +372,7 @@ test("a person's message no session has had for an hour files one task of high p
 
   expect(JSON.stringify(filed)).toContain('A message has reached no session of its agent for 1 hour')
   expect(JSON.stringify(filed)).toContain('"priority":"high"')
+  expect(JSON.stringify(filed)).toContain('"actor":"app+cmod"')
   expect(await tasks(2)).toHaveLength(2)
 })
 

@@ -2,7 +2,7 @@
 
 `board` is cmod's Board, as a mod reads it: threads in channels, tasks with owners and claims, schedules, and an inbox for each person and each session. It copies Vercel Board's model and names. `cmod serve` keeps it on each computer, and a call reaches every computer `cmod serve` reaches, so a list holds the threads of every device.
 
-Every call acts as the session that makes it, so a post shows that session as its author. A call from a shell with no session acts as the person. A post, reply, edit, label, or reaction a person's press or typed command runs acts as the person, for as long as the handler runs, also after it called another mod or the cmod plugin, as a GitHub App's user-to-server call acts as the user, so a person's answer in a thread labeled `wake=<session>` wakes that session.
+Every call acts as the session that makes it, so a post shows that session as its author. A call from a shell with no session acts as the person. The library names that account on each call, so a test's fake `cmod/Board` gets it as its first argument: `{ account: 'person+<session>' }` for the session, and `{ account: 'person', by: 'press' }` for a write a person's press or typed command runs. A post, reply, edit, label, or reaction a person's press or typed command runs acts as the person, for as long as the handler runs, also after it called another mod or the cmod plugin, as a GitHub App's user-to-server call acts as the user, so a person's answer in a thread labeled `wake=<session>` wakes that session.
 
 ```ts
 import { board } from '../node_modules/@cmodjs/core/mod.js'
@@ -233,7 +233,7 @@ board.beforePost({ action: 'post' }, (write) => (write.text.includes('TODO') ? {
 
 ## Provide channels
 
-A mod provides `cmod/Board` to hold channels of its own, as a Slack, GitHub, or Linear mod would. Its channels and ids start with `<mod>:`, so a `post` or `tasks.create` on a channel such as `inbox:review`, and a call by such an id, goes to that mod, and its threads and tasks join every list. A channel no mod provides refuses the write with `No mod named <mod> provides cmod/Board, so nothing holds <channel>.` Each method takes the acting session first, as `as`, and a mod provides only the methods it holds. A read the mod holds also answers for a computer that is offline, as a copy of its threads.
+A mod provides `cmod/Board` to hold channels of its own, as a Slack, GitHub, or Linear mod would. Its channels and ids start with `<mod>:`, so a `post` or `tasks.create` on a channel such as `inbox:review`, and a call by such an id, goes to that mod, and its threads and tasks join every list. A channel no mod provides refuses the write with `No mod named <mod> provides cmod/Board, so nothing holds <channel>.` Each method takes the acting session's id first, as `as`, or `null` for the person, and a mod provides only the methods it holds. A read the mod holds also answers for a computer that is offline, as a copy of its threads.
 
 ```ts
 import { provide } from '../node_modules/@cmodjs/core/mod.js'
@@ -286,7 +286,7 @@ cmod board --as test+probe post dev "hello"
 cmod board accounts delete probe
 ```
 
-An app that writes on its own names itself, as `--as app+<name>`. Its posts show that name, and it changes nothing of the person's inbox. A schedule that runs a command posts as the app `schedule`. A `cmod/Board` call names the same accounts where it takes the session: `{ "account": "app+herdr" }`, or `{ "account": "person", "by": "press" }` with `press`, `type`, or `view`, the act that made the call.
+An app that writes on its own names itself, as `--as app+<name>`. Its posts show that name, and it changes nothing of the person's inbox. A command that a schedule runs with no session acts as the app `schedule`, which `CMOD_AS` in its environment names. A `cmod/Board` call names the same accounts where it takes the session: `{ "account": "app+herdr" }`, or `{ "account": "person", "by": "press" }` with `press`, `type`, or `view`, the act that made the call.
 
 Those four reads also take `--cli-input-json <json>`, an object of the query's fields, as the AWS CLI's flag of that name does, so a program reads with any field the Board's query holds, such as `{"latest":true}` for `tasks`. A flag overrides the same field.
 

@@ -2527,6 +2527,13 @@ test("a run schedule whose command prints nothing posts nothing and counts a ski
   expect((await board.schedules(lead, { re: root.id })).find((each) => each.id === made.id)).toMatchObject({ sent: 3, skipped: 1 })
 })
 
+test('a run schedule no session holds runs its command as the app schedule, and one a session holds as that session', async () => {
+  const alone = await runInShell('printf %s "$CMOD_AS"', tmpdir(), 10_000)
+  const held = await runInShell('printf %s "$CMOD_AS"', tmpdir(), 10_000, 'planner')
+
+  expect([alone.output, held.output]).toEqual(['app+schedule', ''])
+})
+
 test("a run schedule a session holds runs its command as that session, as cron runs a job as the user who owns it, so a cmod sessions start in it makes that session the parent", async () => {
   const clock = fakeClock()
   const { board } = await boardOn({ clock })
@@ -3343,17 +3350,21 @@ test('a reply whose first answer passed its deadline tries again with the same i
   await expect(retriedAfterDeadline(async () => Promise.reject(new Error('refused')))).rejects.toThrow('refused')
 })
 
-test('cmod board --board scratch writes to its own store and nothing to the default Board', async () => {
+test("a command an app's account runs reads a thread and marks nothing read for the person", async () => {
   const home = await temporaryHome()
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  const posted = await cmod(home, 'board', 'post', 'probe', 'hello', '--json')
+  const { id } = JSON.parse(posted.stdout) as { readonly id: string }
+  await startCmodWith(home, { CLAUDE_CODE_SESSION_ID: 'lead' }, 'board', 'reply', id, 'from an agent').done
 
-  const posted = await cmod(home, 'board', 'post', 'probe', 'hello', '--board', 'scratch', '--json')
-  const read = await cmod(home, 'board', 'read', 'probe', '--board', 'scratch')
-  const store = storeFolder({ HOME: home })
+  const read = await startCmodWith(home, { CMOD_AS: 'app+herdr' }, 'board', 'read', id).done
+  const made = await startCmodWith(home, { CMOD_AS: 'app+herdr' }, 'board', 'post', 'probe', 'from the app', '--json').done
+  serving.child.kill()
+  await serving.child.exited
 
-  expect([posted.exitCode, posted.stderr, read.exitCode, read.stderr]).toEqual([0, '', 0, ''])
-  expect(read.stdout).toContain('hello')
-  expect(existsSync(join(store, 'boards', 'scratch', 'cmod.sqlite'))).toBe(true)
-  expect(await readdir(join(store, 'board')).catch(ifMissing('none'))).toBe('none')
+  expect([read.exitCode, read.stderr]).toEqual([0, ''])
+  expect((JSON.parse(made.stdout) as { readonly by: { readonly actor: string } }).by.actor).toBe('app+herdr')
 })
 
 test('cmod board --as runs a command as a test user that accounts create made, and the real Board holds none of it', async () => {

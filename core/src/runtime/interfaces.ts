@@ -14,6 +14,7 @@ import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../util
 import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
+import { cmodAccount } from './account.js'
 import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerRestMs, listenerOf, longestMs, type Deadline } from './deadline.js'
 import { cmodPluginName, isInstalling, isNoMethod, passable, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods, sessionMark } from './sessions.js'
@@ -2014,7 +2015,7 @@ export function routeSessions({
   const claimedTasks = async (): Promise<ReadonlyMap<string, string>> => {
     const claims = new Map<string, string>()
     if (board === undefined) return claims
-    const { tasks } = await askBoard<BoardTasks>('tasksList', null, { state: 'claimed', limit: 500 }).catch((error: unknown) => {
+    const { tasks } = await askBoard<BoardTasks>('tasksList', cmodAccount, { state: 'claimed', limit: 500 }).catch((error: unknown) => {
       report(error)
       return { tasks: [] as BoardMessage[] }
     })
