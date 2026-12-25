@@ -39,7 +39,6 @@ export type BoardSessions = {
   readonly titleOf: (session: string) => string | undefined
   readonly folderOf: (session: string) => Promise<string | undefined>
   readonly wake: (wake: Wake) => Promise<unknown>
-  readonly replied?: (thread: string) => void
   readonly holds: (session: string) => Promise<boolean | 'unknown'>
   readonly forbids: (session: string, last: string) => Promise<string | null>
   readonly agentOf?: (session: string) => string
@@ -85,7 +84,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly indexed: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly posterOf: (post: string) => string | undefined; readonly channelOf: (post: string) => string | undefined; readonly fileTask: (as: string, channel: string, input: { readonly text: string; readonly labels: Readonly<Record<string, string>> }) => Promise<unknown>; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly mailChanged: (post: string) => void; readonly turnChanged: (session: string) => void; readonly refreshed: (session: string) => void; readonly testUsersOpen: () => readonly string[]; readonly close: () => Promise<void> }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly indexed: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly mailChanged: (post: string) => void; readonly turnChanged: (session: string) => void; readonly refreshed: (session: string) => void; readonly testUsersOpen: () => readonly string[]; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -355,7 +354,6 @@ export function openBoard(options: BoardOptions): ServedBoard {
       const root = rootOf(log, entry.payload.id)
       if (root === undefined) continue
       statuses.settle(root.id)
-      if (entry.type === 'message.posted' && entry.payload.by.profile === null && root.id !== entry.payload.id) sessions.replied?.(aliases.out(root.id))
     }
     options.changed?.({ holder: key, seq: log.seq })
     wakeWaiters()
@@ -934,15 +932,6 @@ export function openBoard(options: BoardOptions): ServedBoard {
     testUsersOpen: () => [...testBoards.keys()],
     sessionHere: (session) => hasScheduler && scheduler.sessionHere(session),
     titled,
-    posterOf: (post) => {
-      const id = aliases.in(post)
-      return engine.logFor(id)?.messages.get(id)?.by.profile ?? undefined
-    },
-    channelOf: (post) => {
-      const id = aliases.in(post)
-      return engine.logFor(id)?.messages.get(id)?.channel
-    },
-    fileTask: async (as, channel, input) => methods['tasksCreate']?.(as, channel, input),
     intake: (session, post, text) => {
       taken.set(session, [...(taken.get(session) ?? []), { post: aliases.in(post), text }])
     },

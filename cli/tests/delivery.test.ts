@@ -1,13 +1,14 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ModSession } from '@cmodjs/core/src/harness.js'
-import { mailLineOf } from '@cmodjs/core/src/records.js'
+import { logEntriesOf, mailLineOf } from '@cmodjs/core/src/records.js'
 import { bunClock } from '@cmodjs/core/src/runtime/bun.js'
 import { heldMail } from '@cmodjs/core/src/runtime/held-mail.js'
 import { RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import type { Mail } from '@cmodjs/core/src/session/session.js'
-import { serveChanges, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
+import { serveChanges, spawningTestLimitMs, startCmod, temporaryHome, until, writeFiles } from './cmod.js'
 import { closeClients, connected } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -344,7 +345,7 @@ test.concurrent('a message stored twice under one key, as a second send from ano
   expect(agent.markers()).toEqual([1])
 })
 
-test.concurrent("a person's message no session has had for an hour files one task of high priority that names what was tried, and files it once", async () => {
+test.concurrent("a person's message no session has had for an hour puts one failure in cmod's Log that names it, its writer, and its reader, once, and no thread on the Board", async () => {
   const home = await homeWith(0)
   const first = await serve(home)
   await first.kill()
@@ -353,27 +354,23 @@ test.concurrent("a person's message no session has had for an hour files one tas
     mail.query("insert into queue (session, type, text, asUser, sentAt) values (?1, 'prompt', 'Did this reach you?', 1, ?2)").run(session, new Date(Date.now() - 4_200_000).toISOString())
     mail.close()
   }
-  const tasks = async (count: number) => {
-    const changed = await serveChanges(home).listen('cmod/Board')
-    const { client } = person(home)
-    for (;;) {
-      const { tasks: listed } = (await client.request('cmod/Board.tasksList', [null, { channel: 'cmod' }])) as { readonly tasks: readonly unknown[] }
-      if (listed.length >= count) return listed
-      await changed()
-    }
-  }
+  const failures = () => logEntriesOf(existsSync(log) ? readFileSync(log, 'utf8') : undefined).filter((entry) => entry.message === 'cmod serve delivered no message for an hour')
+  const log = join(home, '.local/share/cmod/data/cmod/log/cmod-serve.json')
 
   stuck(sessionOf(1))
   const second = await serve(home)
-  const filed = await tasks(1)
+  await until(() => failures().length === 1)
   await second.kill()
   stuck(sessionOf(2))
   await serve(home)
+  await until(() => failures().length === 2)
+  const { threads } = (await person(home).client.request('cmod/Board.threads', [null, {}])) as { readonly threads: readonly unknown[] }
 
-  expect(JSON.stringify(filed)).toContain('A message has reached no session of its agent for 1 hour')
-  expect(JSON.stringify(filed)).toContain('"priority":"high"')
-  expect(JSON.stringify(filed)).toContain('"actor":"app+cmod"')
-  expect(await tasks(2)).toHaveLength(2)
+  expect(failures().map(({ details, count }) => [details.split(' has been')[0], count])).toEqual([
+    [`Message 2 from you to session ${sessionOf(2)}`, 1],
+    [`Message 1 from you to session ${sessionOf(1)}`, 1],
+  ])
+  expect(threads).toEqual([])
 })
 
 test.concurrent('500 posts to 10 agents each enter once and in order while cmod serve and sessions are killed', async () => {

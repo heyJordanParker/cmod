@@ -1342,7 +1342,8 @@ export function routeSessions({
       if (runner !== undefined) throw await refusedOn(session, action, runner, context, 'so this computer answers no question of it')
       const answer = questionAnswerOf(input)
       await computer.answer(session, answer)
-      if ('text' in answer) await send(session, { type: Prompt, text: answer.text, as: isObject(context['as']) ? senderOfAccount(action, context['as']) : Person }, context)
+      const from = isObject(input) ? input['from'] : undefined
+      if ('text' in answer) await send(session, { type: Prompt, text: answer.text, ...(from === undefined ? { as: isObject(context['as']) ? senderOfAccount(action, context['as']) : Person } : { from }) }, context)
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
@@ -3502,8 +3503,6 @@ export function wakeText(task: Pick<KeptTask, 'child' | 'title'>, status: TaskSt
   return `${kept}${rest}`
 }
 
-const leaveItBe = 'The person answers it in its terminal, so leave it be.'
-
 const taskStatusOf: Readonly<Record<TaskState, SubagentStatus>> = { running: 'running', waiting: 'waiting', answered: 'completed', failed: 'failed', stopped: 'killed', ended: 'killed', lost: 'killed' }
 
 function taskDataOf(task: KeptTask): TaskData {
@@ -3512,6 +3511,11 @@ function taskDataOf(task: KeptTask): TaskData {
 
 export function isNotHeld(error: unknown): boolean {
   return error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.methodNotFound)
+}
+
+function stoppedAt(session: string, question: string, choices: readonly string[]): string {
+  const numbered = choices.map((label, index) => `${index + 1}. ${label}`).join('\n')
+  return `It is stopped at a question, and goes on once that is answered:\n\n${question}\n${numbered}\n\nAnswer with cmod sessions answer ${session} <number>, or with your own words, which decline it.`
 }
 
 function taskMoveOf(task: KeptTask, data: SessionData, answer: string | undefined): TaskMove | undefined {
@@ -3527,9 +3531,10 @@ function taskMoveOf(task: KeptTask, data: SessionData, answer: string | undefine
   }
   const status = data.process?.status
   const waiting = status === 'waiting' ? data.waitingFor : undefined
-  if (waiting?.tool !== undefined) return woken('waiting', `waiting:${waiting.tool}:${JSON.stringify(waiting.input)}`, `It waits for the person to allow ${waiting.tool}: ${callSummary(waiting.input ?? {})}\n${leaveItBe}`)
-  if (waiting?.question !== undefined) return woken('waiting', `waiting:${waiting.question}`, `It asks the person: ${waiting.question}\n${leaveItBe}`)
-  if (waiting !== undefined) return woken('waiting', `waiting:${waiting.dialog}`, `It waits for the person in its terminal. ${leaveItBe}`)
+  if (waiting?.question !== undefined) return woken('waiting', `waiting:${waiting.question}`, stoppedAt(task.child, waiting.question, waiting.choices ?? []))
+  const shown = `cmod terminal screen ${task.child} shows it.`
+  if (waiting?.tool !== undefined) return woken('waiting', `waiting:${waiting.tool}:${JSON.stringify(waiting.input)}`, `It waits to be allowed ${waiting.tool}: ${callSummary(waiting.input ?? {})}\n${shown}`)
+  if (waiting !== undefined) return woken('waiting', `waiting:${waiting.dialog}`, `It waits at ${waiting.dialog}. ${shown}`)
   if (settled !== undefined) {
     if (data.process?.hasBackgroundWork === true) return task.status === 'running' && JSON.stringify(task.held) === JSON.stringify(settled) ? undefined : { status: 'running', held: settled }
     return settledMove(settled)

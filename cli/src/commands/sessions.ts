@@ -67,6 +67,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions harnesses [--json]
        cmod sessions call-tool <session> <tool> <json>
        cmod sessions visit <session> [--at <time>]
+       cmod sessions answer <session> <choice, by its number | your own words> [--json]
        cmod sessions stop <session>
        cmod sessions end <session> [--message <text>]
        cmod sessions move <session> --device <name> [--json]
@@ -251,6 +252,11 @@ search with --metadata <name>.<key>=<json> keep the sessions whose entry <name>
 holds that key with an equal value, and --metadata <name>=<json> those whose
 whole entry equals the value. list --json and a mod's sessions.list read the
 metadata back.
+
+answer answers the question a session waits at, the one Claude Code shows on
+its screen, and prints it with the answer. A number presses that choice. Words
+decline the question, and reach the session as a message from the session the
+command runs in.
 
 stop stops the session's running turn, as Esc does. end ends the session's
 Claude Code now between turns or at a question, or once its running turn ends,
@@ -440,6 +446,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (rest.length > 1 || session === undefined) throw new Error(`cmod sessions ${verb} takes a session id outside Claude Code. cmod sessions list lists them.`)
     return resolved(session)
   }
+  const signed = async () => {
+    if (own === undefined) return {}
+    const sender = await ask<SessionData | undefined>(conversationMethods.session, { session: own })
+    return sender === undefined ? {} : { from: { session: own, title: sender.title, ...(sender.agentType === undefined ? {} : { agentType: sender.agentType }) } }
+  }
   const givenMetadata = (verb: string) => {
     const metadata = givenMetadataOf(values['metadata'] as readonly string[] | undefined, `cmod sessions ${verb}`)
     return metadata === undefined ? {} : { metadata }
@@ -588,8 +599,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const replyTo = values['reply-to'] === undefined ? {} : { replyTo: countOf('--reply-to', String(values['reply-to'])) }
     const session = await resolved(given)
     const reached = await ask<SessionData | undefined>(conversationMethods.session, { session })
-    const sender = own === undefined ? undefined : await ask<SessionData>(conversationMethods.session, { session: own })
-    const from = own === undefined || sender === undefined ? {} : { from: { session: own, title: sender.title, ...(sender.agentType === undefined ? {} : { agentType: sender.agentType }) } }
+    const from = await signed()
     const type = values['note'] === true ? Note : Prompt
     const receipt = (await act(session, 'send', { type, text, ...from, ...replyTo, ...(typeof values['task'] === 'string' ? { task: values['task'] } : {}) })) as SendReceipt | null
     const arrival = reached === undefined ? undefined : arrivalOf(reached, type, receipt?.isConnected)
@@ -707,6 +717,19 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Updated session ${session}.${note}\n`)
     return 0
   }
+  if (command === 'answer' && rest.length === 2) {
+    const [given, reply] = rest as [string, string]
+    if (reply.trim() === '') throw new Error('cmod sessions answer takes a choice by its number, or the words that decline the question.')
+    const session = await resolved(given)
+    const { question, choices = [] } = (await ask<SessionData>(conversationMethods.session, { session })).waitingFor ?? {}
+    if (question === undefined) throw new Error(`Session ${session} shows no question, so cmod pressed no key.`)
+    const number = /^\d+$/.test(reply.trim()) ? Number(reply) : undefined
+    if (number !== undefined && choices[number - 1] === undefined) throw new Error(`The question of session ${session} has the choices 1 to ${choices.length}, so cmod pressed no key.`)
+    const input = number === undefined ? { question, text: reply, ...(await signed()) } : { question, choice: number - 1 }
+    await (script.serve(sessionsInterface) as { answer(session: SessionId, input: object): Promise<null> }).answer(session, input)
+    print({ session, question, ...(number === undefined ? { text: reply } : { choice: number, label: choices[number - 1] }) }, () => `Answered session ${session}:\n${question}\n${number === undefined ? `Declined it with: ${reply}` : `Chose ${number}. ${choices[number - 1]}`}\n`)
+    return 0
+  }
   if (command === 'stop') {
     const session = await named('stop')
     await act(session, 'abort', {})
@@ -727,7 +750,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (message?.trim() === '') throw new Error('cmod sessions end takes a --message with text.')
     const answer = (await act(session, 'end', message === undefined ? null : { message })) as ({ readonly ends?: 'now' | 'afterTurn'; readonly isMessageShown?: boolean; readonly unreached?: readonly string[] } & Partial<Pick<SessionData, 'isRunning' | 'waitingFor'>> & { readonly status?: ProcessStatus }) | null
     for (const task of answer?.unreached ?? []) process.stderr.write(`cmod sessions end: cmod reached no device that runs task ${task}, so it still runs. cmod sessions end ${task} ends it.\n`)
-    if (answer?.isRunning === true) throw new Error(`session ${session} has not ended, because ${answer.waitingFor === undefined ? `it still runs${answer.status === undefined ? '' : `, ${answer.status}`}` : `it waits for the person to answer ${answer.waitingFor.dialog}`}. cmod terminal screen ${session} shows it.`)
+    if (answer?.isRunning === true) throw new Error(`session ${session} has not ended, because ${answer.waitingFor === undefined ? `it still runs${answer.status === undefined ? '' : `, ${answer.status}`}` : `it waits at ${answer.waitingFor.dialog}`}. cmod terminal screen ${session} shows it.`)
     if (message !== undefined && answer?.isRunning === false) {
       process.stdout.write(answer.isMessageShown === true ? `Ended ${session}. Its terminal shows the message.\n` : `Ended ${session}. Its terminal closed with it, so the message is only in its end.\n`)
       return 0
@@ -940,7 +963,7 @@ function sessionLine(session: SessionData): string {
 function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note, isConnected: boolean | undefined): { readonly startsTurn?: boolean; readonly words: string } {
   if (!session.isRunning) return { startsTurn: true, words: 'It ended, so it resumes on the message.' }
   if (isConnected === false) return { startsTurn: false, words: `No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does${type === Note ? '' : ', or until its turn ends while a command runs in its background'}.` }
-  if (session.waitingFor !== undefined) return { startsTurn: false, words: `It waits for the person to answer ${session.waitingFor.dialog}, so the message waits in its mail until then.` }
+  if (session.waitingFor !== undefined) return { startsTurn: false, words: `It waits at ${session.waitingFor.dialog}, so the message waits in its mail until that is answered.` }
   const status = session.process?.status
   if (status === 'running') return { startsTurn: false, words: type === Note ? 'It is working, so it reads the note with its next prompt.' : 'It is working, so it reads the message at its next tool call, or once its turn ends.' }
   if (status === 'ready') return type === Note ? { startsTurn: false, words: 'It is idle, so it reads the note with its next prompt.' } : { startsTurn: true, words: 'It is idle, so the message starts a turn now.' }

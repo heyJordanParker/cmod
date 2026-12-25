@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- `cmod sessions answer <session> <number | words>` answers the question a session is stopped at. A number presses that choice, and words decline it and reach the session as your message.
 - An agent with several roles gets what each of them sets, and its own file overrides them. A role takes `model`, `effort`, `tools`, and `color` as an agent file does, `Role` in the library carries them, and `cmod roles` names a value of the wrong type with its file.
 - A page of an artifact keeps what a person enters in it. `artifactPage(html, theme, stored)` gives the page a working `localStorage`, up to 200,000 characters, that starts with `stored` and sends `{ type: 'artifact.stored', items }` to the app at each change, and an app sends `{ type: 'artifact.theme', theme }` to give a loaded page new colors. `cmod artifacts publish` prints how to store when a page takes input and never uses `localStorage`, and publishes it all the same.
 - `mods.list` and `mods.onChange` read every mod and plugin on the computer and hear when one changes. `cmod list --json` prints the same rows, which now say whether each mod is on, linked, or removed, its hotkeys and web apps, and why it does not build, waits for `cmod update cmod`, or did not uninstall.
@@ -19,6 +20,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Changed
 
+- A session that stops at a question asks the session that started it, with the question, its choices, and the command that answers it.
+- cmod writes nothing on your Board by itself. A question no longer goes to the channel `questions` after a minute, and a message no session has had for an hour is one failure in cmod's Log, where cmod filed a task for it.
 - When two roles of an agent set a list, a map, or a field no mod declares, the agent now gets both values, where the later one replaced the earlier. A role also adds to what the `default` role sets, so a mod that reads such a setting can get a list.
 - A schedule that runs a command now posts as `schedule`, not as whoever made it, so what a command prints is no longer shown as your own words.
 - A command a schedule runs with no session acts as the app `schedule`, so a `cmod board` command in it no longer acts as you.

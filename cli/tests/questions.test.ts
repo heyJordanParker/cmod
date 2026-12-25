@@ -1,11 +1,9 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFile, rm, utimes } from 'node:fs/promises'
+import { readFile, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Document, RevisionsMissing } from '@cmodjs/core/src/store.js'
 import { ifMissing } from '../src/files.js'
-import { fakeHarness, fakeOnly, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
-import { closeClients, connected, transcript } from './serving.js'
-import { deviceHome } from './interfaces-kit.js'
+import { cmodWith, fakeOnly, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
+import { closeClients, connected } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 
@@ -14,6 +12,8 @@ afterAll(closeClients)
 const asked = { text: 'Allow external CLAUDE.md file imports?', choices: [{ label: 'Yes, allow', keys: '1\r' }, { label: 'No, disable', keys: '2\r' }], decline: '\u001b' }
 
 const labels = asked.choices.map(({ label }) => label)
+
+const stoppedAt = (session: string) => `It is stopped at a question, and goes on once that is answered:\n\n${asked.text}\n1. Yes, allow\n2. No, disable\n\nAnswer with cmod sessions answer ${session} <number>, or with your own words, which decline it.`
 
 const answered = (result: unknown) => `${JSON.stringify({ jsonrpc: '2.0', id: 1, result })}\n`
 
@@ -29,26 +29,18 @@ async function typedIn(home: string) {
 
 const exitingAfterSigterm = ['sh', '-c', "trap 'sleep 1; kill $!; exit' TERM; sleep 60 & echo listens; wait"]
 
-async function served(command = ['sleep', '60'], adapters: typeof fakeOnly = fakeOnly) {
+async function served(command = ['sleep', '60']) {
   const running = spawned(command)
   const home = await temporaryHome()
   await writeFiles(home, terminalOf(running.pid))
-  let serving = startCmodWith(home, adapters, 'serve')
+  const serving = startCmodWith(home, fakeOnly, 'serve')
   await serving.waitForOutput('unix:')
-  const restart = async (meanwhile: () => Promise<unknown>) => {
-    serving.child.kill()
-    await serving.child.exited
-    await meanwhile()
-    serving = startCmodWith(home, adapters, 'serve')
-    await serving.waitForOutput('unix:')
-    return serveChanges(home)
-  }
   const stop = () => {
     running.kill()
     serving.child.kill()
   }
   const typed = () => typedIn(home)
-  return { home, cwd: join(home, 'work'), running, pid: running.pid, typed, stop, restart, ...serveChanges(home) }
+  return { home, cwd: join(home, 'work'), running, pid: running.pid, typed, stop, ...serveChanges(home) }
 }
 
 async function waitingSession() {
@@ -142,7 +134,7 @@ test.concurrent('a session that asks before its first turn waits at its question
   stop()
 
   expect(session).toMatchObject({ process: { status: 'waiting' }, waitingFor: { dialog: 'a question at its start', question: asked.text, choices: labels } })
-  expect(mail).toEqual([expect.stringContaining(`It asks the person: ${asked.text}`)])
+  expect(mail).toEqual([`Task ${child} (Check) [waiting]:\n${stoppedAt(child)}`])
   expect(keys).toEqual([['t9', ['1', 'enter']]])
 })
 
@@ -161,160 +153,70 @@ test.concurrent('a session that asks before its first turn, answered in words, h
   expect(mail).toEqual(['Not from that folder.'])
 })
 
-type Posted = { readonly id: string; readonly text: string; readonly author: { readonly name: string }; readonly task?: { readonly state: string; readonly result?: string } }
+test.concurrent('cmod sessions answer with a number presses that choice once, and prints the question it answered', async () => {
+  const { home, typed, stop } = await waitingSession()
 
-type Thread = { readonly message: Posted; readonly replies: readonly Posted[] }
-
-async function onBoard<Value>({ listen, request }: ReturnType<typeof serveChanges>, method: string, params: unknown, isThere: (value: Value) => boolean): Promise<Value> {
-  const changed = await listen('cmod/Board')
-  for (;;) {
-    const value = (await request(method, params)) as Value
-    if (isThere(value)) return value
-    await changed()
-  }
-}
-
-const questionThreads = async (board: ReturnType<typeof serveChanges>) => (await onBoard<{ readonly threads: readonly { readonly message: Posted }[] }>(board, 'cmod/Board.threads', [null, { channel: 'questions' }], ({ threads }) => threads.length > 0)).threads.map(({ message }) => message)
-
-const threadThat = (board: ReturnType<typeof serveChanges>, id: string, isThere: (thread: Thread) => boolean) => onBoard(board, 'cmod/Board.thread', [null, id], isThere)
-
-const isCompleted = ({ message }: Thread) => message.task?.state === 'completed'
-
-async function waited(home: string, native: string, seconds: number, fields: Readonly<Record<string, unknown>>) {
-  await fakeSession(home, native, { status: 'waiting', waitingFor: 'permission prompt', ...fields })
-  const since = new Date(Date.now() - seconds * 1000)
-  await utimes(join(home, `.local/share/cmod/harness-fake/${native}.json`), since, since)
-}
-
-async function askedQuestion(adapters: typeof fakeOnly = fakeOnly) {
-  const serving = await served(['sleep', '60'], adapters)
-  const { home, cwd, pid, request } = serving
-  const { task } = (await request('cmod/Board.tasksCreate', [null, 'cmod', 'Build the invoices'])) as { readonly task: Posted }
-  await request('cmod/Board.tasksClaim', ['worker', task.id])
-  const fields = { pid, cwd, title: 'Dent', startedAt: '2026-12-24T10:00:00.000Z' }
-  const board = await serving.restart(async () => {
-    await waited(home, 'young', 30, { pid, cwd, title: 'Young', startedAt: '2026-12-24T09:00:00.000Z' })
-    await waited(home, 'worker', 120, fields)
-  })
-  const threads = await questionThreads(board)
-  const [thread] = threads as [Posted]
-  return { ...serving, board, fields, claimed: task.id, threads, thread }
-}
-
-test.concurrent('a question a session has stood at for a minute is asked once on the Board, and a reply with a choice answers it after cmod serve restarted', async () => {
-  const { restart, typed, stop, claimed, threads, thread } = await askedQuestion()
-
-  const board = await restart(async () => undefined)
-  await board.request('cmod/Board.reply', [null, thread.id, '2'])
-  const closed = await threadThat(board, thread.id, isCompleted)
-  const all = await questionThreads(board)
-  const [keys, mail] = [await typed(), await mailOf(board.request, 'worker')]
-  stop()
-
-  expect(threads).toHaveLength(1)
-  expect(thread.text).toBe(`Claude Code asks before Dent can go on  #question @[person]\n\nDent's work on @${claimed} stands still until you answer.\n\n\`\`\`\`\n${asked.text}\n\`\`\`\`\n\n**Replies**\n1. **"Yes, allow"**\n2. **"No, disable"**`)
-  expect(keys).toEqual([['t9', ['2', 'enter']]])
-  expect(mail).toEqual([])
-  expect(closed.replies).toHaveLength(1)
-  expect(all).toHaveLength(1)
-})
-
-test.concurrent('a reply to the Board question in other words declines it, and the session gets the words once', async () => {
-  const { board, typed, stop, thread } = await askedQuestion()
-
-  await board.request('cmod/Board.reply', [null, thread.id, 'Not from that folder.'])
-  await threadThat(board, thread.id, isCompleted)
-  const [keys, mail] = [await typed(), await mailOf(board.request, 'worker')]
-  stop()
-
-  expect(keys).toEqual([['t9', ['esc']]])
-  expect(mail).toEqual(['Not from that folder.'])
-})
-
-test.concurrent('a reply to a question the screen no longer shows presses no key, and the thread closes once the session goes on', async () => {
-  const { home, restart, board, typed, stop, thread, fields } = await askedQuestion()
-
-  await writeFiles(home, { 'hc-screen': answered({ text: JSON.stringify({ ...asked, text: 'Delete every file?' }) }) })
-  await board.request('cmod/Board.reply', [null, thread.id, '1'])
-  const refused = await threadThat(board, thread.id, ({ replies }) => replies.length > 1)
-  const later = await restart(() => fakeSession(home, 'worker', { status: 'ready', ...fields }))
-  const closed = await threadThat(later, thread.id, isCompleted)
+  const answered = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'answer', 'worker', '1')
   const keys = await typed()
   stop()
 
-  expect(refused.replies.at(-1)?.text).toBe('This question no longer stands in the session.')
+  expect(answered).toEqual({ exitCode: 0, stdout: `Answered session worker:\n${asked.text}\nChose 1. Yes, allow\n`, stderr: '' })
+  expect(keys).toEqual([['t9', ['1', 'enter']]])
+})
+
+test.concurrent('cmod sessions answer with words declines the question, and the session gets the words once, from the agent that wrote them', async () => {
+  const { home, request, typed, stop } = await waitingSession()
+  await fakeSession(home, 'lead', { status: 'ready', title: 'Lead' })
+
+  const answered = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'lead' }, 'sessions', 'answer', 'worker', 'Not from that folder.')
+  const [keys, mail] = [await typed(), (await request('cmod/Sessions.read', ['worker', 'mail'])) as readonly { readonly text: string; readonly from?: string }[]]
+  stop()
+
+  expect(answered).toEqual({ exitCode: 0, stdout: `Answered session worker:\n${asked.text}\nDeclined it with: Not from that folder.\n`, stderr: '' })
+  expect(keys).toEqual([['t9', ['esc']]])
+  expect(mail.map(({ text, from }) => [from, text])).toEqual([['lead', 'Not from that folder.']])
+})
+
+test.concurrent('cmod sessions answer presses no key for a session whose screen shows no question', async () => {
+  const { home, cwd, pid, listen, typed, stop } = await served()
+  const listed = await listen('cmod/Sessions', { session: 'worker', part: 'running' })
+  await fakeSession(home, 'worker', { status: 'running', pid, cwd })
+  await listed()
+
+  const answered = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'answer', 'worker', '1')
+  const keys = await typed()
+  stop()
+
+  expect([answered.exitCode, answered.stderr]).toEqual([1, 'cmod sessions: Session worker shows no question, so cmod pressed no key.\n'])
   expect(keys).toEqual([])
-  expect(closed.message.task?.result).toBe('Answered in the session.')
 })
 
-test.concurrent('deleting a session that ended at its question closes the question on the Board', async () => {
-  const { home, cwd, board, stop, thread } = await askedQuestion(fakeHarness)
-  await writeFiles(home, { [`.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: transcript('worker', cwd) })
-  const gone = await board.listen('cmod/Sessions', { session: 'worker', part: 'running' })
+test.concurrent('cmod sessions answer presses no key for a number the question does not show', async () => {
+  const { home, typed, stop } = await waitingSession()
 
-  await rm(join(home, '.local/share/cmod/harness-fake/worker.json'))
-  await gone()
-  await board.request('cmod/Sessions.delete', ['worker'])
-  const closed = await threadThat(board, thread.id, isCompleted)
+  const answered = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'answer', 'worker', '3')
+  const keys = await typed()
   stop()
 
-  expect(closed.message.task?.result).toBe('The session ended with no answer.')
+  expect([answered.exitCode, answered.stderr]).toEqual([1, 'cmod sessions: The question of session worker has the choices 1 to 2, so cmod pressed no key.\n'])
+  expect(keys).toEqual([])
 })
 
-async function replicate(from: ReturnType<typeof serveChanges>, to: ReturnType<typeof serveChanges>) {
-  const changes = (await from.request('cmod/Database.changes', ['board', { since: 0 }])) as readonly { readonly document: Document }[]
-  const missing = (await to.request('cmod/Database.revsDiff', ['board', changes.map(({ document }) => ({ id: document.id, revisions: [document.revision] }))])) as readonly RevisionsMissing[]
-  const documents = await from.request('cmod/Database.bulkGet', ['board', missing.flatMap(({ id, missing: revisions }) => revisions.map((revision) => ({ id, revision })))])
-  await to.request('cmod/Database.bulkDocs', ['board', documents])
-}
-
-async function askedOnAnotherComputer() {
+test.concurrent('a question a session has stood at for two minutes puts no thread on the Board', async () => {
   const running = spawned(['sleep', '60'])
-  const studio = await deviceHome('studio', '33333333-3333-3333-3333-333333333333', () => terminalOf(running.pid), fakeOnly)
-  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
-  let serving = studio.serving
-  const restart = async (meanwhile: () => Promise<unknown>) => {
-    serving.child.kill()
-    await serving.child.exited
-    await meanwhile()
-    serving = startCmodWith(studio.home, fakeOnly, 'serve')
-    await serving.waitForOutput('unix:')
-    return serveChanges(studio.home)
-  }
-  const asking = await restart(() => waited(studio.home, 'worker', 120, { pid: running.pid, cwd: join(studio.home, 'work'), title: 'Dent' }))
-  const [thread] = (await questionThreads(asking)) as [Posted]
-  const elsewhere = serveChanges(mac.home)
-  await replicate(asking, elsewhere)
-  await elsewhere.request('cmod/Board.reply', [null, thread.id, '2'])
-  const stop = () => {
-    running.kill()
-    serving.child.kill()
-    mac.serving.child.kill()
-  }
-  return { home: studio.home, asking, elsewhere, thread, restart, stop, printed: () => serving.waitForOutput('asked no question on the Board') }
-}
+  const home = await temporaryHome()
+  await writeFiles(home, terminalOf(running.pid))
+  await fakeSession(home, 'worker', { status: 'waiting', waitingFor: 'permission prompt', pid: running.pid, cwd: join(home, 'work') })
+  const since = new Date(Date.now() - 120_000)
+  await utimes(join(home, '.local/share/cmod/harness-fake/worker.json'), since, since)
+  const serving = startCmodWith(home, fakeOnly, 'serve')
+  await serving.waitForOutput('unix:')
+  const { request } = serveChanges(home)
 
-test.concurrent('a reply typed on another computer presses its choice once on the computer that asked', async () => {
-  const { home, asking, elsewhere, thread, stop } = await askedOnAnotherComputer()
+  await request('cmod/Sessions.answer', ['worker', { question: asked.text, choice: 0 }])
+  const { threads } = (await request('cmod/Board.threads', [null, {}])) as { readonly threads: readonly unknown[] }
+  running.kill()
+  serving.child.kill()
 
-  await replicate(elsewhere, asking)
-  await threadThat(asking, thread.id, isCompleted)
-  const keys = await typedIn(home)
-  stop()
-
-  expect(keys).toEqual([['t9', ['2', 'enter']]])
-})
-
-test.concurrent('a reply cmod serve could not act on is acted on after its restart', async () => {
-  const { home, asking, elsewhere, thread, restart, stop, printed } = await askedOnAnotherComputer()
-
-  await writeFiles(home, { 'hc-screen': `${JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'the terminal is busy' } })}\n` })
-  await replicate(elsewhere, asking)
-  await printed()
-  const later = await restart(() => writeFiles(home, { 'hc-screen': answered({ text: JSON.stringify(asked) }) }))
-  await threadThat(later, thread.id, isCompleted)
-  const keys = await typedIn(home)
-  stop()
-
-  expect(keys).toEqual([['t9', ['2', 'enter']]])
+  expect(threads).toEqual([])
 })
