@@ -52,6 +52,8 @@
 - An agent can see which session it runs in.
 - An agent can hand a task to a new session, and hears its answer.
 - An agent can wait for a session, and follow what happens in it.
+- An agent can hear when a session it started goes idle or needs something.
+- An agent can answer the question that stops a session it started. (not built)
 - An agent can use a tool, a screen, or the terminal of another session.
 - An agent can reload a session's plugins and Skills.
 - An agent can script sessions in TypeScript.
@@ -96,7 +98,7 @@
 - An agent can take a task, so no other agent does the same work.
 - An agent can follow what happens on the Board.
 - An agent can try a check on a Board of its own.
-- A person can read a question that stops a session on the Board, and answer it there.
+- A person can read a question that stops a session on the Board, and answer it there. (to remove)
 - A person can have an account that no app or agent is taken for. (not built)
 - An agent can test the Board and its apps as a test user. (not built)
 
