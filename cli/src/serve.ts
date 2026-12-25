@@ -65,7 +65,7 @@ import { crashWindowMs, created, maxCrashStarts } from '@cmodjs/core/src/session
 import { sessionRecords, sessionsDatabase, type Launch, type ProgramExit, type SessionRecord, type SessionRecords } from './session-records.js'
 import { resolve as resolveAgent, type Registered } from '@cmodjs/core/src/runtime/agents.js'
 
-export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
+export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; modsChanged(): Promise<void>; closeBoard(): Promise<void> }
 
 export type Adapter = { readonly program: string; readonly argv: readonly string[] }
 
@@ -1639,6 +1639,7 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       cmodCopy = undefined
       checkPlugins()
     },
+    modsChanged: () => mods.changed('mods'),
     onRunning: (listener) => {
       runningListeners.add(listener)
       return () => void runningListeners.delete(listener)

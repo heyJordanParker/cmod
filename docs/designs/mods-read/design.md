@@ -109,7 +109,7 @@ cmod plugin, in each session
 
 **What a change costs.** The list has two parts, and only the slow one asks the harness.
 
-- **cmod's part**, the files of one mod: a save in a linked checkout, a build failure, a web app's address. Its writer already tells `cmod/Store` `Change`. `cmod/Mods` reads that one row again, in milliseconds, and asks the harness nothing.
+- **cmod's part**, the files of one mod: a save in a linked checkout, a build failure, a web app's address. Its writer tells `cmod serve`: a `Change` of `cmod/Store`, or of `cmod/Programs` from `cmod program`. `cmod/Mods` reads that one row again, in milliseconds, and asks the harness nothing.
 - **The harness's part**, which plugins it has, which are on, and why one is off. `cmod/Mods` asks for it when a plugin or a checkout's `plugin.json` changed, and not at the next read. The adapter tells `changed('plugins')` for a change made in Claude Code itself.
 
 **A read never waits for a change.** It gets the list that stands, and `Change` is told once the new one does, as VS Code's `extensions.all` and `onDidChange` do. A `cmod` command that changes a plugin ends only once the new list stands, so a read after it sees its change. Only a read right after `cmod serve` started waits, for its first list.
