@@ -27,11 +27,18 @@ export const isTag = (message: Message): boolean => !message.deleted && message.
 
 export const asks = (message: Message): boolean => isTag(message) && askLabelOf(message) !== null
 
-export type Question = { readonly post: string; readonly label: AskLabel; readonly since: string; readonly by: string }
+export type Question = { readonly post: string; readonly label: AskLabel; readonly since: string; readonly by: string; readonly isBlock?: true }
+
+export type Answering = { readonly answers?: readonly string[]; readonly mayAnswer?: readonly string[] }
 
 export const postsIn = (log: Log, root: Message): Message[] => [root, ...(log.threads.get(root.id) ?? []).flatMap((id) => log.messages.get(id) ?? [])]
 
-const isAnsweredSince = (posts: readonly Message[], post: Message, since: string) => posts.some((each, index) => (each.by.actor === person && each !== posts[0] && (each.createdAt > since || (each.createdAt === since && index > posts.indexOf(post)))) || each.answers?.some((answer) => answer.by.actor === person && answer.createdAt >= since) === true)
+export const isSettled = (log: Log, posts: readonly Message[], question: { readonly post: string; readonly by: string; readonly since: string }) =>
+  log.settled.get(question.post)?.some(({ at, isPending }) => at >= question.since && (isPending !== true || posts.some((each) => each.id !== question.post && each.by.actor === question.by && each.createdAt >= at))) === true
+
+const isAnsweredSince = (log: Log, posts: readonly Message[], post: Message, since: string) =>
+  posts.some((each, index) => (each.by.actor === person && each !== posts[0] && each.saysAnswers !== true && (each.createdAt > since || (each.createdAt === since && index > posts.indexOf(post)))) || each.answers?.some((answer) => answer.by.actor === person && answer.saysAnswers !== true && answer.createdAt >= since) === true) ||
+  isSettled(log, posts, { post: post.id, by: post.by.actor, since })
 
 export const linksIn = (text: string) => references(text).flatMap(({ kind, id }) => (kind === 'thread' ? [id] : []))
 
@@ -63,7 +70,7 @@ const isOver = (root: Message) => root.deleted || root.task?.state === 'complete
 export function taggedQuestionsOf(log: Log, root: Message): Question[] {
   if (isOver(root)) return []
   const posts = postsIn(log, root)
-  return posts.flatMap((post) => (post.asked !== undefined && asks(post) && !isAnsweredSince(posts, post, post.asked) ? [{ post: post.id, label: askLabelOf(post) as AskLabel, since: post.asked, by: post.by.actor }] : []))
+  return posts.flatMap((post) => (post.asked !== undefined && asks(post) && !isAnsweredSince(log, posts, post, post.asked) ? [{ post: post.id, label: askLabelOf(post) as AskLabel, since: post.asked, by: post.by.actor }] : []))
 }
 
 export function questionsOf(log: Log, root: Message): Question[] {
@@ -78,5 +85,20 @@ export function questionsOf(log: Log, root: Message): Question[] {
   const since = blocker?.since ?? note?.createdAt ?? root.createdAt
   const by = blocker?.by ?? note?.by.actor ?? root.by.actor
   const post = note ?? askedIn(posts, by, since, task?.blocked?.reason ?? '')
-  return [...tagged.filter((each) => each.post !== post.id), { post: post.id, label: askLabelOf(post) ?? 'question', since, by }]
+  return [...tagged.filter((each) => each.post !== post.id), { post: post.id, label: askLabelOf(post) ?? 'question', since, by, isBlock: true }]
+}
+
+export function questionAt(log: Log, id: string): Question | undefined {
+  const message = log.messages.get(id)
+  const root = message === undefined ? undefined : log.messages.get(message.re ?? message.id)
+  return root === undefined ? undefined : questionsOf(log, root).find((each) => each.post === id)
+}
+
+export function answeringOf(log: Log, root: Message | undefined, replyTo: string | null, named: readonly string[] | undefined): Answering {
+  if (named !== undefined) return { answers: named.filter((id) => questionAt(log, id) !== undefined) }
+  if (root === undefined) return {}
+  const open = questionsOf(log, root).map((each) => each.post)
+  if (open.length <= 1) return { answers: open }
+  for (let id = replyTo; id !== null; id = log.messages.get(id)?.replyTo ?? null) if (open.includes(id)) return { answers: [id] }
+  return { answers: [], mayAnswer: open }
 }

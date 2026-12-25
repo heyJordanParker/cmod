@@ -72,7 +72,7 @@ export function personItemOf(log: Log, root: Message, acts: PersonActs): PersonI
     questions,
     isUnread: question !== undefined || unread !== undefined || isPutBack,
     // The person replied or reacted after what last reached them, and has not put the item back since.
-    isAnswered: answeredAt > lastReachedAt && !(latest(acts.unreadAt) > answeredAt),
+    isAnswered: question === undefined && answeredAt > lastReachedAt && !(latest(acts.unreadAt) > answeredAt),
     isReached: first !== undefined || shown !== undefined,
     reached: posts.filter((each) => asking.some((asked) => asked.post === each.id) || reaches.some((reach) => reach.post === each && reach.at > settledAt)).map((each) => each.id),
     clearedAt: isCleared ? settledAt : null,

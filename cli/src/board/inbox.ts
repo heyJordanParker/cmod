@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import type { BoardInboxItem, BoardInboxPage } from '@cmodjs/core/src/mod.js'
 import { listLineFiles, readLines } from './files.js'
-import { isTag } from './asks.js'
+import { isTag, questionsOf } from './asks.js'
 import { isAnswer } from './blockers.js'
 import { personItemOf, type PersonItem } from './person.js'
 import { deviceOfKey, numberOfKey, type Stream, type Streamed } from './stream.js'
@@ -485,7 +485,8 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
         })
       const mentioned = new Set([...mentionsOf(payload.text)].flatMap((named) => (named.startsWith(person) ? [canon(named)] : handled(named))).filter(isActor))
       const thread = [root, ...threadOf(log, root).replies]
-      const answered = new Set([...(payload.schedule === undefined ? thread.filter((asked) => isAnswer(log, asked, { id: payload.id, root: root.id, actor: payload.by.actor, replyTo: payload.replyTo }, canon, handled)).map((asked) => canon(asked.by.actor)) : []), ...(log.messages.get(payload.id)?.answered ?? []).map(canon)])
+      const waiting = new Set(writer === person ? questionsOf(log, root).map((question) => question.post) : [])
+      const answered = new Set([...(payload.schedule === undefined ? thread.filter((asked) => !waiting.has(asked.id) && isAnswer(log, asked, { id: payload.id, root: root.id, actor: payload.by.actor, replyTo: payload.replyTo }, canon, handled)).map((asked) => canon(asked.by.actor)) : []), ...(log.messages.get(payload.id)?.answered ?? []).map(canon)])
       for (const actor of new Set([...readers.keys(), ...mentioned, ...answered])) {
         if (actor === writer && (payload.schedule === undefined || !mentioned.has(actor))) continue
         const reader = readerOf(actor)
@@ -602,7 +603,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
     },
 
     noticed(log: Log, entries: readonly BoardEntry[]): void {
-      const threads = entries.some(isChannelEntry) ? [...log.messages.values()].flatMap((message) => (message.re === null ? [message.id] : [])) : entries.flatMap((entry) => (isThreadEntry(entry) ? (rootOf(log, entry.payload.id)?.id ?? entry.payload.id) : []))
+      const threads = entries.some(isChannelEntry) ? [...log.messages.values()].flatMap((message) => (message.re === null ? [message.id] : [])) : entries.flatMap((entry) => (isThreadEntry(entry) ? [entry.payload.id, ...('answers' in entry.payload ? (entry.payload.answers ?? []) : [])].map((id) => rootOf(log, id)?.id ?? id) : []))
       for (const thread of new Set(threads)) refresh(thread, true)
     },
 

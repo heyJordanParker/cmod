@@ -4310,7 +4310,7 @@ test('an edit that adds a question label opens the question from the edit, and t
   expect(await askedOf(board)).toEqual([[root.id, null]])
 })
 
-test('an answered question never opens again, and one answer of the person closes the questions of two agents and wakes both', async () => {
+test('an answered question never opens again, and one answer of the person that names none wakes two askers, whose questions end as each posts again', async () => {
   const { board, clock, wakes } = await boardOn()
   const root = await board.post(worker, 'dev', '@[person] ship it today? #question')
   await clock.advance(1_000)
@@ -4320,12 +4320,241 @@ test('an answered question never opens again, and one answer of the person close
   wakes.length = 0
 
   await board.reply(null, root.id, 'yes, under @cmodjs')
+  const heard = wakes.map((wake) => wake.session).sort()
   await clock.advance(1_000)
+  await board.reply(worker, root.id, 'shipping')
+  await board.reply(lead, root.id, 'under @cmodjs, then')
   await board.edit(worker, root.id, '@[person] ship it now? #question')
 
   expect(waiting).toMatchObject({ questions: 1, items: [{ post: { id: root.id }, question: { label: 'question', since: root.createdAt } }] })
-  expect(wakes.map((wake) => wake.session).sort()).toEqual([worker, lead])
+  expect(heard).toEqual([worker, lead])
   expect((await board.inboxItems(null, {})).items).toMatchObject([{ why: 'tag', question: null, isUnread: true }])
+})
+
+const designer = '22222222-3333-4444-8555-666666666666'
+const outsider = '33333333-4444-4555-8666-777777777777'
+
+const threeAsked = async (running: Partial<BoardSessions> = { runs: async () => true }) => {
+  const opened = await boardOn({ sessions: running })
+  const { board, clock, wakes } = opened
+  const root = await board.post(null, 'dev', 'the three designs')
+  const asked: BoardMessage[] = []
+  for (const [agent, what] of [[worker, 'the checkout'], [lead, 'the refund'], [designer, 'the invoice']] as const) {
+    await clock.advance(1_000)
+    asked.push(await board.reply(agent, root.id, `@[person] ${what}? #proposal`))
+  }
+  await clock.advance(1_000)
+  wakes.length = 0
+  return { ...opened, root, checkout: asked[0]!.id, refund: asked[1]!.id, invoice: asked[2]!.id }
+}
+
+const askedNow = async (board: Board) => {
+  const [item] = (await board.inboxItems(null, {})).items
+  return item?.['question'] == null ? null : (item['post'] as BoardMessage).id
+}
+
+const wokenBy = (wakes: readonly Wake[]) => wakes.map((wake) => wake.session).sort()
+
+test('a person who answers one of three questions under it is asked the second, then the third, and only the asker of each is woken', async () => {
+  const { board, clock, wakes, root, checkout, refund, invoice } = await threeAsked()
+
+  await board.reply(null, checkout, 'Approved.')
+  const first = [await askedNow(board), wokenBy(wakes), (await board.inboxItems(null, {})).items[0]?.['isAnswered']]
+  await clock.advance(1_000)
+  wakes.length = 0
+  await board.reply(null, refund, 'Approved.')
+  const second = [await askedNow(board), wokenBy(wakes)]
+  await clock.advance(1_000)
+  await board.inboxDone(null, root.id)
+
+  expect(first).toEqual([refund, [worker], false])
+  expect(second).toEqual([invoice, [lead]])
+  expect(await board.inboxItems(null, { unread: true })).toMatchObject({ questions: 0, items: [] })
+  expect((await board.inboxItems(null, { cleared: true })).items.map((item) => item['thread'])).toEqual([root.id])
+})
+
+test('a reply under a later post that stands under a question ends that question', async () => {
+  const { board, clock, checkout, refund } = await threeAsked()
+  const detail = await board.reply(worker, checkout, 'the price of it is on page 2')
+  await clock.advance(1_000)
+
+  await board.reply(null, detail.id, 'fine, approved')
+
+  expect(await askedNow(board)).toBe(refund)
+})
+
+test('a main reply that names a question ends that one and wakes its asker, whomever it tags, and no other asker', async () => {
+  const { board, clock, wakes, root, checkout, refund, invoice } = await threeAsked()
+
+  const sent = await board.reply(null, root.id, { text: `yes. @${outsider} note it`, answers: [refund] })
+  const heard = wokenBy(wakes)
+  const first = await askedNow(board)
+  await clock.advance(1_000)
+  await board.reply(null, checkout, 'yes')
+
+  expect(heard).toEqual([outsider, lead].sort())
+  expect(eventOf(wakes.find((wake) => wake.session === lead)).payload['answers']).toEqual([refund])
+  expect(sent.id).toBeDefined()
+  expect(first).toBe(checkout)
+  expect(await askedNow(board)).toBe(invoice)
+})
+
+test('a message with an empty list of answers ends no question, and one that names a question of another thread is refused', async () => {
+  const { board, clock } = await boardOn()
+  const root = await board.post(null, 'dev', 'the checkout')
+  const other = await board.post(null, 'dev', 'the refund')
+  await clock.advance(1_000)
+  const asked = await board.reply(worker, root.id, '@[person] ship it? #question')
+  await clock.advance(1_000)
+
+  await board.reply(null, root.id, { text: 'one note first', answers: [] })
+  const open = await askedNow(board)
+
+  await expect(board.reply(null, other.id, { text: 'yes', answers: [asked.id] })).rejects.toMatchObject({ data: { code: 'invalid_request' } })
+  await expect(board.reply(null, root.id, { text: 'yes', answers: 'all' })).rejects.toMatchObject({ data: { code: 'invalid_request' } })
+  await expect(board.reply(null, root.id, { text: 'yes', answers: ['th_abcdefghijkl-gur'] })).rejects.toMatchObject({ data: { code: 'message_not_found' } })
+  expect(open).toBe(asked.id)
+})
+
+test('a new post of a channel ends the questions it names in that channel, and one for another channel is refused', async () => {
+  const { board, clock, wakes, root, checkout, refund } = await threeAsked()
+
+  await expect(board.post(null, 'ideas', { text: 'yes', answers: [checkout] })).rejects.toMatchObject({ data: { code: 'invalid_request' } })
+  await clock.advance(1_000)
+  await board.post(null, 'dev', { text: 'yes to the checkout', answers: [checkout] })
+
+  expect(wokenBy(wakes)).toEqual([worker])
+  expect((await board.inboxItems(null, {})).items).toMatchObject([{ thread: root.id, post: { id: refund } }])
+})
+
+test.each([
+  ['', [worker, lead, designer]],
+  [` @${outsider} note it`, [worker, lead, designer, outsider]],
+])('a main reply that names none of three open questions wakes every asker, and each question ends once its asker posts again (%#)', async (tag, woken) => {
+  const { board, clock, wakes, root, checkout, refund, invoice } = await threeAsked()
+
+  await board.reply(null, root.id, `Approved.${tag}`)
+  const heard = wokenBy(wakes)
+  const asking = [await askedNow(board)]
+  for (const agent of [worker, lead, designer]) {
+    await clock.advance(1_000)
+    await board.reply(agent, root.id, 'thanks, on it')
+    asking.push(await askedNow(board))
+  }
+
+  expect(heard).toEqual([...woken].sort())
+  expect(asking).toEqual([checkout, refund, invoice, null])
+})
+
+test('a main reply that tags another agent ends the one open question and wakes its asker', async () => {
+  const { board, clock, wakes } = await boardOn({ sessions: { runs: async () => true } })
+  const root = await board.post(null, 'dev', 'the checkout')
+  await clock.advance(1_000)
+  const asked = await board.reply(worker, root.id, '@[person] ship it? #question')
+  await clock.advance(1_000)
+  wakes.length = 0
+
+  await board.reply(null, root.id, `yes @${outsider}`)
+
+  expect(wokenBy(wakes)).toEqual([worker, outsider].sort())
+  expect(eventOf(wakes.find((wake) => wake.session === worker)).payload['answers']).toEqual([asked.id])
+  expect(await askedNow(board)).toBe(null)
+})
+
+test("an answer on an artifact ends the question of the post the artifact stands in, and leaves the other asker's", async () => {
+  const { board, clock, wakes, checkout, refund, root } = await threeAsked()
+  const { id } = (await board.artifactPublish(lead, optionsFile(stateChart))) as { id: string }
+  const placed = await board.reply(lead, refund, `![options](artifact:${id})`)
+  await clock.advance(1_000)
+  wakes.length = 0
+
+  await board.artifactAnswer(null, id, { id: 'picked', version: 1, text: '- Picked: The machine', items: {}, on: { post: placed.id } })
+  const first = await askedNow(board)
+  const heard = wokenBy(wakes)
+  await board.reply(null, checkout, 'yes')
+
+  expect([first, heard]).toEqual([checkout, [lead]])
+  expect((await board.thread(null, root.id)).replies).toHaveLength(5)
+  expect(await askedNow(board)).not.toBe(refund)
+})
+
+test('a task stays waiting while one of its questions is open, and its assignee is woken once the last one ends', async () => {
+  const { board, clock, wakes } = await boardOn({ sessions: { runs: async () => false } })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'ship the release', for: worker })
+  const scope = await board.reply(worker, task.id, '@[person] which scope? #question')
+  await clock.advance(1_000)
+  const version = await board.reply(lead, task.id, '@[person] which version? #question')
+  await clock.advance(1_000)
+  wakes.length = 0
+
+  await board.reply(null, scope.id, 'cmodjs')
+  const held = (await board.thread(null, task.id)).message.task
+  await clock.advance(1_000)
+  await board.reply(null, version.id, '2.0')
+
+  expect(held).toMatchObject({ state: 'waiting', blockedBy: [{ kind: 'person' }] })
+  expect((await board.thread(null, task.id)).message.task).toMatchObject({ state: 'ready', blockedBy: [] })
+  expect(wakes.filter((wake) => wake.session === worker).map((wake) => eventOf(wake).type)).toContain('task.ready')
+})
+
+test('a task whose askers heard a main reply stays waiting until each posts again, and then its assignee is woken', async () => {
+  const { board, clock, wakes } = await boardOn({ sessions: { runs: async () => false } })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'ship the release', for: worker })
+  await board.tasksBlockedBy(worker, task.id, { by: 'person' })
+  await clock.advance(1_000)
+  await board.reply(lead, task.id, '@[person] which version? #question')
+  await clock.advance(1_000)
+  await board.reply(null, task.id, 'go on')
+  const held = (await board.thread(null, task.id)).message.task
+  await clock.advance(1_000)
+  await board.reply(worker, task.id, 'on it')
+  const half = (await board.thread(null, task.id)).message.task
+  await clock.advance(1_000)
+  wakes.length = 0
+  await board.reply(lead, task.id, 'got it')
+
+  expect([held, half]).toMatchObject([{ state: 'waiting' }, { state: 'waiting' }])
+  expect((await board.thread(null, task.id)).message.task).toMatchObject({ state: 'ready', blockedBy: [] })
+  expect(wakes.filter((wake) => wake.session === worker).map((wake) => eventOf(wake).type)).toContain('task.ready')
+})
+
+test('a task held for the person stays held after an answer under another question, and goes on after one under its own', async () => {
+  const { board, clock } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'ship the release', for: worker })
+  await board.tasksBlock(lead, task.id, 'which npm scope to publish under', { kind: 'jordan' })
+  await clock.advance(1_000)
+  const version = await board.reply(worker, task.id, '@[person] which version? #question')
+  const block = (await board.thread(null, task.id)).replies[0]!
+  await clock.advance(1_000)
+
+  await board.reply(null, version.id, '2.0')
+  const held = (await board.thread(null, task.id)).message.task
+  await clock.advance(1_000)
+  await board.reply(null, block.id, 'cmodjs')
+
+  expect(held).toMatchObject({ state: 'blocked' })
+  expect((await board.thread(null, task.id)).message.task).not.toMatchObject({ state: 'blocked' })
+})
+
+test('a log the released cmod wrote reads as it did: a later post of the person ends every question before it', async () => {
+  const first = await boardOn()
+  const root = await first.board.post(null, 'dev', 'the three designs')
+  await first.clock.advance(1_000)
+  const asked = await first.board.reply(worker, root.id, '@[person] the checkout? #proposal')
+  await first.board.reply(lead, root.id, '@[person] the refund? #proposal')
+  await first.clock.advance(1_000)
+  await first.board.reply(null, asked.id, 'Approved.')
+  const released = linesOf(first.database).replace(/,"answers":\[[^\]]*\]/g, '').replace(/,"mayAnswer":\[[^\]]*\]/g, '')
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-released-'))
+  folders.push(store)
+  await mkdir(join(store, 'board', 'dev'), { recursive: true })
+  await writeFile(join(store, 'board', 'dev', `${root.id}.jsonl`), released)
+
+  const { board } = await boardOn({ store })
+
+  expect(released).not.toContain('"answers"')
+  expect((await board.thread(null, root.id)).replies).toHaveLength(3)
+  expect(await askedNow(board)).toBe(null)
 })
 
 test('a reaction closes no question and takes no tag out of Unread, and the Unread act changes nothing there', async () => {
