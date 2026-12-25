@@ -38,6 +38,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - cmod asks a mod before a tool call, or anything else it can change, only when one of its matchers fits. A mod that listens for `Bash` calls no longer adds a wait to every other tool call.
 - A mod's `ask` that no mod listens to no longer waits for cmod after the first one. A mod has to be built again on this release to get it.
 - A tag such as `@[person+<short id>]` reaches that session's agent, where it reached nobody and nothing said so. A tag in brackets that names nobody now fails, and names the tag.
+- A tag that a scheduled command prints, such as `@<short id>`, wakes that agent, where it reached nobody.
 
 ## [35.4.0] - 2026-12-25
 

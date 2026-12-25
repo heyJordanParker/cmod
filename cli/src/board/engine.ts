@@ -355,7 +355,7 @@ export function createLocalBoard(options: BoardOptions) {
 
   const bracketMention = /@\[person\+([^\]\s/]+)(\/[^\]\s]+)?\]/g
 
-  const settled = (log: Log, text: string): string => {
+  const settled = (log: Log, text: string, refusesNobody = true): string => {
     const known = new Map<string, string[]>()
     for (const message of log.messages.values()) {
       const handle = authorOf(message.by.actor).handle.toLowerCase()
@@ -367,7 +367,7 @@ export function createLocalBoard(options: BoardOptions) {
       if (agentIdShape.test(name) || posters.has(`${person}+${name}`)) return whole
       const ids = known.get(name.toLowerCase())
       const target = ids?.length === 1 ? ids[0] : options.resolve?.(name)
-      return target === undefined ? nobody(whole) : `@[${target}${behind}]`
+      return target !== undefined ? `@[${target}${behind}]` : refusesNobody ? nobody(whole) : whole
     }
     const parts = text.split(/(```[\s\S]*?```|`[^`]*`)/)
     const out = parts.map((part, index) =>
@@ -851,7 +851,10 @@ export function createLocalBoard(options: BoardOptions) {
 
     holders: () => [place.holder],
 
-    settle: (_holder: Holder, text: string) => settled(place.log, text),
+    settle: async (_holder: Holder, text: string, refusesNobody?: boolean) => {
+      await options.ready?.(text)
+      return settled(place.log, text, refusesNobody)
+    },
 
     cursor: headCursor,
 
