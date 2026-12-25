@@ -337,7 +337,7 @@ const boardOfCopies = async (computer: Partial<Computer> = memoryMail()) => {
     return {
       decide,
       client,
-      listen: () => client.request(listenMethod, { id: '1', interface: boardInterface, event: 'Call', kind: 'before', caller: name, matcher: { method: { regexp: '^(label|inbox\\.items)$', flags: '' }, session } }),
+      listen: ({ method = '^(label|inbox\\.items)$', ...listening }: { readonly id?: string; readonly method?: string; readonly onFailure?: 'refuse' } = {}) => client.request(listenMethod, { id: '1', interface: boardInterface, event: 'Call', kind: 'before', caller: name, matcher: { method: { regexp: method, flags: '' }, session }, ...listening }),
       started: (error?: string) => client.request(startedMethod, { caller: name, ...(error === undefined ? {} : { error }) }),
     }
   }
@@ -486,7 +486,7 @@ test("a copy's call whose own listener answers too late is refused with that rea
   await copy('c1')
   const mod = await branch('c1')
   mod.decide.current = () => new Promise(() => undefined)
-  await mod.listen()
+  await mod.listen({ onFailure: 'refuse' })
 
   const labeling = ask('label', 'c1', 'th_1', {})
   await turns()
@@ -502,10 +502,44 @@ test("a copy's call whose own listener fails is refused with its reason, and not
   await copy('c1')
   const mod = await branch('c1')
   mod.decide.current = () => Promise.reject(new Error('its read of the agent file failed'))
-  await mod.listen()
+  await mod.listen({ onFailure: 'refuse' })
 
   expect(await ask('label', 'c1', 'th_1', {})).toContain('its read of the agent file failed')
   expect(calls).toEqual([])
+})
+
+test("a copy whose own listener never answers still gets its inbox, at once for listenerRestMs, while its late write is refused", async () => {
+  const { plugin, branch, ask, copy, calls, clock } = await boardOfCopies()
+  await plugin('jarvis', () => undefined, { matcher: { ...ownMethods, session: 'jarvis' } })
+  await copy('c1')
+  const mod = await branch('c1')
+  mod.decide.current = () => new Promise(() => undefined)
+  await mod.listen({ id: 'writes', method: '^label$', onFailure: 'refuse' })
+  await mod.listen({ id: 'reads', method: '^inbox\\.items$' })
+
+  const reading = ask('inboxItems', 'c1', { unread: true })
+  await turns()
+  clock.pass(listenerMs)
+  const first = await reading
+  const second = await Promise.race([ask('inboxItems', 'c1', { unread: true }), new Promise((resolve) => void setTimeout(() => resolve('waiting'), 50))])
+  const labeling = ask('label', 'c1', 'th_1', {})
+  await turns()
+  clock.pass(listenerMs)
+
+  expect([first, second]).toEqual([{ items: ['every thread'] }, { items: ['every thread'] }])
+  expect(await labeling).toBe('A beforeCall listener refused label: beforeCall passed its 10 s timeout')
+  expect(calls.map(([name]) => name)).toEqual(['inboxItems', 'inboxItems'])
+})
+
+test("a copy whose own listener fails still gets its inbox", async () => {
+  const { plugin, branch, ask, copy } = await boardOfCopies()
+  await plugin('jarvis', () => undefined, { matcher: { ...ownMethods, session: 'jarvis' } })
+  await copy('c1')
+  const mod = await branch('c1')
+  mod.decide.current = () => Promise.reject(new Error('its read of the agent file failed'))
+  await mod.listen()
+
+  expect(await ask('inboxItems', 'c1', { unread: true })).toEqual({ items: ['every thread'] })
 })
 
 test("a copy's call whose mod failed to start is refused at once with the mod's reason, also when it waited for it", async () => {
