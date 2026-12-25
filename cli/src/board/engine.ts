@@ -38,6 +38,12 @@ export type BoardOptions = {
   readonly fetchFull?: (device: string, id: string) => Promise<Buffer | undefined>
   readonly deviceName?: string
   readonly compact?: () => void
+  readonly sources?: () => Promise<readonly BoardSource[]>
+}
+
+export type BoardSource = {
+  info(): Promise<{ readonly sequence: number }>
+  changes(options: { readonly since: number; readonly prefix: string }): Promise<readonly { readonly document: { readonly id: string } }[]>
 }
 
 type Held = { readonly holder: Holder; log: Log }
@@ -225,16 +231,57 @@ export function createLocalBoard(options: BoardOptions) {
   const isoNow = () => new Date(now()).toISOString()
 
   const claimGraceMs = 5 * 60_000
+  const claimRecheckMs = 30_000
+  const ownClaims = new Set<string>()
+  const lapsedElsewhere = new Set<() => unknown>()
 
-  const timeClaims = (entries: readonly BoardEntry[], isOwn: boolean) => {
-    for (const entry of entries) if (entry.type === 'task.claimed' || entry.type === 'task.renewed') expireAt(place, entry.payload.id, entry.payload.epoch, entry.payload.until, Math.max(Date.parse(entry.payload.until) - now(), leaseRange[0] * 1000), isOwn ? 0 : claimGraceMs)
+  const newestOfAnother = async (source: BoardSource): Promise<string | undefined> => {
+    const { sequence } = await source.info()
+    for (let back = 100; ; back *= 10) {
+      const since = Math.max(0, sequence - back)
+      const found = (await source.changes({ since, prefix: 'e/' })).findLast(({ document }) => !stream.isOwn(document.id))
+      if (found !== undefined || since === 0) return found?.document.id
+    }
+  }
+
+  const isWhole = async (): Promise<boolean> => {
+    if (options.sources === undefined) return true
+    const answers = await Promise.allSettled((await options.sources()).map(newestOfAnother))
+    for (const each of answers) if (each.status === 'rejected') options.report?.(new Error("did not read another computer's Board, so its lapsed claims wait", { cause: each.reason }))
+    const heard = answers.flatMap((each) => (each.status === 'fulfilled' ? [each.value] : []))
+    return heard.length > 0 && heard.every((id) => id === undefined || database.get(id) !== null)
+  }
+
+  const freeLapsed = async () => {
+    const due = [...lapsedElsewhere]
+    try {
+      if (!(await isWhole())) return
+      for (const free of due) {
+        lapsedElsewhere.delete(free)
+        await free()
+      }
+    } finally {
+      if (lapsedElsewhere.size > 0) after(claimRecheckMs, freeLapsed)
+    }
+  }
+
+  const freeOnceWhole = (free: () => unknown) => {
+    lapsedElsewhere.add(free)
+    if (lapsedElsewhere.size === 1) after(0, freeLapsed)
+  }
+
+  const timeClaims = (entries: readonly BoardEntry[]) => {
+    for (const entry of entries) if (entry.type === 'task.claimed' || entry.type === 'task.renewed') expireAt(place, entry.payload.id, entry.payload.epoch, entry.payload.until, Math.max(Date.parse(entry.payload.until) - now(), leaseRange[0] * 1000))
   }
 
   const byKey = (one: { readonly id: string }, other: { readonly id: string }) => (one.id < other.id ? -1 : one.id > other.id ? 1 : 0)
 
   const postKeys = new Map<string, string>()
   const notePosts = (entries: readonly Streamed<BoardEntry>[]) => {
-    for (const { id, entry } of entries) if (entry.type === 'message.posted') postKeys.set(entry.payload.id, id)
+    for (const { id, entry } of entries) {
+      if (entry.type === 'message.posted') postKeys.set(entry.payload.id, id)
+      if ((entry.type === 'task.claimed' || entry.type === 'task.renewed') && stream.isOwn(id)) ownClaims.add(`${entry.payload.id}/${entry.payload.epoch}`)
+    }
   }
 
   const refold = () => {
@@ -265,7 +312,7 @@ export function createLocalBoard(options: BoardOptions) {
   const write = async (target: Held, written: readonly Written[], quiet = false): Promise<BoardEntry[]> => {
     const at = isoNow()
     const entries = foldIn(stream.append('e', written.map((each) => ({ ...each, at: each.at ?? at }) as BoardEntry)))
-    timeClaims(entries, true)
+    timeClaims(entries)
     if (!quiet) await onWrite(target.holder, entries, true)
     return entries
   }
@@ -376,7 +423,9 @@ export function createLocalBoard(options: BoardOptions) {
 
   const renewAheadMs = 10_000
 
-  const expireAt = (target: Held, id: string, epoch: number, until: string, leaseMs: number, graceMs = 0) => {
+  const expireAt = (target: Held, id: string, epoch: number, until: string, leaseMs: number) => {
+    const isOwn = ownClaims.has(`${id}/${epoch}`)
+    const graceMs = isOwn ? 0 : claimGraceMs
     const current = () => {
       const task = target.log.messages.get(id)?.task
       return task === undefined || task.state !== 'claimed' || task.epoch !== epoch || task.claim === null ? undefined : task.claim
@@ -390,7 +439,7 @@ export function createLocalBoard(options: BoardOptions) {
     after(Math.max(Date.parse(until) - now() - renewAheadMs, 0), async () => {
       const claim = current()
       if (claim === undefined || Date.parse(claim.until) !== Date.parse(until)) return undefined
-      after(Math.max(Date.parse(until) + graceMs - now(), 0), expire)
+      after(Math.max(Date.parse(until) + graceMs - now(), 0), isOwn ? expire : () => freeOnceWhole(expire))
       const profile = claim.actor.startsWith(`${person}+`) ? claim.actor.slice(person.length + 1) : undefined
       if (profile !== undefined && (await options.works?.(profile)) === true) {
         await write(target, [{ type: 'task.renewed', payload: { id, thread: id, epoch, until: new Date(now() + leaseMs).toISOString(), by: byOf(profile) } }])
@@ -765,7 +814,7 @@ export function createLocalBoard(options: BoardOptions) {
     async arrived(arrived: readonly Streamed<BoardEntry>[]): Promise<void> {
       if (arrived.length === 0) return
       const entries = foldIn(arrived)
-      timeClaims(entries, false)
+      timeClaims(entries)
       return onWrite(place.holder, entries, false)
     },
 

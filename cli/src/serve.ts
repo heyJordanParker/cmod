@@ -511,6 +511,15 @@ export function serveSessions({ device, index, adapters, harnesses, report: repo
       forbids: async (session, last) => ((await mail.computer.queued(SessionId.parse(instanceOf(session)))).some((each) => each.text.includes(`"id":${JSON.stringify(last)}`)) ? 'its last send still waits for the session' : null),
     },
     peers: () => boardPeers(),
+    sources: async () => {
+      const own = device.device?.id ?? noDevice
+      return (await routing.providers.list(databaseInterface))
+        .filter((provider) => provider.mod === cmodPluginName && provider.device !== undefined && provider.device.id !== own)
+        .map((provider) => {
+          const ask = (method: string, args: readonly unknown[]) => routing.providers.call({ interface: databaseInterface, method, args: [boardDatabase, ...args], ...provider })
+          return { info: async () => (await ask('info', [])) as { sequence: number }, changes: async (options) => (await ask('changes', [options])) as readonly { document: { id: string } }[] }
+        })
+    },
     changed: (change) => routing.interfaces.emit(boardInterface, 'Change', change),
     told: (event) => routing.interfaces.emit(boardInterface, 'Event', event),
     ask: (write) => routing.ask(boardInterface, 'Post', write, timers, SessionId.parse(write.session)),
