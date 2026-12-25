@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A second post in a thread reaches a session at work at once, so the agent reads both together. It waited until the session had read the first.
+- A message enters a session sooner. Before cmod hands it over, it reads the end of the conversation, and it now decodes what it read about twenty times faster.
+
+## [36.0.0] - 2026-12-25
+
 ### Added
 
 - `cmod sessions answer <session> <number | words>` answers the question a session is stopped at. A number presses that choice, and words decline it and reach the session as your message.
@@ -32,8 +39,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
-- A second post in a thread reaches a session at work at once, so the agent reads both together. It waited until the session had read the first.
-- A message enters a session sooner. Before cmod hands it over, it reads the end of the conversation, and it now decodes what it read about twenty times faster.
 - A session an agent's start left behind no longer lists as yours. `cmod serve` names the agent that asked for it before anything of the session starts, so a start that fails or times out stays the agent's. Sessions from before this update name their agent too, once `cmod serve` starts.
 - On a new computer, sessions no longer wait 30 s before their answer and then reach no other session. cmod's service now takes the place of a `cmod serve` a command started.
 - `claude -p` no longer stays open after its answer while cmod waits on its server or lists its Log. A session reads the Log only once Settings show it.
@@ -50,6 +55,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod update`, also the one `cmod serve` runs by itself, sets up each mod from the copy `cmod setup` picks, where it set up the released copy it had updated over your linked checkout.
 - `cmod program` prints why it exits when another process holds a web app's target port, and names that process, so the session's failure shows it too.
 - `cmod serve` no longer starts 15 s late after it was killed with a harness adapter, such as by a crash.
+- A session you leave open no longer slows down as plugins update. Each reload of a mod left its old listeners behind, and they went on answering every event. A mod has to be built again on this release to get it.
+- A `cmod` command no longer waits for a computer that is asleep or does not answer. It asks only the harness adapter of the computer it runs on.
+- `cmod sessions list` answers right after `cmod serve` starts, before a harness adapter has connected.
+- An agent's first Board post on a new computer no longer fails while two `cmod serve` start at once.
+- `cmod serve` keeps the texts of old posts on disk, so it holds about 110 MB less in memory, and it answers while it indexes them.
 - `cmod sessions start` prints the session's id as soon as cmod holds it, also for a fork of a long conversation on a busy computer. It no longer fails after 30 s and leaves a copy that nobody holds. A start that fails later ends that session and tells the session that asked for it.
 
 ## [35.5.0] - 2026-12-25
