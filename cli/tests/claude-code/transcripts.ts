@@ -11,7 +11,7 @@ import type { Usage } from '@cmodjs/core/src/session/session.js'
 import { ownerOfSpawn, type Conversation, type SessionChange, type TaskData } from '@cmodjs/core/src/session/conversation.js'
 import { firstLine } from '@cmodjs/core/src/utils/text.js'
 import { AgentId, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
-import { configRoot } from '../../src/settings.js'
+import { configRoot } from './settings.js'
 
 type Raw = Readonly<Record<string, unknown>>
 
@@ -511,4 +511,19 @@ function parsedRow(line: string): Raw | undefined {
     if (error instanceof SyntaxError) return undefined
     throw error
   }
+}
+
+export function transcriptText(path: string): string {
+  return piecesOf(path)
+    .map((piece) => {
+      const descriptor = openSync(piece.path, 'r')
+      try {
+        const buffer = Buffer.alloc(piece.to - piece.from)
+        readSync(descriptor, buffer, 0, buffer.length, piece.from)
+        return buffer.toString('utf8')
+      } finally {
+        closeSync(descriptor)
+      }
+    })
+    .join('')
 }

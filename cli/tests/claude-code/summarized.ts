@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { leadingJson } from '@cmodjs/core/src/utils/text.js'
 import { writeAtomically } from '../../src/files.js'
-import { readFileLines, readSummarized, segmentsOf, summarizedFolder, type Summarized, type SummarizedBoundary, type SummarizedSegment } from '../../src/history.js'
+import { readFileLines, readSummarized, segmentsOf, summarizedFolder, type Summarized, type SummarizedBoundary, type SummarizedSegment } from './transcripts.js'
 
 type Range = { readonly offset: number; readonly length: number }
 

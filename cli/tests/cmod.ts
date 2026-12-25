@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { existsSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { appendFile, chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -153,6 +153,7 @@ export async function temporaryHome(): Promise<string> {
   await writeFile(join(home, 'test-run'), String(process.pid))
   await mkdir(join(home, 'tmp'))
   await writeFiles(home, Object.fromEntries(Object.entries({ ...fakePrograms, 'cmod-claude-code': claudeCodeProgram }).map(([name, text]) => [`bin/${name}`, text])))
+  registerAdapters(home, ['claude-code'])
   return home
 }
 
@@ -165,12 +166,12 @@ export function startCmod(home: string, ...args: string[]) {
 }
 
 export function startCmodWith(home: string, env: Record<string, string>, ...args: string[]) {
-  const child = spawned([cmodBinary, ...args], { cwd: home, env: { ...environment(home), ...env }, stdout: 'pipe', stderr: 'pipe' })
+  const child = spawned([cmodBinary, ...args], { cwd: home, env: { ...environment(home), ...registered(home, env, args) }, stdout: 'pipe', stderr: 'pipe' })
   return { child, ...watchOutput(child) }
 }
 
 export function startCmodTyping(home: string, env: Record<string, string>, ...args: string[]) {
-  const child = spawned([cmodBinary, ...args], { cwd: home, env: { ...environment(home), ...env }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+  const child = spawned([cmodBinary, ...args], { cwd: home, env: { ...environment(home), ...registered(home, env, args) }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
   return { child, ...watchOutput(child) }
 }
 
@@ -183,7 +184,7 @@ export async function cmodOnPath(home: string, path: string, ...args: string[]):
 }
 
 export async function cmodWith(home: string, env: Record<string, string>, ...args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const child = spawned([cmodBinary, ...args], { cwd: home, env: { ...environment(home), ...env }, stdout: 'pipe', stderr: 'pipe' })
+  const child = spawned([cmodBinary, ...args], { cwd: home, env: { ...environment(home), ...registered(home, env, args) }, stdout: 'pipe', stderr: 'pipe' })
   return watchOutput(child).done
 }
 
@@ -456,9 +457,32 @@ export async function recordedRunning(home: string, files: Record<string, string
   for (let each = 0; each < sessions; each += 1) await changed()
 }
 
-export const fakeHarness = { CMOD_HARNESSES: 'claude-code,fake' }
+// A cmod serve runs the adapter of each record that names a harness, so each test home registers the test adapter of Claude Code, as an installed mod does, and a test that scripts a session registers the fake harness too.
+export const fakeHarness = { adapters: 'claude-code,fake' }
 
-export const fakeOnly = { CMOD_HARNESSES: 'fake' }
+export const fakeOnly = { adapters: 'fake' }
+
+const adapterPrograms: Readonly<Record<string, string>> = { 'claude-code': claudeCodeProgram, fake: `#!/bin/sh\nexec "${cmodBinary}" harness fake\n` }
+
+function registerAdapters(home: string, harnesses: readonly string[]): void {
+  const store = join(home, '.local/share/cmod')
+  mkdirSync(join(store, 'programs'), { recursive: true })
+  mkdirSync(join(store, 'records'), { recursive: true })
+  for (const harness of ['claude-code', 'fake']) {
+    const name = `cmod-${harness}`
+    if (!harnesses.includes(harness)) rmSync(join(store, 'records', `${name}.json`), { force: true })
+    else {
+      writeFileSync(join(store, 'programs', name), adapterPrograms[harness] ?? '')
+      chmodSync(join(store, 'programs', name), 0o755)
+      writeFileSync(join(store, 'records', `${name}.json`), JSON.stringify({ name, version: '0.1.0', root: join(home, 'dev', name), installedAt: '2026-12-22T10:00:00.000Z', scriptsSha256: '', uninstall: null, program: name, harness }))
+    }
+  }
+}
+
+function registered(home: string, { adapters, ...env }: Record<string, string>, args: readonly string[]): Record<string, string> {
+  if (adapters !== undefined && args[0] === 'serve') registerAdapters(home, adapters.split(','))
+  return env
+}
 
 export async function fakeSession(home: string, native: string, fields: Readonly<Record<string, unknown>> = {}): Promise<void> {
   const path = join(home, `.local/share/cmod/harness-fake/${native}.json`)

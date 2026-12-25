@@ -5,8 +5,8 @@ import { userInfo } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import { isObject, linkedCheckoutsOf, settingPaths, updatesToTurnOn } from '@cmodjs/core/src/records.js'
 import { applyEdits, modify, parse, type FormattingOptions } from 'jsonc-parser'
-import { home, readJson, readText, tilde, writeAtomically } from './files.js'
-import { readLinks, storePath, takeLock } from './store.js'
+import { home, readJson, readText, tilde, writeAtomically } from '../../src/files.js'
+import { readLinks, storePath, takeLock } from '../../src/store.js'
 
 const pluginFoldersVariable = 'CLAUDE_CODE_PLUGIN_DIRS'
 

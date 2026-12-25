@@ -13,7 +13,7 @@ import { cmodPluginEntry } from '../../src/commands/publish.js'
 import { readPlugin, type Plugin } from '../../src/plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from '../../src/process.js'
 import { loadsIn } from '../../src/harness-client.js'
-import { configRoot, indentation, linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from '../../src/settings.js'
+import { configRoot, indentation, linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
 import { changeLinks, storePath, type LinksChange } from '../../src/store.js'
 
 export type InstalledPlugin = { id: string; name: string; version: string; scope: string; projectPath?: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
@@ -268,7 +268,10 @@ export async function installRelease(mod: string, version: string): Promise<stri
 export async function removeRelease(mod: string): Promise<void> {
   const folder = storePath('releases')
   await changeLinks(async (links) => {
-    const kept = (await releaseEntries(folder)).filter((entry) => entry.name !== mod)
+    const entries = await releaseEntries(folder)
+    const kept = entries.filter((entry) => entry.name !== mod)
+    // Another run removed it while this one waited for the lock.
+    if (kept.length === entries.length && links.releases[mod] === undefined) return
     await changePlugin('uninstall', `${mod}@${releasesMarketplace}`)
     if (kept.length > 0) {
       await writeReleases(folder, kept)

@@ -40,7 +40,7 @@ test.concurrent('six concurrent setups of one mod run the install step once and 
   expect(results.map((result) => ({ exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr.replace(/^Waiting for .+, which process \d+ holds\.\n$/, '') }))).toEqual(Array.from({ length: 6 }, () => ({ exitCode: 0, stdout: 'done demo 0.1.0\n', stderr: '' })))
   expect(await readFile(join(store, 'data/demo/runs'), 'utf8')).toBe('ran\n')
   expect(await readdir(join(store, 'uninstall'))).toEqual(['demo'])
-  expect(await readdir(join(store, 'records'))).toEqual(['demo.json'])
+  expect((await readdir(join(store, 'records'))).sort()).toEqual(['cmod-claude-code.json', 'demo.json'])
 })
 
 test.concurrent('a setup deletes the staged uninstall folders a killed setup left', async () => {

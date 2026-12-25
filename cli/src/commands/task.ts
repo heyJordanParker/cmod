@@ -1,6 +1,5 @@
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { sessionActs, sessionsInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -82,7 +81,7 @@ export async function run(argv: string[]): Promise<number> {
     const session = await starterOfThisCommand(script)
     if (session === undefined) throw new Error('cmod task start runs inside a session, whose task it starts, and cmod serve finds none that started this command.')
     const fork = values.clone ? { source: from ?? session, ...(values.at === undefined ? {} : { at: values.at }) } : undefined
-    const asked = { harness: values.harness ?? claudeCodeHarness, title, prompt, cwd, ...handed, parent: session, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }), ...(fork === undefined ? {} : { fork }) }
+    const asked = { ...(values.harness === undefined ? {} : { harness: values.harness }), title, prompt, cwd, ...handed, parent: session, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }), ...(fork === undefined ? {} : { fork }) }
     return { opened: await (script.serve(sessionsInterface) as { start(task: unknown): Promise<SessionData> }).start(asked), fork }
   })
   const started: TaskData = { id: SubagentId.parse(opened.id), title: opened.title, ...(values.agent === undefined ? {} : { agentType: values.agent }), ...(values.model === undefined ? {} : { model: values.model }), openedBy: '', openedAt: opened.startedAt, isBackground: true, ...(fork === undefined ? {} : { forkedFrom: fork.source }) }

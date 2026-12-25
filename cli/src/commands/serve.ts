@@ -4,15 +4,15 @@ import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { listenMethod, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { claudeCodeHarness, countedLog, isObject, dataFolder, isLogMidWrite, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
-import { fakeHarness } from '../harness/fake.js'
+import { countedLog, isObject, dataFolder, isLogMidWrite, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { longestPollMs, rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { listenersSocket, otlpSocket, passConnections, socketsPassedTo } from '../activation.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
 import { labelRunners, removeHerdrMod } from '../herdr.js'
 import { openIndex } from '../history.js'
-import { cmodArgv, whenParentEnds } from '../process.js'
+import { lateSource } from '../source.js'
+import { whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, readHere, serveApps, serveSessions } from '../serve.js'
 import { rewriteServices } from '../service.js'
 import { replacingCmod, readSecret, savePreferences, storeSecret, takeLock } from '../store.js'
@@ -175,7 +175,6 @@ function byMethod(callers: readonly { readonly key: string; readonly count: numb
 }
 
 export async function serve(): Promise<number> {
-  const harnesses = harnessesOf(process.env['CMOD_HARNESSES'])
   const store = storeFolder(process.env)
   const socket = serveSocketPath(store)
   const report = serveLog(store)
@@ -194,8 +193,9 @@ export async function serve(): Promise<number> {
   await removeHerdrMod().catch((error: unknown) => report('removed no Herdr mod', error))
   void labelRunners().catch((error: unknown) => report('labeled no runner terminal', error))
   void rewriteServices().catch((error: unknown) => report('did not write its services again', error))
-  const index = openIndex()
-  const sessions = serveSessions({ device: await readHere(report), index, adapters: (harnesses ?? []).filter((name) => name === fakeHarness).map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), harnesses, report, otlpFd: passedSockets.find(({ name }) => name === otlpSocket)?.fd })
+  const indexSource = lateSource()
+  const index = openIndex({ source: indexSource.source })
+  const sessions = serveSessions({ device: await readHere(report), index, useIndexSource: indexSource.use, report, otlpFd: passedSockets.find(({ name }) => name === otlpSocket)?.fd })
   const loop = { lateMs: 0, at: performance.now() }
   const loopTick = setInterval(() => {
     const at = performance.now()
@@ -346,13 +346,6 @@ const workLogMs = 60_000
 const loopTickMs = 100
 
 const harnessWaitMs = 15_000
-
-function harnessesOf(listed: string | undefined): string[] | undefined {
-  if (listed === undefined) return undefined
-  const names = listed.split(',').map((name) => name.trim())
-  if (names.some((name) => name === '') || new Set(names).size !== names.length) throw new Error(`CMOD_HARNESSES is a comma-separated list of distinct harness names, such as ${claudeCodeHarness}, not "${listed}".`)
-  return names
-}
 
 async function waitForHarnesses(started: Promise<void>, report: (doing: string, error: unknown) => void): Promise<void> {
   let timer: Timer | undefined

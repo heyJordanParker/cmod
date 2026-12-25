@@ -314,7 +314,7 @@ test.concurrent("cmod/Sessions.harnesses answers the harness of cmod serve's own
   expect(harnesses).toEqual(['claude-code', 'codex'])
 })
 
-test.concurrent('cmod serve runs one adapter for each name in CMOD_HARNESSES and prints its address only once every one provides cmod/Harness, so cmod sessions harnesses lists each at once', async () => {
+test.concurrent('cmod serve runs the adapter of each record that names a harness and prints its address only once every one provides cmod/Harness, so cmod sessions harnesses lists each at once', async () => {
   const home = await temporaryHome()
   const serving = startCmodWith(home, fakeHarness, 'serve')
 
@@ -355,14 +355,14 @@ test.concurrent('cmod serve runs the program of each mod whose record names a ha
     return harnesses()
   }
 
-  const atStart = await became(['one-adapter'])
+  const atStart = await became(['cmod-claude-code', 'one-adapter'])
   await writeFiles(store, { 'records/two-adapter.json': record('two-adapter', 'two') })
-  const afterSetup = await became(['one-adapter', 'two-adapter'])
+  const afterSetup = await became(['cmod-claude-code', 'one-adapter', 'two-adapter'])
   await rm(join(store, 'records/one-adapter.json'))
-  const afterRemoval = await became(['two-adapter'])
+  const afterRemoval = await became(['cmod-claude-code', 'two-adapter'])
   serving.child.kill()
 
-  expect([atStart, afterSetup, afterRemoval]).toEqual([['one-adapter'], ['one-adapter', 'two-adapter'], ['two-adapter']])
+  expect([atStart, afterSetup, afterRemoval]).toEqual([['cmod-claude-code', 'one-adapter'], ['cmod-claude-code', 'one-adapter', 'two-adapter'], ['cmod-claude-code', 'two-adapter']])
 })
 
 test.concurrent('a harness that stops answering holds no read back: a session reads as the harness listed it last', async () => {
@@ -379,109 +379,20 @@ test.concurrent('a harness that stops answering holds no read back: a session re
     return { id, isRunning, isQuick: performance.now() - startedAt < 5000 }
   }
   const before = await read()
-  const adapter = Number((await capture(['pgrep', '-P', String(serving.child.pid), '-f', 'harness fake'])).stdout.trim())
+  const table = (await capture(['ps', '-axo', 'pid=,ppid=,command='])).stdout.split('\n').map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).flatMap((found) => (found === null ? [] : [{ pid: Number(found[1]), parent: Number(found[2]), command: found[3] ?? '' }]))
+  const below = (pid: number): number[] => table.filter((each) => each.parent === pid).flatMap((each) => [each.pid, ...below(each.pid)])
+  const adapter = below(serving.child.pid).find((pid) => table.find((each) => each.pid === pid)?.command.endsWith('harness fake')) ?? 0
+  expect(adapter).toBeGreaterThan(0)
   process.kill(adapter, 'SIGSTOP')
 
   const stalled = [await read(), await read()]
   process.kill(adapter, 'SIGCONT')
   serving.child.kill()
 
-  expect(adapter).toBeGreaterThan(0)
   expect([before, ...stalled]).toEqual(Array.from({ length: 3 }, () => ({ id: 'worker', isRunning: true, isQuick: true })))
 })
 
-test.concurrent("a mod's cmod/Harness provider replaces cmod's own adapter of that harness while it runs, reaching a session that ran before it, and a call right after it exits waits for cmod's own to take over again", async () => {
-  const home = await temporaryHome()
-  const [before, after] = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
-  await fakeSession(home, 'before', { pid: before.pid, cwd: project(home) })
-  await fakeSession(home, 'after', { pid: after.pid, cwd: project(home) })
-  await writeFiles(home, {
-    'work/app/.keep': '',
-    'mod-harness.ts': `import { appendFileSync } from 'node:fs'
-import { connect } from '${join(import.meta.dir, '..', '..', 'core', 'src')}/rpc.ts'
-import { provide } from '${join(import.meta.dir, '..', '..', 'core', 'src')}/mod.ts'
-import * as fake from '${join(import.meta.dir, '..', 'src', 'harness', 'fake.ts')}'
-await connect()
-provide('cmod/Harness', {
-  capabilities: () => fake.capabilities,
-  launch: async (intent) => fake.launch(intent),
-  fork: () => fake.fork(),
-  end: ({ id: native }) => {
-    appendFileSync(\`\${process.env.HOME}/mod-calls\`, \`end \${native}\\n\`)
-    return fake.end(native)
-  },
-  list: () => fake.list(),
-  exportSession: (native, to) => fake.exportSession(native, to),
-  importSession: (from) => fake.importSession(from),
-  readExports: (exports, part) => fake.readExports(exports, part),
-  isSingleInstance: () => false,
-})
-await new Promise(() => undefined)
-`,
-  })
-  const serving = startCmodWith(home, fakeHarness, 'serve')
-  await serving.firstLine()
-  const changes = serveChanges(home)
-  const providersChange = await changes.listen('cmod/Providers', { interface: 'cmod/Harness' })
-  const providing = async () => ((await changes.request('$/providers', { interface: 'cmod/Harness' })) as readonly { readonly mod: string; readonly program: string }[]).map(({ mod, program }) => `${mod} ${program}`).sort()
-  const providedBy = async (expected: readonly string[]) => {
-    while (JSON.stringify(await providing()) !== JSON.stringify(expected)) await providersChange()
-  }
-  const modHarness = spawned([process.execPath, join(home, 'mod-harness.ts')], { cwd: home, env: { ...environment(home), CMOD_MOD: 'claude-code-host', CMOD_PROGRAM: 'harness' } })
-  await providedBy(['claude-code-host harness', 'cmod harness-fake', 'cmod-claude-code cmod-claude-code'])
-
-  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--json')
-  const endedThroughMod = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'before')
-  modHarness.kill()
-  await modHarness.exited
-  const endedThroughCmod = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'after')
-  await providedBy(['cmod harness-fake', 'cmod-claude-code cmod-claude-code'])
-  serving.child.kill()
-
-  expect((JSON.parse(listed.stdout) as readonly { readonly id: string }[]).map(({ id }) => id).filter((id) => id === 'before' || id === 'after').sort()).toEqual(['after', 'before'])
-  expect([endedThroughMod.exitCode, endedThroughCmod.exitCode, readFileSync(join(home, 'mod-calls'), 'utf8')]).toEqual([0, 0, 'end before\n'])
-  expect([await before.exited, await after.exited, before.signalCode, after.signalCode]).toEqual([143, 143, 'SIGTERM', 'SIGTERM'])
-})
-
-test.concurrent("cmod serve starts the installed cmod-<harness> program of a harness itself, so a computer with no session runs the mod's adapter in place of its own", async () => {
-  const home = await temporaryHome()
-  const core = join(import.meta.dir, '..', '..', 'core', 'src')
-  await writeFiles(home, {
-    'work/app/.keep': '',
-    'mod-harness.ts': `import { connect } from '${core}/rpc.ts'
-import { provide } from '${core}/mod.ts'
-import * as fake from '${join(import.meta.dir, '..', 'src', 'harness', 'fake.ts')}'
-await connect()
-provide('cmod/Harness', {
-  capabilities: () => fake.capabilities,
-  launch: async (intent) => fake.launch(intent),
-  fork: () => fake.fork(),
-  end: (session) => fake.end(session.id),
-  list: () => fake.list(),
-  exportSession: (native, to) => fake.exportSession(native, to),
-  importSession: (from) => fake.importSession(from),
-  readExports: (exports, part) => fake.readExports(exports, part),
-  isSingleInstance: () => false,
-})
-await new Promise(() => undefined)
-`,
-    '.local/share/cmod/programs/cmod-fake': `#!/bin/sh\nexec "${process.execPath}" "${join(home, 'mod-harness.ts')}"\n`,
-  })
-  await chmod(join(home, '.local/share/cmod/programs/cmod-fake'), 0o755)
-  const serving = startCmodWith(home, fakeHarness, 'serve')
-  await serving.firstLine()
-  const changes = serveChanges(home)
-  const providersChange = await changes.listen('cmod/Providers', { interface: 'cmod/Harness' })
-  const providing = async () => ((await changes.request('$/providers', { interface: 'cmod/Harness' })) as readonly { readonly mod: string; readonly program: string }[]).map(({ mod, program }) => `${mod} ${program}`).sort()
-  const expected = ['cmod-claude-code cmod-claude-code', 'cmod-fake cmod-fake']
-  while (JSON.stringify(await providing()) !== JSON.stringify(expected)) await providersChange()
-  const served = await providing()
-  serving.child.kill()
-
-  expect(served).toEqual(expected)
-})
-
-test.concurrent("a program whose cmod/Harness provider fails to say which harness it runs leaves cmod's own adapters serving every harness", async () => {
+test.concurrent('a program whose cmod/Harness provider fails to say which harness it runs leaves the registered adapters serving their harnesses', async () => {
   const home = await temporaryHome()
   const worker = spawned(['sleep', '60'])
   await fakeSession(home, 'running', { pid: worker.pid, cwd: project(home) })
@@ -511,7 +422,7 @@ await new Promise(() => undefined)
   serving.child.kill()
 
   expect([ended.exitCode, ended.stderr]).toEqual([0, ''])
-  expect(provided).toEqual(['broken-host harness', 'cmod harness-fake', 'cmod-claude-code cmod-claude-code'])
+  expect(provided).toEqual(['broken-host harness', 'cmod-claude-code cmod-claude-code', 'cmod-fake cmod-fake'])
   expect([await worker.exited, worker.signalCode]).toEqual([143, 'SIGTERM'])
 })
 
@@ -542,14 +453,6 @@ await new Promise(() => undefined)
   serving.child.kill()
 
   expect({ exitCode: listed.exitCode, isWithinASecond: elapsed < 1000 }).toEqual({ exitCode: 0, isWithinASecond: true })
-})
-
-test.concurrent('cmod serve refuses a CMOD_HARNESSES that names a harness twice or none, naming what it takes', async () => {
-  const home = await temporaryHome()
-
-  const refused = await cmodWith(home, { CMOD_HARNESSES: 'claude-code,claude-code' }, 'serve')
-
-  expect([refused.exitCode, refused.stderr]).toEqual([1, expect.stringContaining('CMOD_HARNESSES is a comma-separated list of distinct harness names, such as claude-code, not "claude-code,claude-code".')])
 })
 
 const scriptedProgram = (home: string, running: { readonly isHosted: boolean; readonly pid: number }) => `import { existsSync, writeFileSync } from 'node:fs'

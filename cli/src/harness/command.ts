@@ -13,15 +13,12 @@ export const summary = "Run a harness adapter, which provides cmod/Harness for c
 export const help = `Usage: cmod harness fake
        cmod harness fake run <session>
 
-cmod serve runs the program of each mod whose package.json names a harness with
+cmod serve runs the program of each mod whose record names a harness with
 cmod.harness, from its setup until its removal, and again 1 second after it
-exits, as dockerd starts each runtime it was given with --add-runtime. While no
-mod names one, it runs the installed program cmod-claude-code. CMOD_HARNESSES,
-a comma-separated list, replaces both: it runs fake below, and the installed
-program cmod-<name> for every other name. An adapter
-connects to cmod serve as the cmod program harness-<name>, provides cmod/Harness
-for its harness, and tells a Change for each session whose record or transcript
-changed. It exits once cmod serve, its parent, exits.
+exits, as dockerd starts each runtime it was given with --add-runtime. An adapter
+connects to cmod serve, provides cmod/Harness for its harness, and tells a Change
+for each session whose record or transcript changed. It exits once cmod serve, its
+parent, exits.
 
 fake is the harness cmod's own tests script: it keeps each session as
 harness-fake/<session>.json in the cmod store, and run <session> writes that
@@ -41,6 +38,7 @@ export type Adapter = {
   readonly readExports: (exports: readonly string[], part: string, options?: Readonly<Record<string, unknown>>) => unknown
   readonly follow: (tell: (change: HarnessChange) => void, report: (error: unknown) => void) => { close(): void }
   readonly plugins?: Partial<Pick<HarnessMethods, PluginMethodName>>
+  readonly reads?: Partial<Pick<HarnessMethods, ReadMethodName>>
 }
 
 type HarnessMethods = Parameters<typeof provide<'cmod/Harness'>>[1]
@@ -48,6 +46,8 @@ type HarnessMethods = Parameters<typeof provide<'cmod/Harness'>>[1]
 const pluginMethodNames = ['plugins', 'changePlugin', 'configurePlugin', 'link', 'unlink', 'validate', 'test', 'types', 'pluginFiles', 'releaseFiles', 'changeSettings', 'hotkeys', 'bindKeys', 'linkRules', 'configRoot'] as const
 
 type PluginMethodName = (typeof pluginMethodNames)[number]
+
+type ReadMethodName = 'sessions' | 'changes' | 'messages' | 'state' | 'update' | 'delete'
 
 const adapters: Readonly<Record<string, Adapter>> = {
   [fake.fakeHarness]: {
@@ -62,6 +62,7 @@ const adapters: Readonly<Record<string, Adapter>> = {
     translate: () => null,
     readExports: (exports, part) => fake.readExports(exports, part),
     follow: fake.followFake,
+    reads: { sessions: () => [] },
   },
 }
 
@@ -99,6 +100,7 @@ export async function provideHarness(name: string, adapter: Adapter): Promise<ne
     translate: adapter.translate,
     readExports: (exports, part, options) => adapter.readExports(exports, part, options ?? {}),
     ...adapter.plugins,
+    ...adapter.reads,
   })
   return new Promise<never>(() => undefined)
 }
