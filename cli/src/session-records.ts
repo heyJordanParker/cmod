@@ -13,10 +13,12 @@ export const sessionsDatabase = 'sessions'
 export type SessionStarted = { readonly by?: SessionId; readonly parent?: SessionId; readonly task?: string; readonly openedBy?: string }
 
 const parentsRecorded = 'parents-recorded'
+const agentsRecorded = 'agents-recorded'
 const recordedAtOnce = 200
 
 export type SessionRecord = {
   readonly device?: SessionDevice
+  readonly agent?: string
   readonly agentType?: string
   readonly profile?: string
   readonly harness?: string
@@ -110,6 +112,28 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
     ran(session: SessionId, device: SessionDevice, root: string): void {
       const found = recordOf(session)
       if (found.device?.id !== device.id || found.root !== root) change(session, (record) => ({ ...record, device: { id: device.id, name: device.name }, root }))
+    },
+    agentElsewhere(session: SessionId): string | undefined {
+      const record = recordOf(session)
+      return isHome(record) ? undefined : record.agent
+    },
+    keepAgent(session: SessionId, agent: string): void {
+      const found = recordOf(session)
+      if (here !== undefined && found.device?.id === here.id && found.agent !== agent) change(session, (record) => ({ ...record, agent }))
+    },
+    async recordAgents(held: readonly (readonly [SessionId, string])[]): Promise<void> {
+      if (here === undefined || database.getLocal(agentsRecorded) === true) return
+      const unrecorded = held.filter(([session]) => recordOf(session).device?.id === here.id && recordOf(session).agent === undefined)
+      for (let at = 0; at < unrecorded.length; at += recordedAtOnce) {
+        database.putAll(
+          unrecorded.slice(at, at + recordedAtOnce).map(([session, agent]) => {
+            const kept = database.get(session)
+            return { id: session, body: { ...(kept?.body as SessionRecord), agent } as unknown as JsonValue, base: kept?.revision ?? null }
+          }),
+        )
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      database.putLocal(agentsRecorded, true)
     },
     profileOf: (session: SessionId): string | undefined => recordOf(session).profile,
     keepProfile(session: SessionId, profile: string): void {

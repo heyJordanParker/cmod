@@ -1,15 +1,20 @@
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from 'bun:test'
+import { Database } from 'bun:sqlite'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { providers, sessions } from '@cmodjs/core/src/mod.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
+import type { JsonValue } from '@cmodjs/core/src/records.js'
 import type { Document, RevisionsMissing } from '@cmodjs/core/src/store.js'
 import { claudeCodeOf } from '@cmodjs/core/src/testing/claude-code.js'
-import { cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startCmodWith, serveChanges, until } from './cmod.js'
+import { openStore } from '../src/database.js'
+import { closeClients, connected } from './serving.js'
+import { cmodWith, deleteTemporaryHomes, fakeOnly, fakeRunning, spawningTestLimitMs, startCmod, startCmodWith, serveChanges, until } from './cmod.js'
 import { coreSource, connect, type Echo, servedHome, sessionOn, deviceHome, startProgram, listsDevices, elsewhereProgram, endedOn, ownerProgram, starterProgram, sessionsProvidersOn, stopAll } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterEach(stopAll)
+afterAll(closeClients)
 afterAll(deleteTemporaryHomes)
 
 test("a list made while this computer's cmod serve restarts still lists a sessions provider on another device, once that device links again", async () => {
@@ -136,8 +141,8 @@ test("a background task that names another device starts through that device's c
 })
 
 test('a person who opens a session that ran here and has no conversation file is told the conversation is missing', async () => {
-  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
-  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', () => ({}), fakeOnly)
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', () => ({}), fakeOnly)
   await listsDevices(mac, devbox)
   const session = sessionOn(mac.home)
   await session.start()
@@ -286,6 +291,136 @@ test("a replicator that copies the board database through each cmod serve's cmod
 
   expect(read.message.text).toBe('Checkout times out\nit takes 40 s')
   expect(read.replies.map((reply) => [reply.text, reply.references.map((each) => [each.id, each.label])])).toEqual([[`see @${here.id}`, [[here.id, 'Login loops']]]])
+})
+
+const uuid = () => globalThis.crypto.randomUUID()
+
+async function toldSession(home: string, session: string, settings: Readonly<Record<string, unknown>> = {}) {
+  const told: string[] = []
+  let heard = Promise.withResolvers<void>()
+  const client = connected(home, async (method, params) => {
+    const { action, input } = (params ?? {}) as { readonly action?: string; readonly input?: { readonly text?: string } }
+    if (method === '$/act' && action === 'send') {
+      told.push(input?.text ?? '')
+      heard.resolve()
+      heard = Promise.withResolvers<void>()
+    }
+    return null
+  })
+  await fakeRunning(home, { [session]: { cwd: home } })
+  await client.request('$/registerSession', { session, project: home, cwd: home, acceptsMail: true, ...settings })
+  return {
+    client,
+    hears: async (id: string) => {
+      while (!told.some((text) => text.includes(id))) await heard.promise
+    },
+  }
+}
+
+async function twoComputers() {
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', () => ({}), fakeOnly)
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', () => ({}), fakeOnly)
+  await listsDevices(mac, devbox)
+  const from = connect(devbox.address).client
+  const to = connect(mac.address).client
+  const copyRecords = async () => {
+    const changes = await from.request<readonly { readonly document: Document }[]>('cmod/Database.changes', ['sessions', { since: 0 }])
+    const missing = await to.request<readonly RevisionsMissing[]>('cmod/Database.revsDiff', ['sessions', changes.map(({ document }) => ({ id: document.id, revisions: [document.revision] }))])
+    const documents = await from.request<readonly Document[]>('cmod/Database.bulkGet', ['sessions', missing.flatMap(({ id, missing: revisions }) => revisions.map((revision) => ({ id, revision })))])
+    await to.request('cmod/Database.bulkDocs', ['sessions', documents])
+  }
+  const namedThere = async (session: string) => (JSON.parse((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: session }, 'board', 'post', 'there', 'Here', '--json')).stdout) as { readonly by: { readonly actor: string } }).by.actor
+  const assignsHere = async (session: string) => (JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'tasks', 'create', 'dev', 'Ship the parser', '--for', session, '--json')).stdout) as { readonly task: { readonly id: string } }).task.id
+  const assigneeHere = async (id: string) => (JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', id, '--json')).stdout) as { readonly message: { readonly task: { readonly for: string } } }).message.task.for
+  return { devbox, mac, copyRecords, namedThere, assignsHere, assigneeHere }
+}
+
+test('a task assigned by the id of a session on another computer wakes it, and both computers name the same agent', async () => {
+  const { devbox, copyRecords, namedThere, assignsHere, assigneeHere } = await twoComputers()
+  const session = uuid()
+  const there = await toldSession(devbox.home, session)
+  const actor = await namedThere(session)
+  await copyRecords()
+
+  const first = await assignsHere(session)
+  await there.hears(first)
+  const second = await assignsHere(session)
+  await there.hears(second)
+
+  expect([await assigneeHere(first), await assigneeHere(second)]).toEqual([actor, actor])
+})
+
+test("a task assigned before another computer's record of the session came wakes it, and is its agent once the record comes", async () => {
+  const { devbox, mac, copyRecords, namedThere, assignsHere } = await twoComputers()
+  const session = uuid()
+  const there = await toldSession(devbox.home, session)
+  const actor = await namedThere(session)
+
+  const first = await assignsHere(session)
+  await there.hears(first)
+  const second = await assignsHere(session)
+  await there.hears(second)
+  await copyRecords()
+
+  const listed = await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'tasks', 'list', '--for', actor, '--json')
+
+  expect((JSON.parse(listed.stdout) as { readonly tasks: readonly { readonly id: string }[] }).tasks.map(({ id }) => id)).toEqual([first, second])
+})
+
+test("the record of a session on another computer corrects the agent this computer made for it before", async () => {
+  const { devbox, mac, copyRecords, namedThere, assignsHere, assigneeHere } = await twoComputers()
+  const session = uuid()
+  const there = await toldSession(devbox.home, session)
+  const actor = await namedThere(session)
+  const mail = new Database(join(mac.home, '.local/share/cmod/mail.sqlite'))
+  mail.query("insert into agents (id, createdAt) values ('ag_aaaaaaaaaaaa', '2026-12-01T00:00:00.000Z')").run()
+  mail.query("insert into agent_sessions (session, agent, at) values (?, 'ag_aaaaaaaaaaaa', '2026-12-01T00:00:00.000Z')").run(session)
+  mail.close()
+  await copyRecords()
+
+  const task = await assignsHere(session)
+  await there.hears(task)
+
+  expect(await assigneeHere(task)).toBe(actor)
+})
+
+test('a session cleared, forked, and branched on one computer is the same agent for each on the other', async () => {
+  const { devbox, copyRecords, namedThere, assignsHere, assigneeHere } = await twoComputers()
+  const [started, cleared, forked, branch] = [uuid(), uuid(), uuid(), uuid()]
+  const first = await toldSession(devbox.home, started)
+  await toldSession(devbox.home, cleared, { replaces: started })
+  await toldSession(devbox.home, forked, { forkedFrom: started })
+  await first.client.request('cmod/Sessions.start', [{ id: branch, parent: cleared, asAgent: true, prompt: 'Review it', cwd: devbox.home }])
+  await connected(devbox.home, async () => null).request('$/registerSession', { session: branch, project: devbox.home, cwd: devbox.home })
+  const there = []
+  for (const session of [started, cleared, forked, branch]) there.push(await namedThere(session))
+  await copyRecords()
+
+  const here = []
+  for (const session of [started, cleared, forked, branch]) here.push(await assigneeHere(await assignsHere(session)))
+
+  expect(here).toEqual(there)
+  expect(new Set(there).size).toBe(2)
+})
+
+test('a session whose record had no agent before this version gets it at the next start of its cmod serve', async () => {
+  const { devbox, copyRecords, namedThere, assignsHere, assigneeHere } = await twoComputers()
+  const session = uuid()
+  await toldSession(devbox.home, session)
+  const actor = await namedThere(session)
+  devbox.serving.child.kill('SIGTERM')
+  await devbox.serving.done
+  const store = openStore(join(devbox.home, '.local/share/cmod/cmod.sqlite'))
+  const records = store.create({ name: 'sessions', isReplicated: true })
+  const kept = records.get(session)
+  const before = Object.fromEntries(Object.entries((kept?.body ?? {}) as Readonly<Record<string, JsonValue>>).filter(([key]) => key !== 'agent'))
+  records.put({ id: session, body: before, base: kept?.revision ?? null })
+  records.putLocal('agents-recorded', false)
+  store.close()
+  await startCmodWith(devbox.home, fakeOnly, 'serve').firstLine()
+  await copyRecords()
+
+  expect(await assigneeHere(await assignsHere(session))).toBe(actor)
 })
 
 const adapterProgram = (home: string) => `import { existsSync } from 'node:fs'
