@@ -345,6 +345,10 @@ test('with no adapter connected, a read of one session answers what the index ho
       const swept = await index.indexSessions().then(() => 'swept', (error: unknown) => (error as Error).message)
 
       expect([swept, await read(SessionId.parse('s7')), await read(s1), await read(s2)]).toEqual(['No adapter is connected.', undefined, s1, undefined])
+      index.work()
+      const titled = await index.titles(['s7'])
+
+      expect([titled, index.work().find((each) => each.method === 'getSession')]).toEqual([[], undefined])
     },
     { watching: (source) => failing(source, () => failure) },
   )
@@ -591,7 +595,7 @@ test('the index tells the most calls of a method it had in flight at once since 
   )
 })
 
-test('the index answers titles in one query, reads a session an adapter holds that it does not, and asks once for one no adapter holds', async () => {
+test('the index answers titles in one query, reads a session an adapter holds that it does not, and reads nothing for one no adapter holds', async () => {
   const home = await temporaryHome()
   await writeHistory(home)
   const elsewhere = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -608,7 +612,7 @@ test('the index answers titles in one query, reads a session an adapter holds th
       const afterIndexed = { titlesOf: second.find((each) => each.method === 'titlesOf')?.calls, getSession: second.find((each) => each.method === 'getSession') }
       const title = (await index.getSession({ session: s1, held: [], harnessRunning: [] }))?.title ?? ''
 
-      expect({ unindexed, afterUnindexed, indexed, afterIndexed }).toEqual({ unindexed: [{ id: s1, title }], afterUnindexed: { titlesOf: 1, getSession: { titleOf: 2 } }, indexed: [{ id: s1, title }], afterIndexed: { titlesOf: 1, getSession: undefined } })
+      expect({ unindexed, afterUnindexed, indexed, afterIndexed }).toEqual({ unindexed: [{ id: s1, title }], afterUnindexed: { titlesOf: 1, getSession: { titleOf: 1 } }, indexed: [{ id: s1, title }], afterIndexed: { titlesOf: 1, getSession: undefined } })
       expect(title).not.toBe('')
     },
     { waitMs: 0 },

@@ -371,6 +371,15 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
   const readTitles = read('titlesOf', reads)
   const readIndexedOpenings = read('readOpenings', scans, fresh)
   const readGetSession = sharing(read('getSession', reads))
+  // Only what an adapter lists is read for a title, asked once for all of them, so a name no adapter holds costs no read of its own.
+  const listedNatives = async (): Promise<ReadonlySet<string> | undefined> => {
+    try {
+      return new Set(((await source?.sessions()) ?? []).map(({ native }) => native))
+    } catch (error) {
+      if (error instanceof NotConnected) return undefined
+      throw error
+    }
+  }
   const readIndexedSession = sharing(async (request: Parameters<typeof readGetSession>[0]) => {
     const found = await readGetSession(request)
     if (found !== undefined) return found
@@ -397,9 +406,13 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
     async titles(sessions) {
       const found = await readTitles(sessions)
       const held = new Set(found.map((row) => row.id))
-      const unread = sessions.filter((session) => {
-        if (held.has(session) || untranscribed.has(session) || !SessionId.is(session)) return false
-        return true
+      const missing = sessions.filter((session) => !held.has(session) && !untranscribed.has(session) && SessionId.is(session))
+      const listed = missing.length === 0 ? undefined : await listedNatives()
+      const unread = missing.filter((session) => {
+        if (listed === undefined) return false
+        if (listed.has(session)) return true
+        untranscribed.add(session)
+        return false
       })
       const indexed = await Promise.all(
         unread.map(async (session) => {
