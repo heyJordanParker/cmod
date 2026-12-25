@@ -12,7 +12,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `mods.pendingSteps` reads a running mod's open setup steps, and `mods.finishSteps` makes the mod ask the first of them.
 - A mod can draw the setup steps of every other mod. `mods.onAsk` hears a step open, change, or close, and a mod that asks for Settings, `mods.openSteps` lists the open ones, `mods.drawStep` draws one, and `mods.closeStep` closes it as "Not now". Installed mods need no new build.
 - A mod in a session calls `cmod:screens` to read that cmod draws its screens, where you put each widget, and the tabs that session's Sidebar has open.
-- Agents now show a chart, diagram, or control as an artifact under the text it is about, and publish it again when it changes.
 - `cmod board accounts create <name>` makes a test user, which sees your Board with a copy of your inbox. `cmod board --as test+<name>` runs a command as it, and nothing it writes reaches you, your agents, or another computer.
 - A `cmod/Board` or `cmod/Sessions` call can name who makes it, and for you the press or the typing that made it.
 
@@ -23,18 +22,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A button an agent presses with `cmod ui press` posts as that agent, not as you.
 - Every Board call a mod makes names its account, such as `{ account: 'person+<session>' }`. A mod's test with a fake `cmod/Board` reads that where it read a session id or `null`, and a mod that calls `cmod/Board` itself passes it. A mod built before this release runs as it did, and a mod built on it needs cmod 36.0.0.
 - A session's `lastAt` is the time of the last thing said or done in it, where the index took the time of any row of its file. A session whose file gained only an attachment row no longer moves up `cmod sessions list`.
-- A mod's test now skips a call into the mod while the mod's own `cmod.call` runs, as Claude Code does, so the call fails with `did not answer in time`. A test that relied on that call fails, as the mod does in a session.
 - Updating from 35.4.0 keeps every session its index holds. `cmod sessions list`, `read`, and `search` answer from the first minute and never wait for the index to move its files, which it does one week at a time, oldest first, and a session whose file was rewritten since shows its old messages, without the output of its tool results, until its weeks have moved. A session's title is the one you set, its goal stays empty until the session is read again, and a session whose files grew since the last index is read again in the background while its old rows stay listed.
 
 ### Fixed
 
-- `parseShell` gives the real folder of a command after `cd`, `git -C`, or `env -C` to a variable the same line set, such as `T=/tmp/x; cd $T/scratch`. A variable the line did not set to fixed text keeps its name.
 - A read for the messages after one no longer brings back earlier ones, so History shows each command of a running turn once.
-- After a compaction, a mod in that session reads the current context again. Each compaction counted twice, so the mod saw only the open turn, and a mod that keeps a session short never compacted it a second time.
-- `cmod serve` reads one session's tasks to answer about one session, where it read every open task of the computer each time.
 - `cmod sessions search` in a project reads each week's matches once, so it no longer takes several times longer than a search of every project.
-- A session you end stays ended. A message another session sent before the end no longer starts it again, and its sender is told.
-- Opening a session whose conversation is gone from the computer it last ran on says so, where the error named that computer as if the session ran there.
 - `cmod sessions release` answers at once and releases each session on its own, so an idle session no longer waits behind a busy one that owes its release, and neither does a move to a new model.
 - A version pinned with `cmod install <mod>@<version>` stays pinned, where `cmod serve` removed the pin as soon as it was set.
 - A mod's method that returns a `mod.state` value answers the mod that called it, where the call failed with `did not answer in time`. A mod has to be built again on this release to get it.
@@ -44,12 +37,31 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod update`, also the one `cmod serve` runs by itself, sets up each mod from the copy `cmod setup` picks, where it set up the released copy it had updated over your linked checkout.
 - `cmod program` prints why it exits when another process holds a web app's target port, and names that process, so the session's failure shows it too.
 - `cmod serve` no longer starts 15 s late after it was killed with a harness adapter, such as by a crash.
-- A session you started with `--plugin-dir` no longer keeps its own build of the program on the disk, often 100 MB, after it ends. Opening it again builds it again.
+
+## [35.5.0] - 2026-12-25
+
+### Added
+
+- Agents now show a chart, diagram, or control as an artifact under the text it is about, and publish it again when it changes.
+
+### Changed
+
+- A mod's test now skips a call into the mod while the mod's own `cmod.call` runs, as Claude Code does, so the call fails with `did not answer in time`. A test that relied on that call fails, as the mod does in a session.
+
+### Fixed
+
+- `parseShell` gives the real folder of a command after `cd`, `git -C`, or `env -C` to a variable the same line set, such as `T=/tmp/x; cd $T/scratch`. A variable the line did not set to fixed text keeps its name. A mod has to be built again on this release to get it.
 - A tool call no longer waits for cmod's hook after it. A session that lost its cmod plugin still takes its messages while it works, through a watch on one file. Under `claude -p` it takes them at the end of its turn.
 - cmod asks a mod before a tool call, or anything else it can change, only when one of its matchers fits. A mod that listens for `Bash` calls no longer adds a wait to every other tool call.
 - A mod's `ask` that no mod listens to no longer waits for cmod after the first one. A mod has to be built again on this release to get it.
+- After a compaction, a mod in that session reads the current context again. Each compaction counted twice, so the mod saw only the open turn, and a mod that keeps a session short never compacted it a second time. A mod has to be built again on this release to get it.
 - A tag such as `@[person+<short id>]` reaches that session's agent, where it reached nobody and nothing said so. A tag in brackets that names nobody now fails, and names the tag.
 - A tag that a scheduled command prints, such as `@<short id>`, wakes that agent, where it reached nobody.
+- A session you end stays ended. A message another session sent before the end no longer starts it again, and its sender is told.
+- A session you started with `--plugin-dir` no longer keeps its own build of the program on the disk, often 100 MB, after it ends. Opening it again builds it again.
+- `cmod serve` reads one session's tasks to answer about one session, where it read every open task of the computer each time.
+- The record of what your sessions cost grows less than half as fast.
+- Opening a session whose conversation is gone from the computer it last ran on says so, where the error named that computer as if the session ran there.
 
 ## [35.4.0] - 2026-12-25
 
