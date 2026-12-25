@@ -17,7 +17,7 @@ import { scripts } from '../package.json'
 import { capture } from '../src/process.js'
 import { keepRunning } from '../src/serve.js'
 import { fakePrograms } from './fake-programs.js'
-import { claudeCodeProgram, cmod, cmodExecutable, cmodWith, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
+import { changedTo, claudeCodeProgram, cmod, cmodExecutable, cmodWith, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
 import { clients, closeClients, programPids, programServedHome, runningProgram, coreSource, project, projectFolder, servedFiles, servedHome, transcript, backgroundClaude, withoutExitLine } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -161,8 +161,9 @@ test.concurrent('a cmod serve the service starts ends the one a command started,
   expect(Date.now() - askedAt).toBeLessThan(10_000)
   await byHand.done
   const listed = await cmod(home, 'sessions', 'list')
+  await changedTo(dirname(instanceOf(home)), () => copyOf(home) !== undefined)
 
-  expect([listed.exitCode, listed.stderr, copyOf(home) !== undefined]).toEqual([0, '', true])
+  expect([listed.exitCode, listed.stderr]).toEqual([0, ''])
 })
 
 test.concurrent('a cmod serve started by hand while the service holds the socket exits without binding, and serve.sock still reaches the service', async () => {

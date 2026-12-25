@@ -1,11 +1,11 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync, statSync, utimesSync, watch } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, utimesSync } from 'node:fs'
 import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
-import { cmod, cmodExecutable, cmodWith, createMod, deleteTemporaryHomes, isGone, servedAdapter, servedChanges, spawned, spawningTestLimitMs, startCmod, startProcess, temporaryHome, writeFiles, until } from './cmod.js'
+import { changedTo, cmod, cmodExecutable, cmodWith, createMod, deleteTemporaryHomes, isGone, servedAdapter, servedChanges, spawned, spawningTestLimitMs, startCmod, startProcess, temporaryHome, writeFiles, until } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 import { version } from '../package.json'
 
@@ -30,17 +30,6 @@ async function serverHome(): Promise<string> {
   const home = await temporaryHome()
   await writeFiles(home, { 'bin/fake-server': fakeServer, 'bin/crash-server': crashServer })
   return home
-}
-
-function changedTo(folder: string, isDone: () => boolean): Promise<void> {
-  return new Promise((resolve) => {
-    if (isDone()) return resolve()
-    const watcher = watch(folder, { recursive: true }, () => {
-      if (!isDone()) return
-      watcher.close()
-      resolve()
-    })
-  })
 }
 
 function serverLog(home: string): string[] {
