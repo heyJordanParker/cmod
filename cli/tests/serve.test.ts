@@ -443,7 +443,7 @@ test.concurrent('cmod serve wakes an ended session on a message in a herdr-core 
   expect(JSON.parse(readFileSync(join(home, '.local/share/cmod/visited.json'), 'utf8'))).toEqual({})
 })
 
-test('cmod serve runs a woken session straight in its herdr-core terminal, so no cmod program stands between them that a force quit could end', async () => {
+test.concurrent('cmod serve runs a woken session straight in its herdr-core terminal, so no cmod program stands between them that a force quit could end', async () => {
   const { home, act, mailChanges, stop } = await servedHome()
   const nextMailChange = await mailChanges('ended')
 
@@ -457,7 +457,7 @@ test('cmod serve runs a woken session straight in its herdr-core terminal, so no
   expect(args).not.toContain('sessions')
 })
 
-test('cmod serve starts a session again by itself after its program crashed, and leaves one the person quit asleep', async () => {
+test.concurrent('cmod serve starts a session again by itself after its program crashed, and leaves one the person quit asleep', async () => {
   const { home, end, endPrograms } = await programServedHome()
   const { act, stop } = await servedHome({}, home)
   await act('open', 'ended')
@@ -501,7 +501,7 @@ test.skipIf(process.platform !== 'linux')('a cmod serve whose program file was r
   expect(listed.map((each) => each.id)).toContain('older')
 })
 
-test('a session the Agent tool started is listed and read with the call that opened it, and one started with a parent alone with none', async () => {
+test.concurrent('a session the Agent tool started is listed and read with the call that opened it, and one started with a parent alone with none', async () => {
   const [opened, started] = ['7d8e9f00-0000-4000-8000-000000000021', '7d8e9f00-0000-4000-8000-000000000022']
   const { home, endPrograms } = await programServedHome(opened)
   const { client, stop } = await servedHome({}, home)
@@ -517,7 +517,7 @@ test('a session the Agent tool started is listed and read with the call that ope
   expect([opened, started].map((id) => listed.find((each) => each.id === id)?.openedBy)).toEqual(['toolu_1', undefined])
 })
 
-test('a session that crashed before its first prompt starts again as it was started, with its title and metadata', async () => {
+test.concurrent('a session that crashed before its first prompt starts again as it was started, with its title and metadata', async () => {
   const id = '7d8e9f00-0000-4000-8000-000000000011'
   const { home, end, endPrograms } = await programServedHome(id)
   const { client, act, stop } = await servedHome({}, home)
@@ -551,7 +551,7 @@ const startedSession = async () => {
   return { ...served, ...serving, id, read, startedWith, argumentsOfRuns }
 }
 
-test('a session restarted before its first answer starts again with its prompt and settings, and is answered for at every moment of the restart', async () => {
+test.concurrent('a session restarted before its first answer starts again with its prompt and settings, and is answered for at every moment of the restart', async () => {
   const { id, act, read, startedWith, argumentsOfRuns, stop, endPrograms } = await startedSession()
 
   const restarting = act('restart', id).then(() => 'restarted')
@@ -567,7 +567,7 @@ test('a session restarted before its first answer starts again with its prompt a
   expect(answers.filter((answer) => answer === undefined || answer === null)).toEqual([])
 })
 
-test('a session that crashed before its first answer starts again with its prompt and settings, and one the person quit is answered for no longer', async () => {
+test.concurrent('a session that crashed before its first answer starts again with its prompt and settings, and one the person quit is answered for no longer', async () => {
   const { home, end, read, startedWith, argumentsOfRuns, stop, endPrograms } = await startedSession()
 
   await end(',"reason":"exited","exit_code":1,"signal":null')
@@ -584,7 +584,7 @@ test('a session that crashed before its first answer starts again with its promp
   expect(quit).toContain('No session')
 })
 
-test('a model chosen before a session is restarted with no conversation is the one its new process runs', async () => {
+test.concurrent('a model chosen before a session is restarted with no conversation is the one its new process runs', async () => {
   const { id, act, argumentsOfRuns, stop, endPrograms } = await startedSession()
 
   await act('update', id, { model: 'sonnet' })
@@ -598,7 +598,7 @@ test('a model chosen before a session is restarted with no conversation is the o
   expect(startedAgainWith).toContain('Why does it loop?')
 })
 
-test('a session whose program crashed while cmod serve was down starts again once cmod serve runs', async () => {
+test.concurrent('a session whose program crashed while cmod serve was down starts again once cmod serve runs', async () => {
   const { home, end, endPrograms } = await programServedHome()
   const first = await servedHome({}, home)
   await first.act('open', 'ended')
@@ -613,7 +613,7 @@ test('a session whose program crashed while cmod serve was down starts again onc
   expect(programPids(home).length).toBe(2)
 })
 
-test('a pane an older cmod opened shows its session through attach once the session wakes, so it keeps its place', async () => {
+test.concurrent('a pane an older cmod opened shows its session through attach once the session wakes, so it keeps its place', async () => {
   const { home, act, mailChanges, stop } = await servedHome()
   const socket = join(home, '.local/share/cmod/supervisors/ended.sock')
   await mkdir(dirname(socket), { recursive: true })
@@ -631,7 +631,7 @@ test('a pane an older cmod opened shows its session through attach once the sess
   expect(readFileSync(join(home, 'hc-args'), 'utf8')).toContain('--resume')
 })
 
-test('cmod serve notes a reload of a released session with the running session whose command asked, and leaves it released', async () => {
+test.concurrent('cmod serve notes a reload of a released session with the running session whose command asked, and leaves it released', async () => {
   const { home, waitForOutput, printed, stop } = await servedHome()
 
   const reloaded = await cmod(home, 'sessions', 'reload', 'ended')
@@ -644,7 +644,7 @@ test('cmod serve notes a reload of a released session with the running session w
   expect(existsSync(join(home, 'hc-args'))).toBe(false)
 })
 
-test("cmod serve ends an open of a released session on the harness's change that names its process, with no poll of the harness every 100 ms", async () => {
+test.concurrent("cmod serve ends an open of a released session on the harness's change that names its process, with no poll of the harness every 100 ms", async () => {
   const home = await temporaryHome()
   await writeFiles(home, {
     'bin/hc': `#!/bin/sh
@@ -665,7 +665,7 @@ esac
   expect(listed).toBeLessThan(10)
 })
 
-test('cmod serve logs each step of an open of a released session once, with its milliseconds', async () => {
+test.concurrent('cmod serve logs each step of an open of a released session once, with its milliseconds', async () => {
   const home = await temporaryHome()
   await writeFiles(home, {
     'bin/hc': `#!/bin/sh
@@ -691,7 +691,7 @@ esac
   expect(noted).toMatch(/open of session ended: index getSession \d+ ms, waited \d+ ms for the worker/)
 })
 
-test("cmod serve started again still holds a running copy's Board call for its agent's own session, and the listener that comes back decides cmod board in the copy's shell", async () => {
+test.concurrent("cmod serve started again still holds a running copy's Board call for its agent's own session, and the listener that comes back decides cmod board in the copy's shell", async () => {
   const home = await servedFiles(await temporaryHome())
   const stored = join(home, '.local/share/cmod')
   const first = await servedHome({}, home)
@@ -721,7 +721,7 @@ test("cmod serve started again still holds a running copy's Board call for its a
   expect(JSON.parse(printed.stdout)).toMatchObject({ unread: 7 })
 })
 
-test("cmod serve answers cmod board inbox of 5 copies starting at once, each decided by the listener its own mod registers, while its agent's own session answers nothing", async () => {
+test.concurrent("cmod serve answers cmod board inbox of 5 copies starting at once, each decided by the listener its own mod registers, while its agent's own session answers nothing", async () => {
   const home = await servedFiles(await temporaryHome())
   const stored = join(home, '.local/share/cmod')
   const first = await servedHome({}, home)
