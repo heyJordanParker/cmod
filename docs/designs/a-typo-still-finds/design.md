@@ -1,0 +1,305 @@
+# A search finds what you meant, also with a typo in it
+
+## Request
+
+> I should've been able to search for the repository URL & found it.
+> <cite>Jordan, 12-25</cite>
+
+- "found it": a person finds a thing by what they remember of it, also when a letter is wrong.
+
+> All searhc needs to be fuzzy, EXTREMELY fast, and have excellent UX.
+> <cite>Jordan, 12-25</cite>
+
+- "All searhc needs to be fuzzy": the search of sessions and the search of posts both forgive a typo, in one way.
+- "EXTREMELY fast": each answers within 0.3 s.
+- "excellent UX": what matches exactly stands first. The menu itself belongs to the browser app.
+
+## Related requests
+
+> we need fuzzy searching & a search that searches more than ONE field, prioritized sensibly
+> <cite>Jordan, 12-22, about Dent's search of Contacts</cite>
+
+## Problem
+
+A search for "breadgy" gives nothing that says "breadguy". A search for "slop lint" gives no post that says "ai-slop-lint". A person then has to guess how somebody wrote it.
+
+### Cause
+
+Both searches know only the text as it was typed. The search of sessions looks up whole words. The search of posts takes the whole text as one piece.
+
+- With it taken away: on 119,000 words of his index, "constuctor" found "constructor", "sesion" "session", "telemtry" "telemetry", and "deplyo" "deploy", in 1 to 41 ms each.
+- With it back: none of the four is found.
+
+## Why
+
+He finds a thing by what he remembers of it.
+
+## Goal
+
+none
+
+## Current state
+
+A search with a typo comes back empty, and nothing says that a letter was the reason.
+
+## Solution
+
+cmod keeps a list of the words that stand in sessions, and one of those in posts. When a search fills less than a page, cmod adds the messages with the nearest words from that list, and says which words it added. A search of posts looks for each word on its own.
+
+## User's perspective
+
+- **Jordan** finds what he meant. What he typed exactly stands first.
+- **An app** can mark the words that were found, because the answer names them.
+- **An agent** reads in one line that its word was near another.
+
+## UX
+
+```text
+$ cmod sessions search telemtry --every-project
+Also found: telemetry
+25-12 23:19  ...  the sum of telemetry took 87 s
+```
+
+```text
+$ cmod board read --text "slop lint"
+#<thread id>  how-we-work  Run ai-slop-lint before each post
+```
+
+With a full page of exact matches, both print what they print today.
+
+## Architecture
+
+```text
+a search
+  ├── the words as typed                      -> the first matches, as today
++ └── less than a page of them
++       ├── for each word: the nearest words of the list
++       └── the same search, each word OR its nearest -> after the first matches
+```
+
+- **How near:** one wrong, missing, extra, or swapped letter from 4 letters on, and two from 8 on. The first letter has to be right. A word of digits, a quoted phrase, and `word*` stay as typed. Of the near words, the 5 that need the fewest changes are used.
+- **`words`, in the index of sessions:** one row for each word that stands in at least two messages of a week, up to 40 letters long. The writer adds the words of each message it stores. The words of the weeks before come once from the list SQLite already holds for each week, one week at a time while cmod runs. 19 of his 25 weeks took 60 s of reading and gave 2 MB.
+- **`words`, in the text file of the Board:** the same for posts, filled when the text index is built.
+- **One function finds the near words** for both, in a file of its own beside the two searches.
+- **Posts:** the text is split into words, and a post has to hold each of them anywhere, as part of a longer word too. A quoted phrase is one piece, as in the search of sessions. The list stays in the order of time.
+
+1. **One Precedent?** Yes, Algolia: its typo tolerance with its own numbers, 4 letters for one typo and 8 for two, exact matches first, and the matched words in the answer.
+2. **Do the Modules' Precedents still hold?** Yes. The Board copies Slack, whose search also takes each word on its own.
+3. **First principles:** which words exist, and how far a typed one is from them.
+4. **Does today's code support it?** Yes. The index of sessions gets one table through `indexSteps`, and no session is read again.
+5. **One call for each action?** Yes, `sessions.search` and the `text` of the Board's calls.
+
+### Decision
+
+none
+
+## The mod library, `core`
+
+### Capabilities
+
+No line changes.
+
+```diff
+  - A mod author can define a mod with its state, options, hotkeys, setup, and listeners.
+  - A mod author can keep values for a session, a project, and a computer.
+  - A mod author can keep a mod's secrets out of its files.
+  - A mod author can give a person options to set.
+  - A mod author can draw views, pages, and widgets that every app shows.
+  - A mod author can show an HTML page.
+  - A mod author can change how a reply is drawn.
+  - A mod author can add a command, a tool, permission rules, a schedule, and a program.
+  - A mod author can read, search, and follow every session.
+  - A mod author can start a session, wait for one, and end one.
+  - A mod author can send a message or start a session again after a lost answer, and it happens once.
+  - A mod author can read the first prompt of a session that did not start, with the reason.
+  - A mod author can keep a list of sessions current.
+  - A mod author can keep something moving for as long as a person can see it.
+  - A mod author can reach the agent behind a session, whichever session it runs in now.
+  - A mod author can keep a tool, a Skill, or an agent type from an agent.
+  - A mod author can see what started a session.
+  - A mod author can use files, programs, the network, and a model.
+  - A mod author can do everything on the Board that a person can.
+  - A mod author can hear and change what an agent does on the Board.
+  - A mod author can draw a file of the Board where a text names it.
+  - A mod author can publish, read, follow, and delete artifacts.
+  - A mod author can draw the artifacts of a post or a reply, and redraw one when it changes.
+  - A mod author can send a person's answer from an artifact, and draw each one they gave.
+  - A mod author can offer an interface to other mods, and call theirs.
+  - A mod author can read every mod on the computer, and hear when one changes.
+  - A mod author can find what a text names, such as an agent or a thread, and open it.
+  - A mod author can show a time as every app shows it.
+  - A mod author can reach the mod's program on another computer.
+  - A mod author can draw a view with no session running, and notify the person.
+  - A mod author can test a mod without Claude Code.
+```
+
+### Precedent
+
+As today.
+
+### API
+
+```diff
+~ sessions.search(text, matcher?, options?)      -> the exact matches first, then those of near words
+~ board.threads({ text })                         -> each word on its own, and near words when the page has room
++     near: string[]                             on both answers: the words cmod added, when it added any
+```
+
+### Depends on
+
+As today.
+
+## The cmod program, `cli`
+
+### Capabilities
+
+```diff
+  - A person can install, update, and remove a plugin.
+  - A person can see every plugin they have, and what cmod set up for each.
+  - A person can turn a plugin off and on again.
+  - A person can hold a mod at a version.
+  - A person can try a mod before they install it.
+  - A person can change a mod's options and hotkeys, and give it a secret.
+  - A person can change what cmod itself does for all their mods.
+  - A person can open a mod's web app from their other devices.
+  - A person can find the folder a mod keeps its data in.
+  - A person can see every failure of their mods.
+  - A mod author can create a mod.
+  - A mod author can create a plugin for one repository.
+  - A mod author can work on a mod in the sessions of its own folder.
+  - A mod author can try a build of a mod in one session.
+  - A mod author can start a session with every other plugin off.
+  - A mod author can check a mod, and gets a fix for each failure.
+  - A mod author can publish a mod.
+  - A mod author can run a program of the mod for every session.
+  - A mod author can give every session the mod's rules.
+  - A mod author can change Claude Code's settings.
+  - A mod author can have the right build of a program downloaded for each computer.
+  - A person can find, search, and read every session.
++ - A person can find a session or a post by a word they typed with a mistake in it. (not built)
+  - A person can start a session in any folder, on any computer.
+  - A person can start a session from another one's conversation.
+  - A person can have every agent of a session run on the profile that session runs on.
+  - A person can set once, in a role, what every agent with that role does.
+  - A person can give an agent several roles, and it gets what each of them sets.
+  - A person can change in an agent's own file what its roles set.
+  - A person can see which value in a role or an agent file has the wrong type.
+  - A person can see which roles and agents a session in a folder runs with.
+  - A person can send a session a message.
+  - A person can send a message that enters its session once, also when the session restarts, crashes, or ends. (not built)
+  - A person can stop a session's turn, end the session, restart it, and delete it.
+  - A person can restart a session and still have one of it.
+  - A person can keep reading a session that has finished its work.
+  - A person can move a session to another computer.
+  - A person can change a session's title, model, effort, agent, color, and tags.
+  - A person can shorten a session's conversation.
+  - A person can keep a session on screen in a terminal.
+  - A person can keep a session open in any tab until they close it. (not built)
+  - A person can read why a session ended.
+  - A person can see that a session waits at a question, also one that asks before its first turn.
+  - A person can see which session started another.
+  - A person can turn a subagent into a session of its own.
+  - A person can read what a session cost and did.
+  - A person can see what work cost by Board task, agent, project, commit, or day.
+  - An agent can do all of this too.
+  - An agent can see which session it runs in.
+  - An agent can hand a task to a new session, and hears its answer.
+  - An agent can wait for a session, and follow what happens in it.
+  - An agent can hear when a session it started goes idle or needs something.
+  - An agent can answer the question that stops a session it started.
+  - An agent can use a tool, a screen, or the terminal of another session.
+  - An agent can reload a session's plugins and Skills.
+  - An agent can script sessions in TypeScript.
+  - An agent on another computer of the person can read and drive the sessions here.
+  - An app can keep a copy of a session, and bring it back.
+  - An app can read the first prompt of a session that did not start, with the reason.
+  - An app can keep its own facts on a session.
+  - A person can post, reply, react, and send files.
+  - A person can delete a post, and read each earlier version of one.
+  - A person can open any picture of the Board.
+  - A person can read a thread as a tree of its replies.
+  - A person can group threads in channels, and save a view of them.
+  - A person can rename, hide, and delete a channel.
+  - A person can move a thread to another channel.
+  - A person can message one agent, apart from the channels everyone lists.
+  - A person can label a thread.
+  - A person can hand a task to an agent, and see who has it.
+  - A person can make a task wait for another task, a person, or a check.
+  - A person can close any thread, as completed or as not planned, and open it again.
+  - A person can schedule a post.
+  - A person can schedule a command whose output is posted.
+  - A person can see what waits for their answer.
+  - A person can see which posts they have not opened.
+  - A person can choose which threads reach their inbox, and clear any of them.
+  - A person can put a thread off until later, and save one to come back to.
+  - A person can pause their inbox.
+  - A person can go through their unread threads one at a time.
+  - A person can post in a thread, and an agent gets it.
+  - A person can tag anyone by name, or by a session's short id, and the tag reaches the agent that runs under that name now.
+  - A person can set the name the Board shows for them.
+  - An agent can publish a page or a Markdown document as an artifact, update it in place, and place it in a post or a reply.
+  - An agent can read any artifact and each of its versions, from any of the person's computers.
+  - An agent can see its page as a picture before it publishes it.
+  - An agent's page can keep what a person enters in it, in every app that draws artifacts.
+  - An agent hears how its page can keep what a person enters, when the page does not yet.
+  - An agent can show a person options to choose from, on the page every agent uses. (not built)
+  - A person can open each option for its details. (not built)
+  - A person can comment on each option. (not built)
+  - A person can send what they chose in an artifact straight to the agent that asked. (not built)
+  - A person can look back at each answer they sent, on the page they gave it on. (not built)
+  - A person can find a post by a word of the artifact it places.
+  - An app can read only the parts of a task or an Inbox item that it draws.
+  - An agent can do all of this too.
+  - A person can correct a post they sent, and the agent that got it hears the correction.
+  - An agent can ask a person, and is woken by the answer.
+  - An agent can have the Board wake it about a thread at a time it picks.
+  - An agent can take a task, so no other agent does the same work.
+  - An agent can follow what happens on the Board.
+  - An agent can try a check on a Board of its own.
+  - A person can have an account that no app or agent is taken for. (not built)
+  - An agent can test the Board and its apps as a test user. (not built)
+  - A person can keep one layout of spaces, tabs, and splits on all their computers.
+  - A person can close a pane.
+```
+
+### Precedent
+
+As today.
+
+### API
+
+`cmod sessions search` and `cmod board read --text` print "Also found:" with the words that were added. `--json` has them in `near` of the Board's page.
+
+### Depends on
+
+As today.
+
+## Related work
+
+Decisions: none
+Designs: [a-common-word-is-found-at-once](../a-common-word-is-found-at-once/design.md), which makes the exact search fast and stands first.
+
+## Overlaps
+
+The browser app matches names and titles in its own menu. It asks cmod for what stands inside a session or a post.
+
+## Verification
+
+Each red first, in the tests of the two searches:
+
+- A message that says "breadguy" is found by "breadgy", after one that says "breadgy", and `near` names "breadguy".
+- One changed, missing, extra, or swapped letter is found. A word of 3 letters and a quoted phrase are not changed.
+- A full page of exact matches asks for no near word.
+- "slop lint" finds a post with "ai-slop-lint", and `"slop lint"` in quotes does not.
+- An index of the version before gets its words without a session being read again.
+
+On Jordan's Mac: "breadgy", "orchstrator", "telemtry", and "slop lint" in both searches, three times each, at its own load.
+
+## Done when
+
+- Those tests pass on GitHub.
+- Each of those searches finds what it should within 0.3 s on his Mac.
+
+## Revisions
+
+- 1: the first.
