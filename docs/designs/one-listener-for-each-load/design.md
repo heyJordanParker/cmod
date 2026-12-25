@@ -14,7 +14,7 @@ The whole design serves it: an idle session stops working.
 
 ## Problem
 
-Jordan keeps about 40 sessions open. A session at rest should do nothing, and each one answers calls all day. On 12-25 three sessions at rest sent 0.8, 1.5, and 1.8 calls a second for one mod alone.
+Jordan keeps about 40 sessions open. A session at rest should do nothing, and each one answers calls all day. On 12-25 two sessions at rest sent 0.8 and 1.8 calls a second for one mod alone, and one at work sent 1.5.
 
 The number grows with every update of a mod. The session of oneclaude held 239 listeners for its mods, 9 of them for one event that cmod-claude-code hears once.
 
