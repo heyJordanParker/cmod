@@ -13,6 +13,7 @@ import { installPackages, readPlugin, sourceOf, type Plugin } from '../plugin.js
 import { run as runCommand, runAttached } from '../process.js'
 import { installProgram, readProgram, removeProgram } from '../program.js'
 import { startProgress } from '../progress.js'
+import { removeServices } from '../service.js'
 import { installCmodPlugin, setOptions } from './install.js'
 import { holdSignals, setupInTerminal } from './setup.js'
 import { teardownInTerminal } from './teardown.js'
@@ -127,7 +128,10 @@ export async function run(argv: string[]): Promise<number> {
   } finally {
     for (const { mod, program } of built) if (!setUp.includes(mod)) await removeProgram(program)
     for (const clone of clones) await rm(clone, { recursive: true, force: true })
-    if (!isOwnHome) await endServe(storeFolder(process.env))
+    if (!isOwnHome) {
+      await removeServices('cmod')
+      await endServe(storeFolder(process.env))
+    }
     if (temporary !== undefined) await rm(temporary, { recursive: true, force: true })
   }
 }

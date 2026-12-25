@@ -30,6 +30,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `claude -p` no longer stays open after its answer while cmod waits on its server or lists its Log. A session reads the Log only once Settings show it.
 - A read for the messages after one no longer brings back earlier ones, so History shows each command of a running turn once.
 - A session on another device can be compacted, restarted, forked, and moved, and its commands read, on a computer where another mod provides sessions, such as anyhost. Each failed with `This program answers no cmod/Sessions.<name>`.
+- `cmod try --home <folder>` leaves no service behind. Each trial left its own `cmod serve` running, and once you deleted the folder, the computer kept trying to start it.
 - `cmod sessions search` in a project reads each week's matches once, so it no longer takes several times longer than a search of every project.
 - `cmod sessions release` answers at once and releases each session on its own, so an idle session no longer waits behind a busy one that owes its release, and neither does a move to a new model.
 - A version pinned with `cmod install <mod>@<version>` stays pinned, where `cmod serve` removed the pin as soon as it was set.
