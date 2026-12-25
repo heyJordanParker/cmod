@@ -499,6 +499,10 @@ export async function fakeRunning(home: string, sessions: Readonly<Record<string
   for (let each = 0; each < Object.keys(sessions).length; each += 1) await changed()
 }
 
+let lastPort = 10_000 + (process.pid % 1000) * 20
+
+export const freePort = () => String(++lastPort)
+
 export function changedTo(folder: string, isDone: () => boolean): Promise<void> {
   return new Promise((resolve) => {
     const check = () => {

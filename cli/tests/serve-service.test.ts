@@ -17,7 +17,7 @@ import { scripts } from '../package.json'
 import { capture } from '../src/process.js'
 import { keepRunning } from '../src/serve.js'
 import { fakePrograms } from './fake-programs.js'
-import { changedTo, claudeCodeProgram, cmod, cmodExecutable, cmodWith, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
+import { changedTo, claudeCodeProgram, cmod, cmodExecutable, cmodWith, freePort, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
 import { clients, closeClients, programPids, programServedHome, runningProgram, coreSource, project, projectFolder, servedFiles, servedHome, transcript, backgroundClaude, withoutExitLine } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -69,9 +69,7 @@ test.concurrent("a call made while the service restarts cmod serve waits and is 
 
 test.concurrent('telemetry a session sends while the service restarts cmod serve waits and is recorded', async () => {
   const home = await temporaryHome()
-  const free = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() })
-  const env = { CMOD_TELEMETRY_PORT: String(free.port) }
-  await free.stop(true)
+  const env = { CMOD_TELEMETRY_PORT: freePort() }
   const first = await serviceServing(home, {}, env)
   process.kill(first, 'SIGTERM')
   await until(() => copyOf(home) !== first)

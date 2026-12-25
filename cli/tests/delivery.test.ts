@@ -220,7 +220,7 @@ test.concurrent('a message its session holds reaches it once when cmod serve is 
   expect(agent.markers()).toEqual([1])
 })
 
-test.concurrent('a post queued while no session holds it enters once after cmod serve is killed and the session connects', async () => {
+test.concurrent('a post queued while no session holds it enters once after cmod serve is killed before it kept the post as queued', async () => {
   const home = await homeWith(1)
   const first = await serve(home)
   const agent = agentSession(home, 0)
@@ -229,6 +229,9 @@ test.concurrent('a post queued while no session holds it enters once after cmod 
   await queued()
 
   await first.kill()
+  const stored = new Database(join(home, '.local/share/cmod/cmod.sqlite'))
+  stored.run("update locals set body = '0' where database = 'board' and name = 'board-queued'")
+  stored.close()
   await serve(home)
   await agent.start()
   await agent.entered(1)
