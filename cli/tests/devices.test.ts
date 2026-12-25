@@ -102,7 +102,8 @@ test("a background task that names another device starts there, from that device
   const changed = await serveChanges(devbox.home).listen('cmod/Sessions', { part: 'running' })
 
   const task = await sessions.start({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', cwd: join(devbox.home, 'work/app'), device: 'devbox' })
-  while (!existsSync(join(devbox.home, 'hc-args'))) await changed()
+  const startedWith = () => (existsSync(join(devbox.home, 'hc-args')) ? readFileSync(join(devbox.home, 'hc-args'), 'utf8') : '')
+  while (!startedWith().includes('--session-id')) await changed()
   const args = readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n')
   const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') as { readonly env: { readonly CMOD_TASK: string } }
 
@@ -126,7 +127,8 @@ test("a background task that names another device starts through that device's c
   const changed = await serveChanges(devbox.home).listen('cmod/Sessions', { part: 'running' })
 
   const task = await sessions.start({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', cwd: join(devbox.home, 'work/app'), device: 'devbox' })
-  while (!existsSync(join(devbox.home, 'hc-args'))) await changed()
+  const startedWith = () => (existsSync(join(devbox.home, 'hc-args')) ? readFileSync(join(devbox.home, 'hc-args'), 'utf8') : '')
+  while (!startedWith().includes('--session-id')) await changed()
   const args = readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n')
 
   expect(args[args.indexOf('--session-id') + 1]).toBe(task.id)
