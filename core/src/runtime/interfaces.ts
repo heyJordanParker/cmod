@@ -15,7 +15,7 @@ import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
 import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerRestMs, listenerOf, longestMs } from './deadline.js'
-import { cmodPluginName, isInstalling, isNoMethod, whileCmodInstalls } from './dependencies.js'
+import { cmodPluginName, isInstalling, isNoMethod, passable, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods, sessionMark } from './sessions.js'
 import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields, withStatus as withStatusFields } from './session-copies.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
@@ -4369,13 +4369,6 @@ async function revived(value: unknown, sessionOf: (id: SessionId) => Promise<unk
   if (Array.isArray(value)) return Promise.all(value.map((item) => revived(item, sessionOf)))
   if (!isObject(value)) return value
   return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([field, item]) => [field, await revived(item, sessionOf)] as const)))
-}
-
-function passable(method: string, value: unknown, path: string): unknown {
-  if (typeof value === 'function' || typeof value === 'symbol') throw new Error(`${method} returned a value Claude Code cannot pass between plugins: ${path === '' ? 'the answer' : path} is a ${typeof value}.`)
-  if (Array.isArray(value)) return value.map((item, index) => passable(method, item, `${path}[${index}]`))
-  if (typeof value !== 'object' || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value
-  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, passable(method, item, path === '' ? field : `${path}.${field}`)]))
 }
 
 export function createProviders({ name, call, changed, after, report, held, sessionOf }: { readonly sessionOf: (id: SessionId) => Promise<unknown>; readonly held: <Value>(label: string, run: () => Value) => Value; readonly name: string; readonly call: (to: string, method: string, input: unknown) => Promise<unknown>; readonly changed: () => Promise<void> | undefined; readonly after: ModSession['clock']['after']; readonly report: (error: unknown) => void }): Providers {
