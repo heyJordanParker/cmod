@@ -1918,5 +1918,6 @@ function fusedRanks(pages: readonly (readonly Message[])[]): Message[] {
       kept.score += 1 / (fusionK + rank + 1)
       fused.set(key, kept)
     })
-  return [...fused.values()].sort((first, second) => second.score - first.score || second.message.at.localeCompare(first.message.at)).map(({ message }) => message)
+  const isNear = (message: Message) => Number(message.near !== undefined)
+  return [...fused.values()].sort((first, second) => isNear(first.message) - isNear(second.message) || second.score - first.score || second.message.at.localeCompare(first.message.at)).map(({ message }) => message)
 }

@@ -4593,6 +4593,53 @@ test("a reply of the person that names no question gives the one open question i
   expect([agents.answersTo, none.answersTo, root.answersTo]).toEqual([undefined, undefined, undefined])
 })
 
+const searched = async (board: Board, text: string, more: { readonly limit?: number; readonly before?: string } = {}) => {
+  const page = await board.threads(null, { text, ...more })
+  return { texts: page.threads.map((each) => each.message.text), near: page.near, older: page.older }
+}
+
+async function postedInOrder(texts: readonly string[]) {
+  const opened = await boardOn()
+  for (const text of texts) {
+    await opened.board.post(null, 'dev', text)
+    await opened.clock.advance(1_000)
+  }
+  await opened.served.indexed
+  return opened
+}
+
+test('a search of posts gives the posts that hold the whole text first, then those that hold its words apart, page by page, each once', async () => {
+  const { board } = await postedInOrder(['the slop lint check failed', 'run ai-slop-lint first', 'lint away the slop', 'nothing of it'])
+
+  const all = await searched(board, 'slop lint')
+  const first = await searched(board, 'slop lint', { limit: 2 })
+  const second = await searched(board, 'slop lint', { limit: 2, before: first.older as string })
+
+  expect(all.texts).toEqual(['the slop lint check failed', 'run ai-slop-lint first', 'lint away the slop'])
+  expect([first.texts, second.texts, second.older]).toEqual([['the slop lint check failed', 'lint away the slop'], ['run ai-slop-lint first'], null])
+  expect((await searched(board, '"slop lint"')).texts).toEqual(['the slop lint check failed'])
+})
+
+test('a search of posts with a typo gives the posts with a word near it, after those with the word as typed, and names it', async () => {
+  const { board } = await postedInOrder(['the repository of breadguy', 'breadgy is how I spelled it'])
+
+  const found = await searched(board, 'breadgy')
+
+  expect([found.texts, found.near]).toEqual([['breadgy is how I spelled it', 'the repository of breadguy'], ['breadguy']])
+})
+
+test("a Board whose search index is from before gets its words, and finds a word with a typo", async () => {
+  const before = await postedInOrder(['the repository of breadguy'])
+  const index = new Sqlite(join(before.store, 'cmod-text.sqlite'))
+  index.run('drop table "board_words"')
+  index.close()
+
+  const { board, served } = await boardOn({ store: before.store, clock: before.clock })
+  await served.indexed
+
+  expect((await searched(board, 'breadgy')).texts).toEqual(['the repository of breadguy'])
+})
+
 test('a new post of a channel ends the questions it names in that channel, and one for another channel is refused', async () => {
   const { board, clock, wakes, root, checkout, refund } = await threeAsked()
 

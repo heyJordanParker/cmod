@@ -631,15 +631,20 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const threadsMerged = async (as: unknown, query: unknown) => {
     const given = (query ?? {}) as Readonly<Record<string, unknown>>
     const limit = typeof given['limit'] === 'number' ? given['limit'] : 50
-    const { pages, unreached } = await gathered<BoardThreads>('threads', [as, query], () => local.threads(as, query), given['unread'] !== true)
+    const isLaterStep = typeof given['before'] === 'string' && /^[23]:/.test(given['before'])
+    const { pages, unreached } = await gathered<BoardThreads>('threads', [as, query], () => local.threads(as, query), given['unread'] !== true && !isLaterStep)
+    const [own, ...others] = pages as [BoardThreads, ...BoardThreads[]]
+    if (others.length === 0) return withUnreached(own, unreached)
+    const steps = engine.stepsOf(own)
     const found = pages
-      .flatMap((page) => page.threads)
-      .map((each) => ({ each, at: Date.parse((each.last ?? each.message).createdAt), id: each.message.id }))
-      .sort(byPlace)
-    const page = found.slice(-limit)
-    const oldest = page[0]
+      .flatMap((page) => page.threads.map((each, at) => ({ each, step: page === own ? (steps?.[at] ?? 1) : 1, at: Date.parse((each.last ?? each.message).createdAt), id: each.message.id })))
+      .sort((left, right) => left.step - right.step || byPlace(right, left))
+    const taken = found.slice(0, limit)
+    const last = taken.at(-1)
+    const page = taken.sort((left, right) => left.step - right.step || byPlace(left, right))
     const hasOlder = found.length > page.length || pages.some((each) => each.older !== null)
-    return withUnreached({ threads: page.map(({ each }) => each), cursor: mergedCursor(deviceCursors(pages)), older: hasOlder && oldest !== undefined ? placeOf(oldest.at, oldest.id) : null }, unreached)
+    const older = hasOlder && last !== undefined ? `${last.step === 1 ? '' : `${last.step}:`}${placeOf(last.at, last.id)}` : null
+    return withUnreached({ threads: page.map(({ each }) => each), cursor: mergedCursor(deviceCursors(pages)), older, ...(own.near === undefined ? {} : { near: own.near }) }, unreached)
   }
 
   const joined = (left: BoardChannel, right: BoardChannel): BoardChannel => {

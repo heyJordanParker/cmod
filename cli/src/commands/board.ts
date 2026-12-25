@@ -27,6 +27,8 @@ Messages:
   read [<channel>|<id>]             the latest threads, a channel's, or one thread whole: each reply under
                                     the post it answers, and every post it prints is then read
                                     [--label k[=v|w]|!k|k!=v]... [--re <id>] [--by <handle>] [--mentions] [--text <text>] [--limit n] [--before <page>]
+                                    --text finds the whole text first, then its words apart, then words with a
+                                    letter or two wrong, which an "Also found:" line names
   post <channel> [<text>]           a new thread [--label k=v]... [--file <path>|-] [--attach <path>]... [--no-sync] [--idempotency-key <key>]
   reply <id> [<text>]               a reply in a thread [--label k=v]... [--file <path>|-] [--attach <path>]... [--after <id>] [--idempotency-key <key>]
   versions <id>                     every version of a message, oldest first, with its author and time
@@ -519,7 +521,7 @@ export async function run(argv: string[]): Promise<number> {
         }
         const page = await board.threads(as, { ...given, ...filtersOf(values, first), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }), ...(values.before === undefined ? {} : { before: values.before }) })
         const lines = page.threads.map(({ message, replies, last }) => [`#${message.id}  ${message.channel}  ${message.author.name} · ${timeLabel(message.createdAt)}${labelText(message)}`, `      ${firstLine(message)}`, ...(last === null ? [] : [`      ${replies} ${replies === 1 ? 'reply' : 'replies'} · last #${last.id} ${last.author.name} · ${timeLabel(last.createdAt)}`])].join('\n'))
-        out(page, [...lines, ...(page.older === null ? [] : [`older: cmod board read${first === undefined ? '' : ` ${first}`} --before ${page.older}`])].join('\n') || 'no threads')
+        out(page, [...(page.near === undefined ? [] : [`Also found: ${page.near.join(', ')}`]), ...lines, ...(page.older === null ? [] : [`older: cmod board read${first === undefined ? '' : ` ${first}`} --before ${page.older}`])].join('\n') || 'no threads')
         return 0
       }
       case 'post':

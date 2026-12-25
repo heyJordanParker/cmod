@@ -34,6 +34,7 @@ export type MessageOf<Type extends MessageType> = {
   readonly turn?: MessageId
   readonly task?: SubagentId
   readonly agentType?: string
+  readonly near?: readonly string[]
 }
 
 export type Message = Prompt | Command | Note | Reply | ToolCall | ToolResult | Skill | InstructionFile | AttachedFile | Notice

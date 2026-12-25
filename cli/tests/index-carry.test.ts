@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { cp } from 'node:fs/promises'
 import { join } from 'node:path'
-import { listSessions, moveWeeks, openHistory, readSession, searchMessages } from '../src/history.js'
+import { listSessions, listWords, moveWeeks, openHistory, readSession, searchMessages } from '../src/history.js'
 import { openShards } from '../src/shards.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { changes } from './claude-code/reads.js'
@@ -182,6 +182,21 @@ async function holdingWeeks(home: string, run: (store: string) => Promise<void>)
     for (const holder of holders) holder.close()
   }
 }
+
+test('an index of the version before gets its words without a session being read again', async () => {
+  const home = await temporaryHome()
+  await leave35_4(home)
+
+  await withHistory(
+    home,
+    (history) => {
+      moveWeeks(history)
+      while (listWords(history) > 0) continue
+      expect(ids(searchMessages(history, 'trea', anywhere)).map(String)).toEqual(expect.arrayContaining(['o1', 'u1']))
+    },
+    { isInMemory: false },
+  )
+})
 
 test('while another connection holds the write lock of the week files of version 1, their sessions open, search, and list', async () => {
   const home = await temporaryHome()
