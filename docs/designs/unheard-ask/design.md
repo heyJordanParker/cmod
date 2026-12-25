@@ -1,4 +1,4 @@
-# An ask that no mod hears costs a tool call nothing
+# A tool call waits only for the mods that listen for it
 
 ## Request
 
@@ -17,13 +17,17 @@ Every tool call of every agent waits until each mod that listens has answered. O
 
 rulebook makes two requests in that time. The first asks the other mods which rules to turn off, and no mod listens for it.
 
+cmod also asks mods about calls they do not listen for. cmod-claude-code listens for `Agent` and `Bash` alone, and was asked before 635 of the 665 tool calls of one session, 36 ms each. Four `Read` calls and one `Bash` call in another session raised its count by five.
+
 ### Cause
 
 A mod runs in a thread of its own, and each message between it and cmod waits for Claude Code to carry it. `provide().ask` always sends one, because only cmod knows who listens. The answer itself takes cmod under 1 ms.
 
 One message there and back took 18 to 71 ms at the average in those sessions, as rulebook's listener before a result shows, which makes no request.
 
-With it taken away: not run yet. The first test of the plan is that run.
+The second fault is in `deciders` in `core/src/runtime/conversations.ts`. It picks each mod by the event alone. The mod sends its matcher along when it registers, and cmod reads it only after a failure, in `refuses`. So the mod reads its own matcher, after the trip.
+
+With the unheard ask taken away: not run yet. The first test of the plan is that run.
 With it back: an ask with no listener took 25 ms on average over 120 calls on the Mac Studio.
 
 ## Why
@@ -40,7 +44,7 @@ A mod that offers others a say pays for it on every call, also when nobody takes
 
 ## Solution
 
-A mod remembers that nobody listens to an event it asked for, and answers the next ask itself. cmod tells it as soon as somebody does.
+A mod remembers that nobody listens to an event it asked for, and answers the next ask itself. cmod tells it as soon as somebody does. cmod reads each mod's matcher itself, and asks only a mod with a listener that fits the call.
 
 ## User's perspective
 
@@ -70,6 +74,15 @@ the cmod plugin (serveProviders)
                                    mod cmod:listenedProvided, and answers after it
 ```
 
+```text
+core/src/runtime/conversations.ts
+└── ~ decide    before it asks a mod, tests that mod's listeners of the event against the
+      call as the mods before it left it, and passes a mod with none that fits
+```
+
+- **A matcher is read against the latest call**, so a mod still hears one that an earlier mod changed into a fit.
+- **The test is the mod's own**, `matches(payloadOf(change), matcher)`, as `decides` in `core/src/runtime/sessions.ts` runs it. A listener with no matcher hears every call. The scope stays with the mod, which can need an answer from cmod to read it.
+- **Every `before` event gains it**, because all of them pass through `decide`.
 - **The fault today:** a question whose answer changes a few times a day is asked before every tool call.
 - **Unheard** means no `before` listener at all for the interface and the event. One whose matcher leaves the payload out still counts as a listener, so the matcher stays cmod's to read.
 - **Each new listener is told**, whether or not cmod answered unheard before, because a cmod plugin that reloaded does not know what it answered. The mod's memory dies with the mod.
@@ -148,8 +161,8 @@ none
 
 ## Plan
 
-1. The tests, red first.
-2. The mod's memory and the plugin's answer.
+1. The matcher read in `decide`, its tests red first. It is the smallest change, and it takes a whole trip off most calls.
+2. The mod's memory and the plugin's answer, their tests red first.
 
 ## Verification
 
@@ -160,6 +173,12 @@ none
 - An ask answered by an older cmod, with a list, is sent again the next time.
 - An older mod's ask gets a list, and a listener on it registers.
 
+`env -C core bun test tests/runtime/conversations.test.ts`:
+
+- A mod that listens before `Bash` calls is not asked about a `Read`. Red today.
+- It is asked about a call that an earlier mod changed into one its matcher fits.
+- A mod with one listener that fits and one that does not is asked, and one with no matcher hears every call.
+
 Then builder 4's run on the Mac Studio, in the same rounds as `main`: 40 calls of `true` with a mod that asks once before each call and nobody listening.
 
 ## Done when
@@ -169,4 +188,5 @@ Then builder 4's run on the Mac Studio, in the same rounds as `main`: 40 calls o
 
 ## Revisions
 
+- 2: cmod reads a mod's matcher before it asks the mod.
 - 1: the first.
