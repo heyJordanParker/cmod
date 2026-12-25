@@ -760,9 +760,10 @@ test.concurrent('cmod program --service applies the service and prints held with
   expect([exitCode, stdout, existsSync(unitOf(home, 'demo')), existsSync(join(servicesOf(home, 'demo'), 'fake-server.json'))]).toEqual([0, 'held\n', true, true])
 })
 
-test.concurrent.skipIf(!isMac)("a service whose program exits at once is removed by its own holder at the fifth failed start within 60 seconds, keeping the log of the program's standard error, and the Log names that log", async () => {
+test.concurrent.skipIf(!isMac)("a service whose program exits at once is removed by its own holder at the fifth failed start, keeping the log of the program's standard error, and the Log names that log", async () => {
   const home = await serviceHome()
   await writeExecutables(home, { '.local/share/cmod/programs/fake-server': '#!/bin/sh\necho boom >&2\nexit 1\n' })
+  await failedBefore(home)
 
   expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
   await changedTo(home, () => !existsSync(join(servicesOf(home, 'demo'), 'fake-server.json')) && !existsSync(unitOf(home, 'demo')))
@@ -774,6 +775,8 @@ test.concurrent.skipIf(!isMac)("a service whose program exits at once is removed
 })
 
 const failedStarts = 5
+
+const failedBefore = (home: string) => writeFiles(instances(home), { 'fake-server.starts': `${Date.now()}\n`.repeat(failedStarts - 1) })
 
 async function heldHome(program: string): Promise<{ home: string; starts: string }> {
   const home = await serviceHome()
@@ -1240,6 +1243,7 @@ test.concurrent.skipIf(!isMac)('cmod list shows a service its holder removed as 
   await writeFiles(home, { 'bin/claude': claudeAnswering([...cmodPluginListed, { id: 'demo@market', version: '0.1.0', scope: 'user', enabled: true, installPath: root }]) })
   expect((await cmod(home, 'setup', root, '--events')).exitCode).toBe(0)
   await writeExecutables(home, { '.local/share/cmod/programs/fake-server': '#!/bin/sh\necho boom >&2\nexit 1\n' })
+  await failedBefore(home)
   expect((await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).exitCode).toBe(0)
   await changedTo(home, () => !existsSync(join(servicesOf(home, 'demo'), 'fake-server.json')))
   await servedAdapter(home)
