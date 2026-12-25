@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type BoardCall, type Provided, type Session } from '../../src/mod.js'
 import { noMethod, stillInstalling } from '../../src/runtime/dependencies.js'
-import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, startedMethod, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals, type TerminalRecord, NotTaken } from '../../src/runtime/interfaces.js'
+import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, type SequencedChange, serveProviders, sessionsInterface, showLeaseMs, startedMethod, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals, type TerminalRecord, NotTaken } from '../../src/runtime/interfaces.js'
 import { callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, listenerMs, longestMs } from '../../src/runtime/deadline.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
@@ -9,11 +9,12 @@ import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, Subage
 import { claudeCodeHarness, isObject, type JsonValue } from '../../src/records.js'
 import { Reply } from '../../src/session/context/turn/message/reply.js'
 import type { SessionData } from '../../src/session/conversation.js'
-import type { Mail, SessionStartWire } from '../../src/session/session.js'
+import type { Mail, SessionEvent, SessionStartWire } from '../../src/session/session.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 import { program, type Program } from '../../src/jobs/program.js'
-import { testDevice } from '../../src/claude-code/testing/fake-claude.js'
+import { fakeClaude, testDevice } from '../../src/claude-code/testing/fake-claude.js'
+import { conversationMethods, createSessionsClient } from '../../src/runtime/sessions.js'
 import { memoryMail, retriesAtOnce, stoppedClock, type Mailbox } from '../../src/testing/fake-serve.js'
 import { NotHeld } from '../../src/rpc.js'
 import { computerViews } from '../../src/runtime/computer.js'
@@ -8155,6 +8156,77 @@ test('opening a session tells a running Change, so a stream of the session resum
   expect(missed.changes.map(({ part }) => part)).toEqual(['running'])
   await app.close()
   computer.serve.close()
+})
+
+async function followedSession(computer: Partial<SessionComputer> = {}) {
+  const { connect, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: (id: string) => (id === 'worker' ? sessionNamed('worker', true) : undefined), status: async () => ({ process: sessionNamed('worker', true).process }), ...computer } as never })
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold()
+  const reader = connect('reader')
+  const { app } = appOn(fetch)
+  const fake = fakeClaude({ name: 'reader', root: '/work/app' })
+  const asked: string[] = []
+  fake.fakes.cmod.call = async ({ method, input }) => {
+    asked.push(method)
+    const { session, after } = input as { readonly session: string; readonly after?: unknown }
+    return app.request(methodName(sessionsInterface, method === conversationMethods.subscribeSession ? 'subscribe' : 'session'), [session, ...(after === undefined ? [] : [after])])
+  }
+  const client = createSessionsClient({
+    name: 'reader',
+    claude: fake.claude,
+    report: () => {},
+    hearChanges: (matcher, provider, heard) => (reader.mod.serveProvider(sessionsInterface, provider) as unknown as { onChange(matcher: unknown, listener: (change: SequencedChange) => void): Registering }).onChange(matcher, heard),
+  })
+  client.follow(sessionNamed('worker', true))
+  const waitAtQuestion = () => worker.plugin.request('$/status', { session: 'worker', status: 'waiting', waitingFor: { dialog: 'permission_prompt', question: 'Which branch?' } })
+  return { client, asked, waitAtQuestion, close: async () => (await app.close(), await worker.plugin.close()) }
+}
+
+test('a followed session that starts to wait at a question gives a status change that names the question and holds the process as a read of the session would', async () => {
+  const { client, asked, waitAtQuestion, close } = await followedSession()
+  const events = client.sessions.current.subscribe()[Symbol.asyncIterator]()
+  await events.next()
+
+  await waitAtQuestion()
+  const change = (await events.next()).value as SessionEvent & { readonly kind: 'change' }
+  const askedForTheChange = [...asked]
+  const read = await client.sessions.get(SessionId.parse('worker'))
+  await events.return?.()
+
+  expect([change.part, change.status?.waitingFor?.question]).toEqual(['status', 'Which branch?'])
+  expect(askedForTheChange).toEqual([conversationMethods.subscribeSession, conversationMethods.subscribeSession])
+  expect(change.status?.process).toEqual(read.process as NonNullable<typeof read.process>)
+  expect(change.status?.process?.status).toBe('waiting')
+  await close()
+})
+
+test('a reader outside the agent of a session that runs as its copy gets the status change of the session it follows', async () => {
+  const { client, waitAtQuestion, close } = await followedSession({ isBranch: (session) => session === 'worker', agentOf: (session) => (session === 'worker' ? 'releaser' : session) })
+  const events = client.sessions.current.subscribe()[Symbol.asyncIterator]()
+  await events.next()
+
+  await waitAtQuestion()
+  const change = (await events.next()).value
+  await events.return?.()
+
+  expect([change.part, change.status?.waitingFor?.question]).toEqual(['status', 'Which branch?'])
+  await close()
+})
+
+test('a status change caught up on after a reconnect has no status', async () => {
+  const { client, waitAtQuestion, close } = await followedSession()
+  const events = client.sessions.current.subscribe()[Symbol.asyncIterator]()
+  const snapshot = (await events.next()).value as SessionEvent
+  await waitAtQuestion()
+  await events.next()
+  await events.return?.()
+
+  const again = client.sessions.current.subscribe({ after: snapshot.sequence })[Symbol.asyncIterator]()
+  const caught = (await again.next()).value
+  await again.return?.()
+
+  expect(caught).toEqual({ kind: 'change', sequence: expect.any(String), part: 'status' })
+  await close()
 })
 
 const said = (id: string, type: 'prompt' | 'reply', text: string) => ({ id, type, text, at: '2026-12-08T09:00:00.000Z', session: 'origin', context: 0 })

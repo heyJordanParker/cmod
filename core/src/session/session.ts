@@ -255,7 +255,7 @@ export type WaitOptions = { readonly condition?: readonly WaitCondition[]; reado
 
 export type SessionPart = 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'metadata' | 'deleted' | 'messages' | 'indexed' | 'mail' | 'release'
 
-export type SessionEvent = { readonly kind: 'snapshot'; readonly sequence: Sequence; readonly session: Session } | { readonly kind: 'change'; readonly sequence: Sequence; readonly part: SessionPart }
+export type SessionEvent = { readonly kind: 'snapshot'; readonly sequence: Sequence; readonly session: Session } | { readonly kind: 'change'; readonly sequence: Sequence; readonly part: SessionPart; readonly status?: Pick<Session, 'process' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall' | 'activity'> }
 
 export type ReleasePolicy = { readonly idleAfterMs: number | 'never'; readonly holdWhileShownMs: number | false; readonly maxBackgroundHoldMs: number; readonly restingAfterMs: number }
 
