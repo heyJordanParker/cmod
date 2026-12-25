@@ -2,10 +2,12 @@ import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { cp, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { indexSessions, listSessions, openHistory, readSession, searchMessages } from '../src/history.js'
+import { listSessions, moveWeeks, openHistory, readSession, searchMessages } from '../src/history.js'
+import { openShards } from '../src/shards.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 import { changes } from './claude-code/reads.js'
 import { deleteTemporaryHomes, spawningTestLimitMs, temporaryHome } from './cmod.js'
-import { adapterSource, ids, inHome, s1, withHistory, withIndex } from './history-kit.js'
+import { adapterSource, at, ids, inHome, lines, s1, withHistory, withIndex } from './history-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -92,6 +94,7 @@ test('an index of version 32 lists, opens and searches every session after the m
   )
 
   expect(reads).toBe(0)
+  await withHistory(home, moveWeeks, { isInMemory: false })
   const fresh = await temporaryHome()
   const freshStore = join(fresh, '.local/share/cmod')
   await withHistory(fresh, (history) => void [history.shards.shard('2026-W40'), history.shards.shard('2026-W41')], { isInMemory: false })
@@ -124,8 +127,8 @@ test('a stop after the first week file leaves the other week to the next start, 
   const storeStraight = await leave35_4(straight)
   await withHistory(stopped, (history) => void history.shards.shard('2026-W41'), { isInMemory: false })
   const half = await weekVersions(storeStopped)
-  await withHistory(stopped, (history) => void indexSessions(history), { isInMemory: false })
-  await withHistory(straight, (history) => void indexSessions(history), { isInMemory: false })
+  await withHistory(stopped, moveWeeks, { isInMemory: false })
+  await withHistory(straight, moveWeeks, { isInMemory: false })
 
   expect(half).toEqual([['2026-W40.sqlite', 1], ['2026-W41.sqlite', 2]])
   expect((await weekVersions(storeStopped)).map(([, version]) => version)).toEqual([2, 2])
@@ -168,4 +171,100 @@ test('an index older than version 32 is read again from the adapter', async () =
     expect(history.shards.weeks()).toEqual([])
   }, { isInMemory: false })
 
+})
+
+// Another connection holds the write lock of each week file of version 1, as a move of it does.
+async function holdingWeeks(home: string, run: (store: string) => Promise<void>): Promise<void> {
+  const store = await leave35_4(home)
+  const holders = ['2026-W40', '2026-W41'].map((week) => new Database(join(store, `history/local/${week}.sqlite`)))
+  for (const holder of holders) holder.exec('pragma journal_mode = wal; begin immediate')
+  try {
+    await run(store)
+  } finally {
+    for (const holder of holders) holder.close()
+  }
+}
+
+test('while another connection holds the write lock of the week files of version 1, their sessions open, search, and list', async () => {
+  const home = await temporaryHome()
+  await holdingWeeks(home, async (store) => {
+    const started = performance.now()
+    await withIndex(
+      home,
+      async (index) => {
+        expect((await index.listSessions(anywhere)).map((session) => String(session.id)).toSorted()).toEqual(['s0', 's1', 's9'])
+        expect(ids(await index.readMessages({ session: s1 }))).toEqual(['u1', 'a1:0', 'a1:1', 'r1', 'p1'])
+        expect(ids(await index.searchMessages('tree', anywhere)).toSorted()).toEqual(['o1', 'u1'])
+      },
+      { waitMs: 0 },
+    )
+    expect(performance.now() - started).toBeLessThan(10_000)
+    expect((await weekVersions(store)).map(([, version]) => version)).toEqual([1, 1])
+  })
+})
+
+test('a reader that opened a week of version 1 before its move reads the same messages after it, and moved nothing itself', async () => {
+  const home = await temporaryHome()
+  const store = await leave35_4(home)
+  const folder = join(store, 'history/local')
+  const reader = openShards(folder, true)
+  const writer = openShards(folder)
+  try {
+    const read = () => reader.shard('2026-W41').query<{ id: string; seq: number; place: string }, []>('select id, seq, place from messages order by seq').all()
+    const before = read()
+    expect(before.length).toBeGreaterThan(0)
+    expect((await weekVersions(store)).map(([, version]) => version)).toEqual([1, 1])
+    writer.shard('2026-W41')
+    expect((await weekVersions(store)).map(([, version]) => version)).toEqual([1, 2])
+    const after = read()
+    expect(after.map((row) => [row.id, row.seq])).toEqual(before.map((row) => [row.id, row.seq]))
+    expect(after.map((row) => row.place.replace(/:188$/, ''))).toEqual(before.map((row) => row.place))
+  } finally {
+    reader.close()
+    writer.close()
+  }
+})
+
+test('a session of a week that has not moved is read again once that week has moved, and no sweep waits for it', async () => {
+  const home = await temporaryHome()
+  await holdingWeeks(home, async (store) => {
+    const file = join(home, '.claude/projects/-tmp-index-32-home-work-app/s1.jsonl')
+    await Bun.write(file, (await Bun.file(file).text()) + lines([{ type: 'user', uuid: 'g1', timestamp: at(0, 30), cwd: join(home, 'work/app'), origin: { kind: 'human' }, message: { role: 'user', content: 'It grew' } }]))
+    await withIndex(
+      home,
+      async (index) => {
+        await index.indexSessions(undefined)
+        expect(ids(await index.readMessages({ session: SessionId.parse('s1') })).includes('g1')).toBe(false)
+      },
+      { waitMs: 0 },
+    )
+    expect((await weekVersions(store)).filter(([week]) => week !== '2026-W43.sqlite').map(([, version]) => version)).toEqual([1, 1])
+  })
+  await withHistory(home, moveWeeks, { isInMemory: false })
+  await withIndex(
+    home,
+    async (index) => {
+      await index.indexSessions(undefined)
+      expect(ids(await index.readMessages({ session: SessionId.parse('s1') })).includes('g1')).toBe(true)
+    },
+    { waitMs: 0 },
+  )
+})
+
+test('a session that starts while an old week moves is indexed before that move ends', async () => {
+  const home = await temporaryHome()
+  await holdingWeeks(home, async (store) => {
+    const project = join(home, 'work/app')
+    await Bun.write(join(home, '.claude/projects/-tmp-index-32-home-work-app/s2.jsonl'), lines([{ type: 'user', uuid: 'n1', timestamp: at(0, 20), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Start the new session' } }]))
+    await withIndex(
+      home,
+      async (index) => {
+        await index.indexSessions(undefined)
+        expect((await index.listSessions(anywhere)).map((session) => String(session.id)).toSorted()).toEqual(['s0', 's1', 's2', 's9'])
+        expect(ids(await index.readMessages({ session: SessionId.parse('s2') }))).toEqual(['n1'])
+      },
+      { waitMs: 0 },
+    )
+    expect((await weekVersions(store)).filter(([week]) => week !== '2026-W43.sqlite').map(([, version]) => version)).toEqual([1, 1])
+  })
 })
