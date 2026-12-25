@@ -1,4 +1,4 @@
-# A slow start of a session is not given up
+# A start of a session answers with its id at once
 
 ## Request
 
@@ -10,7 +10,7 @@ A start that takes long no longer ends as a failed one, with a copy of an agent 
 
 > Fix the cause. This is a hack.
 
-The limit that gave the start up goes.
+Nobody waits for the start any more, so nobody gives it up.
 
 ## Related requests
 
@@ -34,6 +34,8 @@ With the wait taken away: one fork of a conversation of 229 MB, alone in a proce
 
 `providerDeadline` in `core/src/runtime/interfaces.ts` already gives 10 minutes to the calls of an adapter that take long, such as `validate`. `fork` is not among them. `programConnection` in the same file gives the whole `cmod/Sessions.start` 30 seconds, whatever runs inside it.
 
+A longer limit alone would keep the wait. An agent runs the command in a shell that Claude Code ends after 2 minutes, and four of the copies took 156 seconds.
+
 ## Why
 
 An agent that starts a session gets its id the first time, and a full Mac gets one copy and not four.
@@ -48,11 +50,11 @@ A start that needs more than 30 seconds reports a failure and leaves a conversat
 
 ## Solution
 
-A start and the fork inside it may take 10 minutes, as the other long calls may. Each caller uses the same limit as the program that answers.
+`sessions.start` answers as soon as the session's record is written, with the id cmod chose. The copy and the program follow in `cmod serve`, and nobody waits for them. A start that fails after that tells the session that asked for it, as a program that exits at its start does today.
 
 ## User's perspective
 
-`cmod sessions start` waits until the session runs, and prints its id. An agent no longer tries again for a start that is under way.
+`cmod sessions start` prints the id in well under a second, also on a full Mac, and the list shows the session as starting. An agent no longer tries again for a start that is under way. What a start can refuse, it still refuses at once: a folder that is gone, an unknown agent, a claim the Board does not give.
 
 ## UX
 
@@ -61,28 +63,30 @@ No `UX.md` changes.
 ## Architecture
 
 ```text
-core/src/runtime/interfaces.ts
-  the calls that may take 10 minutes
-    cmod/Harness   changePlugin, link, unlink, validate, test, types
-+                  fork
-+   cmod/Sessions  start
+sessions.start, in cmod serve
+  check what can be refused: folder, device, agent, profile, source of the fork, claim
+  write the session's record, state starting
++ answer { id, title, openedAt }
+  then, in the server alone
+    harness.fork copies the conversation
+    harness.launch, and the program starts
++   a failure: end the record as lost, and tell the session that asked,
++     through didNotStart, as a program that exits at its start
 
-  who reads that list
-    a mod that calls a provider
-    cmod serve, when it calls an adapter
-+   programConnection, for the cmod command and every program
-+   the cmod plugin, when it passes on another mod's call
+core/src/runtime/interfaces.ts, the calls of an adapter that may take 10 minutes
+    changePlugin, link, unlink, validate, test, types
++   fork
 ```
 
-- **The fault:** the time a call may take was decided in four places, and two of them never read the list.
-- **A start whose caller left goes on,** as before. Its record names who asked for it, and the list shows it.
-- **Every other call keeps its 30 seconds,** so a program that hangs is still noticed.
-- **Load:** none added.
+- **The fault:** the caller held a line open for work that needs no caller.
+- **Who needs the running session waits for it by itself.** `--attach` and a message sent to a session that is starting already do.
+- **The id is final.** cmod gives the adapter the id it starts under. An adapter that starts under another one is refused, as an `asAgent` start is today.
+- **Load:** the same work, without the starts an agent repeats.
 
-1. **One Precedent?** Yes, Docker: `docker run` waits for as long as the image takes, and `docker ps` has its answer at once.
+1. **One Precedent?** Yes, Kubernetes: `kubectl create` answers when the object is stored, and the node pulls and starts it afterwards.
 2. **Do the Modules' Precedents still hold?** Yes.
-3. **First principles:** how long a call may take belongs to the call, so it stands once, beside its name.
-4. **Does today's code support it?** Yes. The list exists, and two callers skip it.
+3. **First principles:** a start needs an id, a record, and somebody who does the work. The caller is none of them.
+4. **Does today's code support it?** Yes. The record is written first, the list shows `starting`, and the server already tells a starter that its session did not start.
 5. **One call for each action?** Yes.
 
 ### Decision
@@ -132,7 +136,7 @@ As today.
 
 ### API
 
-No call changes. `sessions.start` may take up to 10 minutes before it fails.
+No call changes. `sessions.start` answers while the session starts, and its `process.status` is `starting`. A failure after that reaches the starter as a note, and the session's `end.reason` is `lost`.
 
 ### Depends on
 
@@ -273,21 +277,25 @@ none
 ## Plan
 
 1. The tests below, red first.
-2. The list takes both calls, and every caller reads it.
+2. `sessions.start` answers once the record is written, and `fork` gets its 10 minutes.
+3. A failed copy or launch goes through `didNotStart`.
+4. `core/docs/session.md` and `cmod sessions --help` say when the call answers.
 
 ## Verification
 
 With the clock of the test kit, so no test waits:
 
-- an adapter's `fork` answers after 45 seconds: `cmod/Sessions.start` answers the id, and the record is not `lost`.
-- the same through `programConnection`, as the `cmod` command calls it.
-- any other call of `cmod/Sessions` that gets no answer fails after 30 seconds.
+- an adapter's `fork` answers after 5 minutes: `sessions.start` answered its id before that, the list showed the session as `starting`, and then it runs.
+- the `fork` fails: the session that asked gets one note that names the session and the reason, and the record is `lost`.
+- a start in a folder that is gone is refused at once, and writes no record.
+- a prompt handed to the start enters the session once.
 
 ## Done when
 
 - The tests pass on GitHub.
-- On Jordan's Mac, four forks of the largest conversation asked at once each print an id, and `cmod sessions list` holds four new sessions and no other.
+- On Jordan's Mac, four forks of the largest conversation asked at once each print an id within a second, and `cmod sessions list` holds four new sessions and no other.
 
 ## Revisions
 
+- 2: the start answers at once. Revision 1 only gave the caller more time to wait, and Jarvis showed that an agent's shell ends before it.
 - 1: the first.
