@@ -4,6 +4,7 @@ import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
+import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { cmod, cmodExecutable, cmodWith, createMod, deleteTemporaryHomes, isGone, servedAdapter, servedChanges, spawned, spawningTestLimitMs, startCmod, startProcess, temporaryHome, writeFiles, until } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 import { version } from '../package.json'
@@ -297,6 +298,19 @@ async function linkedServerHome(): Promise<{ home: string; checkout: string }> {
   expect((await cmod(home, 'link', checkout)).exitCode).toBe(0)
   return { home, checkout }
 }
+
+test.concurrent("cmod program starts its program over the instance file a killed holder left, without waiting on cmod serve to hear that the file changed, so a cmod serve that waits on that program still starts", async () => {
+  const home = await serverHome()
+  await writeFiles(home, { '.local/share/cmod/instances/demo/fake-server.json': '{ "pid": 999999, "started": "gone" }\n' })
+  const busy = Bun.serve({ unix: serveSocketPath(storeFolder({ HOME: home })), fetch: () => new Promise<Response>(() => {}), ...({ idleTimeout: 0 } as object) })
+  const holder = startCmod(home, 'program', 'demo', '--no-wait', '--', 'fake-server')
+
+  await holder.waitForOutput(`unix:${home}/`)
+
+  holder.child.kill()
+  await holder.done
+  await busy.stop(true)
+})
 
 test.concurrent("a build that changes the held program's file stops the copy and ends its holder with 0, and the session's next cmod program starts the new build and names its address in the instance file", async () => {
   const { home, checkout } = await linkedServerHome()

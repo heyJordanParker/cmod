@@ -30,6 +30,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod sessions restart` right after a change of model, effort, or agent no longer starts the session twice, which could fail the restart or drop its terminal's labels.
 - `cmod update`, also the one `cmod serve` runs by itself, sets up each mod from the copy `cmod setup` picks, where it set up the released copy it had updated over your linked checkout.
 - `cmod program` prints why it exits when another process holds a web app's target port, and names that process, so the session's failure shows it too.
+- `cmod serve` no longer starts 15 s late after it was killed with a harness adapter, such as by a crash.
 
 ## [35.4.0] - 2026-12-25
 
