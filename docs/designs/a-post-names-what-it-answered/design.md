@@ -55,7 +55,7 @@ post or reply, with `answers: [ids]`
 +       └── the message keeps the ids  -> `messageView` gives `answersTo`
 ```
 
-- **Only what the sender named.** A post that named no question has no `answersTo`, also when it ended one by standing under it. That case shows in `replyTo` already.
+- **The questions the post ended,** as the record holds them. That is also the one open question of a thread when a person's reply named none, because the Board writes it into the entry itself. An agent's post ends no question, so it has none.
 - **Older posts have it too,** because the ids stand in the record the Board is read from.
 - **The name:** `answers` of a message already holds the answers given in its artifacts, and it stays.
 
@@ -117,7 +117,7 @@ As today.
 
 ```diff
 ~ BoardMessage
-+     answersTo?: string[]     the ids its sender gave in `answers`
++     answersTo?: string[]     the ids of the questions the post ended
 ```
 
 `core/docs/board.md` says it beside `answers`.
@@ -266,7 +266,7 @@ none
 In `cli/tests/board.test.ts`, red first:
 
 - A post with `answers: [<a question's id>]` gives that id in `answersTo`, in `threads`, in `thread`, and in its `message.posted` event, also after the Board is opened again.
-- A post with no `answers`, and one with an empty list, have no `answersTo`.
+- A person's reply that names nothing, in a thread with one open question, gives that question's id. An empty list, and an agent's post, give no `answersTo`.
 
 ## Done when
 
@@ -274,4 +274,5 @@ In `cli/tests/board.test.ts`, red first:
 
 ## Revisions
 
+- 2: the questions the post ended, in place of those its sender named, because the record holds only those.
 - 1: the first.
