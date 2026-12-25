@@ -9,6 +9,7 @@ import { ContextEnd, ContextStart } from '@cmodjs/core/src/session/context/conte
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
 import type { Request } from '@cmodjs/core/src/telemetry.js'
 import { Message, searchText, type Message as SessionMessage, type Unplaced } from '@cmodjs/core/src/session/context/turn/message/message.js'
+import type { Searched } from '@cmodjs/core/src/runtime/conversations.js'
 import { Note } from '@cmodjs/core/src/session/context/turn/message/note.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
 import { Command } from '@cmodjs/core/src/session/context/turn/message/command.js'
@@ -1368,7 +1369,7 @@ type Ranked = Place & { readonly score: number; readonly at: number }
 
 const textColumns = ['said', 'note', 'call', 'other']
 
-export function searchMessages(history: History, text: string, scope: SearchScope, newestFrom = newestFirstFrom): SessionMessage[] {
+export function searchMessages(history: History, text: string, scope: SearchScope, newestFrom = newestFirstFrom): Searched[] {
   const query = searchQuery(text)
   const { catalog } = history
   const session = scope.record?.session
@@ -1407,7 +1408,7 @@ export function searchMessages(history: History, text: string, scope: SearchScop
     }
     return found
   }
-  const match = any !== undefined && counted(query.all, fallbackHits, `${matches} ${filters}`) < fallbackHits ? any : query.all
+  const isFallback = any !== undefined && counted(query.all, fallbackHits, `${matches} ${filters}`) < fallbackHits
   const before = scope.before
   const cursorIn = (match: string) =>
     before === undefined
@@ -1444,22 +1445,35 @@ export function searchMessages(history: History, text: string, scope: SearchScop
   }
   const foundBy = (match: string, cursor: ReturnType<typeof cursorIn>, limit: number): Place[] => (counted(match, newestFrom, 'from message_text where message_text match $match') >= newestFrom ? newest(match, cursor, limit) : best(match, cursor, limit))
   const limit = scope.limit ?? searchLimit
-  const exactCursor = cursorIn(match)
-  const isPastExact = before !== undefined && exactCursor === undefined
-  const exact = isPastExact ? [] : foundBy(match, exactCursor, limit)
-  if (exact.length === limit) return messagesAt(history, exact)
-  const nearby = searchQuery(text, (word, isPrefix) => nearWords(catalog, 'words', word, isPrefix))
-  const nearMatch = `(${nearby.all}) NOT (${match})`
-  const nearCursor = isPastExact && nearby.near.length > 0 ? cursorIn(nearMatch) : undefined
-  if (isPastExact && nearCursor === undefined) throw new Error(`No message ${before.id} of session ${before.session} matches ${JSON.stringify(text)}.`)
-  const near = nearby.near.length === 0 ? [] : foundBy(nearMatch, nearCursor, limit - exact.length)
-  return [
-    ...messagesAt(history, exact),
-    ...messagesAt(history, near).map((message) => {
-      const held = new Set(tokensOf(searchText(message)))
-      return { ...message, near: nearby.near.filter((word) => held.has(word)) }
-    }),
+  let widened: SearchQuery | undefined
+  const nearby = () => (widened ??= searchQuery(text, (word, isPrefix) => nearWords(catalog, 'words', word, isPrefix)))
+  const steps: readonly { readonly match: () => string | undefined; readonly marked: (message: SessionMessage) => Searched }[] = [
+    { match: () => query.all, marked: (message) => message },
+    {
+      match: () => (nearby().near.length === 0 ? undefined : `(${nearby().all}) NOT (${query.all})`),
+      marked: (message) => {
+        const held = new Set(tokensOf(searchText(message)))
+        return { ...message, near: nearby().near.filter((word) => held.has(word)) }
+      },
+    },
+    { match: () => (isFallback ? `(${any}) NOT (${nearby().all})` : undefined), marked: (message) => ({ ...message, isPartial: true }) },
   ]
+  let cursor: ReturnType<typeof cursorIn>
+  const first =
+    before === undefined
+      ? 0
+      : steps.findIndex((step) => {
+          const match = step.match()
+          cursor = match === undefined ? undefined : cursorIn(match)
+          return cursor !== undefined
+        })
+  if (before !== undefined && first === -1) throw new Error(`No message ${before.id} of session ${before.session} matches ${JSON.stringify(text)}.`)
+  const found: Searched[] = []
+  for (const [index, step] of steps.entries()) {
+    const match = index < first || found.length === limit ? undefined : step.match()
+    if (match !== undefined) found.push(...messagesAt(history, foundBy(match, index === first ? cursor : undefined, limit - found.length)).map(step.marked))
+  }
+  return found
 }
 
 function foldersMarks(count: number): string {

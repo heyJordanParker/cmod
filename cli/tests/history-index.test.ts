@@ -985,6 +985,20 @@ test('the beginning of a word finds the word also with a typo in it, and a begin
   })
 })
 
+test('a typo beside a common word is forgiven before the messages that hold only that word, and the next page goes on after them with none repeated', async () => {
+  const home = await saidInOrder(['the breadguy repository', 'repository one', 'repository two', 'repository three'])
+
+  await onDisk(home, (history) => {
+    const first = searchMessages(history, 'breadgy repository', { ...everywhere, limit: 3 })
+    const last = first.at(-1) as (typeof first)[number]
+    const second = searchMessages(history, 'breadgy repository', { ...everywhere, limit: 3, before: { session: last.session, id: last.id } })
+
+    expect([first[0]?.id, first[0]?.near]).toEqual(['u1' as never, ['breadguy']])
+    expect([...first, ...second].map((message) => String(message.id)).toSorted()).toEqual(['u1', 'u2', 'u3', 'u4'])
+    expect([first.length, second.length]).toEqual([3, 1])
+  })
+})
+
 test('words with a typo among others are each forgiven, and a page filled as typed adds no near word, while the next page goes on with them', async () => {
   const home = await saidInOrder(['the breadguy repository', 'breadgy repositry one', 'breadgy repositry two'])
 

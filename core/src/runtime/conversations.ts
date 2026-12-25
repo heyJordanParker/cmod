@@ -1683,7 +1683,7 @@ export function serveConversations({
     async [conversationMethods.search](request) {
       const record = fields(request, ['session', 'task', 'turn', 'context', 'isAgent'])
       const options = { project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata', 'before', 'limit']), record }
-      const searchedBy = (peer: Pick<RpcClient, 'request'>) => peer.request<Message[]>(`${sessionsInterface}.search`, [String(request['text']), options])
+      const searchedBy = (peer: Pick<RpcClient, 'request'>) => peer.request<Searched[]>(`${sessionsInterface}.search`, [String(request['text']), options])
       const [here, there] = await Promise.all([searchedBy(local.client), askOthers(timeoutOf(request), await otherProviders(), searchedBy, () => undefined)])
       const fused = fusedRanks([here, ...there.items])
       const found = typeof request['limit'] === 'number' ? fused.slice(0, request['limit']) : fused
@@ -1909,8 +1909,10 @@ const forkKeys: ReadonlySet<string> = new Set(['fork', 'isBackground', 'at', 'so
 
 const fusionK = 60
 
-function fusedRanks(pages: readonly (readonly Message[])[]): Message[] {
-  const fused = new Map<string, { readonly message: Message; score: number }>()
+export type Searched = Message & { readonly isPartial?: boolean }
+
+function fusedRanks(pages: readonly (readonly Searched[])[]): Message[] {
+  const fused = new Map<string, { readonly message: Searched; score: number }>()
   for (const page of pages)
     page.forEach((message, rank) => {
       const key = `${message.session}\n${message.id}`
@@ -1918,6 +1920,6 @@ function fusedRanks(pages: readonly (readonly Message[])[]): Message[] {
       kept.score += 1 / (fusionK + rank + 1)
       fused.set(key, kept)
     })
-  const isNear = (message: Message) => Number(message.near !== undefined)
-  return [...fused.values()].sort((first, second) => isNear(first.message) - isNear(second.message) || second.score - first.score || second.message.at.localeCompare(first.message.at)).map(({ message }) => message)
+  const stepOf = ({ near, isPartial }: Searched) => (isPartial === true ? 2 : near === undefined ? 0 : 1)
+  return [...fused.values()].sort((first, second) => stepOf(first.message) - stepOf(second.message) || second.score - first.score || second.message.at.localeCompare(first.message.at)).map(({ message: { isPartial, ...message } }) => message as Message)
 }
