@@ -277,5 +277,5 @@ test("a replicator that copies the board database through each cmod serve's cmod
   const read = JSON.parse((await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', there.id, '--json')).stdout) as { readonly message: { readonly text: string }; readonly replies: readonly { readonly text: string; readonly references: readonly { readonly id: string; readonly label: string }[] }[] }
 
   expect(read.message.text).toBe('Checkout times out\nit takes 40 s')
-  expect(read.replies.map((reply) => [reply.text, reply.references.map((each) => [each.id, each.label])])).toEqual([[`see #${here.id}`, [[here.id, 'Login loops']]]])
+  expect(read.replies.map((reply) => [reply.text, reply.references.map((each) => [each.id, each.label])])).toEqual([[`see @${here.id}`, [[here.id, 'Login loops']]]])
 })
