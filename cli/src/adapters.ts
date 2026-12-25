@@ -10,6 +10,10 @@ export function isAdapterInstalled(): boolean {
   return registeredAdapters(storeFolder(process.env), () => undefined).length > 0
 }
 
+export function adapterMods(): string[] {
+  return registeredAdapters(storeFolder(process.env), () => undefined).map(({ mod }) => mod)
+}
+
 export function registeredAdapters(store: string, report: (path: string, error: unknown) => void): RegisteredAdapter[] {
   const folder = recordsFolder(store)
   if (!existsSync(folder)) return []
