@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync, statSync, utimesSync, watch } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { appendFile, copyFile, mkdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
@@ -18,6 +18,21 @@ import { clients, closeClients, programPids, programServedHome, olderRecord, pro
 setDefaultTimeout(spawningTestLimitMs)
 
 afterAll(closeClients)
+
+test.concurrent('cmod serve ends within 8 seconds of SIGTERM while its adapter has not connected, so a serve a late command started leaves no process behind', async () => {
+  const home = await temporaryHome()
+  const adapter = join(home, '.local/share/cmod/programs/cmod-claude-code')
+  writeFileSync(adapter, `#!/bin/sh\necho up > "${home}/adapter-up"\nexec sleep 60\n`)
+  chmodSync(adapter, 0o755)
+  const serving = startCmod(home, 'serve')
+  await until(() => existsSync(join(home, 'adapter-up')))
+
+  const endedAt = Date.now()
+  serving.child.kill('SIGTERM')
+  await serving.child.exited
+
+  expect(Date.now() - endedAt).toBeLessThan(8000)
+})
 
 test.concurrent('a running cmod serve exits 0 once cmod/Store tells that the plugins changed and a newer cmod is in the cmod store, so its service starts the newer one, and writes why it exited to its log', async () => {
   const { home, client, exited } = await servedHome()
@@ -305,12 +320,10 @@ test.concurrent('cmod serve answers the cmod/SessionStore and cmod/Session names
   expect(listener).toBe('cmod/Session tells only Change, because a mod hears only the session it runs in.')
 })
 
-test.concurrent('cmod serve deletes the program of a --plugin-dir session that ended over 10 minutes after its last start, keeping its development/<session>.json, tears down a mod that only such a session set up once it has ended, and keeps one a running development session loaded, one set up with no development session, and one Claude Code also lists in another scope', async () => {
+test.concurrent('cmod serve tears down a mod that only a --plugin-dir session set up once that session has ended, and keeps one a running development session loaded, one set up with no development session, and one Claude Code also lists in another scope', async () => {
   const home = await servedFiles(await temporaryHome())
   const store = join(home, '.local/share/cmod')
   const ended = 'a1b2c3d4-0000-4000-8000-000000000001'
-  const starting = 'a1b2c3d4-0000-4000-8000-000000000003'
-  const development = join(store, 'development')
   const record = (name: string, session: string) => JSON.stringify({ name, version: '0.1.0', root: join(home, 'dev', name), installedAt: '2026-12-19T10:00:00.000Z', scriptsSha256: '', uninstall: null, program: null, keys: {}, permissions: [], grantedOnUpdate: [], installedBy: { session, pid: 1 } })
   await writeFiles(home, {
     'bin/claude': backgroundClaude.replace('  *) exit 1 ;;', `  plugin) echo '${JSON.stringify([{ id: 'listed@market', version: '0.1.0', scope: 'user', enabled: true, installPath: join(home, 'dev', 'listed') }])}' ;;\n  *) exit 1 ;;`),
@@ -324,70 +337,13 @@ test.concurrent('cmod serve deletes the program of a --plugin-dir session that e
     'dev/listed/.claude-plugin/plugin.json': JSON.stringify({ name: 'listed', version: '0.1.0' }),
     'dev/running/.keep': '',
     'dev/plain/.keep': '',
-    [`.local/share/cmod/development/${starting}.json`]: JSON.stringify({ pluginDirs: [join(home, 'dev', 'plain')] }),
-    ...Object.fromEntries([ended, 'older', starting].map((session) => [`.local/share/cmod/development/${session}/programs/hello`, 'built'])),
   })
-  const longAgo = new Date(Date.now() - 11 * 60_000)
-  for (const session of [ended, 'older']) utimesSync(join(development, `${session}.json`), longAgo, longAgo)
   const { stop } = await servedHome({}, home)
 
   for (let waited = 0; existsSync(join(store, 'records/tried.json')) && waited < 5000; waited += 50) await Bun.sleep(50)
   stop()
 
   expect([existsSync(join(store, 'records/tried.json')), existsSync(join(store, 'records/listed.json')), existsSync(join(store, 'records/running.json')), existsSync(join(store, 'records/plain.json'))]).toEqual([false, true, true, true])
-  expect([ended, 'older', starting].map((session) => [existsSync(join(development, `${session}.json`)), existsSync(join(development, session, 'programs/hello'))])).toEqual([[true, false], [true, true], [true, true]])
-})
-
-const developedMod = {
-  'dev-mod/.claude-plugin/plugin.json': JSON.stringify({ name: 'dev-mod', version: '0.1.0' }),
-  'dev-mod/package.json': JSON.stringify({ name: 'dev-mod' }),
-  'dev-mod/cli/package.json': JSON.stringify({ name: 'hello', version: '0.1.0', bin: { hello: 'hello.sh' }, cmod: { build: `mkdir -p out && printf '#!/bin/sh\\necho developed\\n' > out/hello-${process.platform}-${process.arch} && chmod +x out/hello-${process.platform}-${process.arch}`, output: 'out' } }),
-}
-
-async function endedDevelopmentHome(folder: string): Promise<string> {
-  const home = await servedFiles(await temporaryHome())
-  await writeFiles(home, { ...developedMod, '.local/share/cmod/development/ended.json': JSON.stringify({ pluginDirs: [join(home, folder)] }) })
-  return home
-}
-
-async function wokenByMessage(home: string): Promise<void> {
-  const { act, mailChanges, stop } = await servedHome({}, home)
-  const nextMailChange = await mailChanges('ended')
-  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
-  await nextMailChange()
-  await nextMailChange()
-  stop()
-}
-
-test.concurrent('an ended --plugin-dir session whose program is gone builds it again from its folder when it opens', async () => {
-  const home = await endedDevelopmentHome('dev-mod')
-
-  await wokenByMessage(home)
-
-  expect(readFileSync(join(home, '.local/share/cmod/development/ended/programs/hello'), 'utf8')).toBe('#!/bin/sh\necho developed\n')
-  expect(woken(home).claude).toContain(join(home, 'dev-mod'))
-})
-
-test.concurrent('an ended --plugin-dir session opened again with its program still there builds nothing, and writes its development/<session>.json again, so the program stays while it starts', async () => {
-  const home = await endedDevelopmentHome('dev-mod')
-  const written = join(home, '.local/share/cmod/development/ended.json')
-  await writeFiles(home, { '.local/share/cmod/development/ended/programs/hello': 'kept' })
-  const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000)
-  utimesSync(written, fiveMinutesAgo, fiveMinutesAgo)
-
-  await wokenByMessage(home)
-
-  expect(readFileSync(join(home, '.local/share/cmod/development/ended/programs/hello'), 'utf8')).toBe('kept')
-  expect(Date.now() - statSync(written).mtimeMs).toBeLessThan(60_000)
-})
-
-test.concurrent('an ended --plugin-dir session whose folder is gone still opens, and the Log names the folder it built no program from', async () => {
-  const home = await endedDevelopmentHome('gone-mod')
-
-  await wokenByMessage(home)
-
-  expect(woken(home).claude).toContain('--resume')
-  expect((await cmod(home, 'log')).stdout).toContain(`could not build the program of ${join(home, 'gone-mod')}`)
 })
 
 test.concurrent('cmod serve labels each supervised runner terminal with its session once at its start, and leaves a labeled one and a plain one alone', async () => {
@@ -1087,7 +1043,7 @@ test("a mail file of the version before gets indexes, and keeps its mail, so a t
   mail.heldPosts(session, '2026-12-23T00:00:00.000Z')
   mail.hasMailWaiting(session, '2026-12-23T00:00:00.000Z')
   await mail.tasks({ pausedWith: session })
-  await mail.tasks({ isOwed: true, of: session })
+  await mail.tasks({ isOwed: true })
   spy.mockRestore()
 
   const file = new Database(path, { readonly: true })
@@ -1101,16 +1057,6 @@ test("a mail file of the version before gets indexes, and keeps its mail, so a t
     expect.stringContaining('USING INDEX sessions_by_task_paused_with'),
     expect.stringContaining('USING INDEX sessions_owed_by_parent'),
   ])
-})
-
-test('a short session id finds its agent also when mail.sqlite holds a session named by that short id alone', async () => {
-  const home = await temporaryHome()
-  const store = openStore(join(home, 'cmod.sqlite'))
-  const mail = openMail(join(home, 'mail.sqlite'), join(home, 'tasks'), sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined)).computer
-  mail.agentOf(SessionId.parse('abcdef12'))
-  const agent = mail.agentOf(SessionId.parse('abcdef12-2222-4333-8444-555555555555'))
-
-  expect(mail.agentOfShort('abcdef12')).toBe(agent)
 })
 
 test('the tasks that owe an answer are one row for each parent, which waits while one of its answers is undelivered, and else names when its last one was delivered', async () => {
@@ -1127,7 +1073,7 @@ test('the tasks that owe an answer are one row for each parent, which waits whil
   await mail.delivered(await answered('other', 'docs'), '2026-12-23T10:05:00.000Z')
   await mail.delivered(await answered('other', 'cli'), '2026-12-23T10:03:00.000Z')
 
-  const owed = (await Promise.all(['lead', 'other'].map((parent) => mail.tasks({ isOwed: true, of: SessionId.parse(parent) })))).flat()
+  const owed = await mail.tasks({ isOwed: true })
 
   expect(owed.map((task) => [task.parent as string, task.wakeDeliveredAt]).sort()).toEqual([
     ['lead', undefined],

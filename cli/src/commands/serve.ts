@@ -296,7 +296,7 @@ export async function serve(): Promise<number> {
   const own = { request: () => Promise.reject(new Error('cmod serve hears its own cmod/Store and answers no request.')), notify: heard }
   await sessions.interfaces.handler(own)(listenMethod, { id: 'serve', interface: storeInterface, event: 'Change', kind: 'on', matcher: { part: ['preferences', 'plugins'] } }, ending.signal)
   check()
-  await waitForHarnesses(sessions.harnessesStarted, report)
+  await waitForHarnesses(sessions.harnessesStarted, report, ending.signal)
   await forgetEndedBefores(store, new Set<string>(sessions.running().map((each) => each.session)))
   process.stdout.write(`unix:${socket}\n`)
   try {
@@ -347,12 +347,13 @@ const loopTickMs = 100
 
 const harnessWaitMs = 15_000
 
-async function waitForHarnesses(started: Promise<void>, report: (doing: string, error: unknown) => void): Promise<void> {
+async function waitForHarnesses(started: Promise<void>, report: (doing: string, error: unknown) => void, ending: AbortSignal): Promise<void> {
   let timer: Timer | undefined
   const late = new Promise<'late'>((resolve) => {
     timer = setTimeout(() => resolve('late'), harnessWaitMs)
   })
-  if ((await Promise.race([started, late])) === 'late') report('starts sessions only once each harness adapter provides cmod/Harness', new Error(`they did not within ${harnessWaitMs / 1000} seconds`))
+  const ended = new Promise<'ended'>((resolve) => (ending.aborted ? resolve('ended') : ending.addEventListener('abort', () => resolve('ended'), { once: true })))
+  if ((await Promise.race([started, late, ended])) === 'late') report('starts sessions only once each harness adapter provides cmod/Harness', new Error(`they did not within ${harnessWaitMs / 1000} seconds`))
   clearTimeout(timer)
 }
 
