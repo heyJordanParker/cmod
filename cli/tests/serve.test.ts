@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync, watch } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { appendFile, copyFile, mkdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { openStore } from '../src/database.js'
@@ -18,6 +18,21 @@ import { clients, closeClients, programPids, programServedHome, olderRecord, pro
 setDefaultTimeout(spawningTestLimitMs)
 
 afterAll(closeClients)
+
+test.concurrent('cmod serve ends within 8 seconds of SIGTERM while its adapter has not connected, so a serve a late command started leaves no process behind', async () => {
+  const home = await temporaryHome()
+  const adapter = join(home, '.local/share/cmod/programs/cmod-claude-code')
+  writeFileSync(adapter, `#!/bin/sh\necho up > "${home}/adapter-up"\nexec sleep 60\n`)
+  chmodSync(adapter, 0o755)
+  const serving = startCmod(home, 'serve')
+  await until(() => existsSync(join(home, 'adapter-up')))
+
+  const endedAt = Date.now()
+  serving.child.kill('SIGTERM')
+  await serving.child.exited
+
+  expect(Date.now() - endedAt).toBeLessThan(8000)
+})
 
 test.concurrent('a running cmod serve exits 0 once cmod/Store tells that the plugins changed and a newer cmod is in the cmod store, so its service starts the newer one, and writes why it exited to its log', async () => {
   const { home, client, exited } = await servedHome()
