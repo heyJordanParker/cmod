@@ -13,7 +13,7 @@ import { permissionRoutes } from './runtime/permission-check.js'
 import type { RoutedEvent } from './runtime/hooks.js'
 import { keepClaudeCode, keepStore, type ClaudeCode } from './testing/claude-code.js'
 import { inDispatch } from './testing/dispatch.js'
-import { createRouter, unaborted } from './runtime/router.js'
+import { createRouter } from './runtime/router.js'
 import { toolInputOf } from './runtime/tool-calls.js'
 import { createLifecycle, type ServeCmodPlugin } from './runtime/lifecycle.js'
 import { cmodStore } from './runtime/programs.js'
@@ -58,22 +58,9 @@ const { AsyncLocalStorage } = process.getBuiltinModule('node:async_hooks')
 
 const chains = new AsyncLocalStorage<Imports>()
 
-type RunningCall = { readonly caller: string | undefined; isRunning: boolean; readonly within: RunningCall | undefined }
+type CmodCallMark = { isInside: boolean }
 
-const runningCalls = new AsyncLocalStorage<RunningCall>()
-
-function whileCalling<Result>(caller: string | undefined, run: () => Result): Result {
-  const call = { caller, isRunning: true, within: runningCalls.getStore() }
-  const result = runningCalls.run(call, run)
-  const end = () => void (call.isRunning = false)
-  void Promise.resolve(result).then(end, end)
-  return result
-}
-
-function isCalling(mod: string): boolean {
-  for (let call = runningCalls.getStore(); call !== undefined; call = call.within) if (call.isRunning && call.caller === mod) return true
-  return false
-}
+const insideCmodCall = new AsyncLocalStorage<CmodCallMark>()
 
 const bindings = new WeakSet<Imports>()
 
@@ -231,11 +218,13 @@ export function testMod<State extends object, Declared extends Options = Options
   fake.claude.session.info = async () => ({ ...(await readInfo()), transcriptPath: `/test/transcripts/${answeredId}.jsonl` })
   fake.claude.session.root = async () => projectRoot
   fake.claude.session.cwd = async () => cwd
-  const intoMod = <Answer>(caller: string, route: () => Promise<Answer>): Promise<Answer | { readonly deny: string }> => (isCalling(name) ? Promise.resolve({ deny: didNotAnswer(name) }) : whileCalling(caller, route))
-  const claudeCodeCall = fake.claude.cmod.call
-  fake.claude.cmod.call = async (call) => {
-    if ((name !== cmodPluginName && isCalling(cmodPluginName)) || isCalling(call.to)) throw new Error(didNotAnswer(call.to))
-    return call.to === harnessMod ? claudeCodeCall(call) : whileCalling(name, () => claudeCodeCall(call))
+  const asCmodPlugin = <Result>(run: () => Result): Result => {
+    if (name === cmodPluginName) return run()
+    const mark = { isInside: true }
+    const result = insideCmodCall.run(mark, run)
+    const lift = () => void (mark.isInside = false)
+    void Promise.resolve(result).then(lift, lift)
+    return result
   }
   const conversations = fakeSessions({
     callTool: (args) => fake.claude.agent.call(args),
@@ -256,7 +245,7 @@ export function testMod<State extends object, Declared extends Options = Options
   for (const kept of options.mail ?? []) conversations.keepMail({ to: kept.session, type: Prompt, asUser: false, sentAt: new Date().toISOString(), via: [], ...withContext({ text: '', ...kept }) })
   const callMod = async (method: string, input: unknown, caller = cmodPluginName) => {
     const route = () => lifecycle.route('cmod.call', { to: name, method, input, caller }, async () => ({ deny: notInstalled(name) }))
-    return calledAnswer(caller, await intoMod(caller, route))
+    return calledAnswer(caller, await (caller === cmodPluginName ? asCmodPlugin(route) : route()))
   }
   const tellColor = async (told: SessionColor) => {
     if (name !== cmodPluginName) await callMod(conversationMethods.sessionColor, told)
@@ -271,7 +260,7 @@ export function testMod<State extends object, Declared extends Options = Options
   let declaredPages: ReturnType<typeof pagesOf> = []
   let openPages: { readonly id: string; readonly params: unknown }[] = []
   let shownPage: { readonly id: string; readonly params: unknown; readonly isFocused: boolean } | undefined
-  const tellShown = () => runningCalls.exit(() => callMod(partMethods.shown, { open: openPages, shown: shownPage?.id ?? null, isFocused: shownPage?.isFocused ?? false }))
+  const tellShown = () => callMod(partMethods.shown, { open: openPages, shown: shownPage?.id ?? null, isFocused: shownPage?.isFocused ?? false })
   const modeled = new Set<Promise<unknown>>()
   const modeling = <Value>(work: Promise<Value>): Promise<Value> => {
     modeled.add(work)
@@ -369,7 +358,7 @@ export function testMod<State extends object, Declared extends Options = Options
   const cmodClaude: ModSession = {
     ...fake.claude,
     ui: { ...fake.claude.ui, resolve: (e) => forClaudeCode(fake.claude.ui.resolve(e), e.surface, openFromCmod) },
-    cmod: { call: async (input) => (input.to === name ? callMod(input.method, input.input) : claudeCodeCall(input)) },
+    cmod: { call: async (input) => (input.to === name ? callMod(input.method, input.input) : fake.claude.cmod.call(input)) },
   }
   const tellRefusedPress = (_mod: string, error: unknown) => fake.claude.ui.log(`cmod: ${name} did not take the press: ${messageOf(error)}`, { to: 'debug' })
   const parts = drawnParts({ claude: cmodClaude, report: reportPart, press: (mod: string, input: PartPress) => void pressPart(input).catch((error: unknown) => tellRefusedPress(mod, error)) })
@@ -391,12 +380,11 @@ export function testMod<State extends object, Declared extends Options = Options
   const servedParts = serveParts({ claude: cmodClaude, router: cmodBeneath, report: reportPart, tellRefusedPress, widgets: { update: (mod, update) => void widgetsOf().then((served) => served.update(mod, update)) }, parts, tellStylers: () => undefined, tellUi: () => undefined, tellProviders: (names) => void Promise.all(names.map((named) => served.providersChanged(named))).catch(report) })
   servedParts.apply(async (_mod, requests) => (await applyRequests(requests), { isPlaced: true }))
   const after: ModSession['clock']['after'] = (ms, run) => fake.claude.clock.after(ms, run)
-  const replies = createReplies(after, (_mod, replyTo) => void callMod(conversationMethods.cancel, { replyTo }).catch(report))
+  const replies = createReplies(after, (_mod, replyTo) => void asCmodPlugin(() => callMod(conversationMethods.cancel, { replyTo })).catch(report))
   const report = (error: unknown) => reportPart('interfaces', 'A provider listener failed', error)
   const sessionMods = new Map<string, Providers>()
   const served = fake.serve.connect({
-    tell: (_caller, heard, signal) => replies.ask(name, interfaceMethods.heard, longestMs + callDeadline.ms, signal, (replyTo) => new Promise((resolve) => fake.claude.clock.after(0, () => resolve(runningCalls.exit(() => callMod(interfaceMethods.heard, { ...heard, replyTo })))))),
-    listened: async (mod, event) => (mod === name ? runningCalls.exit(() => callMod(interfaceMethods.listened, event)) : sessionMods.get(mod)?.answer(interfaceMethods.listened, event, cmodPluginName, unaborted)),
+    tell: (_caller, heard, signal) => replies.ask(name, interfaceMethods.heard, longestMs + callDeadline.ms, signal, (replyTo) => new Promise((resolve) => fake.claude.clock.after(0, () => resolve(asCmodPlugin(() => callMod(interfaceMethods.heard, { ...heard, replyTo })))))),
     sessionCode: (named) => [...(provides.includes(named) ? [name] : []), ...[...sessionMods].filter(([, each]) => each.provided().includes(named)).map(([mod]) => mod)],
     device: async () => {
       const { id, name: deviceName } = await fake.claude.device.read()
@@ -483,6 +471,7 @@ export function testMod<State extends object, Declared extends Options = Options
   }
   const dependencies = fakeDependencies(name, options.dependencies ?? {}, conversations, served, sessionMods)
   fake.fakes.cmod.call = async (call) => {
+    if (insideCmodCall.getStore()?.isInside === true) throw new Error(didNotAnswer(call.to))
     if (call.to === cmodPluginName && call.method === conversationMethods.reply) {
       replies.take(name, call.input)
       return null
@@ -610,7 +599,7 @@ export function testMod<State extends object, Declared extends Options = Options
     const process = event === Mail ? conversations.process() : undefined
     const ask = async (replyTo: string) => {
       const asked = { to: name, method: conversationMethods.before, input: { session: sessionId, event, change, ...(process === undefined ? {} : { process }), replyTo }, caller: cmodPluginName } as unknown as EventInput<'cmod.call'>
-      return calledAnswer(cmodPluginName, await runningCalls.exit(() => intoMod(cmodPluginName, () => lifecycle.route('cmod.call', asked, async () => ({ deny: notInstalled(name) }), signal))))
+      return calledAnswer(cmodPluginName, await asCmodPlugin(() => lifecycle.route('cmod.call', asked, async () => ({ deny: notInstalled(name) }), signal)))
     }
     return replies.ask(name, conversationMethods.before, longestMs + callDeadline.ms, signal, ask)
   }
@@ -630,6 +619,8 @@ export function testMod<State extends object, Declared extends Options = Options
       failedBefore: () => undefined,
     },
   })
+
+  const fromCmodPlugin = <Result,>(event: RoutedEvent, input: unknown, run: () => Promise<Result>): Promise<Result> => (event === 'cmod.call' && (input as { readonly caller?: string }).caller === cmodPluginName && (input as { readonly method?: string }).method === conversationMethods.before ? asCmodPlugin(run) : run())
 
   const invalidations = () => fake.calls.filter(({ call }) => call === 'ui.invalidate').length
 
@@ -652,21 +643,13 @@ export function testMod<State extends object, Declared extends Options = Options
     }
     const origin = (input as { readonly origin?: { readonly kind?: string; readonly name?: string } }).origin
     const isOwnRaise = event === 'prompt.submit' && origin?.kind === 'plugin' && origin.name === name
-    const called = input as EventInput<'cmod.call'> & { readonly caller?: string }
-    if (event === 'cmod.call' && called.to === name && (fake.isInOwnToolCall() || isCalling(name))) return { deny: didNotAnswer(name) } as EventAnswer<N>
-    const dispatch = () => cmodPlugin.dispatch(event, input as EventInput<N>, (passed) => (isOwnRaise ? (claudeCodeRuns(event, passed, below) as Promise<EventAnswer<N>>) : lifecycle.route(event, passed, async (e) => (await claudeCodeRuns(event, e, below)) as EventAnswer<N>, signal)), signal)
-    const answer = await (event === 'cmod.call' ? whileCalling(called.caller, dispatch) : dispatch())
+    if (event === 'cmod.call' && (input as EventInput<'cmod.call'>).to === name && fake.isInOwnToolCall()) return { deny: didNotAnswer(name) } as EventAnswer<N>
+    const answer = await cmodPlugin.dispatch(event, input as EventInput<N>, (passed) => (isOwnRaise ? (claudeCodeRuns(event, passed, below) as Promise<EventAnswer<N>>) : fromCmodPlugin(event, input, () => lifecycle.route(event, passed, async (e) => (await claudeCodeRuns(event, e, below)) as EventAnswer<N>, signal))), signal)
     await fake.settle()
-    if (event === 'session.compact') await appendBoundary(input as EventInput<'session.compact'>, answer as EventAnswer<'session.compact'>)
     if (event === 'ui.render') checkKeys(answer as RenderElement, name, (input as EventInput<'ui.render'>).component)
-    if (event === 'cmod.call' && called.method === interfaceMethods.provided && called.to === name && called.caller !== name && isObject(answer) && Object.hasOwn(answer, 'value')) return crossedPlugins((answer as { readonly value: unknown }).value) as EventAnswer<N>
+    const called = input as EventInput<'cmod.call'> & { readonly caller?: string }
+    if (event === 'cmod.call' && called.to === name && called.caller !== name && isObject(answer) && Object.hasOwn(answer, 'value')) return crossedPlugins((answer as { readonly value: unknown }).value) as EventAnswer<N>
     return answer
-  }
-
-  const appendBoundary = async ({ trigger, agentId }: EventInput<'session.compact'>, { skip }: EventAnswer<'session.compact'>) => {
-    if (trigger === 'precompute' || skip !== undefined) return
-    await route('session.append', { message: { type: 'system', name: 'compact_boundary', content: [] }, uuid: crypto.randomUUID(), door: 'notice', origin: { kind: 'engine' }, ...(agentId === undefined ? {} : { agentId }) }, undefined)
-    await fake.settle()
   }
 
   const crossedPlugins = (value: unknown): EventAnswer<'cmod.call'> => (uncloneableIn(value, 'the answer') === undefined ? { value: structuredClone(value) } : { deny: didNotAnswer(name) })

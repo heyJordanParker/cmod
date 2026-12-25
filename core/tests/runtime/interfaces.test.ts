@@ -212,6 +212,23 @@ test("a provider method that returns a value Claude Code cannot pass between plu
   expect(answer).toEqual({ deny: 'demo/Pool.status returned a value Claude Code cannot pass between plugins: refresh is a function.' })
 })
 
+test("a mod's method that returns a mod.state value answers its plain copy, because Claude Code clones each answer it passes to another plugin", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      state: { memory: { pool: { accounts: [{ name: 'main', isActive: true }] } } },
+      setup(mod) {
+        return { status: () => ({ pool: mod.state.memory.pool }) }
+      },
+    }),
+  )
+  await tested.start()
+
+  const answer = await tested.fire('cmod.call', { to: 'demo', method: 'status', input: null, caller: 'other' })
+
+  expect(answer).toEqual({ value: { pool: { accounts: [{ name: 'main', isActive: true }] } } })
+})
+
 test("a session-code provider's tell reaches an onChange listener in the same session, and only one its matcher matches", async () => {
   let echo: Provided<'demo/Echo'> | undefined
   const tested = testMod(defineMod({ name: 'demo', setup: () => void (echo = provide('demo/Echo', { echo: (text) => text })) }))
