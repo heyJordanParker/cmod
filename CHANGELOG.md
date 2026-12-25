@@ -20,7 +20,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A session's `lastAt` is the time of the last thing said or done in it, where the index took the time of any row of its file. A session whose file gained only an attachment row no longer moves up `cmod sessions list`.
 - `cmod update cmod` also updates the mod that connects cmod to your harness, such as cmod-claude-code.
 - A mod's test now skips a call into the mod while the mod's own `cmod.call` runs, as Claude Code does, so the call fails with `did not answer in time`. A test that relied on that call fails, as the mod does in a session.
-- Updating from 35.4.0 keeps every session its index holds. `cmod sessions list`, `read`, and `search` answer from the first minute, and the index moves its files one week at a time, newest first. A session's title is the one you set, its goal stays empty until the session is read again, and a session whose files grew since the last index is read again in the background while its old rows stay listed.
+- Updating from 35.4.0 keeps every session its index holds. `cmod sessions list`, `read`, and `search` answer from the first minute and never wait for the index to move its files, which it does one week at a time, newest first. A session's title is the one you set, its goal stays empty until the session is read again, and a session whose files grew since the last index is read again in the background while its old rows stay listed.
 
 ### Fixed
 

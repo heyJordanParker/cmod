@@ -19,7 +19,7 @@ import { TurnEnd, TurnStart } from '@cmodjs/core/src/session/context/turn/turn.j
 import { SubagentEnd, SubagentStart, type SubagentStatus } from '@cmodjs/core/src/session/subagent.js'
 import type { ChangePage, Usage } from '@cmodjs/core/src/session/session.js'
 import { metadataOf, searchLimit, type ContextData, type GoalData, type SessionData, type TaskData, type TurnData } from '@cmodjs/core/src/session/conversation.js'
-import { firstLine, leadingJson } from '@cmodjs/core/src/utils/text.js'
+import { firstLine, leadingJson, messageOf } from '@cmodjs/core/src/utils/text.js'
 import { DeviceId, MessageId, noSession, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import type { IndexReads, IndexWrites } from './history-worker.js'
 import { bridgeTo, NotHeld, type AsyncSource, type Source } from './source.js'
@@ -221,6 +221,8 @@ const sweepStepMs = 200
 
 const refreshWaitMs = 2000
 
+const movesStartMs = 10_000
+
 export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?: AsyncSource; readonly waitMs?: number } = {}): HistoryIndex {
   let work = new Map<string, IndexWork>()
   const inFlight = new Map<string, number>()
@@ -253,6 +255,8 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
   const reads = counted(startIndexWorker(ran, source))
   const scans = counted(startIndexWorker(ran, source))
   const writes = counted(startIndexWorker(ran, source))
+  const moves = startIndexWorker(() => undefined, undefined)
+  let isClosed = false
   const written = <Method extends keyof IndexWrites>(method: Method) => ((...args: readonly unknown[]) => writes.ask(method, args)) as Asked<IndexWrites>[Method]
   const listeners = new Set<(sessions: readonly SessionId[]) => void>()
   const untranscribed = new Set<string>()
@@ -263,6 +267,19 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
     return changed
   }
   const indexed = async (sessions?: readonly SessionId[]) => told(await written('indexSessions')(sessions))
+  // The weeks of a 35.4.0 index move in this worker, which ends with the last, so a read or a sweep never waits for one. It starts once the first sweep step has listed the sessions, so the first list does not share the Mac with it.
+  let isMoving = false
+  const startMoves = () => {
+    if (isMoving || isClosed) return
+    isMoving = true
+    moves
+      .ask('moveWeeks', [])
+      .catch((error: unknown) => (isClosed ? undefined : console.error(`cmod moves the conversation index's week files again at its next start, because ${messageOf(error)}`)))
+      .then((count) => ((count as number | undefined) === undefined || count === 0 ? undefined : sweepAll()))
+      .then(undefined, (error: unknown) => (isClosed ? undefined : console.error(`cmod reads the sessions of the moved weeks at its next sweep, because ${messageOf(error)}`)))
+      .finally(() => void moves.close())
+  }
+  setTimeout(startMoves, movesStartMs).unref()
   const refreshing = new Map<SessionId, { readonly isHeld: Promise<boolean>; readonly refreshed: Promise<void> }>()
   const refreshOf = (session: SessionId) => {
     const running = refreshing.get(session)
@@ -289,7 +306,15 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
       clearTimeout(timer)
     }
   }
-  const sweep = written('sweepSessions')
+  const sweepStep = written('sweepSessions')
+  const sweep: typeof sweepStep = (...args) => sweepStep(...args).finally(startMoves)
+  const sweepAll = async () => {
+    const changed: SessionId[] = []
+    for (let step = await sweep(sweepStepMs); ; step = await sweep(sweepStepMs)) {
+      changed.push(...step.changed)
+      if (step.isDone) return told(changed)
+    }
+  }
   const healed = async <Value>(read: () => Promise<Value>, refreshed?: { readonly session: SessionId }): Promise<Value> => {
     if (refreshed !== undefined) await refresh(refreshed.session)
     try {
@@ -344,12 +369,7 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
   })
   return {
     async indexSessions(sessions) {
-      if (sessions !== undefined) return indexed(sessions)
-      const changed: SessionId[] = []
-      for (let step = await sweep(sweepStepMs); ; step = await sweep(sweepStepMs)) {
-        changed.push(...step.changed)
-        if (step.isDone) return told(changed)
-      }
+      return sessions === undefined ? sweepAll() : indexed(sessions)
     },
     onIndexed(listener) {
       listeners.add(listener)
@@ -405,7 +425,8 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
       return done
     },
     async close() {
-      await Promise.all([reads.close(), scans.close(), writes.close()])
+      isClosed = true
+      await Promise.all([reads.close(), scans.close(), writes.close(), moves.close()])
     },
   }
 }
@@ -465,6 +486,8 @@ export function readSession(history: History, session: SessionId, deadline = Num
 
 // A session no adapter holds anymore is forgotten, as a deleted transcript was.
 function readOrForget(history: History, session: SessionId, deadline: number, revision?: string): Read {
+  // A session with a week that has not moved is read once the move ends, so a sweep or an open never waits for it.
+  if (history.shards.hasUnmoved(sessionWeeks(history.catalog, session))) return { isChanged: false, isDone: true }
   try {
     return readSession(history, session, deadline, revision)
   } catch (error) {
@@ -620,7 +643,7 @@ export function indexSessions(history: History, sessions?: readonly SessionId[])
       if (step.isDone) return [...new Set(changed)]
     }
   }
-  const read = sessions.flatMap((session) => (readOrForget(history, session, Number.POSITIVE_INFINITY).isChanged ? [session] : []))
+  const read = sessions.flatMap((session) => (readOrForget(history, session, isIndexed(history, session) ? Date.now() + sweepStepMs : Number.POSITIVE_INFINITY).isChanged ? [session] : []))
   return [...new Set([...read, ...checkForks(history)])]
 }
 
@@ -630,7 +653,6 @@ const sweeps = new WeakMap<History, Sweep>()
 
 export function sweepSessions(history: History, budgetMs: number): { readonly changed: readonly SessionId[]; readonly isDone: boolean } {
   const deadline = Date.now() + budgetMs
-  if (!moveWeeks(history, deadline)) return { changed: [], isDone: false }
   const sweep = sweeps.get(history) ?? startSweep(history)
   sweeps.set(history, sweep)
   for (let next = sweep.queue.shift(); next !== undefined; next = Date.now() < deadline ? sweep.queue.shift() : undefined) {
@@ -643,19 +665,15 @@ export function sweepSessions(history: History, budgetMs: number): { readonly ch
   return { changed: [...sweep.changed, ...checkForks(history)], isDone: true }
 }
 
-const moved = new WeakSet<History>()
-
-// The week files an index of the 35.4.0 cmod holds move one by one, newest first, before the sweep reads a session. A read that reaches one first moves it too. The index over the replies takes 10 s to build over a long index, so the sweep builds it, where the first list would wait for it.
-function moveWeeks(history: History, deadline: number): boolean {
-  if (moved.has(history)) return true
-  history.catalog.exec('create index if not exists replies_by_task on replies (session, task, at)')
-  const weeks = history.shards.weeks().toReversed()
-  for (const [index, week] of weeks.entries()) {
+// The week files an index of the 35.4.0 cmod holds move one by one, newest first, in a worker of their own that ends with the last, so no read and no sweep waits for one. A write into a week that has not moved moves it first. The index over the replies takes 10 s to build over a long index, so it is built after the last week, where the first list would wait for it.
+export function moveWeeks(history: History): number {
+  let count = 0
+  for (const week of history.shards.weeks().toReversed()) {
+    if (history.shards.hasUnmoved([week])) count += 1
     history.shards.shard(week)
-    if (Date.now() >= deadline && index < weeks.length - 1) return false
   }
-  moved.add(history)
-  return true
+  history.catalog.exec('create index if not exists replies_by_task on replies (session, task, at)')
+  return count
 }
 
 // A session the 35.4.0 index read whole takes the revision the adapter lists while its files are as long as that index read them, and is read only once it changes.
@@ -933,14 +951,16 @@ function placesOf(history: History, session: SessionId, task: string, where: str
   const isOrdered = take.isKeyed !== true
   const order = take.last === undefined ? 'asc' : 'desc'
   const limit = take.first ?? take.last
-  const found = sessionWeeks(history.catalog, session).flatMap((week) =>
-    (
-      history.shards
-        .existing(week)
-        ?.query<Omit<Place, 'week'>, [Params]>(`select ${placeColumns} from messages m ${placeNames} where ${named('session', '$session', isOrdered)} and ${named('task', '$task', isOrdered)} ${where} order by m.seq ${order}${limit === undefined ? '' : ` limit ${limit}`}`)
+  const found = sessionWeeks(history.catalog, session).flatMap((week) => {
+    const shard = history.shards.existing(week)
+    // A week of version 1 reads through a view, which orders by its index only when asked in the order of its columns.
+    const by = history.shards.isViewed(week) ? `m."offset" ${order}, m.part ${order}` : `m.seq ${order}`
+    return (
+      shard
+        ?.query<Omit<Place, 'week'>, [Params]>(`select ${placeColumns} from messages m ${placeNames} where ${named('session', '$session', isOrdered)} and ${named('task', '$task', isOrdered)} ${where} order by ${by}${limit === undefined ? '' : ` limit ${limit}`}`)
         .all({ ...params, $session: session, $task: task }) ?? []
-    ).map((place) => ({ ...place, week })),
-  )
+    ).map((place) => ({ ...place, week }))
+  })
   const sorted = found.toSorted((first, second) => first.seq - second.seq)
   if (take.first !== undefined) return sorted.slice(0, take.first)
   return take.last === undefined ? sorted : sorted.slice(-take.last)

@@ -33,15 +33,38 @@ export type Shards = {
   weeks(): string[]
   shard(week: string): Database
   existing(week: string): Database | undefined
+  // A reader's week of version 1 reads through a view until its move ends. Returns whether a move ended since the last call.
+  settle(): boolean
+  // Whether any of these weeks is a file of version 1, which a write into it waits to move.
+  hasUnmoved(weeks: readonly string[]): boolean
+  // Whether a reader's week reads through the view, whose messages come in the order of their `offset` and `part`.
+  isViewed(week: string): boolean
   close(): void
+}
+
+// A week file of version 1 read as version 2 is: seq and place come from the line's offset, as moveShard gives them, and a tool result's place has no call offset until its week has moved.
+const unmovedView = `create temp view messages as select row, id, session, task, type, context, turn, agent_type, at, offset, part, offset * 1024 + part as seq, (select name from names where id = m.task) || ':' || m.offset || ':' || m.length || ':' || m.part as place, built from main.messages m`
+
+const unmoved = new WeakSet<Database>()
+
+function settled(db: Database): boolean {
+  if (!unmoved.has(db) || db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version !== shardVersion) return false
+  db.exec('pragma query_only = 0; drop view temp.messages; pragma query_only = 1')
+  unmoved.delete(db)
+  return true
 }
 
 export function openShards(folder: string | undefined, isReadOnly = false): Shards {
   const open = new Map<string, Database>()
+  const moved = new Set<string>()
+  const probed = new Map<string, number>()
   const pathOf = (week: string) => (folder === undefined ? ':memory:' : join(folder, `${week}.sqlite`))
   const opened = (week: string) => {
     const found = open.get(week)
-    if (found !== undefined) return found
+    if (found !== undefined) {
+      settled(found)
+      return found
+    }
     if (folder !== undefined) mkdirSync(folder, { recursive: true })
     const db = openShard(pathOf(week), isReadOnly)
     if (db !== undefined) open.set(week, db)
@@ -60,6 +83,33 @@ export function openShards(folder: string | undefined, isReadOnly = false): Shar
     existing(week) {
       return open.has(week) || (folder !== undefined && existsSync(pathOf(week))) ? opened(week) : undefined
     },
+    isViewed(week) {
+      const found = open.get(week)
+      return found !== undefined && unmoved.has(found)
+    },
+    hasUnmoved(weeks) {
+      return weeks.some((week) => {
+        const held = open.get(week)
+        if (folder === undefined || moved.has(week) || (held !== undefined && !unmoved.has(held)) || !existsSync(pathOf(week))) return false
+        if (held !== undefined) return !settled(held)
+        if (Date.now() - (probed.get(week) ?? 0) < 1000) return true
+        const probe = new Database(pathOf(week), { readonly: true })
+        try {
+          const isUnmoved = probe.query<{ user_version: number }, []>('pragma user_version').get()?.user_version === shardVersion - 1
+          if (isUnmoved) probed.set(week, Date.now())
+          else moved.add(week)
+          return isUnmoved
+        } catch (error) {
+          if ((error as { readonly code?: string }).code === 'SQLITE_BUSY') return true
+          throw error
+        } finally {
+          probe.close()
+        }
+      })
+    },
+    settle() {
+      return [...open.values()].map(settled).includes(true)
+    },
     close() {
       for (const db of open.values()) db.close()
       open.clear()
@@ -75,6 +125,12 @@ function openShard(path: string, isReadOnly: boolean): Database | undefined {
     db.exec('pragma synchronous = normal')
     db.exec(`pragma journal_size_limit = ${walLimitBytes}`)
     const versionOf = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version ?? 0
+    if (isReadOnly && versionOf() === shardVersion - 1) {
+      db.exec(unmovedView)
+      db.exec('pragma query_only = 1')
+      unmoved.add(db)
+      return db
+    }
     if (versionOf() === shardVersion - 1) db.transaction(() => (versionOf() === shardVersion - 1 ? moveShard(db) : undefined)).immediate()
     const built = () => {
       const version = versionOf()
