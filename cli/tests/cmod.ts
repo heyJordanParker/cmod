@@ -39,11 +39,14 @@ export async function deleteTemporaryHomes(): Promise<void> {
 // A program's holder sends SIGKILL 5 s after SIGTERM, so a program serve stopped is gone within this.
 const exitGraceMs = 8000
 
-const runningIn = async (made: readonly string[]): Promise<string[]> =>
-  (await capture(['ps', '-axo', 'pid=,command='])).stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => made.some((home) => line.includes(home)))
+const processLines = async (...flags: string[]): Promise<string[]> => (await capture(['ps', ...flags, '-o', 'pid=,command='])).stdout.split('\n').map((line) => line.trim())
+
+const pidOf = (line: string): string => line.slice(0, line.indexOf(' '))
+
+export async function runningIn(made: readonly string[]): Promise<string[]> {
+  const ofHomes = new Set((await processLines('axeww')).filter((line) => made.some((home) => line.includes(home))).map(pidOf))
+  return (await processLines('-ax')).filter((line) => ofHomes.has(pidOf(line)))
+}
 
 // A cmod command that found no serve started one, which outlives it, so the test ends it before the programs it started.
 async function endServesIn(made: readonly string[]): Promise<void> {
@@ -131,14 +134,11 @@ async function removeTemporary(folder: string): Promise<void> {
 
 export const claudeCodeProgram = `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dir, 'claude-code', 'main.ts')}" "$@"\n`
 
-// A cmod command that found no serve started one, which outlives the command and the test run that started it. A run that is
-// killed never reaches deleteTemporaryHomes, so a watcher outside the run ends each serve that holds a lock in a home of the run, and
-// every process that names one, as the fake service manager does for its programs.
-const endsHomesOfDeadRun = `cat > /dev/null
-while read -r home; do
-  for holder in "$home"/.local/share/cmod/serve.lock/*; do kill -9 "$(basename "$holder")" 2>/dev/null; done
-  ps -axo pid=,command= | grep -F "$home" | grep -v grep | while read -r pid rest; do kill -9 "$pid" 2>/dev/null; done
-done < "$1"
+const cleansUpEndedRun = `cat > /dev/null
+while running=$(ps axeww -o pid=,command=); pids=$(printf '%s\\n' "$running" | grep -F -f "$1" | awk '{ print $1 }'); [ -n "$pids" ]; do
+  kill -9 $pids 2>/dev/null
+done
+while read -r home; do rm -rf "$home"; done < "$1"
 rm -f "$1"`
 const homesOfRun = join(temporaryRoot, `cmod-run-${process.pid}.homes`)
 let isWatching = false
@@ -147,7 +147,7 @@ function watchRun(): void {
   if (isWatching) return
   isWatching = true
   // The watcher reads its standard input, which only this run holds open, so the end of the run ends its read at once.
-  Bun.spawn(['/bin/sh', '-c', endsHomesOfDeadRun, 'sh', homesOfRun], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore', detached: true }).unref()
+  Bun.spawn(['/bin/sh', '-c', cleansUpEndedRun, 'sh', homesOfRun], { stdin: 'pipe', stdout: 'inherit', stderr: 'ignore', detached: true }).unref()
 }
 
 export async function temporaryHome(): Promise<string> {
