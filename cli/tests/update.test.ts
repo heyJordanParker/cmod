@@ -63,13 +63,13 @@ async function worker(status: 'idle' | 'busy' | 'ended', { isOwned, labels, exit
     ...(status === 'ended' ? {} : { '.claude/sessions/1.json': await recordOf(home, current.pid, status) }),
   })
   await writeFiles(home, { [transcriptOf(home).slice(home.length + 1)]: row(home, { type: 'user', uuid: 'u1', origin: { kind: 'human' }, message: { role: 'user', content: 'Port the parser' } }) + turnOn(home, 'claude-opus-5-5', 'a1') })
-  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   if (chosenAgent !== undefined) {
     const store = openStore(join(home, '.local/share/cmod/cmod.sqlite'))
     sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), undefined).choose(SessionId.parse('worker'), { agentType: chosenAgent })
     store.close()
   }
   await startCmod(home, 'serve').waitForOutput('unix:')
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   await cmod(home, 'sessions', 'list', '--running', '--json')
   return { home, current, next, resumed: await resumes(home) }
 }

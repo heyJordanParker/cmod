@@ -36,10 +36,10 @@ async function runningInTerminal(pid = process.pid) {
     'hc-terminals.json': terminalsOf('t7', pid),
     '.local/share/cmod/processes.json': JSON.stringify({ owned: { openedAt: new Date(Date.now() - 10_000).toISOString() } }),
   })
-  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   const serving = startCmod(home, 'serve')
   servings.set(home, serving)
   await serving.waitForOutput('unix:')
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   return home
 }
 
@@ -157,8 +157,8 @@ test('attach on a session with no process opens it and attaches to its new termi
     'hc-run-effect': `printf '%s' '${recordOf(home, 'owned', process.ppid)}' > "$HOME/.claude/sessions/777.json"; cp "$HOME/hc-terminals-t9.json" "$HOME/hc-terminals.json"`,
     'hc-terminals-t9.json': terminalsOf('t9', process.ppid),
   })
-  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
   await startCmod(home, 'serve').waitForOutput('unix:')
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
 
   const attaching = await cmodWith(home, outside, 'sessions', 'attach', 'owned')
 

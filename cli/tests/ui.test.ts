@@ -90,7 +90,8 @@ test.concurrent("cmod ui lists a session's views, draws one, presses its handler
 test.concurrent("cmod ui draws for a session named by the start of its id, as cmod sessions takes it", async () => {
   const id = '4b1e9c2a-0d6f-4e8b-9a3c-5f7d1e2b8c40'
   const { home, asked, stop } = await servedSession({ draw: () => runsDrawing }, id)
-  await writeFiles(home, { [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${id}.jsonl`]: '' })
+  await writeFiles(home, { [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${id}.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'u1', timestamp: '2026-12-09T10:00:00.000Z', cwd: home, origin: { kind: 'human' }, message: { role: 'user', content: 'Show the runs' } })}\n` })
+  await cmod(home, 'sessions', 'index')
 
   const drawn = await cmod(home, 'ui', 'draw', '4b1e9c2a', 'demo', 'runs')
   stop()

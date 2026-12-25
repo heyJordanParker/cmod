@@ -122,7 +122,7 @@ test("teardown removes a downloaded program's cache copy and both links, and kee
   const result = await cmod(home, 'teardown', 'demo', '--events')
 
   expect(result.stdout).toBe('done demo\n')
-  expect(await readdir(join(home, '.local/share/cmod/programs'))).toEqual(['kept'])
+  expect((await readdir(join(home, '.local/share/cmod/programs'))).sort()).toEqual(['cmod-claude-code', 'kept'])
   expect(existsSync(data(home))).toBe(false)
   expect(existsSync(cache(home))).toBe(false)
   expect(await readFile(join(home, '.local/bin/hello'), 'utf8')).toBe('#!/bin/sh\necho "my own hello"\n')

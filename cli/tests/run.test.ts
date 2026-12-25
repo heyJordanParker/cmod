@@ -20,9 +20,9 @@ test.concurrent("a cmod run script reads every session cmod serve reads through 
     [`.claude/projects/${project.replace(/[^A-Za-z0-9]/g, '-')}/s1.jsonl`]: transcript('s1', project, 'Fix the login test'),
     'list.ts': "import { sessions } from '@cmodjs/core/mod.js'\nconst found = await sessions.list({ everyProject: true })\nconst first = await sessions.get(Bun.argv[2] ?? '')\nconsole.log(JSON.stringify({ ids: found.map((session) => session.id), title: first.title }))\n",
   })
-  expect((await cmodWith(home, {}, 'sessions', 'index')).exitCode).toBe(0)
   const serving = startCmod(home, 'serve')
   await serving.firstLine()
+  expect((await cmodWith(home, {}, 'sessions', 'index')).exitCode).toBe(0)
 
   const ran = await cmodWith(home, {}, 'run', 'list.ts', 's1')
   serving.child.kill()

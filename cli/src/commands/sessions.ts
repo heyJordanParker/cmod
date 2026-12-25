@@ -1,4 +1,4 @@
-import { startedServe, withHarness } from '../harness-client.js'
+import { NoHarness, withHarness } from '../harness-client.js'
 import { listRows } from '../mods.js'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -798,7 +798,9 @@ async function readHere(command: string, rest: readonly string[], project: strin
     const lock = await takeLock(storePath('history-index.lock'), AbortSignal.abort())
     if (lock === undefined) return 0
     try {
-      await startedServe('sessions')
+      // The first ask starts cmod serve when none runs, and waits for the adapter an install just started.
+      const hasAdapter = await withHarness('sessions', () => Promise.resolve(true)).catch((error: unknown) => (error instanceof NoHarness ? false : Promise.reject(error)))
+      if (!hasAdapter) return 0
       await withScript('sessions', project, async (script) => {
         const index = openIndex({ source: harnessSource(async () => (await script.providers(harnessInterface)) as unknown as readonly Harness[], async () => true) })
         try {
