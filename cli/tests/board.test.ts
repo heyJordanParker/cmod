@@ -457,6 +457,55 @@ test("a post's versions read by its id alone, where cmod serve knows sessions by
   expect((await board.versions(post.id)).map((version) => version.text)).toEqual(['Checkout times out', 'Checkout times out for Visa'])
 })
 
+test('a post edited twice answers its three texts with their times and authors, also after a restart', async () => {
+  const clock = fakeClock()
+  const { board, store } = await boardOn({ clock })
+  const { task } = await board.tasksCreate(lead, 'dev', { text: 'Checkout times out', for: worker })
+  await clock.advance(1000)
+  await board.edit(worker, task.id, 'Proposal: retry the payment')
+  await clock.advance(1000)
+  await board.edit(lead, task.id, 'Proposal: queue the payment')
+  const read = async (from: Board) => (await from.versions(task.id)).map((version) => [version.text, version.author.handle, version.at])
+  const texts = [['Checkout times out', '99999999', '2026-12-11T09:00:00.000Z'], ['Proposal: retry the payment', '11111111', '2026-12-11T09:00:01.000Z'], ['Proposal: queue the payment', '99999999', '2026-12-11T09:00:02.000Z']]
+
+  expect(await read(board)).toEqual(texts)
+  expect(await read((await boardOn({ clock, store })).board)).toEqual(texts)
+})
+
+test('poll answers the events of an edited, a moved, and a deleted post, after a cursor, by a filter, and as the last ones', async () => {
+  const { board, store } = await boardOn()
+  const before = (await board.poll(null, {})).cursor
+  const kept = await board.post(lead, 'dev', 'Checkout times out')
+  const moved = await board.post(lead, 'dev', 'Search is slow')
+  const gone = await board.post(lead, 'dev', 'Typo')
+  await board.edit(lead, kept.id, 'Checkout times out for Visa')
+  await board.move(lead, moved.id, 'ops')
+  await board.delete(lead, gone.id)
+  await board.react(worker, kept.id, 'eyes')
+  const told = async (from: Board, query: unknown) => (await from.poll(null, query)).events.map((event) => [event.type, event.payload['id'] ?? event.payload['thread']])
+  const all = [['message.posted', kept.id], ['message.posted', moved.id], ['message.posted', gone.id], ['message.edited', kept.id], ['thread.moved', moved.id], ['message.deleted', gone.id], ['reaction.added', kept.id]]
+  const restarted = (await boardOn({ store })).board
+
+  for (const each of [board, restarted]) {
+    expect(await told(each, { after: before })).toEqual(all)
+    expect(await told(each, { last: 3 })).toEqual(all.slice(-3))
+    expect(await told(each, { after: before, channel: 'ops' })).toEqual([['thread.moved', moved.id]])
+    expect(await told(each, { last: 2, channel: 'dev' })).toEqual([['message.deleted', gone.id], ['reaction.added', kept.id]])
+  }
+})
+
+test('poll with last answers the newest events by their time, also when an older post of another computer arrives after them', async () => {
+  const { mac, devbox, clock, sync } = await linkedDevices()
+  await devbox.board.post(worker, 'dev', 'written first on the devbox')
+  await clock.advance(1000)
+  for (let each = 0; each < 30; each++) await mac.board.post(lead, 'dev', `post ${each}`)
+  sync()
+
+  const { events } = await mac.board.poll(null, { last: 2 })
+
+  expect(events.map((event) => event.payload['text'])).toEqual(['post 28', 'post 29'])
+})
+
 test("an agent that neither wrote nor is assigned a thread edits no post of it, and the assignee edits no reply of another", async () => {
   const { board } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'dev', { text: 'Checkout times out', for: worker })
@@ -636,6 +685,10 @@ test('opening a Board reads its entries, read marks, and schedules once each in 
       changes: (options = {}) => {
         if (options.limit === undefined && !options.since) reads.push(options.prefix ?? '')
         return database.changes(options)
+      },
+      allDocs: (options) => {
+        if ('prefix' in options) reads.push(options.prefix)
+        return database.allDocs(options)
       },
     }),
   })
@@ -2041,6 +2094,22 @@ test('pause holds every wake of the reader until it ends, items keep collecting,
   await board.inboxPause(worker, null)
   await clock.advance(3_700_000)
   expect(wakes).toHaveLength(3)
+})
+
+test('a pause that spans a restart still hands over what arrived during it', async () => {
+  const clock = fakeClock()
+  const { board, store } = await boardOn({ clock })
+  const first = await board.post(lead, 'dev', `@[person+${worker}] first`)
+  await board.inboxPause(worker, new Date(clock.now() + 3_600_000).toISOString())
+  const second = await board.post(lead, 'dev', `@[person+${worker}] second`)
+
+  const restarted = await boardOn({ clock, store })
+  const third = await restarted.board.post(lead, 'dev', `@[person+${worker}] third`)
+  await restarted.board.inboxPause(worker, null)
+  await clock.advance(1000)
+
+  const told = restarted.wakes.map((wake) => wake.text).join('\n')
+  expect([first.id, second.id, third.id].map((id) => told.includes(id))).toEqual([false, true, true])
 })
 
 test('a snooze ends at its time with an item.woke event naming the thread and the reader and no read, and an unsnoozed or re-snoozed thread tells nothing at the old time', async () => {

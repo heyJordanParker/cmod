@@ -11,6 +11,8 @@ const defaultRevisionLimit = 1000
 
 const compactFreeBytes = 16_777_216
 
+const pageRows = 500
+
 const schema = `
 create table if not exists databases (name text primary key, isReplicated integer not null, revisionLimit integer not null, sequence integer not null);
 create table if not exists revisions (database text not null, id text not null, edits integer not null, hash text not null, parent text, isDeleted integer not null, body text, isLeaf integer not null, primary key (database, id, edits, hash));
@@ -44,6 +46,7 @@ export type Database = {
   all<Body extends JsonValue = JsonValue>(options?: { readonly prefix?: string }): Document<Body>[]
   put<Body extends JsonValue = JsonValue>(write: DocumentWrite<Body>): Document<Body>
   putAll<Body extends JsonValue = JsonValue>(writes: readonly DocumentWrite<Body>[]): Document<Body>[]
+  allDocs(options: { readonly prefix: string; readonly descending?: boolean; readonly limit?: number } | { readonly sequences: readonly number[] }): Iterable<Change>
   changes(options?: ChangesOptions): Change[]
   onChange(listener: (change: Change) => void): () => void
   revsDiff(offered: readonly RevisionsOffered[]): RevisionsMissing[]
@@ -105,7 +108,16 @@ export function openStore(path: string): Store {
     }
     const withHistory = <Body extends JsonValue>(document: Omit<Document<Body>, 'history'>, parent: string | null): Document<Body> => {
       let history: Revision[] | undefined
-      return Object.defineProperty(document, 'history', { enumerable: true, get: () => (history ??= historyOf(document.id, parent)) }) as Document<Body>
+      const { id, revision, isDeleted, body } = document
+      return {
+        id,
+        revision,
+        isDeleted,
+        body,
+        get history() {
+          return (history ??= historyOf(id, parent))
+        },
+      }
     }
     const joinedOf = <Body extends JsonValue>(row: JoinedRow): Document<Body> | null =>
       row.body === null ? null : withHistory({ id: row.id, revision: { edits: row.edits, hash: row.hash }, isDeleted: row.isDeleted === 1, body: JSON.parse(row.body) as Body }, row.parent)
@@ -162,6 +174,31 @@ export function openStore(path: string): Store {
         )()
         for (const change of changes) told(change)
         return changes.map((change) => change.document as Document<Body>)
+      },
+      *allDocs(options) {
+        if ('sequences' in options) {
+          for (const row of sqlite.query<JoinedRow, [string, string]>(`${joined} where d.database = ? and d.isDeleted = 0 and d.sequence in (select value from json_each(?))`).all(name, JSON.stringify(options.sequences))) {
+            const document = joinedOf(row)
+            if (document !== null) yield { sequence: row.sequence, document }
+          }
+          return
+        }
+        const { prefix, descending = false, limit = Number.POSITIVE_INFINITY } = options
+        let [after, before] = [prefix, `${prefix}\uffff`]
+        const page = sqlite.query<JoinedRow, [string, string, string, number]>(`${joined} where d.database = ? and d.isDeleted = 0 and d.id > ? and d.id < ? order by d.id ${descending ? 'desc' : ''} limit ?`)
+        for (let left = limit; left > 0; ) {
+          const wanted = Math.min(left, pageRows)
+          const rows = page.all(name, after, before, wanted)
+          for (const row of rows) {
+            const document = joinedOf(row)
+            if (document !== null) yield { sequence: row.sequence, document }
+          }
+          const last = rows.at(-1)
+          if (last === undefined || rows.length < wanted) return
+          if (descending) before = last.id
+          else after = last.id
+          left -= rows.length
+        }
       },
       changes: ({ since = 0, limit, to, prefix = '', style = 'main_only' }: ChangesOptions = {}) => {
         const filter = to === undefined ? undefined : filters.get(name)
