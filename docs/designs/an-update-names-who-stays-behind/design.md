@@ -12,6 +12,11 @@
 
 An update reloads no session by itself. This design keeps that.
 
+> cmod reloads every session too often
+> <cite>Jordan, 12-19, quoting the line back</cite>
+
+The list says who is behind, so a release reloads the agents that need the fix, and not every session.
+
 ## Problem
 
 An agent releases a fix of a mod, runs `cmod update <mod>`, and reports the fix as delivered. The agents that need it run on without it. On 25 December, 24 of the 34 sessions that wrote to the Log in an evening ran a cmod older than the installed one. One of them grew to about 1.5 million tokens, because the fix that compacts it was installed and not loaded.
@@ -40,8 +45,8 @@ Each session tells `cmod serve` which version of each plugin it loaded. `cmod up
 
 1. An agent releases totalrecall 0.12.24 and runs `cmod update totalrecall`.
 2. It reads the three sessions that still run an older one.
-3. It runs `cmod sessions reload` for each. The reload waits for the end of a turn, so it cuts nobody off.
-4. It runs `cmod update totalrecall` again, and no session is named.
+3. It runs `cmod sessions reload` for the one that hit the fault it fixed. The reload waits for the end of a turn, so it cuts nobody off.
+4. The others keep running as they are. Each loads the new version when it next starts or somebody reloads it.
 
 ## UX
 
@@ -348,3 +353,4 @@ In a real session: `cmod update <mod>` names it, `cmod sessions reload` runs in 
 ## Revisions
 
 - 1: the first.
+- 2: whoever releases a fix reloads the agent that hit the fault, and not each session that is behind.
