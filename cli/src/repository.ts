@@ -59,6 +59,12 @@ export function cachedRepository(folder: string): Looked | undefined {
   return known
 }
 
+export async function isSameProject(one: string, other: string): Promise<boolean> {
+  if (one === other) return true
+  const [first, second] = await Promise.all([one, other].map((folder) => git(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir')))
+  return first !== undefined && first === second
+}
+
 export function lookupRepository(folder: string): Promise<Repository | undefined> {
   if (folder === '' || isGuarded(folder)) return Promise.resolve(undefined)
   const known = looked.get(folder)

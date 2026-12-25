@@ -8,7 +8,7 @@ import { isAtLeast, isObject, scriptPaths, scriptsSha256 } from '@cmodjs/core/sr
 import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { formatOf, readMetadata, sidecarSuffix } from '@cmodjs/core/src/utils/metadata.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { installedPlugins, isValidatorUnfinished, linkedFolders, loadRefusal, loadsIn, releaseRefusal, withHarness, type InstalledPlugin } from '../harness-client.js'
+import { installedPlugins, isValidatorUnfinished, linkedFolders, loadedCopy, loadRefusal, releaseRefusal, withHarness, type InstalledPlugin } from '../harness-client.js'
 import { listFiles, readJson, readText, writeAtomically, type WriteText } from '../files.js'
 import { cmodFloor, cmodRangeOf, installPackages, raisedCmodRange, readDeclared, readPlugin, writeCmodFloor, writeHotkeys, writeUserConfig, writeVersion, type Declared, type Plugin } from '../plugin.js'
 import { bunArgv, capture, run as runCommand } from '../process.js'
@@ -330,7 +330,9 @@ async function checkCmodFloor(plugin: Plugin, write: WriteText): Promise<Result>
 }
 
 async function cmodCopies(folder: string): Promise<InstalledPlugin[]> {
-  return (await installedPlugins()).filter((plugin) => plugin.name === 'cmod' && loadsIn(plugin, folder))
+  const listed = (await installedPlugins()).filter((plugin) => plugin.name === 'cmod')
+  const loaded = await Promise.all([...new Set(listed.map((plugin) => plugin.id))].map((id) => loadedCopy(listed, id, folder)))
+  return loaded.filter((copy) => copy !== undefined)
 }
 
 async function checkImports(plugin: Plugin): Promise<Result> {

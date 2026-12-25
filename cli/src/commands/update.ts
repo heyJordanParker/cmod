@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { installedFrom, withHarness, type InstalledPlugin } from '../harness-client.js'
+import { installedFrom, loadedCopy, withHarness, type InstalledPlugin } from '../harness-client.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { version as ownVersion } from '../../package.json'
 import { usesCmod } from '../plugin.js'
@@ -28,7 +28,7 @@ program, so the newest version on this computer runs again.
 Updates the named plugin, or every plugin Claude Code has installed, through
 Claude Code, then runs the install step of each mod whose version or scripts
 changed. Given a mod installed as name@version, it removes that release and turns
-the copies cmod install turned off back on, then updates them. After it downloads a newer cmod program, the program it just installed runs the update again, so one run moves every copy. A linked plugin is skipped, because saving its files updates it, and the install step of its mod runs from the copy cmod setup picks. When
+the copies cmod install turned off back on, then updates them. After it downloads a newer cmod program, the program it just installed runs the update again, so one run moves every copy. A linked plugin is skipped, because saving its files updates it, and the install step of its mod runs from the copy cmod setup picks. A copy for a folder is skipped when Claude Code loads an earlier copy of that plugin there, because it loads the first one that covers the folder. When
 Claude Code fails to update a plugin, cmod update names it, updates the rest,
 and exits 1. An updated cmod plugin also downloads its cmod program, as a
 session start does, and cmod serve starts again on it. Every running session
@@ -50,6 +50,7 @@ export async function run(argv: string[]): Promise<number> {
       progress.succeed(`Removed the pinned ${pinned.name} ${pinned.version}`)
       current = await held()
     }
+    const listed = current.map(installedFrom)
     const plugins = current.filter((plugin) => name === undefined || plugin.name === name || plugin.id === name)
     if (plugins.length === 0) throw new Error(name === undefined ? 'Claude Code has no plugins installed.' : `No installed plugin is named ${name}. cmod list shows the installed plugins.`)
 
@@ -65,12 +66,18 @@ export async function run(argv: string[]): Promise<number> {
         progress.skip(`${id} is installed for ${project.path}, a folder this computer no longer has, so Claude Code cannot update it from there.`)
         continue
       }
+      const copy = listed[current.indexOf(install)]!
+      const loaded = project === null ? copy : await loadedCopy(listed, id, project.path)
+      if (loaded !== copy) {
+        progress.skip(`${id} for ${copy.projectPath} keeps ${copy.version}, because Claude Code loads the copy installed for ${loaded?.projectPath ?? 'every project'} there.`)
+        continue
+      }
       progress.step(`Updating ${id}${project === null ? '' : ` for ${project.path}`}`)
       try {
         const lock = existsSync(storePath()) ? await takeLock(modLock(pluginName)) : undefined
         await harness.changePlugin({ type: 'update', plugin: install }).finally(() => lock?.[Symbol.asyncDispose]())
         progress.succeed(`Updated ${id} through Claude Code`)
-        done.push(installedFrom(install))
+        done.push(copy)
       } catch (error) {
         progress.fail(messageOf(error))
         failed = 1
@@ -89,10 +96,6 @@ export async function run(argv: string[]): Promise<number> {
   for (const { id, projectPath } of updated) {
     const plugin = listed.find((entry) => entry.id === id && entry.projectPath === projectPath)
     if (plugin === undefined) throw new Error(`Claude Code updated ${id} but claude plugin list no longer shows it.`)
-    if (isBehind(plugin, listed)) {
-      progress.skip(`${id} ${plugin.version} for ${plugin.projectPath ?? 'every project'} stays on its version, because Claude Code reads the newest one from its repository, so it runs no install step.`)
-      continue
-    }
     if (plugin.name === 'cmod') cmodCopies.add(plugin.installPath)
     if (await usesCmod(plugin.installPath, plugin.name)) mods.push(plugin)
   }
@@ -106,9 +109,6 @@ export async function run(argv: string[]): Promise<number> {
   }
   return exitCode
 }
-
-// A copy Claude Code leaves on an old version, such as one in a worktree whose repository holds the newest, still loads the newest, and its old files must run no step.
-const isBehind = (plugin: InstalledPlugin, listed: readonly InstalledPlugin[]) => listed.some((other) => other.id === plugin.id && !other.isLinked && other.version.localeCompare(plugin.version, undefined, { numeric: true }) > 0)
 
 async function fetchCmodProgram(root: string, progress: Progress): Promise<number> {
   const bootstrap = join(root, 'setup', 'bootstrap.sh')

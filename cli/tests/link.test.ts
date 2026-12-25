@@ -156,12 +156,12 @@ test('cmod update updates a copy a checkout turned on for its own folder in that
   const home = await temporaryHome()
   const app = join(home, 'app')
   const copy = (scope: string, version: string, projectPath?: string) => ({ id: 'demo@Developer-linked', version, scope, ...(projectPath === undefined ? {} : { projectPath }), enabled: true, installPath: join(home, 'cache', version) })
-  await writeFiles(home, { 'app/.keep': '', 'bin/claude': claudeAnswering([copy('user', '1.0.0'), copy('local', '1.0.0', app)], 'exit 1', [copy('user', '1.1.0'), copy('local', '1.1.0', app)]) })
+  await writeFiles(home, { 'app/.keep': '', 'bin/claude': claudeAnswering([copy('local', '1.0.0', app), copy('user', '1.0.0')], 'exit 1', [copy('local', '1.1.0', app), copy('user', '1.1.0')]) })
 
   const result = await cmod(home, 'update', 'demo')
 
   expect([result.exitCode, result.stderr]).toEqual([0, ''])
-  expect((await readFile(join(home, 'claude-calls'), 'utf8')).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update demo@Developer-linked --scope user --json', 'plugin update demo@Developer-linked --scope local --json'])
+  expect((await readFile(join(home, 'claude-calls'), 'utf8')).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update demo@Developer-linked --scope local --json', 'plugin update demo@Developer-linked --scope user --json'])
 })
 
 test("unlink sets up the installed copy cmod link turned off, so the mod keeps its data and its uninstall step never runs", async () => {

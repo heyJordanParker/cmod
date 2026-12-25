@@ -12,7 +12,7 @@ import { home, readJson, readText, tilde, writeAtomically } from '../../src/file
 import { cmodPluginEntry } from '../../src/commands/publish.js'
 import { readPlugin, type Plugin } from '../../src/plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from '../../src/process.js'
-import { loadsIn } from '../../src/harness-client.js'
+import { loadedCopy } from '../../src/harness-client.js'
 import { configRoot, indentation, linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
 import { changeLinks, storePath, type LinksChange } from '../../src/store.js'
 
@@ -217,7 +217,7 @@ async function unlinkIn(links: LinksChange, plugin: Plugin): Promise<boolean> {
   const linkedId = `${plugin.name}@${name}`
   for (const provider of (await dependencyNames(plugin.root)).filter((each) => entries.some((entry) => entry.name === each))) {
     const id = `${provider}@${name}`
-    if ((await listPlugins(plugin.root)).some((each) => each.id === id && each.scope === 'local' && loadsIn(each, plugin.root))) await changePlugin('uninstall', id, { folder: plugin.root })
+    if ((await loadedCopy((await listPlugins(plugin.root)).filter((each) => each.scope === 'local'), id, plugin.root)) !== undefined) await changePlugin('uninstall', id, { folder: plugin.root })
   }
   const isEverywhere = (await listPlugins(plugin.root)).some((each) => each.id === linkedId && each.scope !== 'local')
   await changePlugin('uninstall', linkedId, isEverywhere ? 'user' : { folder: plugin.root })

@@ -423,11 +423,78 @@ test("cmod check counts only the copies of cmod that load in the mod's folder, s
   await writeFiles(root, newerCoreMod)
 
   const passed = await cmod(home, 'check', root)
-  await writeFiles(home, { 'bin/claude': claudeAnswering([cmodAt('4.3.3', 'cmod@cmod', 'user', join(home, 'cmod')), here]) })
+  await writeFiles(home, { 'bin/claude': claudeAnswering([here, cmodAt('4.3.3', 'cmod@cmod', 'user', join(home, 'cmod'))]) })
   const failed = await cmod(home, 'check', root)
 
   expect(passed.stdout).toContain('Wrote the cmod dependency ">=4.3.3"')
   expect(failed.stdout).toContain('✘ @cmodjs/core 4.3.3 needs cmod 4.3.3, and the newest cmod Claude Code can install here is 4.3.2')
+})
+
+test("cmod check asks for no update where a folder's older cmod is listed after a newer one, as Claude Code loads the first that covers the folder", async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  const here = { ...cmodAt('4.3.2', 'cmod@cmod', 'local', join(home, 'old-cmod')), projectPath: root }
+  await writeFiles(home, { 'bin/claude': claudeAnswering([cmodAt('4.3.3', 'cmod@cmod', 'user', join(home, 'cmod')), here]), '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })
+  await writeFiles(root, newerCoreMod)
+
+  const result = await cmod(home, 'check', root)
+
+  expect(result.stdout).toContain('Pinning the cmod plugin…\n✔ Wrote the cmod dependency ">=4.3.3"')
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).not.toContain('plugin update')
+})
+
+async function worktreeOfRepository(home: string): Promise<{ readonly repository: string; readonly worktree: string }> {
+  const repository = join(home, 'repository')
+  const worktree = join(home, 'demo')
+  for (const args of [['init', '-q', repository], ['-C', repository, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'start'], ['-C', repository, 'worktree', 'add', '-q', worktree]]) expect((await captured(['git', ...args])).exitCode).toBe(0)
+  return { repository, worktree }
+}
+
+test("cmod check asks for no update in a worktree whose older cmod is listed after its repository's newer one", async () => {
+  const home = await temporaryHome()
+  const { repository, worktree } = await worktreeOfRepository(home)
+  const listed = [{ ...cmodAt('4.3.3', 'cmod@cmod', 'local', join(home, 'cmod')), projectPath: repository }, { ...cmodAt('4.3.2', 'cmod@cmod', 'local', join(home, 'old-cmod')), projectPath: worktree }]
+  await writeFiles(home, { 'bin/claude': claudeAnswering(listed), '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })
+  await writeFiles(worktree, newerCoreMod)
+
+  const result = await cmod(home, 'check', worktree)
+
+  expect(result.stdout).toContain('Pinning the cmod plugin…\n✔ Wrote the cmod dependency ">=4.3.3"')
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).not.toContain('plugin update')
+})
+
+test("cmod check updates an older cmod installed for a repository where it is listed first, also for a mod in that repository's worktree", async () => {
+  const home = await temporaryHome()
+  const { repository, worktree: root } = await worktreeOfRepository(home)
+  const installed = (version: string) => [{ ...cmodAt(version, 'cmod@cmod', 'local', join(home, 'cmod')), projectPath: repository }, cmodAt('4.3.3', 'cmod@cmod', 'user', join(home, 'cmod'))]
+  await writeFiles(home, {
+    'bin/claude': claudeAnswering(installed('4.3.2'), 'exit 1', installed('4.3.3')),
+    '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n',
+    'cmod/setup/bootstrap.sh': bootstrapOf('4.3.3'),
+  })
+  await writeFiles(root, newerCoreMod)
+
+  const result = await cmod(home, 'check', root)
+
+  expect(result.stdout).toContain('✔ Updated cmod to 4.3.3 through Claude Code')
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain('plugin update cmod@cmod --scope local --json\n')
+})
+
+test("cmod check updates the person's cmod once, and no copy a folder never loads, where both are too old", async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  const installed = (version: string) => [cmodAt(version, 'cmod@cmod', 'user', join(home, 'cmod')), { ...cmodAt('4.3.2', 'cmod@cmod', 'local', join(home, 'old-cmod')), projectPath: root }]
+  await writeFiles(home, {
+    'bin/claude': claudeAnswering(installed('4.3.2'), 'exit 1', installed('4.3.3')),
+    '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n',
+    'cmod/setup/bootstrap.sh': bootstrapOf('4.3.3'),
+  })
+  await writeFiles(root, newerCoreMod)
+
+  const result = await cmod(home, 'check', root)
+
+  expect(result.stdout).toContain('✔ Updated cmod to 4.3.3 through Claude Code')
+  expect((await readFile(join(home, 'claude-calls'), 'utf8')).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update cmod@cmod --scope user --json'])
 })
 
 test('cmod check writes the cmod dependency without an update on a machine where Claude Code has no cmod plugin installed', async () => {
