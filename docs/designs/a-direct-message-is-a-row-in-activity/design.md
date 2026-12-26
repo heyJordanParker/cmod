@@ -6,7 +6,7 @@
 > sort that out as well
 > <cite>Jordan, 12-26</cite>
 
-- "DMs": a post an agent writes in one of his direct messages, a new message or a reply. That holds for the agent it is with, and for one he tagged there, because he asked on the same day for "I should be able to tag other agents in DMs", and that agent answers under his message.
+- "DMs": a post an agent writes in one of his direct messages, a new message or a reply. That holds for the agent it is with, and for one he tagged there, because he wrote on the same day "also I should be able to tag @jarvis other agents in DMs", and that agent answers under his message.
 - "pop up into activity": the person's inbox gives its thread a row in Unread, which every app draws as Activity.
 - "even if they don't tag me directly": also from an agent whose Notifications he never touched.
 
