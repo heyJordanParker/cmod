@@ -27,7 +27,7 @@ It holds. An agent he tagged there answers him with no tag, and he gets the row.
 > (without hacks in cmod & our board)
 >
 > the reply SHOULD f*cking exist because it allows me to AFTER THE FACT see the state & facts (or you)
-> <cite>Jordan, 12-24</cite>
+> <cite>Jordan, 12-23</cite>
 
 A verdict or a handoff between agents under his message is such a reply: it has to stand there, and he has no reason to review it. Then an instruction to tag him less fixed it. In a direct message the row needs no tag, so no instruction can.
 
