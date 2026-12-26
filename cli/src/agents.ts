@@ -114,7 +114,7 @@ function listedRoles({ definedBy }: AgentRecord): readonly string[] {
   return Array.isArray(listed) ? listed.map(String) : []
 }
 
-export function agentCatalogs({ registered, definedFor }: { readonly registered: () => readonly Registered[]; readonly definedFor: (session: SessionId) => AgentDefinition | undefined }): AgentCatalogs {
+export function agentCatalogs({ registered, definedFor, isElsewhere = () => false }: { readonly registered: () => readonly Registered[]; readonly definedFor: (session: SessionId) => AgentDefinition | undefined; readonly isElsewhere?: (session: SessionId) => boolean }): AgentCatalogs {
   const definitionOf = (session: SessionId, agentType: string | undefined) => {
     if (agentType === undefined) return undefined
     const defined = definedFor(session)
@@ -155,7 +155,8 @@ export function agentCatalogs({ registered, definedFor }: { readonly registered:
       const catalogs = new Map<string, Catalog>()
       const read = readOnce()
       return sessions.map((session) => {
-        const folder = session.cwd || session.project
+        // Another computer's folder is no path here, and macOS takes up to 100 ms to say so under /home.
+        const folder = isElsewhere(session.id) ? '' : session.cwd || session.project
         const key = `${session.profile ?? ''}\n${folder}`
         const catalog = catalogs.get(key) ?? catalogIn(folder, session.profile, read)
         catalogs.set(key, catalog)
