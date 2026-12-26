@@ -285,12 +285,18 @@ export async function writeLinked(home: string, checkout: string): Promise<void>
 
 const programsFolder = join(temporaryRoot, 'cmod-programs')
 
-function placeProgram(path: string, text: string): void {
-  const kept = join(programsFolder, Bun.hash(text).toString(16))
+export function placeProgram(path: string, text: string, folder = programsFolder): void {
+  const kept = join(folder, Bun.hash(text).toString(16))
   if (!existsSync(kept)) {
-    mkdirSync(programsFolder, { recursive: true })
-    writeFileSync(`${kept}.${process.pid}`, text, { mode: 0o555 })
-    renameSync(`${kept}.${process.pid}`, kept)
+    mkdirSync(folder, { recursive: true })
+    const own = `${kept}.${process.pid}`
+    writeFileSync(own, text, { mode: 0o555 })
+    try {
+      linkSync(own, kept)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+    rmSync(own)
   }
   if (statSync(path, { throwIfNoEntry: false })?.ino === statSync(kept).ino) return
   rmSync(`${path}.new`, { force: true })
