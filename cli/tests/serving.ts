@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { capture } from '../src/process.js'
-import { cmod, deleteTemporaryHomes, serveChanges, startCmod, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, deleteTemporaryHomes, serveChanges, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
 export const clients: RpcClient[] = []
 
@@ -55,12 +55,12 @@ export async function servedFiles(home: string, status: object = {}): Promise<st
   return home
 }
 
-export async function servedHome(status: object = {}, served?: string) {
+export async function servedHome(status: object = {}, served?: string, env: Record<string, string> = {}) {
   const home = served ?? (await servedFiles(await temporaryHome(), status))
   const folder = projectFolder(home)
   const heardAll: unknown[] = []
   let hear: (heard: unknown) => void = () => undefined
-  const serving = startCmod(home, 'serve')
+  const serving = startCmodWith(home, env, 'serve')
   await serving.waitForOutput('unix:')
   await cmod(home, 'sessions', 'index')
   const socket = join(home, '.local/share/cmod/serve.sock')

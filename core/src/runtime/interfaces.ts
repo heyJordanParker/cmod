@@ -762,6 +762,10 @@ const retryMs = [60_000, 120_000, 240_000, 300_000] as const
 const deviceGone: readonly number[] = [rpcCodes.unreached, rpcCodes.notProvided]
 
 export type SessionComputer = {
+  timings?: {
+    call<Result>(call: string, run: () => Promise<Result>): Promise<Result>
+    step<Result>(step: string, run: () => Promise<Result>): Promise<Result>
+  }
   sessions(scope: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf, told: ToldAt): readonly SessionData[] | Promise<readonly SessionData[]>
   session(session: SessionId, registeredSession: RegisteredSessionOf, told: ToldAt, by?: string): SessionData | undefined | Promise<SessionData | undefined>
   launchedAt?(session: SessionId): number | undefined
@@ -1731,9 +1735,13 @@ export function routeSessions({
       placed.add(agent)
       const listedInstance = rows.find((each) => each.agent === agent && !computer.isBranch(each.id))
       const instanceId = listedInstance?.id ?? computer.agentSessions(agent)[0]
-      const read = listedInstance ?? (instanceId === undefined ? undefined : await computer.session(instanceId, registeredSession, toldAt(), 'agentRows'))
+      const readInstance = async (instance: SessionId) => {
+        const found = await computer.session(instance, registeredSession, toldAt(), 'agentRows')
+        return found === undefined ? undefined : viewOf(found)
+      }
+      const read = listedInstance ?? (instanceId === undefined ? undefined : await timed('agent read by itself', () => readInstance(instanceId)))
       const newest = branches.toSorted((one, other) => Date.parse(other.lastAt) - Date.parse(one.lastAt))
-      const head = read === undefined ? (newest[0] as SessionData) : listedInstance ?? (await viewOf(read))
+      const head = read === undefined ? (newest[0] as SessionData) : read
       const inside = newest.filter((each) => each.id !== head.id)
       const lastAt = [head, ...inside].map((each) => each.lastAt).reduce((latest, each) => (Date.parse(each) > Date.parse(latest) ? each : latest))
       out.push({ ...head, isRunning: head.isRunning || inside.some((each) => each.isRunning), lastAt })
@@ -1741,9 +1749,10 @@ export function routeSessions({
     return out
   }
   const viewOf = async (data: SessionData, countsTasks = false): Promise<SessionData> => {
-    const [own, isWaiting, rows] = await Promise.all([device(), countsTasks && waitsForTask(data.id), keptRows(data.id)])
-    const queued = new Set(await computer.queuedSessions())
-    const view = await withTask(restoreOf(withStatus(withInstance(withAgent(data, own.id), own.id), registrationOf(data.id)), rows, queued), await claimedTasks())
+    const [own, isWaiting, rows] = await Promise.all([device(), countsTasks && waitsForTask(data.id), timed('kept sessions', () => keptRows(data.id))])
+    const queued = await timed('queued sessions', queuedRows)
+    const claims = await timed('claimed tasks', claimedTasks)
+    const view = await timed('task threads', async () => withTask(restoreOf(withStatus(withInstance(withAgent(data, own.id), own.id), registrationOf(data.id)), rows, queued), claims))
     return isWaiting && view.process !== undefined ? { ...view, process: { ...view.process, hasBackgroundWork: true } } : view
   }
 
@@ -2967,17 +2976,22 @@ export function routeSessions({
     return { ...listed, ...process, ...(waitingFor === undefined ? {} : { waitingFor }), ...(told.contextPercent === undefined ? {} : { contextPercent: told.contextPercent }), ...(told.lastTurn === undefined ? {} : { lastTurn: told.lastTurn }), ...(told.openCall === undefined || settled === 'ready' ? {} : { openCall: told.openCall }) }
   }
 
-  const listSessions = async (scope: Readonly<Record<string, unknown>> = {}) => {
-    const listed = await computer.sessions(scope, registeredSession, toldAt())
-    const [rows, queued] = await Promise.all([keptRows(), computer.queuedSessions().then((sessions) => new Set(sessions))])
+  const timedCall = <Result>(named: string, run: () => Promise<Result>): Promise<Result> => computer.timings?.call(named, run) ?? run()
+  const timed = <Result>(step: string, run: () => Promise<Result>): Promise<Result> => computer.timings?.step(step, run) ?? run()
+  const queuedRows = async () => new Set(await computer.queuedSessions())
+
+  const listHere = async (scope: Readonly<Record<string, unknown>>) => {
+    const found = await computer.sessions(scope, registeredSession, toldAt())
+    const [rows, queued] = await Promise.all([timed('kept sessions', () => keptRows()), timed('queued sessions', queuedRows)])
     const own = (await device()).id
-    const claims = await claimedTasks()
-    const all = await Promise.all(listed.map((each) => withTask(restoreOf(withStatus(withAgent(each, own), registrationOf(each.id)), rows, queued), claims)))
+    const claims = await timed('claimed tasks', claimedTasks)
+    const all = await timed('task threads', () => Promise.all(found.map((each) => withTask(restoreOf(withStatus(withAgent(each, own), registrationOf(each.id)), rows, queued), claims))))
     const parent = typeof scope['parent'] === 'string' ? SessionId.parse(scope['parent']) : undefined
     if (parent === undefined) return agentRows(all)
     const agent = computer.agentOf(parent)
     return all.filter((row) => row.id !== parent && (row.parent === parent || (row.agent === agent && computer.isBranch(row.id))))
   }
+  const listSessions = (scope: Readonly<Record<string, unknown>> = {}) => timedCall('list of sessions', () => listHere(scope))
 
   const callAgent = async (asked: SessionId, action: string, given: unknown, said: SessionContext): Promise<unknown> => {
     const [input, context] = actedCall(action, given, said)
@@ -2991,14 +3005,15 @@ export function routeSessions({
     return call(asked, action, input, context)
   }
 
-  const readSession = async (asked: SessionId) => {
-    const elsewhere = agentIdPattern.test(asked) ? await agentElsewhere(asked) : undefined
+  const readHere = async (asked: SessionId) => {
+    const elsewhere = agentIdPattern.test(asked) ? await timed('asked other computers', () => agentElsewhere(asked)) : undefined
     if (elsewhere !== undefined) return elsewhere.session
     const session = resolvedSession(asked)
     const found = (await computer.session(session, registeredSession, toldAt(), 'listSessions')) ?? computer.unstarted?.(session)
     if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
     return viewOf(found)
   }
+  const readSession = (asked: SessionId) => timedCall(`read of session ${asked}`, () => readHere(asked))
 
   const implementation: Implementation = {
     sessions: listSessions,
