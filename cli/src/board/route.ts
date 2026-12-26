@@ -86,7 +86,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly indexed: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly titled: (session: string) => void; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly mailChanged: (post: string) => void; readonly turnChanged: (session: string) => void; readonly refreshed: (session: string) => void; readonly testUsersOpen: () => readonly string[]; readonly close: () => Promise<void> }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly indexed: Promise<void>; readonly sessionHere: (session: string) => unknown; readonly claims: (since: string) => readonly { readonly task: string; readonly actor: string; readonly from: string; readonly until: string; readonly to?: string }[]; readonly titled: (session: string) => void; readonly intake: (session: string, post: string, text: string) => void; readonly answering: (session: string, unsent: readonly string[]) => void; readonly turnEnded: (session: string) => void; readonly mailChanged: (post: string) => void; readonly turnChanged: (session: string) => void; readonly refreshed: (session: string) => void; readonly testUsersOpen: () => readonly string[]; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -951,6 +951,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     },
     testUsersOpen: () => [...testBoards.keys()],
     sessionHere: (session) => hasScheduler && scheduler.sessionHere(session),
+    claims: (since) => engine.claims(since),
     titled,
     intake: (session, post, text) => {
       taken.set(session, [...(taken.get(session) ?? []), { post: aliases.in(post), text }])

@@ -1318,6 +1318,30 @@ test("the person's reply under an agent's post wakes that agent with no tag, als
   expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([[worker, 'which version has it?']])
 })
 
+test('the Board keeps when each claim of a task started and ended, whether it was released, completed, or still held', async () => {
+  const { board, served, clock } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix the build', for: worker })
+  const first = (await board.tasksClaim(worker, task.id, { lease: 3600 })) as BoardClaim
+  await clock.advance(10 * 60_000)
+  await board.tasksRelease(worker, task.id, { epoch: first.epoch, token: first.token })
+  await clock.advance(5 * 60_000)
+  const second = (await board.tasksClaim(worker, task.id, { lease: 3600 })) as BoardClaim
+  await clock.advance(20 * 60_000)
+  await board.tasksComplete(worker, task.id, { epoch: second.epoch, token: second.token }, 'shipped')
+  const open = await board.tasksCreate(lead, 'work', { text: 'fix the docs', for: worker })
+  await board.tasksClaim(worker, open.task.id, { lease: 3600 })
+
+  const claims = served.claims('2026-12-11T00:00:00.000Z').map(({ task: id, from, to }) => [id, from, to])
+  const later = served.claims('2026-12-11T09:20:00.000Z').map(({ task: id }) => id)
+
+  expect(claims).toEqual([
+    [task.id, '2026-12-11T09:00:00.000Z', '2026-12-11T09:10:00.000Z'],
+    [task.id, '2026-12-11T09:15:00.000Z', '2026-12-11T09:35:00.000Z'],
+    [open.task.id, '2026-12-11T09:35:00.000Z', undefined],
+  ])
+  expect(later).toEqual([task.id, open.task.id])
+})
+
 test("an untagged reply of the person in a finished thread wakes the agent its task is for, or else the thread's writer, also once it ended", async () => {
   const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
   const { task } = await board.tasksCreate(lead, 'work', { text: 'fix the typing lag', for: worker })

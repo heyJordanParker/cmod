@@ -12,7 +12,7 @@ import { createStream, timeOfKey, type Streamed } from './stream.js'
 import { artifactStoreLimit, artifactText, artifactsIn, type ArtifactType } from '@cmodjs/core/src/artifacts.js'
 import { references } from '@cmodjs/core/src/references.js'
 import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newArtifactId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
-import { emptyLog, foldEntry, isThreadEntry, rootOf, textOfEntry, textsIn, textsOf, threadOf, threadOfEntry, type TextOf, type ArtifactState, type Answered, type AnsweredOn, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
+import { claimsOf, emptyLog, foldEntry, isThreadEntry, rootOf, textOfEntry, textsIn, textsOf, threadOf, threadOfEntry, type TextOf, type ArtifactState, type Answered, type AnsweredOn, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { directMembers, isListedFor } from './direct.js'
 import { answeringOf, hashtagChanges, isSettled, postsIn, questionsOf } from './asks.js'
@@ -1475,6 +1475,8 @@ export function createLocalBoard(options: BoardOptions) {
       if (exit !== 0) return void (await write(place, [{ type: 'task.checked', payload: { ...named, command, exit } }]))
       await write(place, unblockedBy(acting, (blocker, task) => task.id === id && blocker.kind === 'check' && blocker.command === command, `\`${command}\` exited 0`))
     },
+
+    claims: (since: string) => tasksOf().flatMap(({ message }) => claimsOf(message.task).filter((claim) => (claim.to ?? claim.until) >= since).map((claim) => ({ task: message.id, ...claim }))),
 
     blockers: () => tasksOf().flatMap(({ message }) => (finished(message.task.state) || message.task.blockedBy.length === 0 ? [] : [{ id: message.id, blockers: message.task.blockedBy }])),
 

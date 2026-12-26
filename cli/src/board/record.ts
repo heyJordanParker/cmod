@@ -434,7 +434,29 @@ const holds = (task: Task, epoch: number) => task.state === 'claimed' && task.ep
 
 type TaskEntry = Exclude<Extract<BoardEntry, { readonly type: `task.${string}` }>, { readonly type: 'task.created' }>
 
+export type Claimed = { readonly actor: string; readonly from: string; until: string; to?: string }
+
+const claimsOfTask = new WeakMap<Task, Claimed[]>()
+
+export const claimsOf = (task: Task): readonly Claimed[] => claimsOfTask.get(task) ?? []
+
 function foldTask(task: Task, entry: TaskEntry): boolean {
+  const held = task.claim
+  if (!foldTaskEntry(task, entry)) return false
+  const claims = claimsOfTask.get(task) ?? []
+  claimsOfTask.set(task, claims)
+  if (entry.type === 'task.claimed' && task.claim !== null) claims.push({ actor: task.claim.actor, from: entry.at, until: task.claim.until })
+  else if (held !== null && task.claim === null) {
+    const last = claims.at(-1)
+    if (last !== undefined) last.to = entry.at
+  } else if (entry.type === 'task.renewed' && task.claim !== null) {
+    const last = claims.at(-1)
+    if (last !== undefined) last.until = task.claim.until
+  }
+  return true
+}
+
+function foldTaskEntry(task: Task, entry: TaskEntry): boolean {
   switch (entry.type) {
     case 'task.assigned':
       if (task.for === entry.payload.for) return false
