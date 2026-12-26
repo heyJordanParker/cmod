@@ -610,7 +610,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "37.1.5";
+var coreVersion = "38.0.0";
 var oldestCmodVersion = "36.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -3059,450 +3059,6 @@ function createListing({ claude, agents, files, places, watches, run, report }) 
 var ofSession = "person+";
 var sessionAccount = (session) => ({ account: `${ofSession}${session}` });
 
-// node_modules/@cmodjs/core/runtime/board.js
-function createModBoard({ served, session, acting }) {
-  let deciding = 0;
-  const asCaller = async () => {
-    const own = sessionAccount(await session());
-    return deciding === 0 ? own : { ...own, isDeciding: true };
-  };
-  const writer = async () => acting() ?? await asCaller();
-  const proof = ({ epoch, token }) => ({ epoch, token });
-  return {
-    upload: async ({ data, name, type }) => served().upload(await asCaller(), { data: base64Of(data), name, ...type === undefined ? {} : { type } }),
-    download: async (id) => {
-      const { data, ...file } = await served().download(await asCaller(), id);
-      return { ...file, data: bytesOf(data) };
-    },
-    post: async (channel, input) => served().post(await writer(), channel, input),
-    reply: async (id, input) => served().reply(await writer(), id, input),
-    edit: async (id, text, options) => served().edit(await writer(), id, text, options),
-    delete: async (id) => served().delete(await writer(), id),
-    versions: async (id) => served().versions(id),
-    move: async (id, channel) => served().move(await writer(), id, channel),
-    label: async (id, change) => served().label(await writer(), id, change),
-    react: async (id, emoji, options) => served().react(await writer(), id, emoji, options),
-    schedule: async (target, input) => served().schedule(await asCaller(), target, input),
-    schedules: async (query) => served().schedules(await asCaller(), query),
-    cancelSchedule: async (id) => served().cancelSchedule(await asCaller(), id),
-    pauseSchedule: async (id) => served().pauseSchedule(await asCaller(), id),
-    resumeSchedule: async (id) => served().resumeSchedule(await asCaller(), id),
-    editSchedule: async (id, changes) => served().editSchedule(await asCaller(), id, changes),
-    thread: async (id, range) => served().thread(await asCaller(), id, range),
-    threads: async (query) => served().threads(await asCaller(), query),
-    typing: async (thread) => served().typing(await writer(), thread),
-    channels: async (query) => served().channels(await asCaller(), query),
-    profile: async (change) => served().profile(await writer(), change),
-    createChannel: async (path, options) => served().createChannel(await writer(), path, options),
-    renameChannel: async (path, to) => served().renameChannel(await writer(), path, to),
-    archiveChannel: async (path) => served().archiveChannel(await writer(), path),
-    unarchiveChannel: async (path) => served().unarchiveChannel(await writer(), path),
-    openDirect: async (direct) => served().openDirect(await writer(), direct),
-    deleteChannel: async (path) => served().deleteChannel(await writer(), path),
-    tasks: {
-      create: async (target, input) => served().tasksCreate(await asCaller(), target, input),
-      list: async (query) => served().tasksList(await asCaller(), query),
-      claim: async (target, options) => served().tasksClaim(await asCaller(), target, options),
-      renew: async (claim, lease) => served().tasksRenew(await asCaller(), claim.task.id, proof(claim), lease),
-      release: async (claim) => served().tasksRelease(await asCaller(), claim.task.id, proof(claim)),
-      complete: async (target, result) => served().tasksComplete(await asCaller(), typeof target === "string" ? target : target.task.id, typeof target === "string" ? undefined : proof(target), result),
-      fail: async (claim, reason) => served().tasksFail(await asCaller(), claim.task.id, proof(claim), reason),
-      block: async (target, given, options) => {
-        const id = typeof target === "string" ? target : target.task.id;
-        const held = typeof target === "string" ? {} : { proof: proof(target) };
-        return typeof given === "string" ? served().tasksBlock(await asCaller(), id, given, { ...options, ...held }) : served().tasksBlockedBy(await asCaller(), id, { by: given.by, ...held });
-      },
-      unblock: async (id, options) => served().tasksUnblock(await asCaller(), id, options),
-      cancel: async (id, reason) => served().tasksCancel(await asCaller(), id, reason),
-      reopen: async (id, reason) => served().tasksReopen(await asCaller(), id, reason),
-      assign: async (id, actor) => served().tasksAssign(await asCaller(), id, actor)
-    },
-    inbox: {
-      items: async (query) => served().inboxItems(await asCaller(), query),
-      mark: async (id, options) => served().inboxMark(await asCaller(), id, options),
-      markAll: async () => served().inboxMarkAll(await asCaller()),
-      catchUp: async (options) => served().inboxCatchUp(await asCaller(), options),
-      pause: async (until) => served().inboxPause(await asCaller(), until),
-      level: async (channel, level) => served().inboxLevel(await asCaller(), channel, level),
-      snooze: async (id, until) => served().inboxSnooze(await asCaller(), id, until),
-      done: async (id) => served().inboxDone(await asCaller(), id),
-      save: async (id) => served().inboxSave(await asCaller(), id),
-      unsave: async (id) => served().inboxUnsave(await asCaller(), id),
-      settings: async () => served().inboxSettings(await asCaller()),
-      follow: async (target) => served().inboxFollow(await asCaller(), target),
-      unfollow: async (id) => served().inboxUnfollow(await asCaller(), id)
-    },
-    labels: async () => served().labels(await asCaller()),
-    poll: async (query) => served().poll(await asCaller(), query),
-    onEvent: (...args) => served().onEvent(...args),
-    beforeCall: (matcher, listener, options) => served().beforeCall(matcher, async (call, signal) => {
-      deciding += 1;
-      try {
-        return await listener(call, signal);
-      } finally {
-        deciding -= 1;
-      }
-    }, options),
-    beforePost: (...args) => {
-      const hasMatcher = typeof args[1] === "function";
-      const listener = hasMatcher ? args[1] : args[0];
-      const own = async (write, signal) => write.session === await session() ? listener(write, signal) : undefined;
-      return served().beforePost(...hasMatcher ? [args[0], own, args[2]] : [own, args[1]]);
-    }
-  };
-}
-function base64Of(bytes) {
-  let text = "";
-  for (let at = 0;at < bytes.length; at += 32768)
-    text += String.fromCharCode(...bytes.subarray(at, at + 32768));
-  return btoa(text);
-}
-function bytesOf(base64) {
-  const text = atob(base64);
-  return Uint8Array.from(text, (character) => character.charCodeAt(0));
-}
-
-// node_modules/@cmodjs/core/runtime/artifacts.js
-function createModArtifacts({ served, session, acting }) {
-  const own = async () => sessionAccount(await session());
-  const writer = async () => acting() ?? await own();
-  return {
-    publish: async ({ data, name }, options) => served().artifactPublish(await writer(), { data: base64Of(data), name, ...options }),
-    get: (id) => ({
-      read: async (options) => (await served().artifactRead(await own(), id, options)).text,
-      versions: async () => served().artifactVersions(await own(), id),
-      answer: async (answer) => served().artifactAnswer(await writer(), id, answer),
-      answers: async () => served().artifactAnswers(await own(), id),
-      delete: async () => void await served().artifactDelete(await writer(), id)
-    }),
-    list: async () => served().artifacts(await own()),
-    onPublish: (listener) => served().onEvent({ type: "artifact.published" }, (event) => listener({ id: event.payload["id"], title: event.payload["title"], type: event.payload["type"], version: event.payload["version"] })),
-    onAnswer: (listener) => served().onEvent({ type: "artifact.answered" }, (event) => listener(event.payload["answer"]))
-  };
-}
-
-// node_modules/@cmodjs/core/runtime/metadata.js
-import { resolve as resolve3 } from "./cmod-vendor.js";
-var updateTries = 5;
-function resolvedPath(path, places) {
-  const configured = /^~\/\.claude(?=\/|$)/.exec(path);
-  if (configured !== null && places.configRoot !== undefined)
-    return resolve3(`${places.configRoot}${path.slice(configured[0].length)}`);
-  const prefix = homePrefix.exec(path)?.[0];
-  if (prefix !== undefined) {
-    if (places.home === undefined)
-      throw new Error(`${path} starts with ${prefix}, and HOME is not set. Start Claude Code with HOME set.`);
-    return resolve3(expandHome(path, places.home, places.configRoot));
-  }
-  return path.startsWith("/") ? resolve3(path) : resolve3(places.projectRoot(), path);
-}
-function createModFiles({ name, served, places, report }) {
-  const logged = new Set;
-  const ownOf = (metadata) => {
-    const own = metadata[name];
-    return isEntries(own) ? own : {};
-  };
-  return {
-    async find(glob) {
-      const patterns = (typeof glob === "string" ? [glob] : glob).map((pattern) => resolvedPath(pattern, places));
-      const found = await served().find([...patterns]);
-      return found.map(({ path, name: declared, description, body, metadata, data, error, errorLine }) => {
-        if (error !== undefined && errorLine !== undefined && !logged.has(error))
-          report({ id: `metadata:${path}`, message: `Skips the metadata of ${path}`, description: error });
-        if (error !== undefined)
-          logged.add(error);
-        return {
-          path,
-          ...declared === undefined ? {} : { name: declared },
-          ...description === undefined ? {} : { description },
-          ...body === undefined ? {} : { body },
-          metadata: ownOf(metadata),
-          data,
-          ...error === undefined ? {} : { error }
-        };
-      });
-    },
-    async read(path) {
-      const { metadata } = await served().read(resolvedPath(path, places)).catch((error) => {
-        throw new Error(`${name}: ${messageOf(error)}`, { cause: error });
-      });
-      return ownOf(metadata);
-    },
-    async update(path, change) {
-      const given = resolvedPath(path, places);
-      for (let tries = 1;tries <= updateTries; tries += 1) {
-        const { metadata, signature } = await served().read(given).catch((error) => {
-          throw new Error(`${name}: ${messageOf(error)}`, { cause: error });
-        });
-        const kept = metadata[name];
-        const next = change(kept === undefined ? undefined : structuredClone(kept));
-        if (JSON.stringify(next) === JSON.stringify(kept))
-          return;
-        const { isWritten } = await served().write(given, name, next === undefined ? null : JSON.parse(JSON.stringify(next)), signature);
-        if (isWritten)
-          return;
-      }
-      throw new Error(`${name}: ${given} changed ${updateTries} times while ${name} updated its metadata, so ${name} left it as it was.`);
-    }
-  };
-}
-function isEntries(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-// node_modules/@cmodjs/core/ui/elements.js
-var tableFacts = new WeakMap;
-var plainTerminal = { hasNerdFont: false, theme: "dark" };
-var keyedDrawnIn;
-function drawnIn() {
-  return drawing?.drawnIn ?? keyedDrawnIn ?? plainTerminal;
-}
-var unbuilt = Symbol("an element built outside a render");
-var drawing;
-var lowerings = new Map;
-function hostComponent(name, canonical, lower) {
-  lowerings.set(name, lower);
-  return (props) => elementNamed(name, canonical(props));
-}
-function elementNamed(name, props) {
-  return drawing === undefined ? { [unbuilt]: { name, props } } : build(drawing, name, props);
-}
-function drawWith(table, draw, markdown) {
-  const outer = drawing;
-  const current = { table, markdown, drawnIn: tableFacts.get(table) ?? plainTerminal };
-  drawing = current;
-  try {
-    const drawn = built(current, draw());
-    return drawn === dropped ? build(current, "Box", {}) : drawn;
-  } finally {
-    drawing = outer;
-  }
-}
-function element(name) {
-  return (props) => elementNamed(name, props);
-}
-var dropped = Symbol("an element its app does not draw");
-function build(current, name, props) {
-  const lower = lowerings.get(name);
-  if (lower !== undefined)
-    return lower(props);
-  const { fallback, ...rest } = props;
-  const draw = current.table[name];
-  const isMarkdown = name === "Markdown" && current.markdown !== undefined;
-  if (draw === undefined && !isMarkdown)
-    return fallback === undefined || fallback === "drop" ? dropped : built(current, fallback);
-  const children = "children" in rest ? built(current, rest.children) : undefined;
-  const ready = "children" in rest ? { ...rest, children: children === dropped ? [] : children } : rest;
-  if (isMarkdown)
-    return current.markdown(ready);
-  return draw(ready);
-}
-function built(current, value) {
-  if (Array.isArray(value))
-    return value.map((child) => built(current, child)).filter((child) => child !== dropped);
-  if (typeof value !== "object" || value === null || !(unbuilt in value))
-    return value;
-  const { name, props } = value[unbuilt];
-  return build(current, name, props);
-}
-function drawnAs(facts, draw) {
-  const outerDrawnIn = keyedDrawnIn;
-  keyedDrawnIn = facts;
-  try {
-    return draw();
-  } finally {
-    keyedDrawnIn = outerDrawnIn;
-  }
-}
-function drawKeyed(keyPrefix, draw) {
-  const outer = drawing;
-  const outerDrawnIn = keyedDrawnIn;
-  keyedDrawnIn = outer?.drawnIn ?? keyedDrawnIn;
-  drawing = undefined;
-  try {
-    return keyed(draw(), keyPrefix);
-  } finally {
-    drawing = outer;
-    keyedDrawnIn = outerDrawnIn;
-  }
-}
-function keyed(value, keyPrefix) {
-  if (Array.isArray(value))
-    return value.map((each) => keyed(each, keyPrefix));
-  if (typeof value !== "object" || value === null || !(unbuilt in value))
-    return value;
-  const { name, props } = value[unbuilt];
-  const prefixed = Object.fromEntries(Object.entries(props).map(([field, each]) => [field, field === "key" && typeof each === "string" ? `${keyPrefix}${each}` : keyed(each, keyPrefix)]));
-  return { [unbuilt]: { name, props: prefixed } };
-}
-var elementKey = "$cmodElement";
-var handlerKey = "$cmodHandler";
-async function withMarkdownDrawn(value, draw) {
-  if (Array.isArray(value))
-    return Promise.all(value.map((each) => withMarkdownDrawn(each, draw)));
-  if (typeof value !== "object" || value === null || !(unbuilt in value))
-    return value;
-  const { name, props } = value[unbuilt];
-  if (name === "Markdown")
-    return draw(props);
-  if (!("children" in props))
-    return value;
-  return { [unbuilt]: { name, props: { ...props, children: await withMarkdownDrawn(props.children, draw) } } };
-}
-function markdownText(value) {
-  if (typeof value !== "object" || value === null || !(unbuilt in value))
-    return;
-  const { name, props } = value[unbuilt];
-  return name === "Markdown" && "text" in props && typeof props.text === "string" ? props.text : undefined;
-}
-function elementData(value, numberOf) {
-  if (typeof value === "function")
-    return { [handlerKey]: numberOf(value) };
-  if (Array.isArray(value))
-    return value.map((each) => elementData(each, numberOf));
-  if (typeof value !== "object" || value === null)
-    return value;
-  if (unbuilt in value) {
-    const { name, props } = value[unbuilt];
-    if (name === "Client")
-      throw new Error("Client draws only in panes and styles.");
-    return { [elementKey]: name, props: elementData(props, numberOf) };
-  }
-  if (Object.getPrototypeOf(value) !== Object.prototype)
-    throw new Error("a widget draws only the elements of ui/elements.js and ui/components.js, text, numbers, and plain objects.");
-  return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, elementData(each, numberOf)]));
-}
-function elementOf(data, keyPrefix, press) {
-  if (Array.isArray(data))
-    return data.map((each) => elementOf(each, keyPrefix, press));
-  if (typeof data !== "object" || data === null)
-    return data;
-  const fields = data;
-  if (typeof fields[handlerKey] === "number") {
-    const handler = fields[handlerKey];
-    return (...args) => press(handler, JSON.parse(JSON.stringify(args)));
-  }
-  const name = fields[elementKey];
-  if (name === undefined)
-    return Object.fromEntries(Object.entries(fields).map(([key, each]) => [key, elementOf(each, keyPrefix, press)]));
-  if (typeof name !== "string" || !(Object.hasOwn(constructors, name) || lowerings.has(name)))
-    throw new Error(`a widget drew ${String(name)}, which is not an element of ui/elements.js or ui/components.js.`);
-  const props = elementOf(fields["props"], keyPrefix, press);
-  const keyed = typeof props["key"] === "string" ? { ...props, key: `${keyPrefix}${props["key"]}` } : props;
-  return Object.hasOwn(constructors, name) ? constructors[name](keyed) : elementNamed(name, keyed);
-}
-var focusable = new Set(["Button", "Input", "Select"]);
-function drawsFocusable(data, key) {
-  if (typeof data !== "object" || data === null)
-    return false;
-  if (Array.isArray(data))
-    return data.some((each) => drawsFocusable(each, key));
-  const fields = data;
-  const props = fields["props"];
-  if (focusable.has(fields[elementKey]) && props?.["key"] === key)
-    return true;
-  return Object.values(fields).some((each) => drawsFocusable(each, key));
-}
-var claudeCodeKinds = {
-  terminal: ["Box", "Text", "Button", "Input", "Select", "Link", "Code", "Markdown", "Progress", "Client", "Raster", "Image"],
-  desktop: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Client", "Shader", "Image"],
-  mobile: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Shader", "Image"],
-  vscode: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Image"]
-};
-async function personPressed(run) {
-  return await run();
-}
-var claudeCodeHotkeys = /^[0-9a-z!-/:-@[-`{-~]$/;
-function forClaudeCode(given, surface, open, facts = {}) {
-  const kinds = claudeCodeKinds[surface];
-  const table = Object.fromEntries(Object.entries(given).filter(([kind]) => kinds.includes(kind)));
-  const { Button: button, Link: link, Image: image, Svg: svg, Raster: raster } = table;
-  const opening = (draw) => (given) => {
-    const { hotkey, ...unkeyed } = given;
-    const props = typeof hotkey === "string" && claudeCodeHotkeys.test(hotkey) ? given : unkeyed;
-    const { href, ...rest } = props;
-    const onPress = props["onPress"];
-    if (typeof href !== "string")
-      return draw(onPress ? { ...props, onPress: (press) => personPressed(() => onPress(press)) } : props);
-    const { label, children } = rest;
-    const hasChildren = children !== undefined && !(Array.isArray(children) && children.length === 0);
-    if (surface !== "terminal" && href.startsWith("https:") && link !== undefined)
-      return link({ href, ...typeof label === "string" ? { label } : {}, ...hasChildren ? { children } : {} });
-    return draw({ ...rest, onPress: (press) => open(href, press) });
-  };
-  const named = (draw) => ({ label, ...rest }) => draw({ alt: label, ...rest });
-  const resolved = {
-    ...table,
-    ...button === undefined ? {} : { Button: opening(button) },
-    ...image === undefined ? {} : { Image: named(image) },
-    ...svg === undefined ? {} : { Svg: named(svg) },
-    ...raster === undefined ? {} : { Raster: ({ label, ...rest }) => raster(rest) }
-  };
-  tableFacts.set(resolved, surface === "terminal" ? { ...plainTerminal, ...facts } : plainTerminal);
-  return resolved;
-}
-var Box = element("Box");
-var Text = element("Text");
-var Button = element("Button");
-var Link = element("Link");
-var Code = element("Code");
-var Markdown = element("Markdown");
-var Input = element("Input");
-var Select = element("Select");
-var Image = element("Image");
-var Svg = element("Svg");
-var Raster = element("Raster");
-var Client = element("Client");
-var constructors = { Box, Text, Button, Link, Code, Markdown, Input, Select, Image, Svg, Raster };
-var openInBrowser = "Open in browser";
-function appPlaceholder({ title, fallback, href }) {
-  return Box({
-    borderStyle: "round",
-    flexDirection: "column",
-    paddingX: 1,
-    children: [Text({ bold: true, children: title }), Text({ dimColor: true, children: fallback }), ...href === undefined ? [] : [Button({ key: "open-in-browser", label: openInBrowser, href })]]
-  });
-}
-
-// node_modules/@cmodjs/core/runtime/buttons.js
-function filledButton({ key, label, hotkey, variant = "secondary", onPress }) {
-  const isPrimary = variant === "primary";
-  return Button({
-    plain: true,
-    key,
-    label,
-    variant,
-    ...hotkey === undefined ? {} : { hotkey },
-    onPress,
-    children: Text({ backgroundColor: isPrimary ? "claude" : "userMessageBackground", color: isPrimary ? "inverseText" : "text", bold: isPrimary, children: ` ${label} ` })
-  });
-}
-
-// node_modules/@cmodjs/core/ui/resources.js
-function resourceHost(uri) {
-  return /^ui:\/\/([^/]+)\//.exec(uri)?.[1];
-}
-
-// node_modules/@cmodjs/core/ui/panes.js
-var partId = /^[A-Za-z0-9_-]{1,64}$/;
-var sizeKeys = ["columns", "rows"];
-function checkPart(name, kind, id, title, takenBy) {
-  if (!partId.test(id))
-    throw new Error(`${name}: "${id}" is not a ${kind} id. Use 1 to 64 letters, digits, "_", or "-".`);
-  if (title.trim() === "")
-    throw new Error(`${name}: the ${kind} "${id}" needs a title, the label its tab shows.`);
-  if (takenBy !== undefined)
-    throw new Error(`${name}: the ${takenBy} "${id}" is already added. Give the ${kind} another id.`);
-}
-function checkPane(name, pane, takenBy) {
-  checkPart(name, "pane", pane.id, pane.title, takenBy);
-  for (const key of sizeKeys) {
-    const size = pane[key];
-    if (typeof size !== "function" && size !== undefined && (!Number.isInteger(size) || size <= 0))
-      throw new Error(`${name}: the pane "${pane.id}" has ${key} ${size}. Use a whole number above 0, or leave it out.`);
-  }
-}
-
 // node_modules/@cmodjs/core/utils/matcher.js
 function matches(value, matcher) {
   if (matcher instanceof RegExp)
@@ -4161,7 +3717,7 @@ function toolCalls(claude, router) {
 }
 
 // node_modules/@cmodjs/core/runtime/before.js
-import { resolve as resolve4 } from "./cmod-vendor.js";
+import { resolve as resolve3 } from "./cmod-vendor.js";
 var appended = [Note, Reply, Notice];
 var withNote = (below, note) => {
   const fields = below ?? {};
@@ -4395,7 +3951,7 @@ function installBefore({ claude, router, hooks }) {
           startedBy.set(started.agentId, e.tool_use_id);
         const folder = args.isTeammate === true ? undefined : args.cwd ?? (args.parentAgentId === undefined ? undefined : agentFolders.get(args.parentAgentId));
         if (started.agentId !== undefined && folder !== undefined)
-          agentFolders.set(started.agentId, resolve4(await claude.session.cwd(), folder));
+          agentFolders.set(started.agentId, resolve3(await claude.session.cwd(), folder));
         return started;
       };
       if (!await wants(SubagentStart))
@@ -6371,7 +5927,7 @@ function argumentsOf(run, params, signal) {
 }
 var keptEvents = 500;
 var cursorBlock = 1e4;
-function interfaceServer({ implementations, onListen, onHeld = () => {
+function interfaceServer({ implementations, onListen, onUnlisten, onHeld = () => {
   return;
 }, extraMethod, hears = () => true, onCall = () => {
   return;
@@ -6528,6 +6084,9 @@ ${event}`;
       }
       if (method === unlistenMethod) {
         const id = isObject(params) ? params["id"] : undefined;
+        const listening = typeof id === "string" ? held.get(connection)?.get(id) : undefined;
+        if (listening !== undefined)
+          onUnlisten?.(connection, listening);
         if (typeof id === "string" && held.get(connection)?.delete(id) === true)
           listed.clear();
         if (typeof id === "string")
@@ -6956,12 +6515,12 @@ function serveProviders({ serve, listeners, provider, tell, listened = async () 
       report(error);
   };
   const announce = (name) => serve.request(providerActs.provide, { interface: name, ...provider }).catch(reported);
-  const listen = (caller, { id, interface: named, kind, event, matcher, timeoutMs, onFailure, mod, program, session: providerSession, device: providerDevice }) => {
+  const listen = (caller, { id, interface: named, kind, event, matcher, timeoutMs, onFailure, decider, mod, program, session: providerSession, device: providerDevice }) => {
     if (caller === undefined)
       throw new Error("cmod hears no caller for this listener.");
     const key = `${caller}
 ${id}`;
-    const listening = { interface: named, kind, event, ...kind === "before" ? { caller } : {}, ...matcher === undefined ? {} : { matcher }, ...timeoutMs === undefined ? {} : { timeoutMs }, ...onFailure === undefined ? {} : { onFailure }, provider: { mod, ...program === undefined ? {} : { program }, ...providerSession === undefined ? {} : { session: providerSession }, ...providerDevice === undefined ? {} : { device: providerDevice } } };
+    const listening = { interface: named, kind, event, ...kind === "before" ? { caller } : {}, ...matcher === undefined ? {} : { matcher }, ...timeoutMs === undefined ? {} : { timeoutMs }, ...onFailure === undefined ? {} : { onFailure }, ...decider === undefined ? {} : { decider }, provider: { mod, ...program === undefined ? {} : { program }, ...providerSession === undefined ? {} : { session: providerSession }, ...providerDevice === undefined ? {} : { device: providerDevice } } };
     const sent = JSON.stringify(listening);
     const known = held.get(key);
     if (known?.sent === sent)
@@ -7127,6 +6686,447 @@ ${id}`))
       await Promise.all(Object.keys(implementations).map(announce));
     }
   };
+}
+
+// node_modules/@cmodjs/core/runtime/board.js
+function createModBoard({ served, session, acting }) {
+  const asCaller = async () => {
+    return sessionAccount(await session());
+  };
+  const writer = async () => acting() ?? await asCaller();
+  const proof = ({ epoch, token }) => ({ epoch, token });
+  return {
+    upload: async ({ data, name, type }) => served().upload(await asCaller(), { data: base64Of(data), name, ...type === undefined ? {} : { type } }),
+    download: async (id) => {
+      const { data, ...file } = await served().download(await asCaller(), id);
+      return { ...file, data: bytesOf(data) };
+    },
+    post: async (channel, input) => served().post(await writer(), channel, input),
+    reply: async (id, input) => served().reply(await writer(), id, input),
+    edit: async (id, text, options) => served().edit(await writer(), id, text, options),
+    delete: async (id) => served().delete(await writer(), id),
+    versions: async (id) => served().versions(id),
+    move: async (id, channel) => served().move(await writer(), id, channel),
+    label: async (id, change) => served().label(await writer(), id, change),
+    react: async (id, emoji, options) => served().react(await writer(), id, emoji, options),
+    schedule: async (target, input) => served().schedule(await asCaller(), target, input),
+    schedules: async (query) => served().schedules(await asCaller(), query),
+    cancelSchedule: async (id) => served().cancelSchedule(await asCaller(), id),
+    pauseSchedule: async (id) => served().pauseSchedule(await asCaller(), id),
+    resumeSchedule: async (id) => served().resumeSchedule(await asCaller(), id),
+    editSchedule: async (id, changes) => served().editSchedule(await asCaller(), id, changes),
+    thread: async (id, range) => served().thread(await asCaller(), id, range),
+    threads: async (query) => served().threads(await asCaller(), query),
+    typing: async (thread) => served().typing(await writer(), thread),
+    channels: async (query) => served().channels(await asCaller(), query),
+    profile: async (change) => served().profile(await writer(), change),
+    createChannel: async (path, options) => served().createChannel(await writer(), path, options),
+    renameChannel: async (path, to) => served().renameChannel(await writer(), path, to),
+    archiveChannel: async (path) => served().archiveChannel(await writer(), path),
+    unarchiveChannel: async (path) => served().unarchiveChannel(await writer(), path),
+    openDirect: async (direct) => served().openDirect(await writer(), direct),
+    deleteChannel: async (path) => served().deleteChannel(await writer(), path),
+    tasks: {
+      create: async (target, input) => served().tasksCreate(await asCaller(), target, input),
+      list: async (query) => served().tasksList(await asCaller(), query),
+      claim: async (target, options) => served().tasksClaim(await asCaller(), target, options),
+      renew: async (claim, lease) => served().tasksRenew(await asCaller(), claim.task.id, proof(claim), lease),
+      release: async (claim) => served().tasksRelease(await asCaller(), claim.task.id, proof(claim)),
+      complete: async (target, result) => served().tasksComplete(await asCaller(), typeof target === "string" ? target : target.task.id, typeof target === "string" ? undefined : proof(target), result),
+      fail: async (claim, reason) => served().tasksFail(await asCaller(), claim.task.id, proof(claim), reason),
+      block: async (target, given, options) => {
+        const id = typeof target === "string" ? target : target.task.id;
+        const held = typeof target === "string" ? {} : { proof: proof(target) };
+        return typeof given === "string" ? served().tasksBlock(await asCaller(), id, given, { ...options, ...held }) : served().tasksBlockedBy(await asCaller(), id, { by: given.by, ...held });
+      },
+      unblock: async (id, options) => served().tasksUnblock(await asCaller(), id, options),
+      cancel: async (id, reason) => served().tasksCancel(await asCaller(), id, reason),
+      reopen: async (id, reason) => served().tasksReopen(await asCaller(), id, reason),
+      assign: async (id, actor) => served().tasksAssign(await asCaller(), id, actor)
+    },
+    inbox: {
+      items: async (query) => served().inboxItems(await asCaller(), query),
+      mark: async (id, options) => served().inboxMark(await asCaller(), id, options),
+      markAll: async () => served().inboxMarkAll(await asCaller()),
+      catchUp: async (options) => served().inboxCatchUp(await asCaller(), options),
+      pause: async (until) => served().inboxPause(await asCaller(), until),
+      level: async (channel, level) => served().inboxLevel(await asCaller(), channel, level),
+      snooze: async (id, until) => served().inboxSnooze(await asCaller(), id, until),
+      done: async (id) => served().inboxDone(await asCaller(), id),
+      save: async (id) => served().inboxSave(await asCaller(), id),
+      unsave: async (id) => served().inboxUnsave(await asCaller(), id),
+      settings: async () => served().inboxSettings(await asCaller()),
+      follow: async (target) => served().inboxFollow(await asCaller(), target),
+      unfollow: async (id) => served().inboxUnfollow(await asCaller(), id)
+    },
+    labels: async () => served().labels(await asCaller()),
+    poll: async (query) => served().poll(await asCaller(), query),
+    onEvent: (...args) => served().onEvent(...args),
+    beforeCall: (matcher, name, options) => {
+      checkInterfaceName(name);
+      const unheard = () => {
+        throw new Error("This cmod asks no program to decide a Board call. Run cmod update cmod.");
+      };
+      return served().beforeCall(matcher, unheard, { ...options, decider: name });
+    },
+    beforePost: (...args) => {
+      const hasMatcher = typeof args[1] === "function";
+      const listener = hasMatcher ? args[1] : args[0];
+      const own = async (write, signal) => write.session === await session() ? listener(write, signal) : undefined;
+      return served().beforePost(...hasMatcher ? [args[0], own, args[2]] : [own, args[1]]);
+    }
+  };
+}
+function base64Of(bytes) {
+  let text = "";
+  for (let at = 0;at < bytes.length; at += 32768)
+    text += String.fromCharCode(...bytes.subarray(at, at + 32768));
+  return btoa(text);
+}
+function bytesOf(base64) {
+  const text = atob(base64);
+  return Uint8Array.from(text, (character) => character.charCodeAt(0));
+}
+
+// node_modules/@cmodjs/core/runtime/artifacts.js
+function createModArtifacts({ served, session, acting }) {
+  const own = async () => sessionAccount(await session());
+  const writer = async () => acting() ?? await own();
+  return {
+    publish: async ({ data, name }, options) => served().artifactPublish(await writer(), { data: base64Of(data), name, ...options }),
+    get: (id) => ({
+      read: async (options) => (await served().artifactRead(await own(), id, options)).text,
+      versions: async () => served().artifactVersions(await own(), id),
+      answer: async (answer) => served().artifactAnswer(await writer(), id, answer),
+      answers: async () => served().artifactAnswers(await own(), id),
+      delete: async () => void await served().artifactDelete(await writer(), id)
+    }),
+    list: async () => served().artifacts(await own()),
+    onPublish: (listener) => served().onEvent({ type: "artifact.published" }, (event) => listener({ id: event.payload["id"], title: event.payload["title"], type: event.payload["type"], version: event.payload["version"] })),
+    onAnswer: (listener) => served().onEvent({ type: "artifact.answered" }, (event) => listener(event.payload["answer"]))
+  };
+}
+
+// node_modules/@cmodjs/core/runtime/metadata.js
+import { resolve as resolve4 } from "./cmod-vendor.js";
+var updateTries = 5;
+function resolvedPath(path, places) {
+  const configured = /^~\/\.claude(?=\/|$)/.exec(path);
+  if (configured !== null && places.configRoot !== undefined)
+    return resolve4(`${places.configRoot}${path.slice(configured[0].length)}`);
+  const prefix = homePrefix.exec(path)?.[0];
+  if (prefix !== undefined) {
+    if (places.home === undefined)
+      throw new Error(`${path} starts with ${prefix}, and HOME is not set. Start Claude Code with HOME set.`);
+    return resolve4(expandHome(path, places.home, places.configRoot));
+  }
+  return path.startsWith("/") ? resolve4(path) : resolve4(places.projectRoot(), path);
+}
+function createModFiles({ name, served, places, report }) {
+  const logged = new Set;
+  const ownOf = (metadata) => {
+    const own = metadata[name];
+    return isEntries(own) ? own : {};
+  };
+  return {
+    async find(glob) {
+      const patterns = (typeof glob === "string" ? [glob] : glob).map((pattern) => resolvedPath(pattern, places));
+      const found = await served().find([...patterns]);
+      return found.map(({ path, name: declared, description, body, metadata, data, error, errorLine }) => {
+        if (error !== undefined && errorLine !== undefined && !logged.has(error))
+          report({ id: `metadata:${path}`, message: `Skips the metadata of ${path}`, description: error });
+        if (error !== undefined)
+          logged.add(error);
+        return {
+          path,
+          ...declared === undefined ? {} : { name: declared },
+          ...description === undefined ? {} : { description },
+          ...body === undefined ? {} : { body },
+          metadata: ownOf(metadata),
+          data,
+          ...error === undefined ? {} : { error }
+        };
+      });
+    },
+    async read(path) {
+      const { metadata } = await served().read(resolvedPath(path, places)).catch((error) => {
+        throw new Error(`${name}: ${messageOf(error)}`, { cause: error });
+      });
+      return ownOf(metadata);
+    },
+    async update(path, change) {
+      const given = resolvedPath(path, places);
+      for (let tries = 1;tries <= updateTries; tries += 1) {
+        const { metadata, signature } = await served().read(given).catch((error) => {
+          throw new Error(`${name}: ${messageOf(error)}`, { cause: error });
+        });
+        const kept = metadata[name];
+        const next = change(kept === undefined ? undefined : structuredClone(kept));
+        if (JSON.stringify(next) === JSON.stringify(kept))
+          return;
+        const { isWritten } = await served().write(given, name, next === undefined ? null : JSON.parse(JSON.stringify(next)), signature);
+        if (isWritten)
+          return;
+      }
+      throw new Error(`${name}: ${given} changed ${updateTries} times while ${name} updated its metadata, so ${name} left it as it was.`);
+    }
+  };
+}
+function isEntries(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// node_modules/@cmodjs/core/ui/elements.js
+var tableFacts = new WeakMap;
+var plainTerminal = { hasNerdFont: false, theme: "dark" };
+var keyedDrawnIn;
+function drawnIn() {
+  return drawing?.drawnIn ?? keyedDrawnIn ?? plainTerminal;
+}
+var unbuilt = Symbol("an element built outside a render");
+var drawing;
+var lowerings = new Map;
+function hostComponent(name, canonical, lower) {
+  lowerings.set(name, lower);
+  return (props) => elementNamed(name, canonical(props));
+}
+function elementNamed(name, props) {
+  return drawing === undefined ? { [unbuilt]: { name, props } } : build(drawing, name, props);
+}
+function drawWith(table, draw, markdown) {
+  const outer = drawing;
+  const current = { table, markdown, drawnIn: tableFacts.get(table) ?? plainTerminal };
+  drawing = current;
+  try {
+    const drawn = built(current, draw());
+    return drawn === dropped ? build(current, "Box", {}) : drawn;
+  } finally {
+    drawing = outer;
+  }
+}
+function element(name) {
+  return (props) => elementNamed(name, props);
+}
+var dropped = Symbol("an element its app does not draw");
+function build(current, name, props) {
+  const lower = lowerings.get(name);
+  if (lower !== undefined)
+    return lower(props);
+  const { fallback, ...rest } = props;
+  const draw = current.table[name];
+  const isMarkdown = name === "Markdown" && current.markdown !== undefined;
+  if (draw === undefined && !isMarkdown)
+    return fallback === undefined || fallback === "drop" ? dropped : built(current, fallback);
+  const children = "children" in rest ? built(current, rest.children) : undefined;
+  const ready = "children" in rest ? { ...rest, children: children === dropped ? [] : children } : rest;
+  if (isMarkdown)
+    return current.markdown(ready);
+  return draw(ready);
+}
+function built(current, value) {
+  if (Array.isArray(value))
+    return value.map((child) => built(current, child)).filter((child) => child !== dropped);
+  if (typeof value !== "object" || value === null || !(unbuilt in value))
+    return value;
+  const { name, props } = value[unbuilt];
+  return build(current, name, props);
+}
+function drawnAs(facts, draw) {
+  const outerDrawnIn = keyedDrawnIn;
+  keyedDrawnIn = facts;
+  try {
+    return draw();
+  } finally {
+    keyedDrawnIn = outerDrawnIn;
+  }
+}
+function drawKeyed(keyPrefix, draw) {
+  const outer = drawing;
+  const outerDrawnIn = keyedDrawnIn;
+  keyedDrawnIn = outer?.drawnIn ?? keyedDrawnIn;
+  drawing = undefined;
+  try {
+    return keyed(draw(), keyPrefix);
+  } finally {
+    drawing = outer;
+    keyedDrawnIn = outerDrawnIn;
+  }
+}
+function keyed(value, keyPrefix) {
+  if (Array.isArray(value))
+    return value.map((each) => keyed(each, keyPrefix));
+  if (typeof value !== "object" || value === null || !(unbuilt in value))
+    return value;
+  const { name, props } = value[unbuilt];
+  const prefixed = Object.fromEntries(Object.entries(props).map(([field, each]) => [field, field === "key" && typeof each === "string" ? `${keyPrefix}${each}` : keyed(each, keyPrefix)]));
+  return { [unbuilt]: { name, props: prefixed } };
+}
+var elementKey = "$cmodElement";
+var handlerKey = "$cmodHandler";
+async function withMarkdownDrawn(value, draw) {
+  if (Array.isArray(value))
+    return Promise.all(value.map((each) => withMarkdownDrawn(each, draw)));
+  if (typeof value !== "object" || value === null || !(unbuilt in value))
+    return value;
+  const { name, props } = value[unbuilt];
+  if (name === "Markdown")
+    return draw(props);
+  if (!("children" in props))
+    return value;
+  return { [unbuilt]: { name, props: { ...props, children: await withMarkdownDrawn(props.children, draw) } } };
+}
+function markdownText(value) {
+  if (typeof value !== "object" || value === null || !(unbuilt in value))
+    return;
+  const { name, props } = value[unbuilt];
+  return name === "Markdown" && "text" in props && typeof props.text === "string" ? props.text : undefined;
+}
+function elementData(value, numberOf) {
+  if (typeof value === "function")
+    return { [handlerKey]: numberOf(value) };
+  if (Array.isArray(value))
+    return value.map((each) => elementData(each, numberOf));
+  if (typeof value !== "object" || value === null)
+    return value;
+  if (unbuilt in value) {
+    const { name, props } = value[unbuilt];
+    if (name === "Client")
+      throw new Error("Client draws only in panes and styles.");
+    return { [elementKey]: name, props: elementData(props, numberOf) };
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype)
+    throw new Error("a widget draws only the elements of ui/elements.js and ui/components.js, text, numbers, and plain objects.");
+  return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, elementData(each, numberOf)]));
+}
+function elementOf(data, keyPrefix, press) {
+  if (Array.isArray(data))
+    return data.map((each) => elementOf(each, keyPrefix, press));
+  if (typeof data !== "object" || data === null)
+    return data;
+  const fields = data;
+  if (typeof fields[handlerKey] === "number") {
+    const handler = fields[handlerKey];
+    return (...args) => press(handler, JSON.parse(JSON.stringify(args)));
+  }
+  const name = fields[elementKey];
+  if (name === undefined)
+    return Object.fromEntries(Object.entries(fields).map(([key, each]) => [key, elementOf(each, keyPrefix, press)]));
+  if (typeof name !== "string" || !(Object.hasOwn(constructors, name) || lowerings.has(name)))
+    throw new Error(`a widget drew ${String(name)}, which is not an element of ui/elements.js or ui/components.js.`);
+  const props = elementOf(fields["props"], keyPrefix, press);
+  const keyed = typeof props["key"] === "string" ? { ...props, key: `${keyPrefix}${props["key"]}` } : props;
+  return Object.hasOwn(constructors, name) ? constructors[name](keyed) : elementNamed(name, keyed);
+}
+var focusable = new Set(["Button", "Input", "Select"]);
+function drawsFocusable(data, key) {
+  if (typeof data !== "object" || data === null)
+    return false;
+  if (Array.isArray(data))
+    return data.some((each) => drawsFocusable(each, key));
+  const fields = data;
+  const props = fields["props"];
+  if (focusable.has(fields[elementKey]) && props?.["key"] === key)
+    return true;
+  return Object.values(fields).some((each) => drawsFocusable(each, key));
+}
+var claudeCodeKinds = {
+  terminal: ["Box", "Text", "Button", "Input", "Select", "Link", "Code", "Markdown", "Progress", "Client", "Raster", "Image"],
+  desktop: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Client", "Shader", "Image"],
+  mobile: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Shader", "Image"],
+  vscode: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Image"]
+};
+async function personPressed(run) {
+  return await run();
+}
+var claudeCodeHotkeys = /^[0-9a-z!-/:-@[-`{-~]$/;
+function forClaudeCode(given, surface, open, facts = {}) {
+  const kinds = claudeCodeKinds[surface];
+  const table = Object.fromEntries(Object.entries(given).filter(([kind]) => kinds.includes(kind)));
+  const { Button: button, Link: link, Image: image, Svg: svg, Raster: raster } = table;
+  const opening = (draw) => (given) => {
+    const { hotkey, ...unkeyed } = given;
+    const props = typeof hotkey === "string" && claudeCodeHotkeys.test(hotkey) ? given : unkeyed;
+    const { href, ...rest } = props;
+    const onPress = props["onPress"];
+    if (typeof href !== "string")
+      return draw(onPress ? { ...props, onPress: (press) => personPressed(() => onPress(press)) } : props);
+    const { label, children } = rest;
+    const hasChildren = children !== undefined && !(Array.isArray(children) && children.length === 0);
+    if (surface !== "terminal" && href.startsWith("https:") && link !== undefined)
+      return link({ href, ...typeof label === "string" ? { label } : {}, ...hasChildren ? { children } : {} });
+    return draw({ ...rest, onPress: (press) => open(href, press) });
+  };
+  const named = (draw) => ({ label, ...rest }) => draw({ alt: label, ...rest });
+  const resolved = {
+    ...table,
+    ...button === undefined ? {} : { Button: opening(button) },
+    ...image === undefined ? {} : { Image: named(image) },
+    ...svg === undefined ? {} : { Svg: named(svg) },
+    ...raster === undefined ? {} : { Raster: ({ label, ...rest }) => raster(rest) }
+  };
+  tableFacts.set(resolved, surface === "terminal" ? { ...plainTerminal, ...facts } : plainTerminal);
+  return resolved;
+}
+var Box = element("Box");
+var Text = element("Text");
+var Button = element("Button");
+var Link = element("Link");
+var Code = element("Code");
+var Markdown = element("Markdown");
+var Input = element("Input");
+var Select = element("Select");
+var Image = element("Image");
+var Svg = element("Svg");
+var Raster = element("Raster");
+var Client = element("Client");
+var constructors = { Box, Text, Button, Link, Code, Markdown, Input, Select, Image, Svg, Raster };
+var openInBrowser = "Open in browser";
+function appPlaceholder({ title, fallback, href }) {
+  return Box({
+    borderStyle: "round",
+    flexDirection: "column",
+    paddingX: 1,
+    children: [Text({ bold: true, children: title }), Text({ dimColor: true, children: fallback }), ...href === undefined ? [] : [Button({ key: "open-in-browser", label: openInBrowser, href })]]
+  });
+}
+
+// node_modules/@cmodjs/core/runtime/buttons.js
+function filledButton({ key, label, hotkey, variant = "secondary", onPress }) {
+  const isPrimary = variant === "primary";
+  return Button({
+    plain: true,
+    key,
+    label,
+    variant,
+    ...hotkey === undefined ? {} : { hotkey },
+    onPress,
+    children: Text({ backgroundColor: isPrimary ? "claude" : "userMessageBackground", color: isPrimary ? "inverseText" : "text", bold: isPrimary, children: ` ${label} ` })
+  });
+}
+
+// node_modules/@cmodjs/core/ui/resources.js
+function resourceHost(uri) {
+  return /^ui:\/\/([^/]+)\//.exec(uri)?.[1];
+}
+
+// node_modules/@cmodjs/core/ui/panes.js
+var partId = /^[A-Za-z0-9_-]{1,64}$/;
+var sizeKeys = ["columns", "rows"];
+function checkPart(name, kind, id, title, takenBy) {
+  if (!partId.test(id))
+    throw new Error(`${name}: "${id}" is not a ${kind} id. Use 1 to 64 letters, digits, "_", or "-".`);
+  if (title.trim() === "")
+    throw new Error(`${name}: the ${kind} "${id}" needs a title, the label its tab shows.`);
+  if (takenBy !== undefined)
+    throw new Error(`${name}: the ${takenBy} "${id}" is already added. Give the ${kind} another id.`);
+}
+function checkPane(name, pane, takenBy) {
+  checkPart(name, "pane", pane.id, pane.title, takenBy);
+  for (const key of sizeKeys) {
+    const size = pane[key];
+    if (typeof size !== "function" && size !== undefined && (!Number.isInteger(size) || size <= 0))
+      throw new Error(`${name}: the pane "${pane.id}" has ${key} ${size}. Use a whole number above 0, or leave it out.`);
+  }
 }
 
 // node_modules/@cmodjs/core/runtime/held.js
@@ -14652,7 +14652,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JhIRGG/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-v9bOiL/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: null, reporting: null, preferences: [] };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -15054,7 +15054,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JhIRGG/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-v9bOiL/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -15244,7 +15244,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JhIRGG/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-v9bOiL/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15595,7 +15595,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JhIRGG/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-v9bOiL/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ruleFolders: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -16380,7 +16380,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-JhIRGG/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-v9bOiL/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
