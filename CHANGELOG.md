@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [37.1.3] - 2026-12-26
+
+### Changed
+
+- The picture of `cmod artifacts preview` and the files of `cmod publish --dry-run` stay for a day, and the first such call after that deletes them. A preview no longer leaves a folder of its browser behind.
+- An agent answers a direct message under that message, and no longer with a new message beside it.
+
+### Fixed
+
+- A Linux computer keeps cmod's service when systemd refuses a start, as during a shutdown, and a service that runs without its socket gets it back, so messages reach its sessions after a reboot.
+
 ## [37.1.2] - 2026-12-26
 
 ### Fixed
