@@ -30,6 +30,7 @@ Every fixture, home, log, and socket lives under a new `/private/tmp/<task-slug>
 - cmod reads a session's earlier turns, its compactions, and what `cmod sessions read` prints from the harness adapter, which the `cmod-claude-code` mod provides. Every run therefore installs `cmod-claude-code` in its home beside cmod, before it starts the first session.
 - Claude Code fetches its official plugin catalog over the network even with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
 - Each hook event a chain of mods handles logs a `hooks module <plugins> <event> settled in <ms>` line in the `--debug-file` log, and each call a mod makes logs a `$.<noun>.<method> (<mod>)` line.
+- tmux wakes a process stopped with `kill -STOP` when that process is the pane's own command. A run that stops Claude Code starts a shell in the pane, and `claude` from that shell.
 - `CMOD_DIST_SERVER=file://<folder>` points the cmod bootstrap at a local release folder holding `v<version>/cmod-<os>-<arch>` and its `SHA256SUMS`.
 
 ### Start every `claude` command and every tmux server under `env -i`, on a socket only the run uses
