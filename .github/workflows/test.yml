@@ -61,7 +61,7 @@ jobs:
           bun install --cwd lint --frozen-lockfile
           bun install --cwd core --frozen-lockfile
           bun run --cwd lint test
-          (cd core && bun test)
+          bun run --cwd core test
 
   cli:
     name: cli ${{ matrix.shard }}

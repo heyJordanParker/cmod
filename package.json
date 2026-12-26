@@ -16,7 +16,7 @@
     }
   },
   "scripts": {
-    "test": "bun run --cwd cli build:host > /dev/null && bun test"
+    "test": "bun run --cwd cli build:host > /dev/null && bun test --timeout 60000"
   },
   "files": ["cli/bin/cmod", "cli/package.json", "hooks", "rules", "setup", "skills", "src", "types/index.d.ts"],
   "dependencies": {

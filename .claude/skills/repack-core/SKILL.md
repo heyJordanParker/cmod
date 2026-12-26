@@ -55,7 +55,7 @@ From the repository root, every command passes:
     bun run --cwd cli check
     env -C . bun x tsc --noEmit
     env OXLINT_TSGOLINT_PATH=lint/node_modules/.bin/tsgolint lint/node_modules/.bin/oxlint --type-aware --deny-warnings src hooks setup tests
-    env -C core bun test
+    env -C core bun run test
     bun run --cwd <folder> test <each other test file the change touched>
     env -C <mod> bun test                                            (a mod on the tarball)
     env -C <mod> HOME=<scratch home> claude plugin validate --strict .

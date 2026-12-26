@@ -33,7 +33,7 @@ Every command passes, from the repository root:
 
 ```sh
 bun run --cwd lint test
-env -C core bun test
+env -C core bun run test
 bun run --cwd core check
 bun run --cwd cli test
 bun run --cwd cli check
