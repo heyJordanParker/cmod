@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type BoardCall, type Provided, type Session } from '../../src/mod.js'
 import { noMethod, stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, type SequencedChange, serveProviders, sessionsInterface, showLeaseMs, startedMethod, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals, type TerminalRecord, NotTaken } from '../../src/runtime/interfaces.js'
@@ -1602,7 +1602,7 @@ test('after cmod serve stood still for longer than a connection may stay silent,
   const [first, second, silent] = [await connect(), await connect(), await connect()]
 
   at = 31_000
-  const polled = [(await ask('GET', `/rpc/${first}`)).status, (await ask('GET', `/rpc/${second}`)).status]
+  const polled = (await Promise.all([ask('GET', `/rpc/${first}`), ask('GET', `/rpc/${second}`)])).map(({ status }) => status)
   await dropped
 
   expect({ polled, closed }).toEqual({ polled: [200, 200], closed: [silent] })
@@ -7335,27 +7335,41 @@ test("cmod serve counts the longest time the cmod plugin's batch waited behind a
 test('a client tells how long a batch waited behind the post in flight and how long each post took', async () => {
   const computer = servedComputer()
   const posts: { readonly waitedMs: number; readonly postMs: number }[] = []
+  let arrive = () => undefined as void
+  const inFlight = new Promise<void>((done) => (arrive = done))
+  let free = () => undefined as void
+  const freed = new Promise<void>((done) => (free = done))
+  let tell = () => undefined as void
+  const toldBoth = new Promise<void>((done) => (tell = done))
   let isSlow = false
   const call = addressCall(async (url, init) => {
     if (isSlow && init.method === 'POST') {
       isSlow = false
-      await new Promise<void>((done) => setTimeout(done, 80))
+      arrive()
+      await freed
     }
     return computer.fetch(url, init)
   }, 'unix:/store/serve.sock')
-  const plugin = connectRpc({ call, handle: async () => null, clock: retriesAtOnce, onPosted: (post) => posts.push(post) })
+  const plugin = connectRpc({ call, handle: async () => null, clock: retriesAtOnce, onPosted: (post) => void (posts.push(post) === 2 && tell()) })
   await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
   posts.length = 0
   isSlow = true
+  let at = 0
+  const now = spyOn(performance, 'now').mockImplementation(() => at)
 
   plugin.notify('$/status', { session: 's1', status: 'busy' })
-  await new Promise<void>((done) => setTimeout(done, 5))
+  await inFlight
+  at = 5
   plugin.notify('$/status', { session: 's1', status: 'idle' })
-  await new Promise<void>((done) => setTimeout(done, 150))
+  await new Promise<void>((done) => setTimeout(done, 0))
+  at = 80
+  free()
+  await toldBoth
+  now.mockRestore()
   await plugin.close()
   computer.serve.close()
 
-  expect(posts.map(({ waitedMs, postMs }) => [waitedMs < 20, postMs >= 70])).toEqual([[true, true], [false, false]])
+  expect(posts).toEqual([{ waitedMs: 0, postMs: 80 }, { waitedMs: 75, postMs: 0 }])
 })
 
 test('a status a client sends while a slow post is in flight posts at once on its own, and a later status never overtakes an earlier one', async () => {
