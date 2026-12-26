@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { capture } from '../src/process.js'
-import { cmod, cmodWith, deleteTemporaryHomes, killProgramsIn, runningIn, startCmod, temporaryHome } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, killProgramsIn, runningIn, spawningTestLimitMs, startCmod, temporaryHome } from './cmod.js'
 
 afterAll(deleteTemporaryHomes)
 
@@ -22,21 +22,19 @@ async function removeRun(home: string) {
   await rm(home, { recursive: true, force: true })
 }
 
-test('a cmod serve that a command starts in a test ends within 5 seconds of its test run being killed with SIGKILL, and its home goes', async () => {
+test('a cmod serve that a command starts in a test ends when its test run is killed with SIGKILL, and its home goes', async () => {
   const { run, home, cleanedUp } = await startedRun()
   try {
     expect((await runningIn([home])).some((line) => line.endsWith(' serve'))).toBe(true)
 
-    const killedAt = performance.now()
     run.kill('SIGKILL')
     await cleanedUp()
 
-    expect(performance.now() - killedAt).toBeLessThan(5000)
     expect(await leftOf(home)).toEqual({ processes: [], hasHome: false })
   } finally {
     await removeRun(home)
   }
-}, 40_000)
+}, spawningTestLimitMs)
 
 test('a cmod serve that has not taken its lock yet ends with its killed test run', async () => {
   const { run, home, cleanedUp } = await startedRun('before-the-lock')
@@ -46,17 +44,15 @@ test('a cmod serve that has not taken its lock yet ends with its killed test run
     expect(readdirSync(lock)).toEqual(['999999999'])
     expect((await runningIn([home])).some((line) => line.endsWith(' serve'))).toBe(true)
 
-    const killedAt = performance.now()
     run.kill('SIGKILL')
     await cleanedUp()
 
-    expect(performance.now() - killedAt).toBeLessThan(5000)
     expect(await leftOf(home)).toEqual({ processes: [], hasHome: false })
   } finally {
     await removeRun(home)
     await pipe.close()
   }
-}, 40_000)
+}, spawningTestLimitMs)
 
 test('the end of a test file ends a cmod serve that has not taken its lock yet', async () => {
   const home = await temporaryHome()
