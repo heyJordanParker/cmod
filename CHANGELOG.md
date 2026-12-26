@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [37.1.2] - 2026-12-26
+
 ### Fixed
 
 - A list of every session, and a read of a session whose conversation is not on this computer, no longer wait while cmod reads what changed after a start.
