@@ -923,6 +923,24 @@ test('a file uploaded to the Board posts by its id or as uploaded, reads back on
   expect({ ...downloaded, data: [...Buffer.from(downloaded.data, 'base64')] }).toEqual({ ...shot, data: [...png] })
 })
 
+test('a reply carries every file it names, from the Board and from cmod board --attach', async () => {
+  const home = await temporaryHome()
+  const names = Array.from({ length: 14 }, (_, index) => `shot-${index + 1}.txt`)
+  await writeFiles(home, Object.fromEntries(names.map((name) => [name, name])))
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  const as = (...args: string[]) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: worker }, ...args)
+  const root = JSON.parse((await as('board', 'post', 'dev', 'see', '--json')).stdout) as { id: string }
+
+  const replied = await as('board', 'reply', root.id, 'all of them', ...names.flatMap((name) => ['--attach', `${home}/${name}`]), '--json')
+  const read = JSON.parse((await as('board', 'read', root.id, '--json')).stdout) as { replies: { attachments: { name: string }[] }[] }
+  serving.child.kill()
+  await serving.child.exited
+
+  expect(replied.stderr).toBe('')
+  expect(read.replies.map((reply) => reply.attachments.map((file) => file.name))).toEqual([names])
+})
+
 test("cmod board download saves a file by its id and by the attachment: address a message's link writes", async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'note.txt': 'ran 12 tests\n' })
@@ -942,13 +960,11 @@ test("cmod board download saves a file by its id and by the attachment: address 
   ])
 })
 
-test('the Board refuses a post that names a file it never stored, more than 10 files, a file over 4 MB, and a name that starts with a dot', async () => {
+test('the Board refuses a post that names a file it never stored, a file over 4 MB, and a name that starts with a dot', async () => {
   const { board } = await boardOn()
-  const file = await board.upload(worker, { data: 'aGk=', name: 'hi.txt' })
 
   await expect(board.post(worker, 'dev', { text: 'see', attachments: ['6649fe37-f00000000000000000000000000000000'] })).rejects.toThrow('attachment not found: 6649fe37-f00000000000000000000000000000000')
   await expect(board.post(worker, 'dev', { text: 'see', attachments: ['not-an-attachment'] })).rejects.toThrow('attachment not found: not-an-attachment')
-  await expect(board.post(worker, 'dev', { text: 'see', attachments: Array.from({ length: 11 }, () => file.id) })).rejects.toThrow('a message carries at most 10 files')
   await expect(board.upload(worker, { data: Buffer.alloc(4 * 1024 * 1024 + 1).toString('base64'), name: 'big.bin' })).rejects.toThrow('a file is at most 4 MB')
   await expect(board.upload(worker, { data: 'aGk=', name: '.npmrc' })).rejects.toThrow("attachment names can't start with a dot")
   expect((await board.threads(you, { channel: 'dev' })).threads).toEqual([])

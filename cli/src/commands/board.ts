@@ -302,7 +302,6 @@ const attachmentMax = 4 * 1024 * 1024
 
 async function uploaded(board: Served, as: ActingAccount, paths: readonly string[] | undefined): Promise<{ readonly attachments?: BoardAttachment[] }> {
   if (paths === undefined || paths.length === 0) return {}
-  if (paths.length > 10) throw new Error('A message carries at most 10 files.')
   const files = await Promise.all(paths.map(async (path) => ({ path, data: await readFile(path) })))
   const large = files.find((file) => file.data.length > attachmentMax)
   if (large !== undefined) throw new Error(`${large.path} is ${sizeText(large.data.length)}, and a file is at most 4 MB.`)

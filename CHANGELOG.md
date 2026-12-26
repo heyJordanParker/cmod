@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A post, a reply, a task, or a scheduled post with more than 10 files is sent, not refused.
+
 ## [38.0.1] - 2026-12-26
 
 ### Fixed
