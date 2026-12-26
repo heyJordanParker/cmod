@@ -231,7 +231,7 @@ As today.
 
 Decisions: [0016](../../architecture/decisions/0016-a-direct-message-is-a-channel.md), a direct message is a channel. It holds.
 Designs: [a-person-messages-one-agent](../a-person-messages-one-agent/design.md). This replaces its rule that an untagged post adds no row.
-Other projects: `cmod-web-ui` draws a row whose `why` is `direct`, and shows a direct message with no level as "All messages", with that choice in its Notifications. Its page is built before cmod releases this, because its order of rows puts a `why` it does not know first.
+Other projects: `cmod-web-ui` draws a row whose `why` is `direct`, and shows a direct message with no level as "All messages", with that choice in its Notifications. An older web app refuses the whole Activity list when it holds a `why` it does not know. So cmod releases this only once every computer runs a web app that knows `direct`.
 
 ## Overlaps
 
@@ -256,4 +256,5 @@ The test that expects no item for an untagged direct message changes with the ru
 
 ## Revisions
 
+- 2: what an older web app does with a `why` it does not know. Revision 1 said it only misplaces the row.
 - 1: the first.
