@@ -610,7 +610,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "36.3.0";
+var coreVersion = "37.0.0";
 var oldestCmodVersion = "36.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -3409,6 +3409,9 @@ var claudeCodeKinds = {
   mobile: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Shader", "Image"],
   vscode: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Image"]
 };
+async function personPressed(run) {
+  return await run();
+}
 var claudeCodeHotkeys = /^[0-9a-z!-/:-@[-`{-~]$/;
 function forClaudeCode(given, surface, open, facts = {}) {
   const kinds = claudeCodeKinds[surface];
@@ -3418,8 +3421,9 @@ function forClaudeCode(given, surface, open, facts = {}) {
     const { hotkey, ...unkeyed } = given;
     const props = typeof hotkey === "string" && claudeCodeHotkeys.test(hotkey) ? given : unkeyed;
     const { href, ...rest } = props;
+    const onPress = props["onPress"];
     if (typeof href !== "string")
-      return draw(props);
+      return draw(onPress ? { ...props, onPress: (press) => personPressed(() => onPress(press)) } : props);
     const { label, children } = rest;
     const hasChildren = children !== undefined && !(Array.isArray(children) && children.length === 0);
     if (surface !== "terminal" && href.startsWith("https:") && link !== undefined)
@@ -4174,7 +4178,7 @@ function installBefore({ claude, router, hooks }) {
   const unlisted = new Set;
   const summaries = new Set;
   let compactedHead;
-  const isSummary = async (text) => summaries.has(text) || await (compactedHead ??= claude.session.messages().then((all) => all[0]?.role === "user" ? all[0].text : undefined, (error) => (claude.ui.warn("summary:read", `cmod: a compaction summary may show as a prompt, because Claude Code did not list the conversation: ${messageOf(error)}`), undefined))) === text;
+  const isSummary = async (text) => summaries.has(text) || (await place()).context > 1 && await (compactedHead ??= claude.session.messages().then((all) => all[0]?.role === "user" ? all[0].text : undefined, (error) => (claude.ui.warn("summary:read", `cmod: a compaction summary may show as a prompt, because Claude Code did not list the conversation: ${messageOf(error)}`), undefined))) === text;
   const now = () => new Date().toISOString();
   const asked = async (event, change, decide) => await decide(event, change) ?? {};
   const message = (where, unplaced, task, isInTurn = true, agentType) => ({ type: Message, message: placedMessage(where, unplaced, task, isInTurn, agentType ?? (task === undefined ? where.agentType : where.tasks[task]?.agentType)) });
@@ -4983,6 +4987,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
   };
   const surfacesHere = async () => [...await claude.session.surfaces()];
   const isPast = (sequence, last) => Sequence.epochOf(sequence) !== Sequence.epochOf(last) || Sequence.countOf(sequence) > Sequence.countOf(last);
+  const statusOf = ({ process, ...status }) => ({ ...status, ...process === undefined ? {} : { process: processOf({ process }) } });
   const subscribeTo = (session, after, stop) => ({
     async* [Symbol.asyncIterator]() {
       if (hearChanges === undefined)
@@ -4992,12 +4997,13 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       stop?.addEventListener("abort", () => wake?.(), { once: true });
       const subscribed = (since) => call(conversationMethods.subscribeSession, { session, ...since === undefined ? {} : { after: since } });
       const first = await subscribed(after);
-      const listening = hearChanges(session, first.provider, (change) => {
+      const hear = (change) => {
         heard.push(change);
         wake?.();
-      });
+      };
+      const listening = [{ session }, { session, part: "status" }].map((matcher) => hearChanges(matcher, first.provider, hear));
       try {
-        await listening.ready;
+        await Promise.all(listening.map((each) => each.ready));
         const caught = await subscribed(first.sequence);
         let last = first.sequence;
         for (const answer of [first, caught]) {
@@ -5025,10 +5031,11 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
           if (!isPast(next.sequence, last))
             continue;
           last = next.sequence;
-          yield { kind: "change", sequence: next.sequence, part: next.part };
+          yield { kind: "change", sequence: next.sequence, part: next.part, ...next.status === undefined ? {} : { status: statusOf(next.status) } };
         }
       } finally {
-        listening.remove();
+        for (const each of listening)
+          each.remove();
       }
     }
   });
@@ -7532,6 +7539,9 @@ function merged(updates) {
 }
 var keptDrawInputs = 200;
 var tellGapMs = 100;
+async function agentPressed(run) {
+  return await run();
+}
 function createUi({ name, claude, router, report, announce, mod, borrowed, nextDraw, provided, drawnIn, rest }) {
   const panes = new Map;
   const paneLogs = new Map;
@@ -7577,7 +7587,6 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   let unheldRequests = 0;
   let collected;
   let collecting = 0;
-  let pressing = 0;
   const pressers = [];
   let handOff;
   let pressLeft;
@@ -7705,7 +7714,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   const asked = async (run) => {
     askedDepth += 1;
     try {
-      const value = await run();
+      const value = await personPressed(run);
       while (askedCalls.size > 0)
         await Promise.allSettled(askedCalls);
       return value;
@@ -8201,18 +8210,14 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       throw new Error(`${name}: ${caller} pressed a button only the cmod plugin draws.`);
     const pressed = async () => {
       const last = args.at(-1);
-      const presser = isObject(last) && typeof last["account"] === "string" ? last["account"] : undefined;
-      if (presser !== undefined)
-        pressers.push(presser);
-      pressing += 1;
+      const presser = isObject(last) && typeof last["account"] === "string" ? last["account"] : Person;
+      pressers.push(presser);
       try {
-        await run(...args);
+        await (presser === Person ? personPressed : agentPressed)(() => run(...args));
       } catch (error) {
         report({ id: known.id, message: "Its button failed", error, isCritical: true });
       } finally {
-        pressing -= 1;
-        if (presser !== undefined)
-          pressers.splice(pressers.lastIndexOf(presser), 1);
+        pressers.splice(pressers.lastIndexOf(presser), 1);
       }
     };
     if (caller === cmodPluginName)
@@ -8244,10 +8249,18 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       await pressLeft;
     },
     acting() {
-      const presser = pressers.at(-1);
-      if (presser !== undefined)
-        return { account: presser };
-      return askedDepth > 0 || collecting > 0 || pressing > 0 ? { account: Person, by: "press" } : undefined;
+      let running = [...new Set(askedDepth > 0 ? [...pressers, Person] : pressers)];
+      if (running.length > 1) {
+        const limit = Error.stackTraceLimit;
+        Error.stackTraceLimit = Infinity;
+        const { stack = "" } = new Error;
+        Error.stackTraceLimit = limit;
+        running = stack.includes(agentPressed.name) ? running.filter((actor) => actor !== Person) : stack.includes(personPressed.name) ? [Person] : [];
+      }
+      const [actor, another] = running;
+      if (!actor || another)
+        return;
+      return { account: actor, ...actor === Person && { by: "press" } };
     },
     async answerInput(run, passInput) {
       const before = unheldRequests;
@@ -11265,7 +11278,7 @@ async function createMod(definition, runtime) {
     name: definition.name,
     claude,
     report: (id, message, error) => report({ id, message, error }),
-    hearChanges: (session, provider, heard) => provided.serveProvider(sessionsInterface, provider).onChange({ session }, heard),
+    hearChanges: (matcher, provider, heard) => provided.serveProvider(sessionsInterface, provider).onChange(matcher, heard),
     hookOn: (hook, listener, failed) => hookOn(hook, listener, failed),
     routeOn: (event, hook, failed) => router.add(event, hook, failed),
     permissionRoutes: runtime.permissionRoutes,
@@ -12998,6 +13011,11 @@ ${target}`;
     starting = Promise.all([starting, restored]).then(() => {
       return;
     });
+    if (!isNew)
+      starting.then(() => {
+        if (session === id && conversation.state.context > 1)
+          claude.ui.invalidate("ui.render");
+      });
     hasHeardListeners = false;
     const registering = registerSession(local.client).then(() => {
       if (session !== id)
@@ -13099,7 +13117,7 @@ ${target}`;
     const { metadata, profile } = changes;
     const served = { ...chosenOf(changes), ...profile === undefined ? {} : { profile } };
     if (Object.keys(served).length > 0)
-      await actOn(session, "update", served, { caller });
+      await actOn(session, "update", served, { caller, as: sessionAccount(session) });
     if (metadata !== undefined)
       withMetadataEntry((await heldMetadata()).metadata, caller, metadata);
     for (const [setting, command] of Object.entries(settingCommands)) {
@@ -13453,7 +13471,7 @@ ${target}`;
         return { deny: messageOf(error) };
       }));
     }
-    return actOn(session, action, input, { caller });
+    return actOn(session, action, input, { caller, as: sessionAccount(session) });
   };
   const abortTurn = async (input, task) => {
     if (!engineTurns.has(task ?? ""))
@@ -13883,7 +13901,8 @@ ${message.id}`;
       kept.score += 1 / (fusionK + rank + 1);
       fused.set(key, kept);
     });
-  return [...fused.values()].sort((first, second) => second.score - first.score || second.message.at.localeCompare(first.message.at)).map(({ message }) => message);
+  const stepOf = ({ near, isPartial }) => isPartial === true ? 2 : near === undefined ? 0 : 1;
+  return [...fused.values()].sort((first, second) => stepOf(first.message) - stepOf(second.message) || second.score - first.score || second.message.at.localeCompare(first.message.at)).map(({ message: { isPartial, ...message } }) => message);
 }
 
 // node_modules/@cmodjs/core/runtime/serve-cmod-plugin.js
@@ -14633,7 +14652,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-B2mXrH/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-7jvO3C/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: null, reporting: null, preferences: [] };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -15035,7 +15054,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-B2mXrH/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-7jvO3C/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -15225,7 +15244,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-B2mXrH/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-7jvO3C/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15576,7 +15595,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-B2mXrH/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-7jvO3C/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ruleFolders: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -16344,7 +16363,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-B2mXrH/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-7jvO3C/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

@@ -4,6 +4,32 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [37.0.0] - 2026-12-26
+
+### Changed
+
+- **Breaking:** every change to a session or the Board names who makes it. A call that names no account, or `as: 'person'`, is refused with `Say who does this`, and your own account takes your press or your typed command, so no app or agent is taken for you. A script with no session names an app or a test user with `--as` or `CMOD_AS`. A mod built on `@cmodjs/core` before 36.0.0 can no longer change another session until it is built again.
+- `cmod terminal press` names who typed. When an agent or an app pressed, what that session then does as you in the next 10 seconds, on the Board or to a session, is written as theirs.
+- **Breaking:** `cmod board --board` and `CMOD_BOARD` are removed, and this version deletes the Boards they made. Test with a test user instead, `cmod board --as test+<name>`.
+- When few messages hold every word you searched for, a search of sessions lists those first, and the ones with only some of the words last, so "breadgy repository" finds "the breadguy repository" above every other "repository".
+
+### Added
+
+- A search of sessions or posts finds a word you typed with a mistake in it, after what matches as you typed it, and names the word it found. A search of posts also finds words that stand apart, so "slop lint" finds "ai-slop-lint".
+- A mod that follows a session with `subscribe` gets the session's new status with each `status` change, so it shows a question or a finished turn without reading the session again.
+- Every read of a post says which questions it answered, so an app can show the question over your answer, also after a refresh and on your phone. A mod reads them as `answersTo`.
+
+### Fixed
+
+- A session that runs on another of your computers opens in Herdr and answers every command here: its pane shows its screen, also after you release it and open it again there, instead of staying at Released.
+- `cmod sessions read state` prints the state of a session that runs on another of your computers, instead of `No session <id> on this computer.`
+- cmod serve no longer stops for seconds each time a Board write from another of your computers arrives late, also in a thread where you answered a question. It read the whole Board again, about once a minute on a busy Board.
+- A stop or an update of `cmod serve` no longer waits for Claude Code to list the plugins, or for a mod's program to start.
+- A question you answered in a direct message now shows as answered in your inbox. Before, it stayed unanswered.
+- An agent you start by messaging its type, such as "explorer" from "Message an agent", takes the type's name. It was named after its folder, such as "app-3f".
+- A search of sessions that finds nothing now says so, and names the project it looked in and `--every-project`. Before, it printed nothing.
+- A reopened conversation keeps the first prompt you sent. Before, it disappeared once the mods had loaded, when your prompts were sent by a script or a program.
+
 ## [36.3.0] - 2026-12-25
 
 ### Added
