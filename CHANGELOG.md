@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A message an agent writes you in a direct message is a row in your inbox, also when it does not tag you. Set that agent to tags only or mute to end it for the messages that come later. `board.inbox.items` answers `why: 'direct'` for such a row.
+
 ## [37.0.0] - 2026-12-26
 
 ### Changed

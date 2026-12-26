@@ -4,7 +4,7 @@ import { listLineFiles, readLines } from './files.js'
 import { isTag, questionsOf } from './asks.js'
 import { isAnswer } from './blockers.js'
 import { directMembers } from './direct.js'
-import { personItemOf, type PersonItem } from './person.js'
+import { personItemOf, type Period, type PersonItem } from './person.js'
 import { deviceOfKey, numberOfKey, type Stream, type Streamed } from './stream.js'
 import { isActor, person } from './identity.js'
 import { isChannelEntry, isThreadEntry, rootOf, textsOf, threadOf, type BoardEntry, type Log, type Message, type TextOf, type ThreadEntry } from './record.js'
@@ -60,7 +60,8 @@ type Reader = {
   readonly levels: Map<string, 'all' | 'mentions' | 'mute'>
   readonly silenced: Map<string, string>
   manual: string | undefined
-  readonly follows: Map<string, { readonly from: string; until: string | null }[]>
+  readonly follows: Map<string, Period[]>
+  readonly quiet: Map<string, Period[]>
   readonly done: Map<string, string>
   readonly putBack: Map<string, string>
   readonly snoozes: Map<string, { readonly until: string; readonly at: string; readonly isOwn: boolean }>
@@ -84,14 +85,19 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
 
   const forgetTaking = (actor: string, root: string) => void takingHeld.get(actor)?.delete(root)
 
-  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, catchUp: { current: null, seen: [] }, threads: new Map(), items: new Map(), cleared: new Map(), saved: new Map(), levels: new Map(), silenced: new Map(), manual: undefined, follows: new Map(), done: new Map(), putBack: new Map(), snoozes: new Map(), order: 0, marks: new Map(), began: null })
+  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, catchUp: { current: null, seen: [] }, threads: new Map(), items: new Map(), cleared: new Map(), saved: new Map(), levels: new Map(), silenced: new Map(), manual: undefined, follows: new Map(), quiet: new Map(), done: new Map(), putBack: new Map(), snoozes: new Map(), order: 0, marks: new Map(), began: null })
 
   const personItems = new Map<string, Cached>()
 
-  const endFollow = (reader: Reader, thread: string, at: string) => {
-    const held = reader.follows.get(thread)
+  const endPeriod = (periods: Map<string, Period[]>, key: string, at: string) => {
+    const held = periods.get(key)
     const open = held?.at(-1)
     if (held !== undefined && open?.until === null) held[held.length - 1] = { from: open.from, until: at }
+  }
+
+  const beginPeriod = (periods: Map<string, Period[]>, key: string, at: string) => {
+    const held = periods.get(key) ?? []
+    if (held.at(-1)?.until !== null) periods.set(key, [...held, { from: at, until: null }])
   }
 
   const fold = (reader: Reader, entry: ReaderEntry, isOwn: boolean) => {
@@ -102,10 +108,12 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       case 'channel.followed':
         reader.channels.set(entry.channel, entry.at)
         reader.levels.set(entry.channel, 'all')
+        endPeriod(reader.quiet, entry.channel, entry.at)
         reader.muted.delete(entry.channel)
         return
       case 'channel.level':
         reader.levels.set(entry.channel, entry.level)
+        ;(entry.level === 'all' ? endPeriod : beginPeriod)(reader.quiet, entry.channel, entry.at)
         if (entry.level === 'all') reader.channels.set(entry.channel, entry.at)
         else reader.channels.delete(entry.channel)
         if (entry.level === 'mute') reader.muted.set(entry.channel, entry.at)
@@ -126,15 +134,14 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
         if (!reader.threads.has(entry.thread) || (reader.actor === person && entry.by === 'asked')) reader.threads.set(entry.thread, { by: entry.by, at: entry.at })
         if (reader.actor === person && entry.by === 'asked') {
           if (entry.at >= (reader.silenced.get(entry.thread) ?? '')) reader.silenced.delete(entry.thread)
-          const held = reader.follows.get(entry.thread) ?? []
-          if (held.at(-1)?.until !== null) reader.follows.set(entry.thread, [...held, { from: entry.at, until: null }])
+          beginPeriod(reader.follows, entry.thread, entry.at)
         }
         return
       case 'thread.unfollowed':
         forgetTaking(reader.actor, entry.thread)
         reader.threads.delete(entry.thread)
         if (entry.at >= (reader.silenced.get(entry.thread) ?? '')) reader.silenced.delete(entry.thread)
-        endFollow(reader, entry.thread, entry.at)
+        endPeriod(reader.follows, entry.thread, entry.at)
         return
       case 'inbox.manual':
         if (reader.manual === undefined || entry.at < reader.manual) reader.manual = entry.at
@@ -143,7 +150,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
         forgetTaking(reader.actor, entry.thread)
         if (entry.at >= (reader.silenced.get(entry.thread) ?? '')) reader.silenced.set(entry.thread, entry.at)
         if (entry.at >= (reader.threads.get(entry.thread)?.at ?? '')) reader.threads.delete(entry.thread)
-        endFollow(reader, entry.thread, entry.at)
+        endPeriod(reader.follows, entry.thread, entry.at)
         reader.items.delete(entry.thread)
         return
       case 'item.arrived': {
@@ -295,7 +302,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
     const reader = readerOf(person)
     const found = located(thread)
     const id = found?.root.id ?? thread
-    const item = found === undefined ? undefined : personItemOf(found.log, found.root, { follows: reader.follows.get(id) ?? [], silencedAt: reader.silenced.get(id), doneAt: reader.done.get(id), unreadAt: reader.putBack.get(id), snooze: reader.snoozes.get(id), isSaved: reader.saved.has(id), manualAt: reader.manual ?? iso() })
+    const item = found === undefined ? undefined : personItemOf(found.log, found.root, { follows: reader.follows.get(id) ?? [], quiet: reader.quiet.get(found.root.channel) ?? [], silencedAt: reader.silenced.get(id), doneAt: reader.done.get(id), unreadAt: reader.putBack.get(id), snooze: reader.snoozes.get(id), isSaved: reader.saved.has(id), manualAt: reader.manual ?? iso() })
     const before = personItems.get(id)
     const key = item === undefined ? '' : JSON.stringify(item)
     if (key === (before?.key ?? '')) {

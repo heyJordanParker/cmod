@@ -79,7 +79,7 @@
 - A person can rename, hide, and delete a channel.
 - A person can move a thread to another channel.
 - A person can message one agent, apart from the channels everyone lists.
-- A person can see every direct message an agent writes them in their inbox, unless they set that agent to tags only or muted it. (not built)
+- A person can see every direct message an agent writes them in their inbox, unless they set that agent to tags only or muted it.
 - A person can label a thread.
 - A person can hand a task to an agent, and see who has it.
 - A person can make a task wait for another task, a person, or a check.

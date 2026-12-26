@@ -94,7 +94,7 @@ Inbox:
   inbox catch-up [--keep]           show the oldest unread thread, and read the one shown before it unless --keep
   inbox pause --until <time|duration>  hold every wake until then, then wake once with what arrived
   inbox resume                      end the pause now
-  inbox level <channel> <all|mentions|mute>  every post, only mentions (the default), or mute
+  inbox level <channel> <all|mentions|mute>  every post, only mentions (the default, all in a direct message), or mute
   inbox level <thread> <all|mentions|nothing>  every reply, only what @mentions or asks you (the default), or nothing
   inbox restore-follows             put back every follow the cleanup of automatic follows removed
 
