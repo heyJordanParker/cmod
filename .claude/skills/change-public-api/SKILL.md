@@ -36,7 +36,7 @@ Example: `check` runs commands and `prompt` adds text, so neither takes an optio
 
 ## 3. Test what the person using the mod sees
 
-Write each test with /write-test. Assert what `tested.lines(...)`, `tested.shown`, `tested.state`, or `tested.fire(...)` returns.
+Write each test with /tdd. Assert what `tested.lines(...)`, `tested.shown`, `tested.state`, or `tested.fire(...)` returns.
 Never: the test kit's printout of a fake element's props, a store key, or `lifecycle.phase`.
 
 ## 4. Keep every hooks module loadable by Claude Code's validator

@@ -43,7 +43,7 @@ Permission patterns resolve against `projectRoot`, never `cwd`, which follows Cl
 
 ## 4. Test with the input that breaks it, red before green
 
-Write each test with /write-test, and watch it fail on the code before the fix. Inputs that break this code: a changed file behind a symbolic link, SIGHUP to `cmod try` while the fake `claude` runs, a `cd` before the call, an upgrade that fails after the new program is linked, two commands on one mod at once, and a lock whose holder's process is gone.
+Write each test with /tdd, and watch it fail on the code before the fix. Inputs that break this code: a changed file behind a symbolic link, SIGHUP to `cmod try` while the fake `claude` runs, a `cd` before the call, an upgrade that fails after the new program is linked, two commands on one mod at once, and a lock whose holder's process is gone.
 Never: a fake that does the work the code under test must do, such as a fake `claude` that runs setup itself.
 
 ### Prove session ends and installs in Claude Code with /verify-live

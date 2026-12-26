@@ -1,6 +1,6 @@
 ---
 name: verify-live
-description: Prove a cmod behavior in a real Claude Code session, because the test kit's fake Claude Code passes code that real Claude Code breaks. Use when a change depends on which events Claude Code fires and in what order, what it draws, what its validator accepts, or when it loads mods, and on "live run", "verify live", "run book", "prove it in Claude Code". Not for logic the test kit runs whole, such as parsing, records, or state values; use /write-test.
+description: Prove a cmod behavior in a real Claude Code session, because the test kit's fake Claude Code passes code that real Claude Code breaks. Use when a change depends on which events Claude Code fires and in what order, what it draws, what its validator accepts, or when it loads mods, and on "live run", "verify live", "run book", "prove it in Claude Code". Not for logic the test kit runs whole, such as parsing, records, or state values; use /tdd.
 ---
 
 # Verify Live
@@ -70,4 +70,4 @@ Never: a `send-keys` in the same parallel batch as the capture it relies on, or 
 
 IF the session contradicts the test kit's fake:
 ### Change the fake in the same change, with a test that fails on the old fake
-Write the test with /write-test and watch it fail before you change the fake. A fake that stays wrong passes the next Agent's broken code.
+Write the test with /tdd and watch it fail before you change the fake. A fake that stays wrong passes the next Agent's broken code.
