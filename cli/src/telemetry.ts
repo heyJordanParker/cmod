@@ -453,8 +453,11 @@ export function serveTelemetry(telemetry: Telemetry, { here, rolesOf, others, tr
     if (first === undefined) return []
     const missed = missedReplies(replies, await collected(telemetry.requests({ since: iso(Date.parse(first.at) - exportedWithinMs), sessions: [...new Set(replies.map((reply) => reply.session))] })))
     if (!isByTurn || missed[0] === undefined) return missed
-    const turnAt = createTurns(costs, missed[0].at)
-    return Promise.all(missed.map(async (each) => ({ ...each, turn: await turnAt(each.session, each.at) })))
+    // The index gave these replies, so it holds their prompts. A check of each session for new rows would wait behind the indexing, once for every session.
+    const turnAt = createTurns({ ...costs, openings: (session, since) => costs.openings(session, since, true) }, missed[0].at)
+    const turned = []
+    for (const each of missed) turned.push({ ...each, turn: await turnAt(each.session, each.at) })
+    return turned
   }
   return {
     sum: async (given: unknown, options?: unknown): Promise<CostPage> => {

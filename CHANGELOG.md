@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A search, and a read of a long session, no longer stand still for minutes while somebody asks what each task cost.
+
 ## [38.0.0] - 2026-12-26
 
 ### Changed

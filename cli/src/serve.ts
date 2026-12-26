@@ -916,7 +916,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       },
       translated: () => translated(),
       costs: {
-        openings: (session, since) => index.readOpenings({ session: SessionId.parse(session), since }),
+        openings: (session, since, isAsIndexed) => index.readOpenings({ session: SessionId.parse(session), since, isAsIndexed }),
         tasksOfMail: (id) => mail.contextOfMail(id)?.tasks,
         handedMails: (session) => mail.handedMails(session),
         startOf: (session) => mail.startOf(session),
