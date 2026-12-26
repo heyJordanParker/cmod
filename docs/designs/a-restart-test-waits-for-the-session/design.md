@@ -19,13 +19,13 @@ This changes one test and nothing a person runs. A red `main` stops every push t
 
 1. The test waits for the launch that a restart makes, and no launch comes.
 2. `restart` answered `atWake`, which starts nothing, because `runs(session)` in `cli/src/serve.ts` was false.
-3. `runs` reads the list of running sessions `cmod serve` last kept. The test wrote the session's record a moment before, and `cmod serve` had not read it yet.
+3. `runs` reads the list of running sessions `cmod serve` last kept. A restart has the records read again first, but it waits at most 1 s for that and then answers from the last list. The test wrote the session's record a moment before, and `cmod serve` had not read it within that second.
 
 **Root cause:** the decision that the test calls `restart` right after it writes the record, with nothing that says `cmod serve` has read it.
 
 **Also causes:** the restart cases of the three other ways a session moved, which share this code. All four timed out in the run at 00:25Z, where five other tests failed too.
 
-**Proof:** read in the code, not yet seen happen. The build shows it first, as Verification says.
+**Proof:** with the read of the records slowed to 1.5 s, the restart answered `atWake` and the test timed out at 60,002 ms. With the wait for `isRunning`, all 4 restart cases passed under the same slow read.
 
 **Decided by:** cmod's orchestrator.
 
@@ -228,3 +228,4 @@ none
 ## Revisions
 
 - 1: the first.
+- 2: the builder reproduced the cause. A restart does read the records again, and waits at most 1 s for it.
