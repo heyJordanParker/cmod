@@ -3390,10 +3390,10 @@ test('a person and an agent write to each other in a direct message with no tag,
   expect(heard).toEqual([talker])
   expect(wokenBy(wakes)).toEqual([talker])
   expect((await board.threads(you, { unread: true })).threads.map((each) => each.message.id).sort()).toEqual([asked.id, answered.id].sort())
-  expect((await board.inboxItems(you, {})).items).toEqual([])
+  expect((await board.inboxItems(you, {})).items).toHaveLength(2)
   expect(replied.re).toBe(asked.id)
   await board.post(talker, direct, 'ship it? @[person]')
-  expect((await board.inboxItems(you, {})).items).toHaveLength(1)
+  expect((await board.inboxItems(you, {})).items).toHaveLength(3)
 })
 
 test("a direct message lists for its two members alone, a search finds it, and a thread opens by its id for anyone", async () => {
@@ -4471,6 +4471,48 @@ test('a level set on one computer is the level on the other, and the later of tw
 })
 
 const personItems = async (board: Board, query: Readonly<Record<string, unknown>> = {}) => (await board.inboxItems(you, query)).items.map((item) => [item['thread'], item['why'], item['isUnread']])
+
+test("an agent's post and reply in a direct message are rows of the person with no tag, also after the Board is opened again", async () => {
+  const { board, clock, store } = await boardOn()
+  const asked = await board.post(you, direct, 'what is your plan?')
+  await clock.advance(1_000)
+  const answered = await board.post(talker, direct, 'the plan is in the design')
+  await clock.advance(1_000)
+  await board.reply(talker, asked.id, 'and one more thing')
+  await clock.advance(1_000)
+  const tagged = await board.post(talker, direct, 'ship it? @[person]')
+  await board.post(you, direct, 'never mind')
+  await board.post(talker, 'dev', 'news for everyone')
+  const rows = [[asked.id, 'direct', true], [answered.id, 'direct', true], [tagged.id, 'tag', true]].sort()
+
+  expect((await personItems(board)).sort()).toEqual(rows)
+  expect((await personItems((await boardOn({ store, clock })).board)).sort()).toEqual(rows)
+})
+
+test('a direct message the person set to mentions or mute gives a row for a tag alone, until they set it back to all', async () => {
+  const { board, clock, store } = await boardOn()
+  const next = async (text: string) => {
+    await clock.advance(1_000)
+    return (await board.post(talker, direct, text)).id
+  }
+  const level = async (to: 'all' | 'mentions' | 'mute') => {
+    await clock.advance(1_000)
+    await board.inboxLevel(you, direct, to)
+  }
+  const before = await next('the plan is in the design')
+  await level('mentions')
+  await next('a quiet note')
+  const tagged = await next('ship it? @[person]')
+  await level('mute')
+  await next('a muted note')
+  const muted = await next('still there @[person]')
+  await level('all')
+  const after = await next('back to it')
+  const rows = [[before, 'direct', true], [tagged, 'tag', true], [muted, 'tag', true], [after, 'direct', true]].sort()
+
+  expect((await personItems(board)).sort()).toEqual(rows)
+  expect((await personItems((await boardOn({ store, clock })).board)).sort()).toEqual(rows)
+})
 
 const askedOf = async (board: Board, query: Readonly<Record<string, unknown>> = {}) => (await board.inboxItems(you, query)).items.map((item) => [(item['post'] as BoardMessage).id, item['question'] === null ? null : (item['question'] as { label: string }).label])
 
