@@ -71,7 +71,6 @@ const holdKindShape = /^[a-z0-9][a-z0-9_.-]{0,63}$/
 const emojiShape = /^[a-z0-9_+-]{1,64}$/
 const attachmentBytesMax = 4 * 1024 * 1024
 const artifactWaitMs = 3000
-const attachmentsPerMessageMax = 10
 export const attachmentShape = /^[0-9a-z]+-f[0-9a-f]{32}$/
 const invisible = /[\p{Cf}\u2028\u2029]/u
 const mediaShape = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/
@@ -137,7 +136,7 @@ function mediaTypeOf(given: unknown, name: string): string {
 
 export function attachmentsOf(value: unknown): BoardAttachment[] {
   if (value === undefined) return []
-  if (!Array.isArray(value) || value.length > attachmentsPerMessageMax) return refuse('invalid_request', 400, `attachments: a message carries at most ${attachmentsPerMessageMax} files`)
+  if (!Array.isArray(value)) return refuse('invalid_request', 400, 'attachments: each is a file cmod board upload stored')
   return value.map((each: unknown) => {
     const file = each as Partial<BoardAttachment> | null
     if (typeof file !== 'object' || file === null || typeof file.id !== 'string' || !attachmentShape.test(file.id) || typeof file.name !== 'string' || typeof file.type !== 'string' || typeof file.size !== 'number')
