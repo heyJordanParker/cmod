@@ -4,14 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [37.1.1] - 2026-12-26
+
 ### Changed
 
 - A list or a read of one session that takes over 5 s writes one line to the log of `cmod serve`, with the time of each step it waited for.
 
 ### Fixed
 
+- cmod no longer deletes the files a mod writes in the `sessions` folder of its data folder. It deletes only the session values it wrote there itself. A file it already deleted does not come back.
 - `cmod check`, `cmod link`, `cmod publish`, and `cmod list` no longer fail when `cmod serve` starts again while they read. They ask the new `cmod serve` again. A change of a plugin is still sent once.
-- cmod no longer deletes the files a mod writes in the `sessions` folder of its data folder. It deletes only the session values it wrote there itself.
 
 ## [37.1.0] - 2026-12-26
 
