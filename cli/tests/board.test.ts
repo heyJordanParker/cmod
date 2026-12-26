@@ -4489,6 +4489,15 @@ test("an agent's post and reply in a direct message are rows of the person with 
   expect((await personItems((await boardOn({ store, clock })).board)).sort()).toEqual(rows)
 })
 
+test('an untagged reply of a second agent the person tagged in a direct message is a row of the person', async () => {
+  const { board, clock } = await boardOn()
+  const asked = await board.post(you, direct, `@[person+${bystander}] what do you see?`)
+  await clock.advance(1_000)
+  await board.reply(bystander, asked.id, 'the same as you')
+
+  expect(await personItems(board)).toEqual([[asked.id, 'direct', true]])
+})
+
 test('a direct message the person set to mentions or mute gives a row for a tag alone, until they set it back to all', async () => {
   const { board, clock, store } = await boardOn()
   const next = async (text: string) => {

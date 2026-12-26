@@ -48,9 +48,9 @@ export function personItemOf(log: Log, root: Message, acts: PersonActs): PersonI
   const lastAct = latest(settledAt, before(root.acted?.findLast((at) => at <= acts.manualAt)))
   const isWithin = (periods: readonly Period[], at: string) => periods.some((period) => at > period.from && (period.until === null || at <= period.until))
   const tags = posts.filter((post) => post.tagged !== undefined && isTag(post) && isHeard(post.tagged)).map((post) => ({ post, why: 'tag' as const, at: post.tagged as string }))
-  const agent = directMembers(root.channel)?.[1]
-  const isUntaggedReach = (post: Message, index: number) => (agent === undefined ? index > 0 && post.by.actor !== person && isWithin(acts.follows, post.createdAt) : post.by.actor === agent && !isWithin(acts.quiet, post.createdAt))
-  const untagged = posts.filter((post, index) => !post.deleted && isUntaggedReach(post, index) && !tags.some((tag) => tag.post === post)).map((post) => ({ post, why: agent === undefined ? ('follow' as const) : ('direct' as const), at: post.createdAt }))
+  const isDirect = directMembers(root.channel) !== undefined
+  const isUntaggedReach = (post: Message, index: number) => post.by.actor !== person && (isDirect ? !isWithin(acts.quiet, post.createdAt) : index > 0 && isWithin(acts.follows, post.createdAt))
+  const untagged = posts.filter((post, index) => !post.deleted && isUntaggedReach(post, index) && !tags.some((tag) => tag.post === post)).map((post) => ({ post, why: isDirect ? ('direct' as const) : ('follow' as const), at: post.createdAt }))
   // A block on the person reaches them at its post, also once it is over, unless it was over before the moment.
   const blocks = (root.asks ?? []).flatMap((ask) => {
     const post = log.messages.get(ask.post)
