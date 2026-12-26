@@ -2,7 +2,7 @@ import { createDecipheriv } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { consentPath, isAtLeast, isObject, linksPath, parseConsent, parseLinks, parsePluginsChanged, parsePreferences, pluginsChangedPath, pluginsChangedText, preferencesPath, readCmodVersion, readHeldCmodVersion, recordPath, storeChangedPath, storeFolder, type Links, type Preferences } from '@cmodjs/core/src/records.js'
+import { consentPath, countedLog, isAtLeast, isObject, linksPath, logEntriesOf, logFolder, parseConsent, parseLinks, parsePluginsChanged, parsePreferences, pluginsChangedPath, pluginsChangedText, preferencesPath, readCmodVersion, readHeldCmodVersion, recordPath, storeChangedPath, storeFolder, type LogEntry, type Links, type Preferences } from '@cmodjs/core/src/records.js'
 import type { StorePart } from '@cmodjs/core/src/runtime/interfaces.js'
 import { version } from '../package.json'
 import { home, ifMissing, readJson, readText, tilde, writeAtomically } from './files.js'
@@ -47,6 +47,11 @@ export async function replacingCmod(): Promise<string | undefined> {
   if (toRun === undefined || toRun === version) return undefined
   if ((await heldCmodVersion()) === toRun) return `this computer holds cmod ${toRun}`
   return isAtLeast(version, toRun) ? undefined : 'a newer cmod is installed'
+}
+
+export async function writeProgramLog(mod: string, program: string, entry: LogEntry): Promise<void> {
+  const logFile = join(logFolder(storeFolder(process.env)), `program-${mod}-${program}.json`)
+  await writeAtomically(logFile, `${JSON.stringify(countedLog(logEntriesOf(await readText(logFile)), entry), null, 2)}\n`)
 }
 
 export async function markStoreChanged(part: StorePart): Promise<void> {

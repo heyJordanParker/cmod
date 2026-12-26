@@ -4,7 +4,7 @@ import { mkdir, open, readdir, rm, utimes } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as after } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { countedLog, developmentProgramPath, instancePath, interfaceName, logEntriesOf, logFolder, processTypes, serveSocketPath, serviceLogPath, storeFolder, type LogEntry, type ProcessType, type ProgramInstance } from '@cmodjs/core/src/records.js'
+import { developmentProgramPath, instancePath, interfaceName, processTypes, serveSocketPath, serviceLogPath, storeFolder, type ProcessType, type ProgramInstance } from '@cmodjs/core/src/records.js'
 import { connectServe, hearServe, tellServe } from '@cmodjs/core/src/runtime/bun.js'
 import { listeningOf, methodName, programsInterface, providerActs, storeInterface, type ProgramsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
@@ -16,7 +16,7 @@ import { observe, type Observer } from '../observer.js'
 import { capture, readLines, spawn, whenParentEnds } from '../process.js'
 import { folderEnvironment, killMs, programsFolder, stopCopy } from '../program.js'
 import { holdsPort, removeService, serviceNames, startService } from '../service.js'
-import { modLock, replacingCmod, startTime, takeLock } from '../store.js'
+import { modLock, replacingCmod, startTime, takeLock, writeProgramLog } from '../store.js'
 import { telemetryPort } from '../telemetry.js'
 import { hasTailnetChanged, readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
 
@@ -464,11 +464,6 @@ async function heldSockets(mod: string, program: string, path: string): Promise<
   if (listeners === undefined || (await namesSocket(path, listeners.fd))) return held
   await writeProgramLog(mod, program, { mod, id: `service:${program}:socket`, level: 'warning', message: `${basename(path)} no longer names the socket ${process.platform === 'darwin' ? 'launchd' : 'systemd'} holds, so the ${program} program binds its own until the service is written again`, details: `${tilde(path)} is gone or names another socket. Writing the service again binds it.`, at: new Date().toISOString() })
   return held.filter((each) => each !== listeners)
-}
-
-async function writeProgramLog(mod: string, program: string, entry: LogEntry): Promise<void> {
-  const logFile = join(logFolder(storeFolder(process.env)), `program-${mod}-${program}.json`)
-  await writeAtomically(logFile, `${JSON.stringify(countedLog(logEntriesOf(await readText(logFile)), entry), null, 2)}\n`)
 }
 
 async function tellPrograms({ mod, program }: ProgramsChange, signal: AbortSignal): Promise<void> {

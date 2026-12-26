@@ -312,7 +312,9 @@ releaseRestingAfter option, 5m. update --pinned and --resting take true or false
 A prompt to a released session resumes it.
 
 attach is the program a pane runs for a session's whole life, as tmux attach and
-docker attach are. While the session's process runs in a herdr-core terminal,
+docker attach are. Once a newer cmod is installed, it replaces itself with it in
+the same process, so the pane keeps its session. While the session's process runs
+in a herdr-core terminal,
 it runs hc attach on that terminal, and a session on another device on that
 device's machine, which hc machine ls names. Detach with ctrl+\\, and attach then
 exits 0 while the process keeps running. A session with no process when attach

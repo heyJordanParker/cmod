@@ -1,9 +1,13 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFile, rm } from 'node:fs/promises'
+import { chmod, readFile, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Sessions } from '@cmodjs/core/src/mod.js'
+import { logFolder, storeFolder } from '@cmodjs/core/src/records.js'
 import { sessionWithProcess } from '../src/attach.js'
-import { cmod, cmodWith, deleteTemporaryHomes, fakeHarness, fakeSession, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, temporaryHome, waitFor, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, fakeHarness, fakeSession, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, temporaryHome, until, waitFor, writeFiles } from './cmod.js'
+import { cmodBinary } from './cmod-binary.js'
+import { version } from '../package.json'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -51,7 +55,9 @@ async function fakeRunningInTerminal() {
     'hc-terminals.json': terminalsOf('t7', process.pid),
     '.local/share/cmod/processes.json': JSON.stringify({ owned: { openedAt: new Date(Date.now() - 10_000).toISOString() } }),
   })
-  await startCmodWith(home, fakeHarness, 'serve').waitForOutput('unix:')
+  const serving = startCmodWith(home, fakeHarness, 'serve')
+  servings.set(home, serving)
+  await serving.waitForOutput('unix:')
   return home
 }
 
@@ -117,7 +123,7 @@ test.concurrent('hc attach returning while the process still runs makes attach e
 
 test.concurrent('attach started while cmod serve is down waits for it, then shows its session', async () => {
   const home = await releasedInTerminal()
-  servings.get(home)?.child.kill()
+  servings.get(home)?.child.kill('SIGKILL')
   await servings.get(home)?.done
 
   const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
@@ -217,7 +223,7 @@ test.concurrent('an open attach pane stays through a restart of cmod serve, and 
   const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
   await attaching.waitForOutput('enter: open')
 
-  servings.get(home)?.child.kill()
+  servings.get(home)?.child.kill('SIGKILL')
   await servings.get(home)?.done
   await startCmod(home, 'serve').waitForOutput('unix:')
   const opened = await cmodWith(home, outside, 'sessions', 'open', 'owned')
@@ -233,4 +239,107 @@ test.concurrent('after a session opens on another device, attach waits for that 
   const sessions = { get: async () => ({ id: 'owned', process: ++reads < 4 ? undefined : { id: 'p1' } }) } as unknown as Sessions
   expect((await sessionWithProcess(sessions, 'owned' as never)).process?.id).toBe('p1' as never)
   expect(reads).toBe(4)
+})
+
+// The hc attach of a tab that stays open: the first one runs until attach ends it, and the next one until the person detaches.
+const tabStaysOpen = `if [ -e "$HOME/hc-second" ]; then while [ ! -e "$HOME/hc-detach" ]; do sleep 0.05; done; exit 0; fi
+touch "$HOME/hc-second"
+while kill -0 $PPID 2>/dev/null; do sleep 0.05; done`
+
+const newer = `${Number(version.split('.')[0]) + 1}.0.0`
+
+// The launcher of the store, which notes who ran it and takes away what made it run, as the cmod it starts is this build again.
+const launcher = `#!/bin/sh
+echo "$$ $*" >> "$HOME/launched"
+rm -rf "$HOME/.local/share/cmod/bin/cmod/${newer}" "$HOME/.local/share/cmod/bin/cmod/held"
+exec "${cmodBinary}" "$@"
+`
+
+const launched = async (home: string) => (await readFile(join(home, 'launched'), 'utf8')).trim().split('\n')
+
+async function install(home: string, files: Record<string, string>, mode = 0o755): Promise<void> {
+  const all = { '.local/share/cmod/programs/cmod': launcher, ...files }
+  await writeFiles(home, all)
+  for (const path of Object.keys(all)) await chmod(join(home, path), mode)
+}
+
+async function stopServe(home: string): Promise<void> {
+  servings.get(home)?.child.kill('SIGKILL')
+  await servings.get(home)?.done
+}
+
+async function tabOnRunningSession() {
+  const home = await fakeRunningInTerminal()
+  await writeFiles(home, { 'hc-attach-effect-t7': tabStaysOpen })
+  const attaching = startCmodWith(home, { HC_TERMINAL_ID: 't3', CMOD_AS: 'app+probe' }, 'sessions', 'attach', 'owned')
+  await waitFor(join(home, 'hc-second'))
+  return { home, attaching }
+}
+
+const detach = (home: string) => writeFiles(home, { 'hc-detach': '' })
+
+test.concurrent('a tab on a running session becomes a newer cmod once one is installed, in the same process, runs hc attach on the same terminal again, and keeps its label', async () => {
+  const { home, attaching } = await tabOnRunningSession()
+
+  await install(home, { [`.local/share/cmod/bin/cmod/${newer}/cmod`]: cmodExecutable })
+  await stopServe(home)
+  await waitFor(join(home, 'launched'))
+  await startCmodWith(home, fakeHarness, 'serve').waitForOutput('unix:')
+  await detach(home)
+  const finished = await attaching.done
+
+  expect([finished.exitCode, finished.stderr]).toEqual([0, ''])
+  expect(await launched(home)).toEqual([`${attaching.child.pid} sessions attach owned`])
+  expect(await attached(home)).toEqual(['t7', 't7'])
+  expect((await readFile(join(home, 'hc-labels'), 'utf8')).trim().split('\n')).toEqual(['t3 cmod.session=owned', 't3 cmod.session=owned', 't3 cmod.session='])
+})
+
+test.concurrent('a tab of a computer that holds cmod at an older version becomes that version', async () => {
+  const { home, attaching } = await tabOnRunningSession()
+
+  await install(home, { '.local/share/cmod/bin/cmod/held': '1.0.0\n', '.local/share/cmod/bin/cmod/1.0.0/cmod': cmodExecutable })
+  await stopServe(home)
+  await waitFor(join(home, 'launched'))
+  await startCmodWith(home, fakeHarness, 'serve').waitForOutput('unix:')
+  await detach(home)
+
+  expect((await attaching.done).exitCode).toBe(0)
+  expect(await launched(home)).toEqual([`${attaching.child.pid} sessions attach owned`])
+})
+
+test.concurrent('a tab whose store has a launcher that can not run stays on its session, and the Log holds one failure', async () => {
+  const home = await fakeRunningInTerminal()
+  await writeFiles(home, { 'hc-attach-effect-t7': 'while [ ! -e "$HOME/hc-detach" ]; do sleep 0.05; done' })
+  const log = join(logFolder(storeFolder({ HOME: home })), 'program-cmod-attach.json')
+  await install(home, { [`.local/share/cmod/bin/cmod/${newer}/cmod`]: cmodExecutable }, 0o644)
+
+  const attaching = startCmodWith(home, outside, 'sessions', 'attach', 'owned')
+  await waitFor(log)
+  await until(() => existsSync(join(home, 'hc-attached')))
+  await detach(home)
+
+  expect((await attaching.done).exitCode).toBe(0)
+  expect((await attached(home)).every((terminal) => terminal === 't7')).toBe(true)
+  expect(JSON.parse(await readFile(log, 'utf8'))).toMatchObject([{ id: 'program:attach:replace', count: 1 }])
+})
+
+test.concurrent('a tab on a sleeping session that becomes a newer cmod draws the last reply again, leaves the session asleep, and enter opens it', async () => {
+  const home = await releasedInTerminal()
+  const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')
+  await attaching.waitForOutput('enter: open')
+
+  await install(home, { [`.local/share/cmod/bin/cmod/${newer}/cmod`]: cmodExecutable })
+  await stopServe(home)
+  await waitFor(join(home, 'launched'))
+  const drawnBefore = attaching.printed().length
+  await startCmod(home, 'serve').waitForOutput('unix:')
+  await until(() => attaching.printed().slice(drawnBefore).includes('enter: open'))
+  const isAsleep = !existsSync(join(home, 'hc-args'))
+  void attaching.child.stdin.write('\r')
+  await attaching.child.stdin.flush()
+  const finished = await attaching.done
+
+  expect([isAsleep, finished.exitCode]).toEqual([true, 0])
+  expect(await launched(home)).toEqual([`${attaching.child.pid} sessions attach owned`])
+  expect(await attached(home)).toEqual(['t7', 't9'])
 })

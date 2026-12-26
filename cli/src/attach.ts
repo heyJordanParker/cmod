@@ -2,16 +2,69 @@ import type { Session, Sessions } from '@cmodjs/core/src/mod.js'
 import type { SessionId } from '@cmodjs/core/src/ids.js'
 import { Reply } from '@cmodjs/core/src/session/context/turn/message/reply.js'
 import { readDevice } from '@cmodjs/core/src/runtime/device.js'
+import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
+import { listeningOf, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { storeFolder } from '@cmodjs/core/src/records.js'
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { attachTerminal, herdrMachines, labelTerminal, machineOfDevice, terminalIsLive } from './herdr.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { isConnectionGone } from '@cmodjs/core/src/runtime/rpc.js'
 import { capture } from './process.js'
+import { programsFolder } from './program.js'
+import { replacingCmod, writeProgramLog } from './store.js'
 
 const clearScreen = '\x1b[2J\x1b[H'
 
 export const attachedLabel = 'cmod.session'
+
+const replacedVariable = 'CMOD_ATTACH_REPLACED'
+
+// A tab keeps one process for its whole life, so that process becomes the cmod to run, as systemctl daemon-reexec does.
+// It does so whatever attach waits on, because a call to cmod serve can be open for 30 s while an update restarts it.
+function followInstalled(id: SessionId) {
+  let ending = new AbortController()
+  let shown: Promise<unknown> = Promise.resolve()
+  let replacing: Promise<void> | undefined
+  const logged = (action: string, message: string, error: unknown) => writeProgramLog('cmod', 'attach', { mod: 'cmod', id: `program:attach:${action}`, level: 'error', message, details: messageOf(error), at: new Date().toISOString() })
+  const report = (error: unknown) => void logged('hear', `A tab on session ${id} did not hear whether a newer cmod is installed`, error)
+  const replace = async () => {
+    ending.abort()
+    await shown
+    if (process.stdin.isTTY) process.stdin.setRawMode(false)
+    const launcher = join(programsFolder(), 'cmod')
+    try {
+      process.execve?.(launcher, [launcher, 'sessions', 'attach', id], { ...process.env, [replacedVariable]: '1' })
+      throw new Error('this cmod has no process.execve')
+    } catch (error) {
+      ending = new AbortController()
+      await logged('replace', `A tab on session ${id} stays on its older cmod, because ${launcher} did not start`, error)
+    }
+  }
+  const check = () =>
+    void replacingCmod()
+      .then((found) => {
+        if (found !== undefined) replacing ??= replace()
+      })
+      .catch(report)
+  const serve = hearServe([listeningOf(storeInterface, 'on', 'Change', [], { part: ['plugins'] })], check, report)
+  return {
+    // Shows the terminal until the person detaches or it ends. An hc attach that a replacement ended is neither, and after a failed one the same terminal shows again.
+    async show(target: string): Promise<number> {
+      for (;;) {
+        const { signal } = ending
+        const exited = attachTerminal(target, signal)
+        shown = exited
+        const exitCode = await exited
+        if (!signal.aborted) return exitCode
+        await replacing
+      }
+    },
+    close: () => serve.close(),
+  }
+}
+
+type Installed = ReturnType<typeof followInstalled>
 
 async function terminalTarget(session: Session, endedProcess: string | undefined): Promise<string | undefined> {
   const running = session.process
@@ -95,13 +148,16 @@ async function follow(sessions: Sessions, first: Session, endedProcess: string |
 }
 
 export async function attach(sessions: Sessions, id: SessionId): Promise<number> {
+  const isReplaced = process.env[replacedVariable] === '1'
+  delete process.env[replacedVariable]
   const own = process.env['HC_TERMINAL_ID']
-  if (own === undefined) return attached(sessions, id)
-  await labelTerminal(own, { [attachedLabel]: id })
+  if (own !== undefined) await labelTerminal(own, { [attachedLabel]: id })
+  const installed = followInstalled(id)
   try {
-    return await attached(sessions, id)
+    return await attached(sessions, id, installed, isReplaced)
   } finally {
-    await labelTerminal(own, { [attachedLabel]: '' })
+    await installed.close()
+    if (own !== undefined) await labelTerminal(own, { [attachedLabel]: '' })
   }
 }
 
@@ -134,11 +190,12 @@ async function readSession(sessions: Sessions, id: SessionId): Promise<Session> 
   }
 }
 
-async function attached(sessions: Sessions, id: SessionId): Promise<number> {
+async function attached(sessions: Sessions, id: SessionId, installed: Installed, isReplaced: boolean): Promise<number> {
   let endedProcess: string | undefined
   const first = await readSession(sessions, id)
   let opened = false
-  if (first.process === undefined) {
+  // A tab that replaced itself only goes on showing its session, so a sleeping one stays asleep.
+  if (first.process === undefined && !isReplaced) {
     await first.open()
     opened = true
   }
@@ -160,7 +217,7 @@ async function attached(sessions: Sessions, id: SessionId): Promise<number> {
       if (followed === 'again') endedProcess = undefined
       continue
     }
-    const exitCode = await attachTerminal(target)
+    const exitCode = await installed.show(target)
     const after = await readSession(sessions, id)
     const isLive = await terminalIsLive(target)
     if (after.process !== undefined && isLive) {

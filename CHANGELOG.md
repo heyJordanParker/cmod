@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A terminal tab that shows a session takes each newer cmod in the same process once it is installed, so updates no longer leave old cmod processes running.
+
 ## [37.1.3] - 2026-12-26
 
 ### Changed
