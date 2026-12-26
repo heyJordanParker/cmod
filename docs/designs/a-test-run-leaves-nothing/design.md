@@ -27,6 +27,7 @@ A one-line Bun program works for 0.32 processor seconds in the Mac's temporary f
 2. A test run that is stopped never reaches those deletes. Since 12-25 each run starts a shell that waits for the run's end and then deletes the homes the run listed.
 3. The suite runs with `bun test --parallel`. There each worker starts that shell, and Bun kills what a worker started when the worker ends. So the shell dies before it deletes anything, and its own list file stays too: 146 of them are there.
 4. `cmod artifacts preview` keeps its picture and `cmod publish --dry-run` keeps its files, because the caller looks at them. Nobody deletes them later.
+5. Each preview starts a Chrome, which makes a `com.google.chrome.for.testing.` folder in the Mac's temporary folder. Chrome on a Mac ignores `TMPDIR`, and the folder stays after the browser closes.
 
 **Root cause:** the decision that each test cleans up its own folders in the computer's temporary folder, with a cleaner that belongs to a worker and not to the run.
 
@@ -83,6 +84,7 @@ bun test <one file>, in cli, core, and the root
 - `deleteTemporaryHomes` stays, because it fails a test file whose programs still run after it.
 - A delete at the end of a test whose only job was to clean up goes, where the build touches that test anyway.
 - `cmod artifacts preview` and `cmod publish` first delete the folders of their own kind that are older than a day.
+- `cmod artifacts preview` makes a `browser` folder inside its own folder and gives it to agent-browser as `MAC_CHROMIUM_TMPDIR`, the variable Chrome on a Mac reads. It deletes `browser` with the page once the browser is closed, because Chrome leaves its folder there too. The folder has to exist first, or Chrome does not start. The preview sets it and not the test setup, because people run the preview outside tests.
 
 1. **One Precedent?** Yes, constructor's test run folder: a run has one folder, handed to it as `TMPDIR`, and the run deletes it. constructor's next run deletes the folder of a killed one. Here the shell cmod already has does that at once.
 2. **Do the Modules' Precedents still hold?** Yes.
@@ -245,6 +247,9 @@ none
 - The same suite stopped with SIGTERM halfway, and killed with SIGKILL, leaves nothing.
 - One test file run alone leaves nothing, from `cli` and from `core`.
 - A preview and a dry run delete a folder of their kind that is two days old, and keep one that is an hour old.
+- A preview starts its browser with `MAC_CHROMIUM_TMPDIR` set to a folder that exists, and leaves only the picture in its own folder.
+
+One real preview on the MacBook adds no `com.google.chrome.for.testing.` folder to the Mac's temporary folder.
 
 The whole suites run on GitHub.
 
@@ -257,3 +262,4 @@ The whole suites run on GitHub.
 ## Revisions
 
 - 1: the first.
+- 2: a preview keeps Chrome's folder inside its own and deletes it. dotfiles found that Chrome ignores `TMPDIR`.
