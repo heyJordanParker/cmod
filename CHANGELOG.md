@@ -4,9 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [37.1.4] - 2026-12-26
+
 ### Fixed
 
-- A terminal tab that shows a session takes each newer cmod in the same process once it is installed, so updates no longer leave old cmod processes running.
+- A terminal tab that shows a session takes each newer cmod in the same process once it is installed, so updates no longer leave old cmod processes running. A tab opened on an older version than this one keeps its old process until you open it again.
+- `cmod serve` on a Mac no longer stops answering when a session of a Linux computer works in a folder under `/home`. It opened that folder, and macOS held it until somebody answered a permission question.
 
 ## [37.1.3] - 2026-12-26
 
