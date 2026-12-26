@@ -1,13 +1,12 @@
-import type { ActingAccount, BoardBlockedBy, BoardCall, BoardClaim, BoardWrite, BoardWriteListener, Imports, InterfaceProvider, Subscription } from '../mod.js'
+import type { ActingAccount, BoardBlockedBy, BoardClaim, BoardWrite, BoardWriteListener, Imports, InterfaceProvider, Subscription } from '../mod.js'
 import { sessionAccount } from './account.js'
+import { checkInterfaceName } from './interfaces.js'
 
 type Served = InterfaceProvider<'cmod/Board'>
 
 export function createModBoard({ served, session, acting }: { readonly served: () => Served; readonly session: () => Promise<string>; readonly acting: () => ActingAccount | undefined }): Imports['board'] {
-  let deciding = 0
   const asCaller = async (): Promise<ActingAccount> => {
-    const own = sessionAccount(await session())
-    return deciding === 0 ? own : ({ ...own, isDeciding: true } as ActingAccount)
+    return sessionAccount(await session())
   }
   const writer = async () => acting() ?? (await asCaller())
   const proof = ({ epoch, token }: BoardClaim) => ({ epoch, token })
@@ -78,19 +77,14 @@ export function createModBoard({ served, session, acting }: { readonly served: (
     labels: async () => served().labels(await asCaller()),
     poll: async (query) => served().poll(await asCaller(), query),
     onEvent: ((...args: unknown[]) => (served().onEvent as (...given: unknown[]) => unknown)(...args)) as Imports['board']['onEvent'],
-    beforeCall: (matcher, listener, options) =>
-      (served().beforeCall as (...given: unknown[]) => Subscription)(
-        matcher,
-        async (call: BoardCall, signal: AbortSignal) => {
-          deciding += 1
-          try {
-            return await listener(call, signal)
-          } finally {
-            deciding -= 1
-          }
-        },
-        options,
-      ),
+    beforeCall: (matcher, name, options) => {
+      checkInterfaceName(name)
+      // cmod serve asks the named interface itself, so this listener is called only by a cmod that runs no program for it.
+      const unheard = () => {
+        throw new Error('This cmod asks no program to decide a Board call. Run cmod update cmod.')
+      }
+      return (served() as unknown as { readonly beforeCall: (...given: unknown[]) => Subscription }).beforeCall(matcher, unheard, { ...options, decider: name })
+    },
     beforePost: ((...args: unknown[]) => {
       const hasMatcher = typeof args[1] === 'function'
       const listener = (hasMatcher ? args[1] : args[0]) as BoardWriteListener

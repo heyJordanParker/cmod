@@ -5,7 +5,7 @@ import type { SessionEnd, SessionStartWire } from '@cmodjs/core/src/session/sess
 import type { SessionDevice } from '@cmodjs/core/src/runtime/interfaces.js'
 import { created, next, type RecordEvent, type RecordProcess, type RecordState, type RecordStop } from '@cmodjs/core/src/session/record.js'
 import { ConflictError } from '@cmodjs/core/src/store.js'
-import type { BoardListener } from '@cmodjs/core/src/runtime/board-calls.js'
+import type { BoardDecider, BoardListener } from '@cmodjs/core/src/runtime/board-calls.js'
 import type { Database } from './database.js'
 
 export const sessionsDatabase = 'sessions'
@@ -35,6 +35,7 @@ export type SessionRecord = {
   readonly chosen?: ChosenSettings
   readonly started?: SessionStarted
   readonly boardListeners?: readonly BoardListener[]
+  readonly boardDeciders?: readonly BoardDecider[]
 }
 
 export type Launch = { readonly session: SessionId; readonly openedAt: string; readonly harness: string; readonly cwd: string; readonly pid?: number; readonly terminal?: string; readonly isExitKept?: true; readonly listedAt?: string; readonly started?: SessionData }
@@ -214,6 +215,8 @@ export function sessionRecords(database: Database, here: SessionDevice | undefin
     dropRelease: (session: SessionId): void => void change(session, (record) => (record.releaseOnceIdle === undefined ? record : without(record, 'releaseOnceIdle'))),
     boardListenersOf: (session: SessionId): readonly BoardListener[] => recordOf(session).boardListeners ?? [],
     keepBoardListeners: (session: SessionId, boardListeners: readonly BoardListener[]): void => void change(session, (record) => ({ ...record, boardListeners })),
+    boardDecidersOf: (session: SessionId): readonly BoardDecider[] => recordOf(session).boardDeciders ?? [],
+    keepBoardDeciders: (session: SessionId, boardDeciders: readonly BoardDecider[]): void => void change(session, (record) => ({ ...record, boardDeciders })),
     startedOf: (session: SessionId): SessionData | undefined => recordOf(session).data,
     askedStartOf: (session: SessionId): SessionStartWire | undefined => recordOf(session).start,
     chosenOf: (session: SessionId): ChosenSettings | undefined => recordOf(session).chosen,
