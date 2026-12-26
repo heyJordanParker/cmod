@@ -807,7 +807,6 @@ export function listWords(history: History): number {
   const counted = new Map<string, number>()
   const shard = history.shards.existing(week)
   if (shard !== undefined) {
-    shard.exec('create virtual table if not exists temp.listed using fts5vocab(main, message_text, row)')
     for (const { term, doc } of shard.query<{ term: string; doc: number }, []>('select term, doc from temp.listed').iterate()) if (isListed(term)) counted.set(term, doc)
   }
   catalog
@@ -1318,7 +1317,7 @@ function taskTree(catalog: Database, session: SessionId, task: string): string[]
 
 type SearchScope = Scope & { readonly limit?: number; readonly before?: { readonly session: SessionId; readonly id: MessageId }; readonly record?: RecordScope }
 
-export type SearchQuery = { readonly all: string; readonly any?: string; readonly words: readonly string[]; readonly near: readonly string[] }
+export type SearchQuery = { readonly all: string; readonly any?: string; readonly rankBy?: string; readonly words: readonly string[]; readonly near: readonly string[] }
 
 const operators: readonly string[] = ['AND', 'OR', 'NOT', '(', ')']
 
@@ -1331,13 +1330,16 @@ function joined(pieces: readonly string[]): string {
   return runs.flatMap((run) => (run.length === 0 ? [] : [run.length === 1 ? run[0]! : `(${run.join(' AND ')})`])).join(' ')
 }
 
-export function searchQuery(text: string, nearOf: (word: string, isPrefix: boolean) => readonly string[] = () => []): SearchQuery {
+// SQLite joins every word that starts with a beginning before it gives the first match, so a search asks for the words themselves, and ranks them by the whole words beside them.
+export function searchQuery(text: string, nearOf: (word: string, isPrefix: boolean) => readonly string[] = () => [], wordsOf: (beginning: string) => readonly string[] | undefined = () => undefined): SearchQuery {
   const pieces = text.match(/-?"[^"]*"?|[()]|[^\s()"]+/g) ?? []
   const kept: string[] = []
   const left: string[] = []
   const words: string[] = []
   const near: string[] = []
+  const whole: string[] = []
   let isPlain = true
+  let isListing = false
   for (const piece of pieces) {
     if (operators.includes(piece)) {
       kept.push(piece)
@@ -1349,20 +1351,25 @@ export function searchQuery(text: string, nearOf: (word: string, isPrefix: boole
     const isPrefix = !body.startsWith('"') && body.endsWith('*')
     const term = body.replace(/^"|"$/g, '').replace(/\*$/, '')
     if (!/[\p{L}\p{N}]/u.test(term)) continue
-    const phrase = `"${term}"${isPrefix ? '*' : ''}`
+    const starting = isPrefix ? wordsOf(term) : undefined
+    const phrase = starting === undefined ? `"${term}"${isPrefix ? '*' : ''}` : starting.length === 0 ? `"${term}"` : `(${starting.map((word) => `"${word}"`).join(' OR ')})`
+    isListing ||= starting !== undefined
     if (isLeft) {
       left.push(`NOT ${phrase}`)
       isPlain = false
     } else {
       const nearby = body.startsWith('"') ? [] : nearOf(term, isPrefix)
       near.push(...nearby)
-      kept.push(nearby.length === 0 ? phrase : `(${[phrase, ...nearby.map((word) => `"${word}"`)].join(' OR ')})`)
+      const group = nearby.length === 0 ? phrase : `(${[phrase, ...nearby.map((word) => `"${word}"`)].join(' OR ')})`
+      kept.push(group)
+      if (!isPrefix) whole.push(group)
       words.push(term)
     }
   }
   if (words.length === 0) throw new Error('cmod sessions search takes at least one word to find. Words are ANDed, and OR, NOT, -word, "a phrase", prefix*, and parentheses work.')
-  const all = [...(near.length === 0 ? kept : [joined(kept)]), ...left].join(' ')
-  return { all, ...(isPlain && kept.length > 1 ? { any: kept.join(' OR ') } : {}), words, near }
+  const all = [...(near.length === 0 && !isListing ? kept : [joined(kept)]), ...left].join(' ')
+  const isRankedByWhole = isPlain && whole.length > 0 && whole.length < kept.length
+  return { all, ...(isPlain && kept.length > 1 ? { any: kept.join(' OR ') } : {}), ...(isRankedByWhole ? { rankBy: joined(whole) } : {}), words, near }
 }
 
 type Ranked = Place & { readonly score: number; readonly at: number }
@@ -1372,6 +1379,16 @@ const textColumns = ['said', 'note', 'call', 'other']
 export function searchMessages(history: History, text: string, scope: SearchScope, newestFrom = newestFirstFrom): Searched[] {
   const query = searchQuery(text)
   const { catalog } = history
+  const listedIn = new Map<Database, Map<string, readonly string[]>>()
+  const startingIn = (shard: Database) => (beginning: string) => {
+    const [token, ...others] = tokensOf(beginning)
+    if (token === undefined || others.length > 0) return undefined
+    const found = listedIn.get(shard) ?? new Map<string, readonly string[]>()
+    listedIn.set(shard, found)
+    const words = found.get(token) ?? shard.query<{ term: string }, [string, string]>('select term from temp.listed where term >= ? and term < ?').all(token, `${token}\u{10FFFF}`).map(({ term }) => term)
+    found.set(token, words)
+    return words
+  }
   const session = scope.record?.session
   const record = recordFilter(history, scope.record ?? {})
   const sessionSets = [
@@ -1398,23 +1415,32 @@ export function searchMessages(history: History, text: string, scope: SearchScop
     const shard = history.shards.existing(week)
     return shard === undefined ? [] : [{ week, shard }]
   })
-  const { any } = query
   const newestShards = shards.toReversed()
-  const counted = (match: string, most: number, from: string) => {
+  type Step = { readonly match: (shard: Database) => string; readonly rank: string; readonly rankBy?: string | undefined }
+  const counted = (match: Step['match'], most: number, from: string) => {
     let found = 0
     for (const { shard } of newestShards) {
       if (found >= most) break
-      found += matching<{ found: number }>(shard, `select count(*) as found from (select 1 ${from} limit $most)`, match, { $most: most - found })[0]?.found ?? 0
+      found += matching<{ found: number }>(shard, `select count(*) as found from (select 1 ${from} limit $most)`, match(shard), { $most: most - found })[0]?.found ?? 0
     }
     return found
   }
-  const isFallback = any !== undefined && counted(query.all, fallbackHits, `${matches} ${filters}`) < fallbackHits
+  const listedQuery = (shard: Database) => searchQuery(text, undefined, startingIn(shard))
+  const asTyped: Step = { match: (shard) => listedQuery(shard).all, rank: query.all, rankBy: query.rankBy }
+  const isFallback = query.any !== undefined && counted(asTyped.match, fallbackHits, `${matches} ${filters}`) < fallbackHits
   const before = scope.before
-  const cursorIn = (match: string) =>
-    before === undefined
-      ? undefined
-      : shards.flatMap(({ week, shard }) => matching<Ranked & { readonly type: string }>(shard, `select f.rank as score, m.at, m.row, (select name from names where id = m.type) as type from messages m cross join message_text f on f.rowid = m.row where message_text match $match and f.rank match '${textRank}' and ${named('session', '$cursorSession')} and m.id = $cursorId limit 1`, match, { $cursorSession: before.session, $cursorId: before.id }).map((found) => ({ ...found, week })))[0]
-  const newest = (match: string, cursor: ReturnType<typeof cursorIn>, limit: number) => {
+  const cursorIn = ({ match, rank, rankBy }: Step) => {
+    if (before === undefined) return undefined
+    const sent = `${named('session', '$cursorSession')} and m.id = $cursorId`
+    const more = { $cursorSession: before.session, $cursorId: before.id }
+    return shards.flatMap(({ week, shard }) => {
+      const [held] = matching<{ row: number; at: number; type: string }>(shard, `select m.at, m.row, (select name from names where id = m.type) as type from messages m cross join message_text f on f.rowid = m.row where message_text match $match and ${sent} limit 1`, match(shard), more)
+      if (held === undefined) return []
+      const [ranked] = matching<{ score: number }>(shard, `select f.rank as score from message_text f where message_text match $match and f.rank match '${textRank}' and f.rowid = $held`, rankBy ?? rank, { $held: held.row })
+      return [{ ...held, score: ranked?.score ?? 0, week }]
+    })[0]
+  }
+  const newest = (match: Step['match'], cursor: ReturnType<typeof cursorIn>, limit: number) => {
     const found: Place[] = []
     const cursorColumn = cursor === undefined ? 0 : textColumns.indexOf(textColumnOf(cursor.type as SessionMessage['type']))
     for (const [index, column] of textColumns.entries()) {
@@ -1424,54 +1450,58 @@ export function searchMessages(history: History, text: string, scope: SearchScop
         if (found.length === limit || (last !== undefined && week > last.week)) continue
         const after = week === last?.week ? 'and f.rowid < $row' : ''
         const latest = `select m.row ${matches} ${filters} ${after} order by f.rowid desc limit $limit`
-        const places = matching<Omit<Place, 'week'>>(shard, `select ${placeColumns} from (${latest}) f join messages m on m.row = f.row ${placeNames} order by m.row desc`, `{${column}} : (${match})`, { $limit: limit - found.length, ...(last === undefined ? {} : { $row: last.row }) })
+        const places = matching<Omit<Place, 'week'>>(shard, `select ${placeColumns} from (${latest}) f join messages m on m.row = f.row ${placeNames} order by m.row desc`, `{${column}} : (${match(shard)})`, { $limit: limit - found.length, ...(last === undefined ? {} : { $row: last.row }) })
         found.push(...places.map((place) => ({ ...place, week })))
       }
     }
     return found
   }
-  const best = (match: string, cursor: ReturnType<typeof cursorIn>, limit: number) => {
+  const best = ({ match, rank, rankBy }: Step, cursor: ReturnType<typeof cursorIn>, limit: number) => {
     const found = shards.flatMap(({ week, shard }) => {
+      const rows = rankBy === undefined ? undefined : matching<{ row: number }>(shard, 'select rowid as row from message_text where message_text match $match', match(shard)).map(({ row }) => row)
+      if (rows?.length === 0) return []
       const tie = cursor === undefined ? '' : week < cursor.week ? '1' : week > cursor.week ? '0' : 'm.row < $row'
       const after = cursor === undefined ? '' : `and (f.rank > $score or (f.rank = $score and (m.at < $at or (m.at = $at and ${tie}))))`
-      const more = { $limit: limit, ...(cursor === undefined ? {} : { $score: cursor.score, $at: cursor.at, $row: cursor.row }) }
+      const more = { $limit: limit, ...(cursor === undefined ? {} : { $score: cursor.score, $at: cursor.at, $row: cursor.row }), ...(rows === undefined ? {} : { $rows: JSON.stringify(rows) }) }
       const ranked =
-        filters === '' && after === ''
+        filters === '' && after === '' && rows === undefined
           ? `select rowid as row, rank as score from message_text where message_text match $match and rank match '${textRank}' order by rank limit ${Math.max(unfilteredWindow, limit * 8)}`
-          : `select f.rowid as row, f.rank as score ${matches} ${filters} ${after} order by f.rank, m.at desc, m.row desc limit $limit`
-      return matching<Omit<Ranked, 'week'>>(shard, `select ${placeColumns}, f.score, m.at from (${ranked}) f join messages m on m.row = f.row ${placeNames} order by f.score, m.at desc, m.row desc limit $limit`, match, more).map((place) => ({ ...place, week }))
+          : `select f.rowid as row, f.rank as score ${matches} ${rows === undefined ? '' : 'and +f.rowid in (select value from json_each($rows))'} ${filters} ${after} order by f.rank, m.at desc, m.row desc limit $limit`
+      return matching<Omit<Ranked, 'week'>>(shard, `select ${placeColumns}, f.score, m.at from (${ranked}) f join messages m on m.row = f.row ${placeNames} order by f.score, m.at desc, m.row desc limit $limit`, rankBy ?? rank, more).map((place) => ({ ...place, week }))
     })
     return found.toSorted((first, second) => first.score - second.score || second.at - first.at || second.week.localeCompare(first.week) || second.row - first.row).slice(0, limit)
   }
-  const foundBy = (match: string, cursor: ReturnType<typeof cursorIn>, limit: number): Place[] => (counted(match, newestFrom, 'from message_text where message_text match $match') >= newestFrom ? newest(match, cursor, limit) : best(match, cursor, limit))
+  const foundBy = (step: Step, cursor: ReturnType<typeof cursorIn>, limit: number): Place[] => (counted(step.match, newestFrom, 'from message_text where message_text match $match') >= newestFrom ? newest(step.match, cursor, limit) : best(step, cursor, limit))
   const limit = scope.limit ?? searchLimit
   let widened: SearchQuery | undefined
-  const nearby = () => (widened ??= searchQuery(text, (word, isPrefix) => nearWords(catalog, 'words', word, isPrefix)))
-  const steps: readonly { readonly match: () => string | undefined; readonly marked: (message: SessionMessage) => Searched }[] = [
-    { match: () => query.all, marked: (message) => message },
+  const nearOf = (word: string, isPrefix: boolean) => nearWords(catalog, 'words', word, isPrefix)
+  const nearby = () => (widened ??= searchQuery(text, nearOf))
+  const listedNearby = (shard: Database) => searchQuery(text, nearOf, startingIn(shard))
+  const steps: readonly { readonly step: () => Step | undefined; readonly marked: (message: SessionMessage) => Searched }[] = [
+    { step: () => asTyped, marked: (message) => message },
     {
-      match: () => (nearby().near.length === 0 ? undefined : `(${nearby().all}) NOT (${query.all})`),
+      step: () => (nearby().near.length === 0 ? undefined : { match: (shard) => `(${listedNearby(shard).all}) NOT (${listedQuery(shard).all})`, rank: `(${nearby().all}) NOT (${query.all})`, rankBy: nearby().rankBy }),
       marked: (message) => {
         const held = new Set(tokensOf(searchText(message)))
         return { ...message, near: nearby().near.filter((word) => held.has(word)) }
       },
     },
-    { match: () => (isFallback ? `(${any}) NOT (${nearby().all})` : undefined), marked: (message) => ({ ...message, isPartial: true }) },
+    { step: () => (isFallback ? { match: (shard) => `(${listedQuery(shard).any}) NOT (${listedNearby(shard).all})`, rank: `(${query.any}) NOT (${nearby().all})` } : undefined), marked: (message) => ({ ...message, isPartial: true }) },
   ]
   let cursor: ReturnType<typeof cursorIn>
   const first =
     before === undefined
       ? 0
-      : steps.findIndex((step) => {
-          const match = step.match()
-          cursor = match === undefined ? undefined : cursorIn(match)
+      : steps.findIndex((each) => {
+          const step = each.step()
+          cursor = step === undefined ? undefined : cursorIn(step)
           return cursor !== undefined
         })
   if (before !== undefined && first === -1) throw new Error(`No message ${before.id} of session ${before.session} matches ${JSON.stringify(text)}.`)
   const found: Searched[] = []
-  for (const [index, step] of steps.entries()) {
-    const match = index < first || found.length === limit ? undefined : step.match()
-    if (match !== undefined) found.push(...messagesAt(history, foundBy(match, index === first ? cursor : undefined, limit - found.length)).map(step.marked))
+  for (const [index, each] of steps.entries()) {
+    const step = index < first || found.length === limit ? undefined : each.step()
+    if (step !== undefined) found.push(...messagesAt(history, foundBy(step, index === first ? cursor : undefined, limit - found.length)).map(each.marked))
   }
   return found
 }

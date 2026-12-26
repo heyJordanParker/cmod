@@ -1012,6 +1012,27 @@ test('words with a typo among others are each forgiven, and a page filled as typ
   })
 })
 
+test('beside a whole word, the beginning of a word decides which messages match, and the whole word alone which come first', async () => {
+  const home = await saidInOrder(['breadguy design design design design design', 'breadguy breadguy design filler filler filler', ...Array.from({ length: 6 }, () => 'something else')])
+
+  await onDisk(home, (history) => {
+    const first = searchMessages(history, 'breadguy desig*', { ...everywhere, limit: 1 })
+    const last = first[0] as (typeof first)[number]
+    const second = searchMessages(history, 'breadguy desig*', { ...everywhere, limit: 1, before: { session: last.session, id: last.id } })
+
+    expect([...first, ...second].map((message) => String(message.id))).toEqual(['u2', 'u1'])
+  })
+})
+
+test('the beginning of a word finds each word that starts so, also beside NOT and parentheses, and a beginning no word has finds nothing', async () => {
+  const home = await saidInOrder(['pa', 'pa2 is short', 'th_pane88 is an id', 'päne with an accent', 'a session of the pane', 'nothing'])
+
+  await onDisk(home, (history) => {
+    const found = (text: string) => searchMessages(history, text, everywhere).map((message) => String(message.id)).toSorted()
+    expect(['pa*', 'pan*', 'pane88*', 'pa* NOT session', '(pan* OR sessi*) AND session', 'zzzz*'].map(found)).toEqual([['u1', 'u2', 'u3', 'u4', 'u5'], ['u3', 'u4', 'u5'], ['u3'], ['u1', 'u2', 'u3', 'u4'], ['u5'], []])
+  })
+})
+
 const overTheWire = async <Answer>(ask: () => Answer): Promise<Answer> => {
   try {
     return await ask()

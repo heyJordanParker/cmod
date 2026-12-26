@@ -47,6 +47,9 @@ const unmovedView = `create temp view messages as select row, id, session, task,
 
 const unmoved = new WeakSet<Database>()
 
+// The words of a week, from its own index. A reader makes it before query_only refuses it.
+const listedWords = 'create virtual table temp.listed using fts5vocab(main, message_text, row)'
+
 // SQLite names each cause of a busy file with a code of its own, such as SQLITE_BUSY_RECOVERY after a crash.
 const isBusy = (error: unknown) => error instanceof SQLiteError && error.code?.startsWith('SQLITE_BUSY') === true
 
@@ -130,6 +133,7 @@ function openShard(path: string, isReadOnly: boolean): Database | undefined {
     const versionOf = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version ?? 0
     if (isReadOnly && versionOf() === shardVersion - 1) {
       db.exec(unmovedView)
+      db.exec(listedWords)
       db.exec('pragma query_only = 1')
       unmoved.add(db)
       return db
@@ -144,13 +148,14 @@ function openShard(path: string, isReadOnly: boolean): Database | undefined {
       db.close()
       return undefined
     }
-    if (isReadOnly) db.exec('pragma query_only = 1')
+    if (isReadOnly) db.exec(`${listedWords}; pragma query_only = 1`)
     else if (!built())
       db.transaction(() => {
         if (built()) return
         db.exec(shardSchema)
         db.exec(`pragma user_version = ${shardVersion}`)
       }).immediate()
+    if (!isReadOnly) db.exec(listedWords)
     return db
   } catch (error) {
     db.close()
