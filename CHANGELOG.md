@@ -22,6 +22,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session that runs on another of your computers opens in Herdr and answers every command here: its pane shows its screen, also after you release it and open it again there, instead of staying at Released.
 - cmod serve no longer stops for seconds each time a Board write from another of your computers arrives late, also in a thread where you answered a question. It read the whole Board again, about once a minute on a busy Board.
 - A stop or an update of `cmod serve` no longer waits for Claude Code to list the plugins, or for a mod's program to start.
 - A question you answered in a direct message now shows as answered in your inbox. Before, it stayed unanswered.

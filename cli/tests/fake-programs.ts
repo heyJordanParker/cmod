@@ -211,7 +211,7 @@ case "$1" in
   attach) printf '%s\\n' "$2" >> "$HOME/hc-attached"; if [ -e "$HOME/hc-attach-effect-$2" ]; then sh "$HOME/hc-attach-effect-$2"; fi ;;
   get) if [ -e "$HOME/hc-finished-$3" ]; then echo "{\\"address\\":\\"$3\\",\\"state\\":\\"finished\\"$(cat "$HOME/hc-finished-$3")}"; else echo "{\\"address\\":\\"$3\\",\\"state\\":\\"live\\"}"; fi ;;
   rm) printf '%s\\n' "$2" >> "$HOME/hc-removed" ;;
-  machine) echo '{"machines":[]}' ;;
+  machine) cat "$HOME/hc-machines" 2>/dev/null || echo '{"machines":[]}' ;;
   events) [ -e "$HOME/hc-events" ] || exit 2; exec tail -n +1 -f "$HOME/hc-events" ;;
   label) shift; printf '%s\\n' "$*" >> "$HOME/hc-labels" ;;
   *) exit 2 ;;

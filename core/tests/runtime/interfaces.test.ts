@@ -3389,6 +3389,35 @@ test("a cmod serve that starts a task through startTask for a parent on another 
   await devices.close()
 })
 
+test('a call that came from another computer is never passed on, also while each computer records the session on the other', async () => {
+  const routedTo = (served: () => ReturnType<typeof servedComputer>) => ({ route: (request: Parameters<RpcRoutes['route']>[0]) => served().serve.routes.route(request) }) as RpcRoutes
+  const mac: ReturnType<typeof servedComputer> = servedComputer({ '/store/devbox.sock': routedTo(() => devbox) }, {}, { device: macDevice, computer: { ...noSessions, ranOn: (id) => (id === 'there' ? devboxDevice : undefined), session: () => undefined } })
+  const devbox = servedComputer({ '/store/mac.sock': routedTo(() => mac) }, {}, { device: devboxDevice, computer: { ...noSessions, ranOn: (id) => (id === 'there' ? macDevice : undefined), session: (id) => (id === 'there' ? { ...sessionNamed('there', false), device: devboxDevice } : undefined) } })
+  const relays = [
+    [mac, { ...devboxDevice, address: 'unix:/store/devbox.sock' }],
+    [devbox, { ...macDevice, address: 'unix:/store/mac.sock' }],
+  ] as const
+  const connected = await Promise.all(
+    relays.map(async ([served, other]) => {
+      const relay = served.connect('anyhost', { mod: 'anyhost', program: 'relay' })
+      relay.served.provide('cmod/Devices', { devices: () => [other] })
+      await relay.client.request('$/providers', { interface: 'cmod/Devices' })
+      return relay
+    }),
+  )
+  const app = connectRpc({ call: addressCall(mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  await app.request('$/providers', { interface: sessionsInterface, device: devboxDevice.id })
+  await devbox.connect('boat').client.request('$/providers', { interface: sessionsInterface, device: macDevice.id })
+
+  const found = await app.request('cmod/Sessions.session', ['there'])
+
+  expect(found).toMatchObject({ id: 'there', device: devboxDevice })
+  await app.close()
+  for (const relay of connected) await relay.client.close()
+  mac.serve.close()
+  devbox.serve.close()
+})
+
 test("cmod serve keeps a child's wake for days, until its parent takes it", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' || id === 'worker' ? sessionNamed(id, true) : undefined), start: startsWorker } as never })
