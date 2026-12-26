@@ -24,7 +24,7 @@ import { historyPrompt, spokenIn } from './handoff.js'
 import { messagePages } from './messages.js'
 import { saysMail } from './held-mail.js'
 import { unaborted } from './router.js'
-import { addressCall, connectRpc, httpAddressOf, isConnectionGone, RpcError, rpcCodes, rpcRoutes, RpcUnreached, type HttpFetch, type Peer, type RpcClient, type RpcClock, type RpcConnection, type RpcHandler, type RpcHttpAnswer, type RpcHttpRequest, type RpcMessage, type RpcRoutes } from './rpc.js'
+import { addressCall, connectRpc, httpAddressOf, isConnectionGone, RpcError, rpcCodes, rpcPath, rpcRoutes, RpcUnreached, type HttpFetch, type Peer, type RpcClient, type RpcClock, type RpcConnection, type RpcHandler, type RpcHttpAnswer, type RpcHttpRequest, type RpcMessage, type RpcRoutes } from './rpc.js'
 
 export type InterfaceName = `${string}/${string}`
 
@@ -686,6 +686,10 @@ export type ForwardedRequest = { readonly method: string; readonly path: string;
 export type ProgramAddress = { readonly url: string; readonly socketPath?: string }
 
 export const forwardPath = '/programs/'
+
+function deviceConnectPath(): string {
+  return `${rpcPath}/connect?device`
+}
 
 function decodedPart(part: string): string {
   try {
@@ -1367,7 +1371,7 @@ export function routeSessions({
     }
     if (action === 'move') return move(session, input)
     if (action === 'answer') {
-      const runner = await runnerElsewhere(session)
+      const runner = (await holderElsewhere(session))?.runner
       if (runner !== undefined) throw await refusedOn(session, action, runner, context, 'so this computer answers no question of it')
       const answer = questionAnswerOf(input)
       await computer.answer(session, answer)
@@ -1378,9 +1382,8 @@ export function routeSessions({
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
     if (action === 'update' && isObject(input) && ['pinned', 'resting', 'repositoryUrl', 'parent', 'profile', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
     if (action === 'open' || action === 'release') {
-      const runner = await runnerElsewhere(session)
-      // A session that moved here is named on the computer it left until it starts here.
-      if (runner !== undefined && (action === 'release' || (await ownerHolds(session)) !== true)) throw await refusedOn(session, action, runner, context, `so this computer takes no ${action} for it`)
+      const runner = (await holderElsewhere(session))?.runner
+      if (runner !== undefined) throw await refusedOn(session, action, runner, context, `so this computer takes no ${action} for it`)
       if (action === 'release') return computer.release(session, endOf('release', callerOf(context)))
       return restoreSession(session, context, true)
     }
@@ -1440,7 +1443,7 @@ export function routeSessions({
     const { parent } = rest
     if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined) await startingRegistration(session)
     if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined && (await computer.session(session, registeredSession, toldAt(), 'update'))?.isRunning !== true) {
-      const runner = await runnerElsewhere(session)
+      const runner = (await holderElsewhere(session))?.runner
       if (runner !== undefined) throw await refusedOn(session, 'update', runner, context, `so this computer keeps no ${pinned !== undefined || resting !== undefined ? 'mark' : 'title, model, or effort'} for it`)
     }
     if (parent === null) {
@@ -1513,7 +1516,7 @@ export function routeSessions({
     const registration = registrationOf(session) ?? (action === 'startTask' ? undefined : await startingRegistration(session))
     if (loggedActions.includes(action)) note(`${action} of session ${session}, which ${registration === undefined ? 'sleeps' : 'runs'}, asked by ${await askedBy(context)}`)
     if (registration !== undefined) return registration.connection.request(sessionActs.act, { action, input, ...context })
-    const runner = action === 'startTask' ? undefined : await runnerElsewhere(session)
+    const runner = action === 'startTask' ? undefined : (await holderElsewhere(session))?.runner
     if (runner !== undefined) throw await refusedOn(session, action, runner, context, `so this computer takes no ${action} for it`)
     const answer = await computer.unheld(session, action, input, context, registeredSession)
     return action === 'startTask' ? keptStart(session, answer) : answer
@@ -2113,12 +2116,44 @@ export function routeSessions({
 
   const sessionsOn = async (computerThere: SessionDevice): Promise<ProviderIdentity | undefined> => (await providers.list(sessionsInterface)).find((other) => other.mod === cmodPluginName && other.device?.id === computerThere.id)
 
-  const unheldRoute = async (session: SessionId): Promise<Unheld> => {
-    const elsewhere = await runnerElsewhere(session)
-    if (elsewhere !== undefined && (await ownerHolds(session)) !== true) {
-      const provider = await sessionsOn(elsewhere)
-      return provider === undefined ? { to: 'wait' } : { to: 'device', provider }
+  const holderElsewhere = async (session: SessionId): Promise<{ readonly runner: SessionDevice; readonly provider: ProviderIdentity | undefined } | undefined> => {
+    const runner = await runnerElsewhere(session)
+    if (runner === undefined) return undefined
+    const provider = await sessionsOn(runner)
+    if ((await ownerHolds(session)) !== true) return { runner, provider }
+    if (provider === undefined) return undefined
+    const there = await providers.call({ interface: sessionsInterface, method: 'session', args: [session], ...provider }).catch((error: unknown) => {
+      if (!isNotHeld(error)) report(new Error(`cmod could not ask ${runner.name} whether session ${session} runs there: ${messageOf(error)}`))
+      return undefined
+    })
+    return (there as SessionData | undefined)?.isRunning === true ? { runner, provider } : undefined
+  }
+
+  const passedMethods: readonly string[] = ['session', 'subscribe', 'read', ...sessionActions.filter((action) => action !== 'startTask')]
+
+  const passedOn = async (method: string, params: unknown, signal: AbortSignal): Promise<{ readonly result: unknown } | undefined> => {
+    const name = passedMethods.find((each) => method === `${sessionsInterface}.${each}`)
+    const args: readonly unknown[] = Array.isArray(params) ? params : []
+    const [session, second, third] = args
+    if (name === undefined || !SessionId.is(session)) return undefined
+    if (name === 'send' && !(isObject(third) && third['task'] !== undefined)) return undefined
+    const options = name === 'read' && isObject(third) ? third : {}
+    if (name === 'read' && (second === 'mail' || options['exports'] !== undefined)) return undefined
+    const holder = await holderElsewhere(resolvedSession(session))
+    if (holder?.provider === undefined) return undefined
+    if ((second === 'messages' || second === 'turns') && typeof options['reader'] === 'string') await acknowledge(session, options['reader'])
+    try {
+      const result = await providers.call({ interface: sessionsInterface, method: name, args, ...holder.provider }, signal)
+      return { result: name === 'subscribe' ? { ...(result as SessionSubscribed), provider: holder.provider } : result }
+    } catch (error) {
+      if (isNotHeld(error)) return undefined
+      throw error
     }
+  }
+
+  const unheldRoute = async (session: SessionId): Promise<Unheld> => {
+    const elsewhere = await holderElsewhere(session)
+    if (elsewhere !== undefined) return elsewhere.provider === undefined ? { to: 'wait' } : { to: 'device', provider: elsewhere.provider }
     const found = await computer.session(session, registeredSession, toldAt(), 'unheldRoute')
     if (found === undefined) return { to: 'nowhere' }
     return found.isRunning ? { to: 'wait' } : { to: 'wake', ended: found }
@@ -3231,6 +3266,9 @@ export function routeSessions({
         if (typeof clientInfo?.name === 'string') clients.set(connection, [clientInfo.name, typeof processId === 'number' ? String(processId) : undefined, typeof clientInfo.version === 'string' ? clientInfo.version : undefined].filter((part) => part !== undefined).join(' '))
         return { result: null }
       }
+      const isFromDevice = deviceConnections.has((connection as RpcConnection).id) || providers.linksDevice(connection)
+      const passed = isFromDevice ? undefined : await passedOn(method, params, signal)
+      if (passed !== undefined) return passed
       if (method === `${sessionsInterface}.session` && Array.isArray(params) && SessionId.is(params[0])) {
         const [asked] = params
         const reader = registrations.get(connection)?.session
@@ -3443,6 +3481,7 @@ export function routeSessions({
 
   const providers = routeProviders({ now, exiting: exit.signal, isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => ownHandler(connection), device, report, after, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
 
+  const deviceConnections = new Set<string>()
   const routes = rpcRoutes({
     handle: (connection) => {
       const own = ownHandler(connection)
@@ -3462,6 +3501,7 @@ export function routeSessions({
     },
     onClose: (connection) => {
       forget(connection)
+      deviceConnections.delete(connection.id)
       interfaces.closed(connection)
       providers.closed(connection)
     },
@@ -3472,7 +3512,11 @@ export function routeSessions({
   return {
     routes: {
       ...routes,
-      route: (request) => (request.path.startsWith(forwardPath) ? forwarded(request) : routes.route(request)),
+      route: (request) => {
+        if (request.path.startsWith(forwardPath)) return forwarded(request)
+        if (request.path !== deviceConnectPath()) return routes.route(request)
+        return routes.route(request)?.then((answer) => (deviceConnections.add((answer.json as { readonly connection: string }).connection), answer))
+      },
       drain() {
         exit.abort(new RpcError(rpcCodes.closed, 'cmod serve is exiting. Ask again.'))
         return routes.drain()
@@ -3680,6 +3724,7 @@ export type ProviderRouting = {
   hear(listening: Omit<Listening, 'id' | 'provider'>, provider: ProviderIdentity, heard: (payload: unknown) => void): Promise<Subscription>
   unpolled(connection: RpcConnection): void
   providerOn(connection: RpcConnection): ProviderIdentity | undefined
+  linksDevice(connection: Pick<Peer, 'request'>): boolean
   beforeWork(): readonly MethodWork[]
   carryWork(): readonly { readonly key: string; readonly count: number }[]
   programChanged(mod: string, program: string): Promise<void>
@@ -4088,8 +4133,9 @@ export function routeProviders({
 
   const reachDevice = ({ id, name, address }: Pick<Device, 'id' | 'name'> & { readonly address: string }, reach: ProgramReach) => {
     const listeners = listenersOf(id)
+    const toDevice = addressCall(reach.fetch, address)
     const client = connectRpc({
-      call: addressCall(reach.fetch, address),
+      call: (path, init) => toDevice(path === `${rpcPath}/connect` ? deviceConnectPath() : path, init),
       handle: heardBy(listeners, `the cmod serve of ${name}`),
       onConnect: async (connected) => {
         deviceProviders.delete(id)
@@ -4341,6 +4387,7 @@ export function routeProviders({
 
   return {
     providerOn: (connection) => [...ends.values()].find((end) => end.connection === connection)?.identity,
+    linksDevice: (connection) => [...devices.values()].some((each) => isLinked(each) && each.link === connection),
     beforeWork: () => {
       const work = [...beforeTimes].map(([method, each]) => ({ method, ...each }))
       beforeTimes.clear()

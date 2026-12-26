@@ -10,7 +10,7 @@ import { providerActs, type ProviderIdentity } from '@cmodjs/core/src/runtime/in
 import { claudeCodeOf } from '@cmodjs/core/src/testing/claude-code.js'
 import { openStore } from '../src/database.js'
 import { closeClients, connected, project } from './serving.js'
-import { cmodWith, deleteTemporaryHomes, fakeOnly, fakeRunning, spawningTestLimitMs, startCmod, startCmodWith, serveChanges, until, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, fakeOnly, fakeRunning, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, serveChanges, until, writeFiles } from './cmod.js'
 import { coreSource, connect, type DeviceHome, type Echo, servedHome, sessionOn, deviceHome, startProgram, listsDevices, elsewhereProgram, endedOn, ownerProgram, starterProgram, sessionsProvidersOn, stopAll } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -350,9 +350,9 @@ async function registered(home: string, session: string, settings: Readonly<Reco
   }
 }
 
-async function twoComputers(env: Record<string, string> = fakeOnly, files: (home: string) => Record<string, string> = () => ({}), macFiles = files) {
+async function twoComputers(env: Record<string, string> = fakeOnly, files: (home: string) => Record<string, string> = () => ({}), macFiles = files, macEnv = env) {
   const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', files, env)
-  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', macFiles, env)
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', macFiles, macEnv)
   await listsDevices(mac, devbox)
   const from = connect(devbox.address).client
   const to = connect(mac.address).client
@@ -631,4 +631,126 @@ test('a computer dropped while cmod waits for its providers list is told of agai
 
   expect(await nextChange()).toMatchObject({ device: { id: devbox.device.id } })
   expect(await echoing()).toEqual(['devbox'])
+})
+
+const claudeCodeOnly = { adapters: 'claude-code' }
+
+const outside = { CLAUDE_CODE_SESSION_ID: '', CMOD_AS: 'app+probe' }
+
+const opensAt = (home: string, session: string) => ({
+  'hc-run-effect': `printf '%s' '${recordOf(home, session, process.ppid)}' > "$HOME/.claude/sessions/777.json"; cp "$HOME/hc-terminals-t9.json" "$HOME/hc-terminals.json"`,
+  'hc-terminals-t9.json': terminalsOf('t9', process.ppid),
+})
+
+const sleepingCopyProgram = (device: DeviceHome['device']) => `import { connect, NotHeld } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+provide('cmod/Sessions', {
+  sessions: () => [],
+  session: (id) => ({ id, title: 'Sleeping', project: '/work/app', model: '', cwd: '/work/app', isRunning: false, startedAt: '', lastAt: '', device: ${JSON.stringify(device)} }),
+  read: (id) => {
+    throw new NotHeld(id)
+  },
+})
+`
+
+async function holdsSleepingCopies(on: DeviceHome, of: DeviceHome) {
+  await writeFiles(on.home, { 'sleeping.ts': sleepingCopyProgram(of.device), 'bin/sleeping-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/sleeping.ts"\n` })
+  await startProgram(on.home, 'sleeping-provider')
+}
+
+const recordOf = (home: string, session: string, pid: number) => JSON.stringify({ pid, sessionId: session, cwd: join(home, 'work/app'), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now() - 5_000, statusUpdatedAt: Date.now() - 5_000, version: '2.1.305' })
+
+const terminalsOf = (address: string, pid: number) => `${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { terminals: [{ address, pid }] } })}\n`
+
+async function runningOnDevbox(pid = process.pid) {
+  const session = uuid()
+  const opened = JSON.stringify({ [session]: { openedAt: new Date(Date.now() - 10_000).toISOString() } })
+  const computers = await twoComputers(claudeCodeOnly, (home) => ({ ...saidBy(session, 'Upgrade the dependencies', '2026-12-02T10:00:00.000Z')(home), '.local/share/cmod/processes.json': opened }), () => ({}), fakeOnly)
+  const { devbox, mac, copyRecords } = computers
+  await writeFiles(devbox.home, { '.claude/sessions/1.json': recordOf(devbox.home, session, pid), 'hc-terminals.json': terminalsOf('t7', pid) })
+  expect((await cmod(devbox.home, 'sessions', 'index')).exitCode).toBe(0)
+  const plugin = await registered(devbox.home, session)
+  await holdsSleepingCopies(mac, devbox)
+  await copyRecords()
+  await writeFiles(mac.home, { 'hc-machines': JSON.stringify({ machines: [{ name: 'devbox' }] }) })
+  return { ...computers, session, plugin }
+}
+
+test('sessions.get gives a session that runs on another computer with its process, also while a program here holds a sleeping copy of it', async () => {
+  const { devbox, mac, session } = await runningOnDevbox()
+  await sessionOn(mac.home).start()
+
+  const found = await sessions.get(SessionId.parse(session))
+
+  expect([found.device?.id, found.process?.runner]).toEqual([devbox.device.id, { kind: 'terminal', terminal: 't7' }])
+})
+
+test('a new pane shows a session that already runs on another computer, and opens nothing', async () => {
+  const { mac, session } = await runningOnDevbox()
+
+  const attached = await cmodWith(mac.home, outside, 'sessions', 'attach', session)
+
+  expect([attached.stderr, attached.exitCode]).toEqual(['', 0])
+  expect(readFileSync(join(mac.home, 'hc-attached'), 'utf8')).toBe('devbox/t7\n')
+  expect(existsSync(join(mac.home, 'hc-args'))).toBe(false)
+})
+
+test('a pane shows a session of another computer again once it is released and opened there', async () => {
+  const running = Bun.spawn(['/bin/sleep', '300'])
+  const { devbox, mac, session, plugin } = await runningOnDevbox(running.pid)
+  await writeFiles(devbox.home, opensAt(devbox.home, session))
+  await writeFiles(mac.home, { 'hc-finished-devbox/t7': '' })
+  const pane = startCmodTyping(mac.home, outside, 'sessions', 'attach', session)
+  await pane.waitForOutput('enter: open')
+
+  const released = await cmodWith(devbox.home, outside, 'sessions', 'release', session)
+  await plugin.client.close()
+  await pane.waitForOutput('Released')
+  const opened = await cmodWith(devbox.home, outside, 'sessions', 'open', session)
+  const finished = await pane.done
+
+  expect([released.stderr, opened.stderr, finished.stderr, finished.exitCode]).toEqual(['', '', '', 0])
+  expect(readFileSync(join(mac.home, 'hc-attached'), 'utf8')).toBe('devbox/t7\ndevbox/t9\n')
+  rmSync(join(devbox.home, '.claude/sessions/777.json'), { force: true })
+})
+
+test('release and answer on one computer are done on the computer that runs the session', async () => {
+  const running = Bun.spawn(['/bin/sleep', '300'])
+  const { mac, session } = await runningOnDevbox(running.pid)
+  await sessionOn(mac.home).start()
+  const found = await sessions.get(SessionId.parse(session))
+
+  const answered = await connect(mac.address)
+    .client.request('cmod/Sessions.answer', [session, { question: 'Deploy it?', choice: 0 }, { as: { account: 'person', by: 'press' } }])
+    .catch((error: unknown) => (error as Error).message)
+  await found.release()
+
+  expect(answered).toBe(`Session ${session} shows no question, so cmod pressed no key.`)
+  await running.exited
+})
+
+test('with the computer that runs a session off, this computer answers with what its other program holds', async () => {
+  const { devbox, mac, session } = await runningOnDevbox()
+  devbox.serving.child.kill()
+  await devbox.serving.done
+  await sessionOn(mac.home).start()
+
+  expect((await sessions.get(SessionId.parse(session))).title).toBe('Sleeping')
+})
+
+test('a session that moved here and has not started yet opens here', async () => {
+  const session = uuid()
+  const { devbox, mac, copyRecords } = await twoComputers(claudeCodeOnly, saidBy(session, 'Upgrade the dependencies', '2026-12-02T10:00:00.000Z'))
+  const plugin = await registered(devbox.home, session)
+  await plugin.client.close()
+  await holdsSleepingCopies(mac, mac)
+  await writeFiles(mac.home, opensAt(mac.home, session))
+  await copyRecords()
+  expect((await cmod(mac.home, 'sessions', 'index')).exitCode).toBe(0)
+
+  const opened = await cmodWith(mac.home, outside, 'sessions', 'open', session)
+
+  expect([opened.stderr, opened.exitCode]).toEqual(['', 0])
+  expect(readFileSync(join(mac.home, 'hc-args'), 'utf8')).toContain(`--resume\n${session}`)
 })
