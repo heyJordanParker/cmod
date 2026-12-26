@@ -1857,14 +1857,17 @@ export function serveConversations({
       onColor = listener
     },
     metadata: () => described,
-    describedMetadata: async () => {
-      await describedAtStart
-      if (described?.session === session) return described
-      return new Promise((resolve) => {
-        describedWaiters.add(resolve)
-        claude.clock.after(describeWaitMs, () => (describedWaiters.delete(resolve), resolve(described?.session === session ? described : undefined)))
-      })
-    },
+    // Every mod's start waits for this answer, so the limit covers the read from cmod serve too. Past it the session's own record answers, and cmod:sessionMetadata tells the rest once serve does.
+    describedMetadata: () =>
+      new Promise((resolve) => {
+        const answer = (told: ToldMetadata | undefined) => {
+          limit.cancel()
+          describedWaiters.delete(answer)
+          resolve(told)
+        }
+        const limit = claude.clock.after(describeWaitMs, () => answer(described?.session === session ? described : conversation.state.metadata === undefined ? undefined : { session, ...conversation.state.metadata }))
+        void describedAtStart.then(() => (described?.session === session ? answer(described) : void describedWaiters.add(answer)))
+      }),
     onMetadata(listener) {
       onMetadata = listener
     },
