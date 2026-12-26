@@ -243,5 +243,5 @@ The first direct message Jordan writes after the release is read on the Board: i
 
 ## Revisions
 
-- 1 to 3: agents would also review and build under his direct message, and posts between them would give him no row in Activity.
-- 4: only the rule. Jordan decided that the work stands in its own thread, so agents never write to each other under his message.
+- 1: the first, for the rule alone.
+- 2: this list counts the revisions of the rule alone.
