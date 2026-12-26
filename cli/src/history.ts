@@ -198,12 +198,12 @@ export type IndexWork = { readonly method: string; readonly calls: number; reado
 
 type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unknown>; close(): Promise<void> }
 
-function startIndexWorker(ran: (method: string, ms: number, toWorkerMs: number, backMs: number) => void, source: AsyncSource | undefined): IndexWorker {
+function startIndexWorker(name: `index ${'reads' | 'scans' | 'writes' | 'texts' | 'moves'}`, ran: (method: string, ms: number, toWorkerMs: number, backMs: number) => void, source: AsyncSource | undefined): IndexWorker {
   let started: { readonly worker: Worker; readonly bridge: ReturnType<typeof bridgeTo> | undefined } | undefined
   const start = () => {
     if (started !== undefined) return started.worker
     const bridge = source === undefined ? undefined : bridgeTo(source)
-    const worker = new Worker(new URL('./history-worker.ts', import.meta.url).href, { env: SHARE_ENV, ...(bridge === undefined ? {} : { workerData: bridge.worker, transferList: [bridge.worker.port] }) } as never)
+    const worker = new Worker(new URL('./history-worker.ts', import.meta.url).href, { name, env: SHARE_ENV, ...(bridge === undefined ? {} : { workerData: bridge.worker, transferList: [bridge.worker.port] }) } as never)
     worker.onmessage = answered
     worker.onerror = failed
     started = { worker, bridge }
@@ -287,11 +287,11 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
     const done = work.get(method) ?? { method, calls: 0, ms: 0, runMs: 0 }
     work.set(method, { ...done, runMs: done.runMs + ms, toWorkerMs: (done.toWorkerMs ?? 0) + toWorkerMs, backMs: (done.backMs ?? 0) + backMs })
   }
-  const reads = counted(startIndexWorker(ran, source))
-  const scans = counted(startIndexWorker(ran, source))
-  const writes = counted(startIndexWorker(ran, source))
-  const texts = counted(startIndexWorker(ran, source))
-  const moves = startIndexWorker(() => undefined, undefined)
+  const reads = counted(startIndexWorker('index reads', ran, source))
+  const scans = counted(startIndexWorker('index scans', ran, source))
+  const writes = counted(startIndexWorker('index writes', ran, source))
+  const texts = counted(startIndexWorker('index texts', ran, source))
+  const moves = startIndexWorker('index moves', () => undefined, undefined)
   let isClosed = false
   const written = <Method extends keyof IndexWrites>(method: Method) => ((...args: readonly unknown[]) => writes.ask(method, args)) as Asked<IndexWrites>[Method]
   const listeners = new Set<(sessions: readonly SessionId[]) => void>()
