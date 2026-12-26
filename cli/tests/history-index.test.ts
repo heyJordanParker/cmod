@@ -1149,3 +1149,17 @@ test('with an adapter not yet connected, a read of one session takes no adapter 
 
     expect([await readOne(index, s1), adapter.lists]).toEqual([undefined, 0])
   }))
+
+test("openings asked as indexed are read without a check of the session, so they hold no prompt the index has not read yet", async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+
+  await withIndex(home, async (index) => {
+    await index.indexSessions()
+    const prompts = async (isAsIndexed: boolean) => (await index.readOpenings({ session: s1, since: at(0), isAsIndexed })).flatMap((opening) => opening.prompts.map(({ prompt }) => prompt.text))
+    const before = await prompts(true)
+    await appendFile(join(home, projectFolder(project), 's1.jsonl'), lines([{ ...conversation(project)[0], uuid: 'later', parentUuid: null, timestamp: at(50), message: { role: 'user', content: 'A later prompt' } }]))
+
+    expect([(await prompts(true)).length, (await prompts(false)).at(-1)]).toEqual([before.length, 'A later prompt'])
+  })
+})

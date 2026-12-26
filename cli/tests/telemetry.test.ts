@@ -1,10 +1,12 @@
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from 'bun:test'
+import { DeviceId } from '@cmodjs/core/src/ids.js'
 import { Database } from 'bun:sqlite'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commitHooks } from '../src/commits.js'
 import { capture, run } from '../src/process.js'
-import { openTelemetry } from '../src/telemetry.js'
+import type { CostSources } from '../src/costs.js'
+import { openTelemetry, serveTelemetry } from '../src/telemetry.js'
 import { openStore } from '../src/database.js'
 import { sessionsDatabase } from '../src/session-records.js'
 import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles, freePort } from './cmod.js'
@@ -446,4 +448,34 @@ test('the events an older cmod stored read as before, beside the new ones, and a
 
   expect(read).toEqual([old, event(1), event(2)].map((each) => each.attributes))
   expect(translated).toEqual(read)
+})
+
+test('a sum over 100 sessions with a missed reply each never asks for the openings of a second session before the first is answered, and counts all 100 replies', async () => {
+  const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
+  telemetry.keepImported('2026-12-01T00:00:00.000Z')
+  const replies = Array.from({ length: 100 }, (_, index) => ({ session: `s${index}`, at: '2026-12-20T10:00:00.000Z', model: 'claude-haiku-5-5', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, task: '', id: `r${index}`, cacheCreationHour: 0, isFast: 0 }))
+  let open = 0
+  let most = 0
+  const asked = new Set<boolean | undefined>()
+  const costs: CostSources = {
+    openings: async (_session, _since, isAsIndexed) => {
+      asked.add(isAsIndexed)
+      most = Math.max(most, ++open)
+      await Promise.resolve()
+      open -= 1
+      return []
+    },
+    tasksOfMail: () => undefined,
+    handedMails: () => [],
+    startOf: () => ({}),
+    placeOf: async () => ({}),
+    commits: () => [],
+    replies: async () => replies,
+    readEverySession: async () => undefined,
+  }
+  const { sum } = serveTelemetry(telemetry, { here: async () => ({ id: DeviceId.parse('11111111111111111111111111111111'), name: 'here' }), rolesOf: async () => [], others: async () => [], translated: async () => undefined, costs }) as unknown as { sum(filter: object, options: object): Promise<{ rows: readonly { missing: number }[] }> }
+  const { rows } = await sum({}, { by: ['task'] })
+  telemetry.close()
+
+  expect([most, [...asked], rows.map(({ missing }) => missing)]).toEqual([1, [true], [100]])
 })

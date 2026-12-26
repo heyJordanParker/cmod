@@ -441,7 +441,7 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
   const readListSessions = sharing(readList)
   const listSessions: Asked<IndexReads>['listSessions'] = (given) => readListSessions(scoped(given)).then(withReplies)
   const readTitles = read('titlesOf', reads)
-  const readIndexedOpenings = read('readOpenings', scans, fresh)
+  const readIndexedOpenings = read('readOpenings', scans, (request) => (request.isAsIndexed === true ? undefined : fresh(request)))
   const readGetSession = sharing(read('getSession', reads))
   const isHeld = async (session: string): Promise<boolean | undefined> => {
     try {
@@ -1164,7 +1164,7 @@ export type Opening = { readonly at: string; readonly prompts: readonly { readon
 
 type OpeningPlace = Place & { readonly type: string; readonly at: number }
 
-export function readOpenings(history: History, request: { readonly session: SessionId; readonly since: string; readonly until?: string }): Opening[] {
+export function readOpenings(history: History, request: { readonly session: SessionId; readonly since: string; readonly until?: string; readonly isAsIndexed?: boolean | undefined }): Opening[] {
   const { session, since, until } = request
   const first = history.catalog.query<{ prompt: string }, [string]>("select prompt from turns where session = ? and task = '' order by opened_at limit 1").get(session)?.prompt
   const before = history.catalog.query<{ prompt: string }, [string, string]>("select prompt from turns where session = ? and task = '' and opened_at <= ? order by opened_at desc limit 1").get(session, since)?.prompt

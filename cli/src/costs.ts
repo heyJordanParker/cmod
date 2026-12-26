@@ -28,7 +28,7 @@ export type Commit = { readonly session: string; readonly at: string; readonly s
 export type HandedMail = { readonly at: string; readonly text: string; readonly from: string; readonly tasks: readonly string[] }
 
 export type CostSources = {
-  openings(session: string, since: string): Promise<readonly Opening[]>
+  openings(session: string, since: string, isAsIndexed?: boolean): Promise<readonly Opening[]>
   tasksOfMail(id: number): readonly string[] | undefined
   handedMails(session: string): readonly HandedMail[]
   startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }
