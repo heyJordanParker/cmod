@@ -3598,17 +3598,6 @@ test("a mod that starts before the cmod plugin read its session back, as after a
   const { metadataAtSetupOf } = await modsOfOneSession(
     'resume',
     (cmod) => {
-      const expiresAtOnce: NonNullable<typeof cmod.fakes.clock.after> = (ms, fn) => {
-        if (ms !== 4_000) {
-          delete cmod.fakes.clock.after
-          const timer = cmod.claude.clock.after(ms, fn)
-          cmod.fakes.clock.after = expiresAtOnce
-          return timer
-        }
-        fn()
-        return { cancel: () => undefined }
-      }
-      cmod.fakes.clock.after = expiresAtOnce
       cmod.fakes.serve.read = async (_session, part) => {
         if (part !== 'state') return part === 'goal' ? { text: '' } : []
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -3664,6 +3653,46 @@ test('a session resumed with no CMOD_TASK reads the metadata the newest row of i
 const heldByServe = (parent: string | undefined) => ({ id: 'test-session', title: '', project: '/work/app', cwd: '/work/app', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-10-23T10:00:00.000Z', lastAt: '2026-10-23T10:00:00.000Z', isRunning: true, ...(parent === undefined ? {} : { parent }) })
 
 const startedAsTask = (metadata: Readonly<Record<string, unknown>>) => (fake: FakeClaude) => void (fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: 'starter', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true, metadata }) } }))
+
+test('with a cmod serve that does not answer, describedMetadata answers after 4 seconds with the metadata of the session record, and the mods hear the parent once serve answers', async () => {
+  let serveAnswers: () => void = () => undefined
+  const away = new Promise<void>((resolve) => void (serveAnswers = resolve))
+  const limits: (() => void)[] = []
+  const plugin = await heldByStub({ [`${sessionsInterface}.session`]: () => heldByServe('starter') }, (fake) => {
+    startedAsTask({ anyhost: { effort: 'high' } })(fake)
+    const holdsLimits: NonNullable<typeof fake.fakes.clock.after> = (ms, fire) => {
+      if (ms === 4_000) {
+        limits.push(fire)
+        return { cancel: () => undefined }
+      }
+      delete fake.fakes.clock.after
+      const timer = fake.claude.clock.after(ms, fire)
+      fake.fakes.clock.after = holdsLimits
+      return timer
+    }
+    fake.fakes.clock.after = holdsLimits
+    const fetch = fake.fakes.http.fetch
+    fake.fakes.http.fetch = async (...asked) => (await away, fetch!(...asked))
+  })
+  const heard: (string | undefined)[] = []
+  plugin.served.onMetadata((told) => void heard.push(told.parent))
+
+  let answered: unknown = 'none'
+  void plugin.served.describedMetadata().then((told) => (answered = told))
+  await settled({ fake: plugin.fake })
+  const before = answered
+  for (const limit of limits.splice(0)) limit()
+  await settled({ fake: plugin.fake })
+
+  expect(before).toBe('none')
+  expect(answered).toEqual({ session: 'test-session', harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'high' } } })
+
+  serveAnswers()
+  while (heard.length === 0) await settled({ fake: plugin.fake })
+
+  expect(heard.at(-1)).toBe('starter')
+  plugin.close()
+})
 
 test("a mod sets its own session's metadata entry, the cmod plugin writes one metadata row with the result, and a value past 262144 bytes changes nothing", async () => {
   const plugin = await heldByStub({}, startedAsTask({ anyhost: { effort: 'high' } }))
