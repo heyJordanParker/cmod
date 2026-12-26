@@ -19,7 +19,6 @@ import { findCheckout } from './repository.js'
 import { developmentFolder, installDevelopmentProgram } from './program.js'
 import { commitHooks } from './commits.js'
 import { capture, inLoginShell, sessionEnvironment } from './process.js'
-import { attachOldPane } from './old-panes.js'
 import type { WithAgent } from './agents.js'
 import { telemetryEndpoint } from './telemetry.js'
 
@@ -228,7 +227,6 @@ async function run(harness: string, launched: LaunchSpec, intent: LaunchIntent, 
   const argv = await inLoginShell(['env', ...env, spec.program, ...spec.args])
   const session = sessionOfNative({ harness: HarnessId.parse(harness), id: NativeId.parse(intent.native) })
   const terminal = await runInTerminal(argv, spec.cwd, parentTerminal, session)
-  await attachOldPane(session, spec.cwd)
   return { native: intent.native, terminal }
 }
 

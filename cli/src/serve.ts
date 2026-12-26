@@ -35,7 +35,6 @@ import { serveModList } from './mods.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
 import { registeredAdapters } from './adapters.js'
 import { herdrTerminals, killTerminal, outputOfTerminal, watchTerminals, exitOfTerminal, removeTerminal, type TerminalWord, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids, coreTerminalsOfPids, sessionLabel } from './herdr.js'
-import { hasOldPane } from './old-panes.js'
 import { sharedPass, waitAtMost } from './passes.js'
 import { forgetEndedSessionFiles } from './session-files.js'
 import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSession, type Harness, type StartedAs } from './launch.js'
@@ -798,7 +797,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         await stopped(session, end)
         await startNext(entry?.cwd)
         const newTerminal = await terminalOfPid(newestRunning(session)?.pid)
-        if (oldTerminal !== undefined && newTerminal !== undefined && newTerminal !== oldTerminal && !hasOldPane(session)) await killTerminal(oldTerminal)
+        if (oldTerminal !== undefined && newTerminal !== undefined && newTerminal !== oldTerminal) await killTerminal(oldTerminal)
       } finally {
         carriedLabels.delete(session)
       }

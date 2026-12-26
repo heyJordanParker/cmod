@@ -360,24 +360,6 @@ test('a session whose program crashed while cmod serve was down starts again onc
   expect(programPids(home).length, printed).toBe(2)
 })
 
-test('a pane an older cmod opened shows its session through attach once the session wakes, so it keeps its place', async () => {
-  const { home, act, mailChanges, stop } = await servedHome()
-  const socket = join(home, '.local/share/cmod/supervisors/ended.sock')
-  await mkdir(dirname(socket), { recursive: true })
-  const woke: string[] = []
-  const listener = Bun.listen({ unix: socket, socket: { data: (answering, data) => (woke.push(String(data)), void answering.write('{"terminal":"t8"}\n')) } })
-  const nextMailChange = await mailChanges('ended')
-
-  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
-  await nextMailChange()
-  await nextMailChange()
-  stop()
-  listener.stop(true)
-
-  expect(woke.map((each) => (JSON.parse(each) as { readonly argv: readonly string[] }).argv.slice(-3))).toEqual([['sessions', 'attach', 'ended']])
-  expect(readFileSync(join(home, 'hc-args'), 'utf8')).toContain('--resume')
-})
-
 test('cmod serve notes a reload of a released session with the running session whose command asked, and leaves it released', async () => {
   const { home, waitForOutput, printed, stop } = await servedHome()
 

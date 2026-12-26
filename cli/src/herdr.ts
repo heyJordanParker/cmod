@@ -174,10 +174,10 @@ export async function runInTerminal(argv: readonly string[], cwd: string, parent
   return started['address']
 }
 
-export async function attachTerminal(target: string): Promise<number> {
+export async function attachTerminal(target: string, signal: AbortSignal): Promise<number> {
   const hc = installed('hc')
   if (hc === undefined) throw new Error('herdr-core is not installed on this computer, so there is no terminal to attach to.')
-  const attached = Bun.spawn([hc, 'attach', target], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
+  const attached = Bun.spawn([hc, 'attach', target], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', signal, killSignal: 'SIGTERM' })
   return attached.exited
 }
 
