@@ -24,12 +24,20 @@ const cmodProgram = '/test/home/.local/share/cmod/programs/cmod'
 
 const allHotkeys = Object.keys(cmodPlugin.hotkeys ?? {})
 
+// What grep -rlF prints for the files of the fake file system.
+async function grepped(tested: ReturnType<typeof testMod>, text: string, folder: string) {
+  const found: string[] = []
+  for (const file of (await tested.fakes.fs.list?.(folder).catch(ifMissing([]))) ?? []) if (String(await tested.fakes.fs.read?.(`${folder}/${file.name}`)).includes(text)) found.push(`${folder}/${file.name}`)
+  return { exitCode: found.length === 0 ? 1 : 0, stdout: found.map((path) => `${path}\n`).join(''), stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+}
+
 function testRemovals(installedPlugins: readonly string[] | null, userPlugins: Record<string, boolean>, answers: Record<string, Answer> = {}, mergedPlugins: Record<string, boolean> = userPlugins, projectRoot?: string) {
   const tested = testMod(cmodPlugin, { state: { global: { installedPlugins, boundHotkeys: allHotkeys } }, ...(projectRoot === undefined ? {} : { projectRoot }) })
   const teardowns: string[] = []
   tested.fakes.settings.read = async (args) => ({ enabledPlugins: args?.source === 'user' ? userPlugins : mergedPlugins })
   tested.fakes.process.run = async (argv) => {
     if (argv[0] === 'git') return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository', isStdoutTruncated: false, isStderrTruncated: false }
+    if (argv[0] === 'grep') return grepped(tested, argv[2] ?? '', argv[3] ?? '')
     teardowns.push(argv.join(' '))
     const answer = answers[argv[2] ?? ''] ?? { exitCode: 0, stdout: `missing ${argv[2]}\n`, stderr: '' }
     return { ...answer, isStdoutTruncated: false, isStderrTruncated: false }
@@ -2662,6 +2670,36 @@ test("forkParent finds a parent still on an older version by its tip key in the 
   expect(await forkParent()).toEqual({ value: 'old-parent' })
   await tested.fakes.fs.write?.('/test/home/.local/share/cmod/data/cmod/sessions/new-parent.json', JSON.stringify({ values: { tip } }))
   expect(await forkParent()).toEqual({ value: 'new-parent' })
+})
+
+test('forkParent finds no parent among 1,000 kept sessions with one grep that every mod shares, and reads none of their files', async () => {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  tested.fakes.session.messages = async () => [
+    { role: 'user' as const, text: 'fix the failing test', toolUses: [] },
+    { role: 'assistant' as const, text: 'Fixed it.', toolUses: [] },
+  ]
+  // The one search runs until both mods hold their conversation's digest, so the second asks while it runs.
+  let digested = 0
+  const digest = crypto.subtle.digest.bind(crypto.subtle)
+  const digests = spyOn(crypto.subtle, 'digest').mockImplementation(async (...args) => {
+    const hashed = await digest(...args)
+    digested += 1
+    return hashed
+  })
+  const answered = tested.fakes.process.run!
+  tested.fakes.process.run = async (argv, init) => {
+    while (argv[0] === 'grep' && digested < 2) await settled()
+    return answered(argv, init)
+  }
+  const folder = '/test/home/.local/share/cmod/data/cmod/sessions'
+  for (let index = 0; index < 1000; index++) await tested.fakes.fs.write?.(`${folder}/kept-${index}.json`, JSON.stringify({ values: { tip: `other-${index}` } }))
+  const forkParent = (caller: string) => tested.fire('cmod.call', { to: 'cmod', method: 'forkParent', input: null, caller })
+  const made = (call: string, part: string) => tested.calls.filter((each) => each.call === call && JSON.stringify(each.args).includes(part)).length
+
+  expect(await Promise.all([forkParent('one'), forkParent('two')])).toEqual([{ value: null }, { value: null }])
+  expect(made('process.run', '"grep"')).toBe(1)
+  expect(made('fs.read', `${folder}/kept-`)).toBe(0)
+  digests.mockRestore()
 })
 
 function watchedStore(tested: ReturnType<typeof testMod>) {
