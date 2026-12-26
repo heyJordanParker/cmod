@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { commitHooks } from '../src/commits.js'
 import { capture, run } from '../src/process.js'
 import { openTelemetry } from '../src/telemetry.js'
+import { openStore } from '../src/database.js'
+import { sessionsDatabase } from '../src/session-records.js'
 import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles, freePort } from './cmod.js'
 import { deviceHome, listsDevices, stopAll } from './interfaces-kit.js'
 
@@ -109,6 +111,41 @@ test("a session's spans older than the telemetry keep of its roles are deleted a
 
   expect(kept.spans.map(({ session }) => session)).toEqual(['worker'])
   expect([byRole.spans.length, byOtherRole.spans.length]).toEqual([1, 0])
+})
+
+test("a session whose record names another computer gets its roles from the home folder alone, in the list, in its own read, and in --role, and a session of this computer from its own folder too", async () => {
+  const port = freePort()
+  const agent = (role: string) => `---\ndescription: Builds\nroles: [${role}]\n---\n`
+  const home = await temporaryHome()
+  const folder = `.claude/projects/${join(home, 'work').replace(/[^A-Za-z0-9]/g, '-')}`
+  const told = (session: string) => `${JSON.stringify({ type: 'user', uuid: `u-${session}`, sessionId: session, timestamp: '2026-12-20T10:00:00.000Z', cwd: join(home, 'work'), message: { role: 'user', content: 'Go' } })}\n`
+  await writeFiles(home, {
+    '.agents/roles/atHome.md': '---\ndescription: From the home folder\n---\n',
+    '.agents/agents/builder/AGENT.md': agent('atHome'),
+    'work/.agents/roles/inFolder.md': '---\ndescription: From the folder\n---\n',
+    'work/.agents/agents/builder/AGENT.md': agent('inFolder'),
+    [`${folder}/there.jsonl`]: told('there'),
+    [`${folder}/here.jsonl`]: told('here'),
+    '.local/share/cmod/.keep': '',
+  })
+  const store = openStore(join(home, '.local/share/cmod/cmod.sqlite'))
+  const records = store.create({ name: sessionsDatabase, isReplicated: true })
+  records.put({ id: 'there', body: { device: { id: '22222222-2222-2222-2222-222222222222', name: 'devbox' }, agentType: 'builder' }, base: null })
+  records.put({ id: 'here', body: { agentType: 'builder' }, base: null })
+  store.close()
+  await startCmodWith(home, { CMOD_TELEMETRY_PORT: port }, 'serve').firstLine()
+  await cmodWith(home, {}, 'sessions', 'index')
+  const now = new Date().toISOString()
+  for (const session of ['there', 'here']) await exported(port, '/v1/traces', traces(session, [{ id: session, name: 'claude_code.interaction', start: now, end: now }]))
+
+  const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly { readonly id: string; readonly roles: readonly { readonly name: string }[] }[]
+  const own = JSON.parse((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'there' }, 'sessions', 'current', '--json')).stdout) as (typeof listed)[number]
+  const byHomeRole = await queried(home, '--role', 'atHome')
+  const byFolderRole = await queried(home, '--role', 'inFolder')
+
+  expect(Object.fromEntries(listed.map(({ id, roles }) => [id, roles.map((role) => role.name)]))).toEqual({ there: ['atHome'], here: ['inFolder'] })
+  expect(own.roles.map((role) => role.name)).toEqual(['atHome'])
+  expect([byHomeRole, byFolderRole].map((page) => page.spans.map(({ session }) => session))).toEqual([['there'], ['here']])
 })
 
 test("a session whose roles keep its telemetry for different times keeps it for the longest of them", async () => {

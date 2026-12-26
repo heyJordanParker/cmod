@@ -128,7 +128,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const mail = openMail(join(storeFolder(process.env), 'mail.sqlite'), join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks'), records, (session) => routing.changed({ session, part: 'mail' }))
   const telemetry = openTelemetry(join(storeFolder(process.env), 'telemetry.sqlite'))
 
-  const { catalogFor, withRoles, withAgent: withKnownAgent } = agentCatalogs({ registered: () => mail.registered(), definedFor: (session) => mail.definedAgent(session) })
+  const { catalogFor, withRoles, withAgent: withKnownAgent } = agentCatalogs({ registered: () => mail.registered(), definedFor: (session) => mail.definedAgent(session), isElsewhere: (session) => records.ranOn(session) !== undefined && !ranHere(session) })
 
   const checkoutsOf = async (found: IndexedSession | undefined) => (found?.repository === undefined ? [] : await index.checkoutsOf(found.repository))
 
