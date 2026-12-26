@@ -25,7 +25,9 @@ const sources = (openings: Readonly<Record<string, readonly ReturnType<typeof op
   handedMails: () => [],
   startOf: (session) => starts[session] ?? {},
   placeOf: async () => ({}),
-  commits: () => [],
+  claims: () => [],
+  sessionsOf: () => [],
+  indexedUpto: async () => undefined,
   replies: async () => [],
   readEverySession: async () => undefined,
 })
@@ -69,10 +71,14 @@ test('the prompt an agent starts a session with counts to the thread it names, a
   expect(await byTask([request(lead, '01', 1), request(reviewer, '01', 2)], from)).toEqual([[checkout, 2], ['none', 1]])
 })
 
-test('a prompt that names two threads counts to several, and never to either', async () => {
+test('a prompt that names two threads counts to neither, and each row holds it as shared with the other', async () => {
   const from = sources({ [lead]: [opening(lead, '00', `Compare #${checkout} and #${search}`)] }, {})
+  const rows = await summed([request(lead, '01', 1)], {}, ['task'], from)
 
-  expect([await byTask([request(lead, '01', 1)], from), (await summed([request(lead, '01', 1)], { task: checkout }, [], from)).length]).toEqual([[['several', 1]], 0])
+  expect(rows.map(({ group, costUsd, requests, shared }) => [group.task, costUsd, requests, shared?.costUsd, shared?.with])).toEqual([
+    [checkout, 0, 0, 1, [search]],
+    [search, 0, 0, 1, [checkout]],
+  ])
 })
 
 test('a sum that holds a request priced from its tokens is inferred, and one of only sent prices is not', async () => {

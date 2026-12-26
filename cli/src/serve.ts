@@ -27,7 +27,6 @@ import { defaultReleasePolicy, mayRelease, releasePolicyOf } from '@cmodjs/core/
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import type { BoardClaim } from '@cmodjs/core/src/mod.js'
 import { boardModsOf, boardPeerOf } from './board/peers.js'
-import { commitsIn } from './commits.js'
 import { dropClaim, keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { noHarness, type InstalledPlugin } from './harness-client.js'
@@ -59,7 +58,8 @@ import { openWorkspace, workspaceDatabase, type Answered } from './workspace/wor
 import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import type { CostSources } from './costs.js'
-import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, type CostPage, type TelemetryPage } from './telemetry.js'
+import type { Attributes, Request as ModelRequest } from '@cmodjs/core/src/telemetry.js'
+import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, workTelemetry, type CostPage, type TelemetryPage } from './telemetry.js'
 import { agentCatalogs, profileFolder, projectRootOf, type WithAgent } from './agents.js'
 import { openStore, serveDatabase } from './database.js'
 import { serveLogAdd } from './log.js'
@@ -847,6 +847,25 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     onChange: (folder) => routing.interfaces.emit(modsInterface, 'Change', { folder }),
     report: (error) => report('did not list the mods again', error, 'warning'),
   })
+  const costs: CostSources = {
+    openings: (session, since) => index.readOpenings({ session: SessionId.parse(session), since }),
+    tasksOfMail: (id) => mail.contextOfMail(id)?.tasks,
+    handedMails: (session) => mail.handedMails(session),
+    startOf: (session) => mail.startOf(session),
+    placeOf: async (session) => {
+      const id = SessionId.parse(session)
+      const agent = mail.computer.knownAgentOf(id)
+      const found = await index.getSession({ session: id, held: [], harnessRunning: runningSessions(), by: 'telemetry' })
+      return { ...(agent === undefined ? {} : { agent }), ...(found === undefined ? {} : { project: basename(found.repository ?? found.project) }) }
+    },
+    claims: (since) => board.claims(since),
+    sessionsOf: (actor) => mail.computer.agentSessions(actor.slice(actor.indexOf('+') + 1)),
+    indexedUpto: async (session) => (await index.getSession({ session: SessionId.parse(session), held: [], harnessRunning: runningSessions(), by: 'telemetry' }))?.lastAt,
+    replies: async (within) => index.readReplies({ ...within, device: device.device?.id ?? noDevice }),
+    readEverySession: async () => {
+      await index.indexSessions()
+    },
+  }
   const routing = routeSessions({
     note: (text) => process.stderr.write(workLine(new Date(), text)),
     cursors: {
@@ -911,24 +930,8 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
           provider.device === undefined || provider.device.id === here || provider.mod !== cmodPluginName ? [] : [{ device: provider.device, query: (filter) => routing.providers.call({ interface: telemetryInterface, method: 'query', args: [filter], ...provider }) as Promise<TelemetryPage>, sum: (filter, by) => routing.providers.call({ interface: telemetryInterface, method: 'sum', args: [filter, { by }], ...provider }) as Promise<CostPage> }],
         )
       },
-      translated: () => translated(),
-      costs: {
-        openings: (session, since) => index.readOpenings({ session: SessionId.parse(session), since }),
-        tasksOfMail: (id) => mail.contextOfMail(id)?.tasks,
-        handedMails: (session) => mail.handedMails(session),
-        startOf: (session) => mail.startOf(session),
-        placeOf: async (session) => {
-          const id = SessionId.parse(session)
-          const agent = mail.computer.knownAgentOf(id)
-          const found = await index.getSession({ session: id, held: [], harnessRunning: runningSessions(), by: 'telemetry' })
-          return { ...(agent === undefined ? {} : { agent }), ...(found === undefined ? {} : { project: basename(found.repository ?? found.project) }) }
-        },
-        commits: (since) => commitsIn(telemetry, since).map((commit) => ({ ...commit, turn: telemetry.turnBefore(commit.session, commit.at) })),
-        replies: async (within) => index.readReplies({ ...within, device: device.device?.id ?? noDevice }),
-        readEverySession: async () => {
-          await index.indexSessions()
-        },
-      },
+      worked: () => work.worked(),
+      costs,
     }),
     programs: {
       store: storeFolder(process.env),
@@ -1250,18 +1253,19 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       await Promise.race([heardNext, new Promise<void>((resolve) => setTimeout(resolve, left).unref())])
     }
   }
+  const translateRecord = async (record: Attributes): Promise<ModelRequest | null> => {
+    for (const harness of await localHarnesses()) {
+      const request = await harness.translate(record)
+      if (request !== null) return request
+    }
+    return null
+  }
   const translated = sharedPass(async () => {
-    const harnesses = await localHarnesses()
-    if (harnesses.length === 0) return
-    const sessions = await telemetry.translate(async (record) => {
-      for (const harness of harnesses) {
-        const request = await harness.translate(record)
-        if (request !== null) return request
-      }
-      return null
-    })
+    if ((await localHarnesses()).length === 0) return
+    const sessions = await telemetry.translate(translateRecord)
     for (const session of sessions) routing.interfaces.emit(telemetryInterface, 'Change', { session })
   })
+  const work = workTelemetry(telemetry, costs, { translated: () => translated(), translate: translateRecord, report: (error) => report('worked out what the model requests cost', error) })
   let areAdaptersStarted = false
   const readRegistered = () => registeredAdapters(storeFolder(process.env), (path, error) => report(`starts no adapter of ${path}, because it does not read`, error))
   let registered = readRegistered()
@@ -1721,9 +1725,10 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       if (keeps.length > 0) telemetry.prune(session, Date.now() - Math.max(...keeps.map(parseDuration)))
     }
   }
-  const otlp = serveOtlp(telemetry, otlpFd === undefined ? { port: telemetryPort() } : { fd: otlpFd, path: join(storeFolder(process.env), `otlp.sock.${process.pid}`) }, { recorded: (sessions) => { void translated().catch((error: unknown) => report('read the model requests in telemetry', error)); return pruneTelemetry(sessions).catch((error: unknown) => report('pruned telemetry', error)) }, report: (error) => report('listened for OpenTelemetry', error) })
+  const otlp = serveOtlp(telemetry, otlpFd === undefined ? { port: telemetryPort() } : { fd: otlpFd, path: join(storeFolder(process.env), `otlp.sock.${process.pid}`) }, { recorded: (sessions) => { work.drive(); return pruneTelemetry(sessions).catch((error: unknown) => report('pruned telemetry', error)) }, report: (error) => report('listened for OpenTelemetry', error) })
   const pruning = setInterval(() => void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error)), telemetryPruneMs)
   void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error))
+  work.drive(true)
   const forgetEnded = () => void forgetEndedSessionFiles(storeFolder(process.env), Date.now()).catch((error: unknown) => report('forgot the session files of ended sessions', error))
   const forgettingFirst = setTimeout(forgetEnded, forgetEndedFirstMs).unref()
   const forgetting = setInterval(forgetEnded, forgetEndedEveryMs)

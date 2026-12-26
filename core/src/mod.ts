@@ -136,6 +136,16 @@ export type CostFilter = { readonly since?: string; readonly until?: string; rea
 
 export type CostKey = 'task' | 'agent' | 'project' | 'commit' | 'session' | 'model' | 'kind' | 'day'
 
+export type CostTotal = {
+  readonly costUsd: number
+  readonly input: number
+  readonly output: number
+  readonly cacheRead: number
+  readonly cacheCreation: number
+  readonly requests: number
+  readonly activeMs: number
+}
+
 export type CostRow = {
   readonly group: Readonly<Partial<Record<CostKey, string>>>
   readonly costUsd: number
@@ -147,6 +157,8 @@ export type CostRow = {
   readonly requests: number
   readonly missing: number
   readonly activeMs: number
+  readonly shared?: CostTotal & { readonly with: readonly string[] }
+  readonly leftOut?: CostTotal
 }
 
 export type CostPage = { readonly rows: readonly CostRow[]; readonly unreached: readonly Pick<Device, 'id' | 'name'>[] }

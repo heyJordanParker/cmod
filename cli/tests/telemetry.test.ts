@@ -4,7 +4,12 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { commitHooks } from '../src/commits.js'
 import { capture, run } from '../src/process.js'
-import { openTelemetry } from '../src/telemetry.js'
+import { DeviceId, MessageId, SessionId } from '@cmodjs/core/src/ids.js'
+import type { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
+import type { CostRow, CostSources } from '../src/costs.js'
+import type { CostPage } from '../src/telemetry.js'
+import type { ReplyUsage } from '../src/history.js'
+import { openTelemetry, serveTelemetry, workTelemetry } from '../src/telemetry.js'
 import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 import { deviceHome, listsDevices, stopAll } from './interfaces-kit.js'
 
@@ -239,22 +244,53 @@ test('the requests an older cmod stored are kept, each with the price its harnes
   expect(kept.flat()).toEqual([{ session: 'worker', at: '2026-12-22T00:40:00.000Z', model: 'claude-opus-5-6', kind: 'turn', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000, isInferred: false }])
 })
 
-test('a request of the kind mod is kept with no trace of it, and every other kind stays', async () => {
+const modRequest = { model: 'claude-haiku-5-5', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000 } as const
+
+const eventAt = (id: string, at: string, trace = '') => ({ trace, id, parent: null, name: 'api_request', session: 'worker', start: at, end: at, attributes: { id } })
+
+const kindsRead = (kinds: Readonly<Record<string, 'mod' | 'other' | 'turn'>>) => async (attributes: Record<string, unknown>) => {
+  const kind = new Map(Object.entries(kinds)).get(String(attributes['id']))
+  return kind === undefined ? null : { ...modRequest, kind }
+}
+
+test('a request of the kind mod deletes its own span, and the events with no trace id and the other spans of its trace stay', async () => {
   const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
-  const request = { model: 'claude-haiku-5-5', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000 } as const
-  const span = (trace: string, id: string, session: string, at: string) => ({ trace, id, parent: null, name: 'api_request', session, start: at, end: at, attributes: { id } })
-  telemetry.record([span('mod made', 'summary', 'worker', '2026-12-20T10:00:05.000Z'), span('mod made', 'summary child', 'worker', '2026-12-20T10:00:06.000Z'), span('person asked', 'search', 'worker', '2026-12-20T10:01:05.000Z'), span('person asked', 'reply', 'worker', '2026-12-20T10:02:05.000Z')])
-  const kinds = { summary: 'mod', 'summary child': 'mod', search: 'other', reply: 'turn' } as const
-  await telemetry.translate(async (attributes) => ({ ...request, kind: kinds[attributes['id'] as keyof typeof kinds] }))
+  telemetry.record([eventAt('before', '2026-12-20T10:00:05.000Z'), eventAt('summary', '2026-12-20T10:00:06.000Z'), eventAt('after', '2026-12-20T10:00:07.000Z'), eventAt('model', '2026-12-20T10:01:05.000Z', 'mod made'), eventAt('tool', '2026-12-20T10:01:06.000Z', 'mod made'), eventAt('search', '2026-12-20T10:02:05.000Z', 'person asked')])
+  await telemetry.translate(kindsRead({ summary: 'mod', model: 'mod', search: 'other' }))
   const kept = (await Array.fromAsync(telemetry.requests({}))).flat().map(({ at, kind }) => [at, kind])
   const traced = telemetry.query({}).map(({ trace, id }) => [trace, id])
   telemetry.close()
 
-  expect(kept).toEqual([['2026-12-20T10:01:05.000Z', 'other'], ['2026-12-20T10:02:05.000Z', 'turn']])
-  expect(traced).toEqual([['person asked', 'search'], ['person asked', 'reply']])
+  expect(kept).toEqual([['2026-12-20T10:02:05.000Z', 'other']])
+  expect(traced).toEqual([['', 'before'], ['', 'after'], ['mod made', 'tool'], ['person asked', 'search']])
 })
 
-test("a request keeps the turn it counts to, so each sum after the first reads no session's prompts again, and a sum of one task reads only its requests", async () => {
+test('a request that arrives after the newest span was a request of the kind mod is counted', async () => {
+  const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
+  telemetry.record([eventAt('first', '2026-12-20T10:00:05.000Z'), eventAt('summary', '2026-12-20T10:00:06.000Z')])
+  await telemetry.translate(kindsRead({ first: 'turn', summary: 'mod', second: 'turn' }))
+  telemetry.record([eventAt('second', '2026-12-20T10:00:07.000Z')])
+  await telemetry.translate(kindsRead({ first: 'turn', summary: 'mod', second: 'turn' }))
+  const kept = (await Array.fromAsync(telemetry.requests({}))).flat().map(({ at }) => at)
+  telemetry.close()
+
+  expect(kept).toEqual(['2026-12-20T10:00:05.000Z', '2026-12-20T10:00:07.000Z'])
+})
+
+test('a request that arrives after prune deleted the newest span is counted', async () => {
+  const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
+  telemetry.record([{ ...eventAt('old', '2026-12-01T10:00:05.000Z'), session: 'quiet' }])
+  await telemetry.translate(kindsRead({ old: 'turn', fresh: 'turn' }))
+  const deleted = telemetry.prune('quiet', Date.parse('2026-12-10T00:00:00.000Z'))
+  telemetry.record([eventAt('fresh', '2026-12-20T10:00:07.000Z')])
+  await telemetry.translate(kindsRead({ old: 'turn', fresh: 'turn' }))
+  const kept = (await Array.fromAsync(telemetry.requests({}))).flat().map(({ at }) => at)
+  telemetry.close()
+
+  expect([deleted, kept]).toEqual([1, ['2026-12-20T10:00:07.000Z']])
+})
+
+test("a request keeps the turn it counts to, so a second pass reads no session's prompts again, and a sum of one task reads only its requests", async () => {
   const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
   const thread = 'th_aaaabbbbcccc'
   const request = { model: 'claude-opus-5-6', kind: 'turn', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000 } as const
@@ -262,16 +298,192 @@ test("a request keeps the turn it counts to, so each sum after the first reads n
   telemetry.record([span('s1', 'worker', '2026-12-20T10:00:05.000Z'), span('s2', 'worker', '2026-12-20T10:01:05.000Z'), span('s3', 'reviewer', '2026-12-20T10:02:05.000Z')])
   await telemetry.translate(async () => request)
   const read: string[] = []
-  const turns = () => async (session: string, at: string) => (read.push(session), session === 'worker' && at >= '2026-12-20T10:01' ? { session, at: '2026-12-20T10:01:00.000Z', tasks: [thread] } : undefined)
-  await telemetry.label({}, turns)
-  await telemetry.label({}, turns)
+  const turnsOf = () => async (session: string, at: string) => (read.push(session), session === 'worker' && at >= '2026-12-20T10:01' ? { session, at: '2026-12-20T10:01:00.000Z', tasks: [thread] } : undefined)
+  const pass = { turnsOf, indexedUpto: async () => undefined, replies: async () => [] }
+  await telemetry.work(pass, false)
+  await telemetry.work(pass, false)
   const ofTask = (await Array.fromAsync(telemetry.requests({ task: thread }))).flat()
-  const turn = telemetry.turnBefore('worker', '2026-12-20T10:03:00.000Z')
   telemetry.close()
 
   expect(read).toEqual(['worker', 'worker', 'reviewer'])
   expect(ofTask.map(({ session, at, turn }) => [session, at, turn?.tasks])).toEqual([['worker', '2026-12-20T10:01:05.000Z', [thread]]])
-  expect(turn).toEqual({ session: 'worker', at: '2026-12-20T10:01:00.000Z', tasks: [thread] })
+})
+
+const worker = '11111111-2222-4333-8444-555555555555'
+const helper = '66666666-2222-4333-8444-555555555555'
+const [checkout, search] = ['th_aaaabbbbcccc', 'th_ddddeeeeffff']
+const minute = (at: string) => `2026-12-20T10:${at}:00.000Z`
+
+const opening = (session: string, at: string, text: string) => {
+  const id = MessageId.parse(`${session}-${at}`)
+  const prompt: Prompt = { id, at: minute(at), type: 'prompt', text, from: { type: 'mod', name: 'cmod' }, images: [], session: SessionId.parse(session), context: 1, turn: id }
+  return { at: minute(at), prompts: [{ prompt, isFirst: false }] }
+}
+
+type Rig = {
+  readonly prompts?: Readonly<Record<string, readonly (readonly [string, string])[]>>
+  readonly requests: readonly (readonly [string, string])[]
+  readonly commits?: readonly (readonly [string, string, string])[]
+  readonly rewrites?: readonly (readonly [string, string, string])[]
+  readonly claims?: readonly { readonly task: string; readonly actor: string; readonly from: string; readonly until: string; readonly to?: string }[]
+  readonly replies?: readonly ReplyUsage[]
+}
+
+const rigged = async ({ prompts = {}, requests, commits = [], rewrites = [], claims = [], replies = [] }: Rig) => {
+  const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
+  const span = (name: string, session: string, at: string, attributes: Record<string, string> = {}) => ({ trace: `${name} ${session} ${at} ${JSON.stringify(attributes)}`, id: `${name} ${session} ${at} ${JSON.stringify(attributes)}`, parent: null, name, session, start: minute(at), end: minute(at), attributes })
+  telemetry.record([
+    ...requests.map(([session, at]) => span('api_request', session, at)),
+    ...commits.map(([session, at, sha]) => span('commit', session, at, { 'vcs.ref.head.revision': sha })),
+    ...rewrites.map(([at, from, to]) => span('commit.rewrite', worker, at, { 'vcs.ref.head.revision': to, 'cmod.commit.rewritten': from })),
+  ])
+  await telemetry.translate(async (attributes) => (attributes['vcs.ref.head.revision'] === undefined ? { model: 'claude-opus-5-6', kind: 'turn', input: 1, output: 1, cacheRead: 0, cacheCreation: 0, costUsd: 1, durationMs: 1000 } : null))
+  const reads = { openings: 0, replies: 0 }
+  const costs: CostSources = {
+    openings: async (session) => (reads.openings++, (prompts[session] ?? []).map(([at, text]) => opening(session, at, text))),
+    tasksOfMail: () => undefined,
+    handedMails: () => [],
+    startOf: () => ({}),
+    placeOf: async () => ({}),
+    claims: () => claims,
+    sessionsOf: () => [worker],
+    indexedUpto: async () => undefined,
+    replies: async ({ since, until }) => (reads.replies++, replies.filter((reply) => reply.at >= since && reply.at < until)),
+    readEverySession: async () => undefined,
+  }
+  const work = workTelemetry(telemetry, costs, { translated: async () => undefined, report: () => undefined })
+  const served = serveTelemetry(telemetry, { here: async () => ({ id: DeviceId.parse('11111111-1111-1111-1111-111111111111'), name: 'Mac' }), rolesOf: async () => [], others: async () => [], worked: work.worked, costs })
+  const sum = async (filter: object, ...by: string[]) => (await (served['sum'] as (filter: object, options: object) => Promise<CostPage>)(filter, { by })).rows
+  return { sum, reads, telemetry, settled: work.settled }
+}
+
+const own = (rows: readonly CostRow[]) => rows.map(({ group, costUsd, requests }) => [Object.values(group)[0], costUsd, requests])
+
+test('a turn that names one task counts whole to it, and its row has no shared part', async () => {
+  const { sum } = await rigged({ prompts: { [worker]: [['00', `Build #${checkout}`]] }, requests: [[worker, '01'], [worker, '02']] })
+
+  expect((await sum({}, 'task')).map(({ group, costUsd, shared }) => [group, costUsd, shared])).toEqual([[{ task: checkout }, 2, undefined]])
+})
+
+test('a turn that names two tasks counts to neither, and each row holds it as shared with the other', async () => {
+  const { sum } = await rigged({ prompts: { [worker]: [['00', `Compare #${checkout} and #${search}`]] }, requests: [[worker, '01']] })
+  const rows = await sum({}, 'task')
+
+  expect(rows.map(({ group, costUsd, requests, shared }) => [group.task, costUsd, requests, shared?.costUsd, shared?.requests, shared?.with])).toEqual([
+    [checkout, 0, 0, 1, 1, [search]],
+    [search, 0, 0, 1, 1, [checkout]],
+  ])
+})
+
+test('a task claimed for three turns, one naming it, holds the one, and what its agent did in the other two while it held the claim stays apart as left out', async () => {
+  const { sum } = await rigged({
+    prompts: { [worker]: [['00', 'Hello'], ['02', `Build #${checkout}`], ['05', 'Something else'], ['08', 'And another'], ['30', 'After the claim']] },
+    requests: [[worker, '01'], [worker, '03'], [worker, '06'], [worker, '09'], [worker, '31']],
+    claims: [{ task: checkout, actor: 'person+ag_worker', from: minute('02'), until: minute('59'), to: minute('20') }],
+  })
+  const rows = await sum({}, 'task')
+
+  expect(rows.filter(({ group }) => group.task === checkout).map(({ costUsd, requests, leftOut }) => [costUsd, requests, leftOut?.costUsd, leftOut?.requests])).toEqual([[1, 1, 2, 2]])
+})
+
+test('a task no prompt names, claimed for one turn, has a row of zeros that holds the turn as left out', async () => {
+  const { sum } = await rigged({
+    prompts: { [worker]: [['02', 'Work on it']] },
+    requests: [[worker, '03']],
+    claims: [{ task: checkout, actor: 'person+ag_worker', from: minute('01'), until: minute('59'), to: minute('10') }],
+  })
+  const rows = await sum({}, 'task')
+
+  expect(rows.map(({ group, costUsd, requests, leftOut }) => [group.task, costUsd, requests, leftOut?.costUsd])).toEqual([['none', 1, 1, undefined], [checkout, 0, 0, 1]])
+})
+
+test('a commit over two turns is one row holding both, and two commits of one turn are two rows that share it', async () => {
+  const over = await rigged({
+    prompts: { [worker]: [['00', `Build #${checkout}`], ['05', `Build #${checkout}`]] },
+    requests: [[worker, '01'], [worker, '06']],
+    commits: [[worker, '07', 'a11ce']],
+  })
+  const twice = await rigged({
+    prompts: { [worker]: [['00', `Build #${checkout}`]] },
+    requests: [[worker, '01']],
+    commits: [[worker, '02', 'a11ce'], [worker, '03', 'b0b']],
+  })
+  const rows = await twice.sum({}, 'commit')
+
+  expect(own(await over.sum({}, 'commit'))).toEqual([['a11ce', 2, 2]])
+  expect(rows.map(({ group, costUsd, shared }) => [group.commit, costUsd, shared?.costUsd, shared?.with]).toSorted()).toEqual([['a11ce', 0, 1, ['b0b']], ['b0b', 0, 1, ['a11ce']]])
+})
+
+test('a commit rebased twice is read by its newest hash with the turns before its first rebase, also from a time after them', async () => {
+  const { sum } = await rigged({
+    prompts: { [worker]: [['00', `Build #${checkout}`], ['10', `Build #${search}`]] },
+    requests: [[worker, '01'], [worker, '11']],
+    commits: [[worker, '02', 'a11ce'], [worker, '12', 'd00d']],
+    rewrites: [['20', 'a11ce', 'b0b'], ['21', 'b0b', 'c0de']],
+  })
+
+  expect(own(await sum({ commit: 'c0de' }, 'commit'))).toEqual([['c0de', 1, 1]])
+  expect(own(await sum({ commit: 'c0de', since: minute('05') }, 'commit'))).toEqual([['c0de', 1, 1]])
+  expect(own(await sum({ commit: 'a11ce' }, 'commit'))).toEqual([])
+})
+
+test('two commits joined into one hash are one row holding the turns of both', async () => {
+  const { sum } = await rigged({
+    prompts: { [worker]: [['00', `Build #${checkout}`], ['10', `Build #${search}`]] },
+    requests: [[worker, '01'], [worker, '11']],
+    commits: [[worker, '02', 'a11ce'], [worker, '12', 'b0b']],
+    rewrites: [['20', 'a11ce', 'c0de'], ['20', 'b0b', 'c0de']],
+  })
+
+  expect(own(await sum({}, 'commit'))).toEqual([['c0de', 2, 2]])
+})
+
+test('a request a web search makes stays in the task of its turn', async () => {
+  const { sum } = await rigged({ prompts: { [worker]: [['00', `Build #${checkout}`]] }, requests: [[worker, '01'], [helper, '02']] })
+
+  expect(own(await sum({}, 'task'))).toEqual([[checkout, 1, 1], ['none', 1, 1]])
+})
+
+test('a reply with no request has its row once it is ten minutes old, once, and a late request takes its place', async () => {
+  const reply = (id: string, at: string): ReplyUsage => ({ id, session: worker, at, model: 'claude-opus-5-6', input: 5, output: 6, cacheRead: 0, cacheCreation: 0, cacheCreationHour: 0, isFast: 0, task: '' })
+  const old = new Date(Date.now() - 3_600_000).toISOString()
+  const fresh = new Date(Date.now() - 60_000).toISOString()
+  const { sum, telemetry, settled } = await rigged({ requests: [[helper, '00']], replies: [reply('old', old), reply('fresh', fresh)] })
+  await settled()
+  const first = (await sum({}, 'kind')).map(({ requests, missing }) => [requests, missing])
+  const second = (await sum({}, 'kind')).map(({ requests, missing }) => [requests, missing])
+  telemetry.record([{ trace: 'late', id: 'late', parent: null, name: 'api_request', session: worker, start: old, end: old, attributes: {} }])
+  await telemetry.translate(async () => ({ model: 'claude-opus-5-6', kind: 'turn', input: 5, output: 6, cacheRead: 0, cacheCreation: 0, costUsd: 1, durationMs: 1000 }))
+  const late = (await sum({}, 'kind')).map(({ requests, missing, costUsd }) => [requests, missing, costUsd])
+
+  expect([first, second, late]).toEqual([[[1, 1]], [[1, 1]], [[2, 0, 2]]])
+})
+
+test('a sum of one task reads no reply and no prompt once the turns are kept', async () => {
+  const { sum, reads, settled } = await rigged({ prompts: { [worker]: [['00', `Build #${checkout}`]] }, requests: [[worker, '01']] })
+  await settled()
+  const before = { ...reads }
+  const rows = await sum({ task: checkout }, 'task')
+
+  expect([own(rows), reads]).toEqual([[[checkout, 1, 1]], before])
+})
+
+test('a request an older adapter called other is asked again once, and one the adapter now calls mod is deleted with no other span', async () => {
+  const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
+  const request = { model: 'claude-haiku-5-5', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, costUsd: 5, durationMs: 1000 } as const
+  const span = (trace: string, id: string, at: string) => ({ trace, id, parent: null, name: 'api_request', session: 'worker', start: at, end: at, attributes: { id } })
+  telemetry.record([span('', 'summary', '2026-12-20T10:00:05.000Z'), span('', 'event', '2026-12-20T10:00:06.000Z'), span('person asked', 'search', '2026-12-20T10:01:05.000Z')])
+  await telemetry.translate(async (attributes) => (attributes['id'] === 'event' ? null : { ...request, kind: 'other' }))
+  const asked: string[] = []
+  const translate = async (attributes: Record<string, unknown>) => (asked.push(String(attributes['id'])), { ...request, kind: attributes['id'] === 'summary' ? ('mod' as const) : ('other' as const) })
+  const pass = { translate, turnsOf: () => async () => undefined, indexedUpto: async () => undefined, replies: async () => [] }
+  await telemetry.work(pass, true)
+  await telemetry.work(pass, true)
+  const kept = (await Array.fromAsync(telemetry.requests({}))).flat().map(({ at, kind }) => [at, kind])
+  const traced = telemetry.query({}).map(({ trace, id }) => [trace, id])
+  telemetry.close()
+
+  expect([asked, kept, traced]).toEqual([['summary', 'search'], [['2026-12-20T10:01:05.000Z', 'other']], [['', 'event'], ['person asked', 'search']]])
 })
 
 test('cmod telemetry sum counts each request to the thread its turn works on, a background report to the turn that started the work, a commit to the turns before it on its task, and one of a session that keeps no transcript to none', async () => {

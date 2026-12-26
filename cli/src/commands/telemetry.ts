@@ -29,13 +29,17 @@ line for each group of --by, most dollars first. --by takes
 ${costKeys.join(', ')},
 once for each key to group by. A request counts to the Board task of the prompt
 that started its turn: the --task it was sent with, else the one thread the
-prompt names. A prompt that names several counts to several, and one that names
-none, or that a person typed, counts to none. The prompt an agent starts a
-session with counts to the thread it names. A commit's cost holds every turn on
-its task since the session's commit before it. A cost with a ~ before it holds
-replies from before this device received telemetry, priced from their tokens
-with a public price table. The first sum on a device reads them from every
-session, which takes minutes on a long history.
+prompt names. A prompt that names several counts to none of them, and each row
+shows it on a line of its own, "+ tokens shared with" the other tasks. A prompt
+that names none, or that a person typed, counts to none. The prompt an agent
+starts a session with counts to the thread it names. A task's row also shows
+"+ tokens left out, while its agent held it", the work its agent did in turns
+that name no task, while it held the task. A commit's cost holds every turn on
+its task since the session's commit before it. Two commits of one turn share it.
+A cost with a ~ before it holds replies from before this device received
+telemetry, priced from their tokens with a public price table. A day of old
+records is worked out once, while cmod serve runs, and the sum over it reads
+the old way until then.
 
 query prints each span and event, oldest first, with its device, session, name
 and duration. --session, --role, --name and --attribute narrow it, --since
@@ -143,5 +147,14 @@ function table(by: readonly CostKey[], rows: readonly CostRow[]): string[] {
     ...rows.map((row) => [...by.map((key) => shown(key, row.group[key] ?? 'none')), `${row.isInferred ? '~' : ''}$${row.costUsd.toFixed(2)}`, tokens(row.input), tokens(row.output), tokens(row.cacheRead), tokens(row.cacheCreation), String(row.requests), String(row.missing), duration(row.activeMs)]),
   ]
   const widths = lines[0]?.map((_, column) => Math.max(...lines.map((line) => line[column]?.length ?? 0))) ?? []
-  return lines.map((line) => line.map((cell, column) => (column < by.length ? cell.padEnd(widths[column] ?? 0) : cell.padStart(widths[column] ?? 0))).join('  ').trimEnd())
+  const aligned = lines.map((line) => line.map((cell, column) => (column < by.length ? cell.padEnd(widths[column] ?? 0) : cell.padStart(widths[column] ?? 0))).join('  ').trimEnd())
+  const all = ({ input, output, cacheRead, cacheCreation }: Pick<CostRow, 'input' | 'output' | 'cacheRead' | 'cacheCreation'>) => tokens(input + output + cacheRead + cacheCreation)
+  return [
+    ...aligned.slice(0, 1),
+    ...rows.flatMap((row, at) => [
+      aligned[at + 1] ?? '',
+      ...(row.shared === undefined ? [] : [`  + ${all(row.shared)} tokens shared with ${row.shared.with.map((name) => shown('task', name)).join(', ')}`]),
+      ...(row.leftOut === undefined ? [] : [`  + ${all(row.leftOut)} tokens left out, while its agent held it`]),
+    ]),
+  ]
 }
