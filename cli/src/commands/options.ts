@@ -24,8 +24,8 @@ set in /config, and projects, the values each project's committed
 git rev-parse --show-toplevel prints it. A project outside git keeps its own
 folder as its key. With no --project, it reads every project cmod's
 conversation index holds a session of, except one inside ~/Desktop,
-~/Documents, ~/Downloads, ~/Library/Mobile Documents, or /Volumes, which macOS
-asks before cmod reads, and lists only the projects whose options.json exists.
+~/Documents, ~/Downloads, ~/Library/Mobile Documents, /Volumes, or /home,
+which macOS asks before cmod reads, and lists only the projects whose options.json exists.
 Each skipped folder prints on stderr and lands in unread. --project reads the
 folders it names, protected or not. A mod's session uses a project's value over
 yours, and a value your organization locks over both. --json prints

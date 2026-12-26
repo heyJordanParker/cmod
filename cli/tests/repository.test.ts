@@ -457,6 +457,16 @@ test('repository(folder) answers isGuarded and no repository for a folder macOS 
   expect(answer).toEqual(isMac ? { isGuarded: true } : null)
 })
 
+test.skipIf(!isMac)('repository(folder) answers isGuarded for a folder under /home, which macOS holds a background program at', async () => {
+  const home = await temporaryHome()
+  await cmod(home, 'sessions', 'list')
+  const client = await plugin(home, 'probe', home)
+
+  const answer = await client.request('cmod/Sessions.repository', ['/home/nobody/gone'])
+
+  expect(answer).toEqual({ isGuarded: true })
+})
+
 test('update with an empty repository URL clears a key the folder does not name, and refuses one the folder names', async () => {
   const home = await temporaryHome()
   const outside = join(home, 'outside')
