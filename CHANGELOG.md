@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [37.1.5] - 2026-12-26
+
+### Fixed
+
+- A conversation you moved or forked opens with its replies styled and its usage line, and no longer needs a reload of its plugins. Every mod read each session cmod ever kept to find where the conversation came from, and one search now does it for all of them.
+- A mod starts within about 4 seconds when `cmod serve` is away or slow, and hears its session's parent, agent, and roles once it answers.
+
 ## [37.1.4] - 2026-12-26
 
 ### Fixed

@@ -610,7 +610,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "37.1.4";
+var coreVersion = "37.1.5";
 var oldestCmodVersion = "36.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -13841,15 +13841,15 @@ ${target}`;
       onColor = listener;
     },
     metadata: () => described,
-    describedMetadata: async () => {
-      await describedAtStart;
-      if (described?.session === session)
-        return described;
-      return new Promise((resolve) => {
-        describedWaiters.add(resolve);
-        claude.clock.after(describeWaitMs, () => (describedWaiters.delete(resolve), resolve(described?.session === session ? described : undefined)));
-      });
-    },
+    describedMetadata: () => new Promise((resolve) => {
+      const answer = (told) => {
+        limit.cancel();
+        describedWaiters.delete(answer);
+        resolve(told);
+      };
+      const limit = claude.clock.after(describeWaitMs, () => answer(described?.session === session ? described : conversation.state.metadata === undefined ? undefined : { session, ...conversation.state.metadata }));
+      describedAtStart.then(() => described?.session === session ? answer(described) : void describedWaiters.add(answer));
+    }),
     onMetadata(listener) {
       onMetadata = listener;
     },
@@ -14652,7 +14652,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-b0PAaV/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-JhIRGG/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: null, reporting: null, preferences: [] };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -15054,7 +15054,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-b0PAaV/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-JhIRGG/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -15244,7 +15244,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-b0PAaV/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-JhIRGG/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15595,7 +15595,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-b0PAaV/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-JhIRGG/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ruleFolders: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -16304,6 +16304,23 @@ ${text}`]),
         return;
       mod.state.session.tip = tip;
     });
+    const searchParents = async (current, tip) => {
+      const { stdout } = await claude.process.run(["grep", "-rlF", tip, `${mod.dataFolder}/sessions`]).catch((error) => {
+        mod.log(`no kept session's file is searched for this conversation's parent, because ${messageOf(error)}`);
+        return { stdout: "" };
+      });
+      const found = await Promise.all(stdout.split(`
+`).map(async (path) => {
+        const file = path.slice(path.lastIndexOf("/") + 1);
+        const session = file.slice(0, -".json".length);
+        if (!file.endsWith(".json") || session === current)
+          return;
+        const stat = await claude.fs.stat(path).catch(ifMissing(undefined));
+        return stat === undefined ? undefined : { session, mtimeMs: stat.mtimeMs };
+      }));
+      return found.filter((one) => one !== undefined).toSorted((one, other) => other.mtimeMs - one.mtimeMs)[0]?.session;
+    };
+    let parentSearch;
     const logFailure = failureLog(mod);
     return {
       async forkParent() {
@@ -16314,13 +16331,13 @@ ${text}`]),
         if (tip === null)
           return null;
         const current = await claude.session.id();
-        const sessionsFolder = `${mod.dataFolder}/sessions`;
-        const files = (await claude.fs.list(sessionsFolder).catch(ifMissing([]))).filter((file) => file.name.endsWith(".json")).toSorted((one, other) => other.mtimeMs - one.mtimeMs);
-        for (const file of files) {
-          const session = file.name.slice(0, -".json".length);
-          if (session !== current && await sessionValues.get(session, "tip") === tip)
-            return session;
-        }
+        const of = `${current}:${tip}`;
+        if (parentSearch?.of !== of)
+          parentSearch = { of, found: searchParents(current, tip) };
+        const parent = await parentSearch.found;
+        if (parent !== undefined)
+          return parent;
+        parentSearch = undefined;
         const owners = tipKeyOf(mod.name, tip, "");
         return (await claude.store.keys()).flatMap((key) => key.startsWith(owners) ? [key.slice(owners.length)] : []).find((session) => session !== current) ?? null;
       },
@@ -16363,7 +16380,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-b0PAaV/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-JhIRGG/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
