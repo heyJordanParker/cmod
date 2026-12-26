@@ -2,9 +2,11 @@ import { existsSync } from 'node:fs'
 import { readdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isObject } from '@cmodjs/core/src/records.js'
+import { parsedJson } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing } from './files.js'
 
 const unchangedMs = 86_400_000
+const unfinishedWrite = /\.json\.[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}\.tmp$/
 
 export async function forgetEndedSessionFiles(store: string, now: number): Promise<number> {
   let forgotten = 0
@@ -14,11 +16,11 @@ export async function forgetEndedSessionFiles(store: string, now: number): Promi
       const path = join(folder, name)
       const info = await stat(path).catch(ifMissing(undefined))
       if (info === undefined || now - info.mtimeMs < unchangedMs) continue
-      const isTemporary = name.endsWith('.tmp')
-      if (!isTemporary && !name.endsWith('.json')) continue
-      if (!isTemporary) {
-        const record = JSON.parse(await readFile(path, 'utf8').catch(ifMissing('{}')).then((text) => text || '{}')) as unknown
-        const transcript = isObject(record) ? record['transcript'] : undefined
+      if (!unfinishedWrite.test(name)) {
+        if (!name.endsWith('.json')) continue
+        const record = parsedJson(await readFile(path, 'utf8').catch(ifMissing('')))
+        if (!isSessionRecord(record)) continue
+        const { transcript } = record
         if (typeof transcript === 'string' && existsSync(transcript)) continue
       }
       await rm(path, { force: true })
@@ -26,4 +28,8 @@ export async function forgetEndedSessionFiles(store: string, now: number): Promi
     }
   }
   return forgotten
+}
+
+function isSessionRecord(record: unknown): record is Record<string, unknown> {
+  return isObject(record) && isObject(record['values']) && Object.keys(record).every((key) => key === 'values' || key === 'transcript')
 }
