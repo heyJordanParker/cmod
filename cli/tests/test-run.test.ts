@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
-import { mkdir, open, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { capture } from '../src/process.js'
 import { cmod, cmodWith, deleteTemporaryHomes, killProgramsIn, runningIn, startCmod, temporaryHome } from './cmod.js'
@@ -8,7 +9,7 @@ import { cmod, cmodWith, deleteTemporaryHomes, killProgramsIn, runningIn, startC
 afterAll(deleteTemporaryHomes)
 
 async function startedRun(...step: string[]) {
-  const run = Bun.spawn([process.execPath, join(import.meta.dir, 'killed-run.ts'), ...step], { stdout: 'pipe', stderr: 'inherit' })
+  const run = Bun.spawn([process.execPath, join(import.meta.dir, 'run-folder.ts'), process.execPath, join(import.meta.dir, 'killed-run.ts'), ...step], { stdout: 'pipe', stderr: 'inherit' })
   const output = run.stdout.getReader()
   const home = new TextDecoder().decode((await output.read()).value).trim()
   return { run, home, cleanedUp: () => output.read() }
@@ -98,3 +99,75 @@ test('a command that a cmod serve runs, when that serve does not answer, starts 
   expect(asked.exitCode).toBe(1)
   expect(readdirSync(join(store, 'serve.lock'))).toEqual([serving as string])
 }, 40_000)
+
+const cli = join(import.meta.dir, '..')
+
+// A test file of a suite that deletes nothing: it leaves a folder and a program behind, and says which temporary folder it had.
+const leaving = (at: string, then = '') => `import { test } from 'bun:test'
+import { appendFile, mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+test('leaves', async () => {
+  await mkdtemp(tmpdir() + '/observe-')
+  Bun.spawn(['sleep', '60'], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).unref()
+  await appendFile(${JSON.stringify(at)}, tmpdir() + '\\n')
+  ${then}
+}, 60_000)`
+
+async function suite(files: (seen: string) => Record<string, string>) {
+  const folder = await mkdtemp(join(tmpdir(), 'cmod-suite-'))
+  const [own, seen] = [join(folder, 'tmp'), join(folder, 'seen')]
+  await mkdir(own)
+  await writeFile(join(folder, 'bunfig.toml'), `[test]\npreload = [${JSON.stringify(join(import.meta.dir, 'test-home.ts'))}]\n`)
+  for (const [name, text] of Object.entries(files(seen))) await writeFile(join(folder, name), text)
+  return { folder, own, seen }
+}
+
+function start(argv: string[], cwd: string, own: string) {
+  const run = Bun.spawn(argv, { cwd, env: { ...process.env, TMPDIR: own }, stdout: 'pipe', stderr: 'pipe' })
+  // Its output ends when everything that holds it has ended, the shell that deletes the run's folder included.
+  const output = Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()])
+  return { run, output }
+}
+
+async function leftBy(seen: string, own: string) {
+  const runs = [...new Set((await readFile(seen, 'utf8')).trim().split('\n'))]
+  return { runs: runs.length, folders: runs.filter((run) => existsSync(run)), processes: await runningIn(runs), inOwn: readdirSync(own) }
+}
+
+const nothing = { runs: 1, folders: [], processes: [], inOwn: [] }
+const whole = (folder: string) => [process.execPath, join(import.meta.dir, 'run-folder.ts'), process.execPath, 'test', '--parallel=2', `${folder}/a.test.ts`, `${folder}/b.test.ts`, `${folder}/c.test.ts`]
+
+test('a suite whose workers run at once leaves no folder and no program of its own', async () => {
+  const { folder, own, seen } = await suite((at) => ({ 'a.test.ts': leaving(at), 'b.test.ts': leaving(at), 'c.test.ts': leaving(at) }))
+
+  const { run, output } = start(whole(folder), folder, own)
+  const [, errors] = await output
+
+  expect([await run.exited, errors]).toEqual([0, expect.stringContaining('3 pass')])
+  expect(await leftBy(seen, own)).toEqual(nothing)
+  await rm(folder, { recursive: true })
+}, 60_000)
+
+test.each(['SIGTERM', 'SIGKILL'] as const)('a suite stopped halfway with %s leaves no folder and no program of its own', async (signal) => {
+  const { folder, own, seen } = await suite((at) => ({ 'a.test.ts': leaving(at), 'b.test.ts': leaving(at), 'c.test.ts': leaving(at, `await appendFile(${JSON.stringify(`${at}-halfway`)}, 'here'); await Bun.sleep(60_000)`) }))
+  await capture(['mkfifo', `${seen}-halfway`])
+
+  const { run, output } = start(whole(folder), folder, own)
+  await readFile(`${seen}-halfway`)
+  run.kill(signal)
+  await output
+
+  expect(await leftBy(seen, own)).toEqual(nothing)
+  await rm(folder, { recursive: true })
+}, 60_000)
+
+test.each(['.', '../core', '..'])('one test file run alone from %s leaves no folder and no program of its own', async (from) => {
+  const { folder, own, seen } = await suite((at) => ({ 'a.test.ts': leaving(at) }))
+
+  const { run, output } = start([process.execPath, 'test', `${folder}/a.test.ts`], join(cli, from), own)
+  const [, errors] = await output
+
+  expect([await run.exited, errors]).toEqual([0, expect.stringContaining('1 pass')])
+  expect(await leftBy(seen, own)).toEqual(nothing)
+  await rm(folder, { recursive: true })
+}, 60_000)

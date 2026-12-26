@@ -2,7 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { version as coreVersion } from '@cmodjs/core/package.json'
-import { cmod, deleteTemporaryHomes, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
+import { cmod, deleteTemporaryHomes, keptEarlier, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -66,9 +66,12 @@ test('publish --dry-run builds an archive without cli/ and a SHA256SUMS that lis
   const home = await temporaryHome()
   const root = await committedMod(home, `mkdir -p dist && for platform in ${platforms.join(' ')}; do echo "hello $platform" > dist/hello-$platform; done`)
 
+  const kept = await keptEarlier(home, 'cmod-publish-')
+
   const result = await cmod(home, 'publish', root, '--dry-run')
 
   expect(result.exitCode).toBe(0)
+  expect(await kept()).toEqual(['cmod-publish-new'])
   const assets = result.stdout.split('\n').filter((line) => line.startsWith('  /')).map((line) => line.trim())
   expect(assets.map((asset) => basename(asset))).toEqual(['cmod-0.2.0.zip', ...platforms.map((platform) => `hello-${platform}`), 'SHA256SUMS'])
   const archive = assets[0] as string

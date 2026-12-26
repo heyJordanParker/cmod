@@ -87,6 +87,9 @@ jobs:
           bun run --cwd core build
           bun run --cwd cli test
 
+      - name: Fail when the run left a file in the temporary folder
+        run: '! ls /tmp "${TMPDIR:-/tmp}" | grep -E "^(cmod|observe)-"'
+
   plugin:
     name: plugin
     runs-on: ubuntu-latest

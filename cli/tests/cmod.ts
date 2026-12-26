@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { existsSync, linkSync, mkdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
-import { appendFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { readSteps, scriptsSha256, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
@@ -130,32 +130,24 @@ async function removeTemporary(folder: string): Promise<void> {
 
 export const claudeCodeProgram = `#!/bin/sh\nexec "${process.execPath}" "${fakeAdapter}" "$@"\n`
 
-const cleansUpEndedRun = `cat > /dev/null
-while running=$(ps axeww -o pid=,command=); pids=$(printf '%s\\n' "$running" | grep -F -f "$1" | awk '{ print $1 }'); [ -n "$pids" ]; do
-  kill -9 $pids 2>/dev/null
-done
-while read -r home; do rm -rf "$home"; done < "$1"
-rm -f "$1"`
-const homesOfRun = join(temporaryRoot, `cmod-run-${process.pid}.homes`)
-let isWatching = false
-
-function watchRun(): void {
-  if (isWatching) return
-  isWatching = true
-  // The watcher reads its standard input, which only this run holds open, so the end of the run ends its read at once.
-  Bun.spawn(['/bin/sh', '-c', cleansUpEndedRun, 'sh', homesOfRun], { stdin: 'pipe', stdout: 'inherit', stderr: 'ignore', detached: true }).unref()
-}
-
 export async function temporaryHome(): Promise<string> {
-  watchRun()
   const home = await mkdtemp(join(temporaryRoot, 'cmod-test-'))
   homes.push(home)
-  await appendFile(homesOfRun, `${home}\n`)
   await writeFile(join(home, 'test-run'), String(process.pid))
   await mkdir(join(home, 'tmp'))
   await writeFiles(home, Object.fromEntries(Object.entries({ ...fakePrograms, 'cmod-claude-code': claudeCodeProgram }).map(([name, text]) => [`bin/${name}`, text])))
   registerAdapters(home, ['claude-code'])
   return home
+}
+
+// The folders an earlier call of a command kept in the home's temporary folder, one two days old and one an hour old. Returns the names still there.
+export async function keptEarlier(home: string, kind: string): Promise<() => Promise<string[]>> {
+  for (const [age, hours] of [['old', 48], ['new', 1]] as const) {
+    const folder = join(home, 'tmp', `${kind}${age}`)
+    await mkdir(folder)
+    await utimes(folder, new Date(Date.now() - hours * 3_600_000), new Date(Date.now() - hours * 3_600_000))
+  }
+  return async () => (await readdir(join(home, 'tmp'))).filter((name) => name === `${kind}old` || name === `${kind}new`)
 }
 
 export async function cmod(home: string, ...args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
