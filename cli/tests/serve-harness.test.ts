@@ -320,6 +320,27 @@ test.concurrent('cmod serve finds one session while a search of every project wa
   expect([found.id, isSearchWaiting]).toEqual(['older', true])
 })
 
+test.concurrent("cmod serve lists every session while a write to the conversation index is held, with the newest branch of an agent whose own session the index does not hold, whether an adapter holds it or not", async () => {
+  const home = await servedFiles(await temporaryHome())
+  const first = await servedHome({}, home)
+  await first.stopped()
+  const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  database.query("insert into agents (id, createdAt) values ('ag_jarvisagent4', '2026-12-22T10:00:00.000Z'), ('ag_jarvisagent5', '2026-12-22T10:00:00.000Z')").run()
+  database.query("insert into agent_sessions (session, agent, at, isBranch) values ('gone', 'ag_jarvisagent4', '2026-12-22T10:00:00.000Z', 0), ('ended', 'ag_jarvisagent4', '2026-12-22T10:00:01.000Z', 1), ('just', 'ag_jarvisagent5', '2026-12-22T10:00:00.000Z', 0), ('older', 'ag_jarvisagent5', '2026-12-22T10:00:01.000Z', 1)").run()
+  database.close()
+  const { folder, client, stop } = await servedHome({}, home)
+  const holder = new Database(join(home, '.local/share/cmod/history.sqlite'))
+  holder.exec('begin immediate')
+  await writeFile(join(home, folder, 'just.jsonl'), transcript('just', project(home)))
+
+  const listed = await client.request<readonly { readonly id: string }[]>('cmod/Sessions.sessions', [{ everyProject: true }])
+  holder.exec('commit')
+  holder.close()
+  stop()
+
+  expect(listed.map(({ id }) => id).sort()).toEqual(['ended', 'older'])
+})
+
 test.concurrent('a cmod command that changes the set of mods tells every listener of cmod/Store that the plugins changed, after it wrote plugins-changed', async () => {
   const { home, client, nextHeard, stop } = await servedHome()
   await client.request('$/listen', { id: 'store', interface: 'cmod/Store', event: 'Change', kind: 'on' })

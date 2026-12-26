@@ -453,7 +453,7 @@ export function openIndex({ source, waitMs = refreshWaitMs }: { readonly source?
   }
   const readIndexedSession = sharing(async (request: Parameters<typeof readGetSession>[0]) => {
     const found = await readGetSession(request)
-    if (found !== undefined) return found
+    if (found !== undefined || (await isHeld(request.session)) === false) return found
     await indexed([request.session])
     return readGetSession(request)
   })
