@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
-import { changedTo, cmod, cmodExecutable, cmodWith, createMod, deleteTemporaryHomes, isGone, servedAdapter, servedChanges, spawned, spawningTestLimitMs, startCmod, startProcess, temporaryHome, writeFiles, until } from './cmod.js'
+import { changedTo, cmod, cmodExecutable, cmodWith, createMod, deleteTemporaryHomes, isGone, servedAdapter, servedChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, startProcess, temporaryHome, writeFiles, until } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 import { version } from '../package.json'
 
@@ -920,6 +920,63 @@ test.concurrent.skipIf(isMac)('cmod program --service whose systemd user service
   expect(existsSync(unitOf(home, 'demo'))).toBe(false)
   expect(existsSync(servicesOf(home, 'demo'))).toBe(false)
   expect(serverIds(home, 'start')).toEqual([])
+})
+
+test.concurrent.skipIf(isMac)('an installed service whose start systemd refuses stays installed and enabled, and the command fails with the reason, so a session that starts during a shutdown removes nothing', async () => {
+  const home = await serviceHome()
+  expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
+  await writeFiles(home, { 'service-fails': '' })
+
+  const { exitCode, stderr } = await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')
+
+  expect(exitCode).toBe(1)
+  expect(stderr).toContain(`Job for ${label(home, 'demo')}.service failed because start of the service was attempted too often.`)
+  expect(existsSync(join(home, '.config/systemd/user/default.target.wants', `${label(home, 'demo')}.service`))).toBe(true)
+  expect(existsSync(unitOf(home, 'demo'))).toBe(true)
+  expect(existsSync(join(servicesOf(home, 'demo'), 'fake-server.json'))).toBe(true)
+})
+
+async function cmodServiceHome() {
+  const home = await temporaryHome()
+  await writeExecutables(home, { '.local/share/cmod/programs/cmod': cmodExecutable, 'bin/lsof': "#!/bin/sh\nprintf 'p900\\nccmod\\nf4\\n'\n" })
+  const socket = `${label(home, 'cmod', 'cmod')}.socket`
+  const units = join(home, '.config/systemd/user')
+  const isSocketUp = () => existsSync(join(units, 'default.target.wants', socket)) && existsSync(join(units, `${socket}.active`))
+  return { home, socket, isSocketUp, systemctl: (...args: string[]) => startProcess(home, [join(home, 'bin/systemctl'), '--user', ...args]).exited }
+}
+
+test.concurrent.skipIf(isMac)("a service that runs without its socket, as after a boot that did not enable it, gets the socket back at a session's start, and cmod serve answers", async () => {
+  const { home, socket, isSocketUp, systemctl } = await cmodServiceHome()
+  const start = () => cmod(home, 'program', 'cmod', '--service', '--', 'cmod', 'serve')
+  expect((await start()).exitCode).toBe(0)
+  const service = socket.replace(/socket$/, 'service')
+  await systemctl('disable', '--now', socket)
+  await systemctl('stop', service)
+  await systemctl('restart', service)
+
+  const started = await start()
+
+  expect([started.exitCode, started.stdout]).toEqual([0, 'held\n'])
+  expect(isSocketUp()).toBe(true)
+  expect((await cmod(home, 'sessions', 'list')).exitCode).toBe(0)
+})
+
+test.concurrent.skipIf(isMac)("installing cmod serve's service ends the cmod serve a command started, which holds serve.sock and the telemetry port, and the service takes both", async () => {
+  const { home, isSocketUp } = await cmodServiceHome()
+  const probe = createServer().listen(0, '127.0.0.1')
+  await new Promise((resolve) => probe.once('listening', resolve))
+  const env = { CMOD_TELEMETRY_PORT: String((probe.address() as { port: number }).port) }
+  await new Promise((resolve) => probe.close(resolve))
+  const byCommand = startCmodWith(home, env, 'serve')
+  await until(() => existsSync(serveSocketPath(storeFolder({ HOME: home }))))
+  expect((await cmodWith(home, env, 'sessions', 'list')).exitCode).toBe(0)
+
+  const started = await cmodWith(home, env, 'program', 'cmod', '--service', '--', 'cmod', 'serve')
+
+  expect([started.exitCode, started.stdout]).toEqual([0, 'held\n'])
+  await byCommand.done
+  expect(isSocketUp()).toBe(true)
+  expect((await cmod(home, 'sessions', 'list')).exitCode).toBe(0)
 })
 
 test.concurrent('a second cmod program --service of the same mod and program, from a session with another PATH, loads nothing again and runs no second copy', async () => {
