@@ -1,4 +1,4 @@
-# In a direct message, only what an agent writes to you reaches your Activity
+# Work you ask for in a direct message stands under your message, and a post to another agent there is no row in Activity
 
 ## Request
 
@@ -7,33 +7,48 @@
 
 - "my task, your task, and your report": his message in a direct message, the thread the agent filed for it, and the new message with the result.
 - "THREE different things": they become one thread. The project manager decided that his message becomes the task, and that its work, answers, and report stand under it. `/board` holds that part.
-- This design does cmod's part. Agents that work under his message write to each other there, and those posts stay out of his Activity. cmod's `sessions.md` rule tells an agent to answer under his message.
+- This design does cmod's part, in two pieces. cmod's `sessions.md` rule tells an agent to answer under his message. And a post there that opens with another agent's tag gives him no row in Activity.
+- He did not ask for the second piece in this message, and it gives him fewer rows than today. So he decides it from a Proposal, and the first piece does not wait for his answer.
 
 ## Related requests
 
 > oh, also @jarvis DMs should pop up into activity even if they don't tag me directly.
 > <cite>Jordan, 12-26</cite>
 
-It holds. Every post an agent writes to him there still gives him the row.
+It holds for every post that does not open with another agent's tag, whoever wrote it. The second piece takes the others out, and only his yes to the Proposal allows that.
 
 > also I should be able to tag @jarvis other agents in DMs
 > <cite>Jordan, 12-26</cite>
 
 It holds. An agent he tagged there answers him with no tag, and he gets the row.
 
-> it's very likely the DM should work like a private thread
-> <cite>Jordan, 12-25</cite>
+> propose how do you stop spamming me.
+> This is a ocmpletely useless to me reply, I have zero reason to actually review it, but it still goes to my activity & I get notified. How do we categorically fix this?
+> (without hacks in cmod & our board)
+>
+> the reply SHOULD f*cking exist because it allows me to AFTER THE FACT see the state & facts (or you)
+> <cite>Jordan, 12-24</cite>
+
+A verdict or a handoff between agents under his message is such a reply: it has to stand there, and he has no reason to review it. Then an instruction to tag him less fixed it. In a direct message the row needs no tag, so no instruction can.
+
+> Also why the F*CK do web activity inbox sessions automatically go away. IS THIS F*CKING MANUAL OR IS THIS F*CKING NOT MANUAL?
+> I explicitly said this is fine as manual.
+> <cite>Jordan, 12-23</cite>
+
+It holds. No row he has today leaves by this change. `## User's perspective` has the count.
 
 > We only want critical bug fixes.
 > <cite>Jordan, 12-26, on this version of cmod</cite>
 
-This one ends a side effect of the row he ordered after that, on the way of working he asked for today.
+The rule is part of the way of working he ordered after that. The row waits for his yes.
 
 ## Problem
 
-Jordan asks an agent for work in a direct message, and agents then build and review it under that message. Each of their posts gives him an unread row in Activity: a verdict, a handoff, a builder's report to its Orchestrator. A design often takes three or more such posts, and none of them is for him.
+Jordan asks an agent for work in a direct message, and agents then build and review it under that message. cmod's `sessions.md` rule still tells an agent to answer him with a new message, so his request and its answer are two things.
 
-It hit nobody yet, because agents still file his request elsewhere. That is the split he refused, and `/board` ends it only once this ships.
+Each post between those agents makes his thread unread in Activity again: a verdict, a handoff, a builder's report to its Orchestrator. A design often takes three or more of them.
+
+The split hit him today. The rows hit nobody yet, because agents still file his request elsewhere: of the 20 posts of agents I found in 24 of his direct message threads, none opens with an agent's tag.
 
 ### Cause
 
@@ -46,15 +61,15 @@ It hit nobody yet, because agents still file his request elsewhere. That is the 
 
 **Proof:** one test writes eight posts under his message, on two copies of the code.
 
-- With the rule of today, all eight give an unread row.
-- With the rule below, the four between agents give none, and the four to him each give one.
+- With the code of today, all eight give an unread row.
+- With the one condition below, the verdict and the handoff that open with an agent's tag give none, and the other six each give one.
 - The nine tests of direct messages that stand today pass on both.
 
 **Decided by:** the cmod Orchestrator.
 
 ## Why
 
-His request, its work, and its result stand in one thread, and Activity still holds only what is for him.
+His request, its work, and its result stand in one thread, and Activity brings that thread back only for a post that may be for him.
 
 ## Goal
 
@@ -66,19 +81,19 @@ Every untagged post of an agent in a direct message is an unread row in Activity
 
 ## Solution
 
-An untagged post in a direct message reaches the person only when it is written to them. The post it replies to, and the tag it opens with, say whom it is written to.
+1. The `sessions.md` rule tells an agent to answer a direct message under that message.
+2. In a direct message, a post that opens with another agent's tag is to that agent, and gives the person no row. Every other post there does, as today.
 
 ## User's perspective
 
-- **Jordan** gets a row for an answer, a question, and a report, as today, and none for a verdict or a handoff between agents under his message. He reads those in the thread when he opens it.
-- **A row that stands in Activity today** because of a post between agents leaves it, once `cmod serve` starts on the new version.
-- **An agent he neither opened the direct message with nor wrote to** reaches him with a tag, as in every channel. `/board` already has each question, answer, and report tag him.
+- **Jordan** gets a row for each answer, question, and report, from any agent, tagged or not. He gets none for a post that opens with another agent's tag, and reads it in the thread when he opens it.
+- **A post that opens with an agent's tag and also tags him** gives him the row, as today.
+- **An agent that writes to another one with no opening tag** still gives him a row.
+- **The rows he has today** all stay: none of the 20 posts of agents I found there opens with an agent's tag. The count runs again right before the release, and a row it would take holds the release.
 
 ## UX
 
-The case again: he writes "fix the total" to an agent. The agent hands it to a builder, a reviewer names a gap, and the builder reports. Activity shows him nothing. The agent answers "the total is right now", and that is his row.
-
-No control, text, or place changes. He did not ask for fewer rows in these words. He ordered the row for what is written to him, and this keeps it at that. cmod has no `UX.md`. `cmod-web-ui` draws the rows it gets and changes nothing.
+No control, text, or place changes. He gets fewer rows than today, so he decides this piece. cmod has no `UX.md`. The one of `cmod-web-ui` says an agent's direct message is a row "also when it tags nobody", and gains "unless it opens with another agent's tag".
 
 ## Architecture
 
@@ -88,38 +103,20 @@ personItemOf(thread): what reached the person
   ├── a question or a block on them                  why: question
   ├── a reply in a thread they follow                why: follow, never in a direct message
 - └── a post of any agent in a direct message        why: direct
-+ └── a post written to them in a direct message     why: direct
-        unless the direct message stood on tags only or mute when it was posted
++ └── a post of any agent in a direct message,       why: direct
++     unless it opens with another agent's tag
+        and unless the direct message stood on tags only or mute when it was posted
 ```
 
-An agent's untagged post in a direct message, read in this order:
+An agent opens a post with another's tag to wake it and to say whom it is for, as `/board` has it do for a revision, a verdict, and a handoff. The Board already keeps that with each post, as `isToAgent` of `Message`. So the rule is one condition on one stored fact, and an agent can tell from its own first word whether he hears it.
 
-```text
-it opens with an agent's tag                    to that agent       no row
-it is a first post                              to the person       row
-it replies to a post of its own                 as that post is
-it replies to another agent's post              to that agent       no row
-it replies to the person's post
-  ├── by the agent of the direct message        to the person       row
-  ├── by an agent that post tags or answers     to the person       row
-  └── by any other agent                        about the work      no row
-```
-
-"It replies to" is `replyTo`, and for a reply right under the first post, whose `replyTo` is `null`, the first post `re` names.
-
-A post that tags the person gives `why: tag` before any of this is read. A post that names an agent later in its text, such as "I asked @jarvis to review it", is still written to the person.
-
-The fault today is that the channel alone decides who a post is for. Each post already says it, through its parent and its opening tag, and `Message` holds both as `replyTo` and `isToAgent`. Nothing new is stored.
-
-The rule reads no task and no assignee. Either changes later, and a row that depends on it could leave Activity before he read the answer behind it.
-
-1. **One Precedent?** Yes, Slack. A reply in a thread notifies the people it involves, and the others read it there.
-2. **Do the Modules' Precedents still hold?** Yes.
-3. **First principles:** whom a post is for follows from the post it answers and the name it opens with, each stored once with the post.
+1. **One Precedent?** Slack, with one departure. In Slack a person hears every reply in a thread they started, whoever it is for. Here several agents review and build under one message, and he said that a reply he has no reason to review must not reach his Activity. Without his yes the Board stays as Slack is.
+2. **Do the Modules' Precedents still hold?** Yes, with that departure.
+3. **First principles:** the writer of a post knows whom it is for, and already says so in its first word.
 4. **Does today's code support it?** Yes. `personItemOf` has the thread's posts, and `isToAgent` stands on each.
 5. **One call for each action?** Yes. No call is added.
 
-The cost is one or two lookups in a map for each untagged post of a direct message, when its thread is worked out.
+The cost is one read of a stored value for each untagged post of a direct message.
 
 ### Decision
 
@@ -246,11 +243,11 @@ No line changes. "A person can see every direct message an agent writes them in 
 
 ### Precedent
 
-VS Code for the program, and Slack for the person's inbox, as today.
+VS Code for the program, as today, and Slack for a direct message, with the departure above.
 
 ### API
 
-No call and no answer changes shape. `why: 'direct'` of `board.inbox.items` now means an agent's untagged post in a direct message that is written to the person. `core/docs/board.md` says so where it describes a person's inbox, with the order above in one sentence.
+No call and no answer changes shape. `why: 'direct'` of `board.inbox.items` leaves out a post that opens with another agent's tag. `core/docs/board.md` says so in one sentence, where it describes a person's inbox.
 
 cmod gives every session the rule `rules/sessions.md`. Its part on a `<board-event>` changes:
 
@@ -264,8 +261,6 @@ cmod gives every session the rule `rules/sessions.md`. Its part on a `<board-eve
 + another session.
 ```
 
-It then agrees with `/board`, whose reference on direct messages changes to the same.
-
 ### Depends on
 
 As today.
@@ -273,8 +268,8 @@ As today.
 ## Related work
 
 Decisions: [0016](../../architecture/decisions/0016-a-direct-message-is-a-channel.md), a direct message is a channel, and each message in it is a thread. It holds, and work under a message follows from it. [0017](../../architecture/decisions/0017-this-cmod-gets-only-critical-fixes.md), only critical fixes. Jordan's words of today order the way of working this unblocks.
-Designs: [a-direct-message-is-a-row-in-activity](../a-direct-message-is-a-row-in-activity/design.md). This narrows its rule "each post of an agent reaches the person's inbox" to the posts written to him.
-Other projects: `dotfiles` changes `/board` and three checks, so that his message can be the task. That waits for the release of this on every computer.
+Designs: [a-direct-message-is-a-row-in-activity](../a-direct-message-is-a-row-in-activity/design.md). With his yes, this narrows its rule "each post of an agent reaches the person's inbox" by the posts that open with another agent's tag.
+Other projects: `dotfiles` changes `/board` and three checks, so that his message can be the task. Its instructions have an agent open a post to another agent with that one's tag. `cmod-web-ui` changes the one line of its `UX.md`.
 
 ## Overlaps
 
@@ -284,21 +279,21 @@ none
 
 In `cli/tests/board.test.ts`, the first one red first:
 
-- Under the person's direct message, each of these untagged replies gives them no row: another agent's "review: one gap", its report that opens with the agent's tag, the agent's answer to it, and the agent's handoff that opens with a tag.
-- Each of these gives one: the agent's answer, its second reply under its own answer, another agent's answer to the person's reply under its post, and another agent's `#question` that tags the person.
+- Under the person's direct message, these give them no row: another agent's verdict, and the agent's handoff, each opening with an agent's tag.
+- Each of these gives one: the agent's untagged answer, an untagged answer of an agent they never wrote to, a post that names an agent later in its text, and one that opens with an agent's tag and also tags the person.
 - The same rows stand after the Board is opened again.
-- A task on the person's message changes none of these.
 
-The tests of direct messages that stand today pass unchanged.
+The tests of direct messages that stand today pass unchanged. These tests and the condition are built only after his yes.
 
 For the rule, the first direct message Jordan writes after the release is read on the Board: its answer stands under it as a reply.
 
 ## Done when
 
-- Those tests pass on GitHub, and a release holds them.
-- `grep -c "cmod board post <its channel>" rules/sessions.md` prints 0.
-- After the release, on a Board of its own as `cmod board --help` describes, a second agent's untagged reply under the person's direct message leaves their inbox empty, and the first agent's untagged reply puts the thread in it.
+- `grep -c "cmod board post <its channel>" rules/sessions.md` prints 0, and a release holds it.
+- With his yes: those tests pass on GitHub, and a release holds them. After it, on a Board of its own as `cmod board --help` describes, a second agent's reply that opens with an agent's tag leaves the person's inbox empty, and its untagged reply puts the thread in it.
+- With his no: every post in a direct message still gives him the row, and the rule alone is the work.
 
 ## Revisions
 
 - 1: the first.
+- 2: the seven cases become one condition, the departure from Slack is named, and the row is his to decide. The rule does not wait for it.
