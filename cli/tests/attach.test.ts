@@ -1,5 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { chmod, readFile, rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Sessions } from '@cmodjs/core/src/mod.js'
@@ -257,11 +257,8 @@ exec "${cmodBinary}" "$@"
 
 const launched = async (home: string) => (await readFile(join(home, 'launched'), 'utf8')).trim().split('\n')
 
-async function install(home: string, files: Record<string, string>, mode = 0o755): Promise<void> {
-  const all = { '.local/share/cmod/programs/cmod': launcher, ...files }
-  await writeFiles(home, all)
-  for (const path of Object.keys(all)) await chmod(join(home, path), mode)
-}
+// Tests share one read-only copy of each program's text, so a test never changes a program's mode: a launcher that can not run is one whose interpreter is missing.
+const install = (home: string, files: Record<string, string>, text = launcher) => writeFiles(home, { '.local/share/cmod/programs/cmod': text, ...files })
 
 async function stopServe(home: string): Promise<void> {
   servings.get(home)?.child.kill('SIGKILL')
@@ -311,7 +308,7 @@ test.concurrent('a tab whose store has a launcher that can not run stays on its 
   const home = await fakeRunningInTerminal()
   await writeFiles(home, { 'hc-attach-effect-t7': 'while [ ! -e "$HOME/hc-detach" ]; do sleep 0.05; done' })
   const log = join(logFolder(storeFolder({ HOME: home })), 'program-cmod-attach.json')
-  await install(home, { [`.local/share/cmod/bin/cmod/${newer}/cmod`]: cmodExecutable }, 0o644)
+  await install(home, { [`.local/share/cmod/bin/cmod/${newer}/cmod`]: cmodExecutable }, '#!/nonexistent\n')
 
   const attaching = startCmodWith(home, outside, 'sessions', 'attach', 'owned')
   await waitFor(log)
