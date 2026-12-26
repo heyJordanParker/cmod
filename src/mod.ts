@@ -744,6 +744,25 @@ export const cmodPlugin = defineMod({
       mod.state.session.tip = tip
     })
 
+    // Which kept session's file holds a tip is one grep over the folder, because a read of each file takes minutes and every mod of the session asks. The file written last wins.
+    const searchParents = async (current: string, tip: string): Promise<string | undefined> => {
+      const { stdout } = await claude.process.run(['grep', '-rlF', tip, `${mod.dataFolder}/sessions`]).catch((error: unknown) => {
+        mod.log(`no kept session's file is searched for this conversation's parent, because ${messageOf(error)}`)
+        return { stdout: '' }
+      })
+      const found = await Promise.all(
+        stdout.split('\n').map(async (path) => {
+          const file = path.slice(path.lastIndexOf('/') + 1)
+          const session = file.slice(0, -'.json'.length)
+          if (!file.endsWith('.json') || session === current) return undefined
+          const stat = await claude.fs.stat(path).catch(ifMissing(undefined))
+          return stat === undefined ? undefined : { session, mtimeMs: stat.mtimeMs }
+        }),
+      )
+      return found.filter((one) => one !== undefined).toSorted((one, other) => other.mtimeMs - one.mtimeMs)[0]?.session
+    }
+    let parentSearch: { readonly of: string; readonly found: Promise<string | undefined> } | undefined
+
     const logFailure = failureLog(mod)
     return {
       async forkParent() {
@@ -752,12 +771,12 @@ export const cmodPlugin = defineMod({
         const tip = await tipOf(mod)
         if (tip === null) return null
         const current = await claude.session.id()
-        const sessionsFolder = `${mod.dataFolder}/sessions`
-        const files = (await claude.fs.list(sessionsFolder).catch(ifMissing([]))).filter((file) => file.name.endsWith('.json')).toSorted((one, other) => other.mtimeMs - one.mtimeMs)
-        for (const file of files) {
-          const session = file.name.slice(0, -'.json'.length)
-          if (session !== current && (await sessionValues.get(session, 'tip')) === tip) return session
-        }
+        const of = `${current}:${tip}`
+        if (parentSearch?.of !== of) parentSearch = { of, found: searchParents(current, tip) }
+        const parent = await parentSearch.found
+        if (parent !== undefined) return parent
+        // A search that found none is shared only while it runs, because a parent still on an older version can write its file later.
+        parentSearch = undefined
         const owners = tipKeyOf(mod.name, tip, '')
         return (await claude.store.keys()).flatMap((key) => (key.startsWith(owners) ? [key.slice(owners.length)] : [])).find((session) => session !== current) ?? null
       },
