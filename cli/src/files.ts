@@ -1,5 +1,6 @@
-import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { existsSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import type { FileSystem } from '@cmodjs/core/src/runtime/files.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
@@ -17,6 +18,19 @@ export function ifMissing<Value>(value: Value): (error: NodeJS.ErrnoException) =
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'EISDIR') return value
     throw error
   }
+}
+
+// A new temporary folder whose files somebody looks at after the command ends, so the next call of its kind deletes it, a day later.
+export async function folderKeptForADay(kind: string, rest = ''): Promise<string> {
+  const root = tmpdir()
+  const dayAgo = Date.now() - 86_400_000
+  for (const name of await readdir(root)) {
+    if (!name.startsWith(kind)) continue
+    const folder = join(root, name)
+    const found = await lstat(folder).catch(ifMissing(undefined))
+    if (found !== undefined && found.mtimeMs < dayAgo) await rm(folder, { recursive: true, force: true })
+  }
+  return mkdtemp(join(root, `${kind}${rest}`))
 }
 
 export async function listFiles(folder: string): Promise<string[]> {

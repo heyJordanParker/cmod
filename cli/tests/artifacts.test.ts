@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
 import { inflateSync } from 'node:zlib'
 import { artifactPage } from '@cmodjs/core/src/artifacts.js'
 import { fileOf, forgetsInput, run, withPictures } from '../src/commands/artifacts.js'
-import { cmod, cmodWith, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, keptEarlier, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
 test('a page that shows a picture of this computer by its path holds the picture after the file is gone, and an https picture stays an address', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'artifact-pictures-'))
@@ -50,6 +50,38 @@ test('preview with no agent-browser on PATH names it and how to install it', asy
   await rm(folder, { recursive: true, force: true })
 })
 
+// Answers as agent-browser does, leaves a file in the folder Chrome would, and says which folder each call got.
+const fakeBrowser = (log: string) => `#!${process.execPath}
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
+const folder = process.env.MAC_CHROMIUM_TMPDIR
+appendFileSync(${JSON.stringify(log)}, folder + ' ' + existsSync(folder ?? '') + '\\n')
+if (!process.argv.includes('close')) {
+  writeFileSync(folder + '/left-by-chrome', '')
+  const commands = JSON.parse(await Bun.stdin.text())
+  for (const [name, path] of commands) if (name === 'screenshot') writeFileSync(path, 'picture')
+  console.log(JSON.stringify(commands.map(([name]) => ({ success: true, error: null, result: name === 'eval' ? { result: 100 } : {} }))))
+}
+`
+
+test("preview gives Chrome a temporary folder of its own, and leaves only the picture in the preview's folder", async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'artifact-chrome-'))
+  const log = join(folder, 'calls')
+  await writeFile(join(folder, 'page.html'), '<p>hi</p>')
+  await writeFile(join(folder, 'agent-browser'), fakeBrowser(log), { mode: 0o755 })
+  const path = process.env['PATH']
+  process.env['PATH'] = folder
+
+  await run(['preview', join(folder, 'page.html')])
+  process.env['PATH'] = path
+
+  const calls = (await readFile(log, 'utf8')).trim().split('\n')
+  const [browser, existed] = (calls[0] as string).split(' ') as [string, string]
+  expect([basename(browser), existed, new Set(calls).size]).toEqual(['browser', 'true', 1])
+  expect(await readdir(dirname(browser))).toEqual(['preview.png'])
+  await rm(dirname(browser), { recursive: true, force: true })
+  await rm(folder, { recursive: true, force: true })
+})
+
 const topRow = (png: Buffer) => {
   const channels = png[25] === 6 ? 4 : 3
   const chunks: Buffer[] = []
@@ -75,9 +107,12 @@ test('two previews at once, one from an empty home folder, each draw their own p
     return { height, pixels: [png.readUInt32BE(16), png.readUInt32BE(20)], errors: errors.map((each) => each.split('\n')[0]), isDrawnOnce: at(10) === '255,0,0' && at(510) !== '255,0,0' }
   }
 
+  const kept = await keptEarlier(home, 'cmod-artifact-')
+
   const [plain, sharp] = await Promise.all([preview(home, '--width', '400'), preview(homedir(), '--width', '300', '--scale', '2', '--light')])
   const refused = await cmod(home, 'artifacts', 'preview', join(home, 'page.html'), '--scale', '0')
 
+  expect(await kept()).toEqual(['cmod-artifact-new'])
   expect(plain).toEqual({ height: plain.height, pixels: [400, plain.height], errors: ['Error: thrown', 'logged'], isDrawnOnce: true })
   expect(sharp).toEqual({ height: plain.height - 20, pixels: [600, (plain.height - 20) * 2], errors: ['Error: thrown', 'logged'], isDrawnOnce: true })
   expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod artifacts: --scale takes a number above 0.\n'])

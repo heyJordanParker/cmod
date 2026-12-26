@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { artifactViewportHeight } from '@cmodjs/core/src/artifact-height.js'
@@ -10,6 +9,7 @@ import { timeLabel } from '@cmodjs/core/src/references.js'
 import type { Artifact, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { unsaid } from '../board/identity.js'
+import { folderKeptForADay } from '../files.js'
 import { commandAccount, capture } from '../process.js'
 import { withScript } from '../script.js'
 
@@ -174,14 +174,18 @@ async function preview(file: { readonly data: Uint8Array; readonly name: string 
   if (!/\.html?$/i.test(file.name)) throw new Error(`${file.name} is not an .html, .md, or .json file.`)
   const agentBrowser = Bun.which('agent-browser', { PATH: process.env['PATH'] ?? '' })
   if (agentBrowser === null) throw new Error('cmod artifacts preview needs agent-browser, and finds none on PATH. Install it with npm install -g agent-browser, then agent-browser install.')
-  const folder = await mkdtemp(join(tmpdir(), 'cmod-artifact-'))
+  const folder = await folderKeptForADay('cmod-artifact-')
   const theme: ArtifactTheme = { appearance, colors: colors[appearance] }
   const page = join(folder, 'page.html')
   const picture = join(folder, 'preview.png')
   await writeFile(page, artifactPage(source, theme))
+  // Chrome on a Mac ignores TMPDIR, and leaves a folder of its own where MAC_CHROMIUM_TMPDIR says. It does not start when that folder is missing.
+  const browserFolder = join(folder, 'browser')
+  await mkdir(browserFolder)
+  const env = { ...process.env, MAC_CHROMIUM_TMPDIR: browserFolder }
   const session = `c${randomUUID().slice(0, 8)}`
   const browse = async (commands: readonly (readonly string[])[]) => {
-    const { stdout, stderr } = await capture([agentBrowser, '--session', session, 'batch', '--bail', '--json'], { stdin: { text: JSON.stringify(commands) } })
+    const { stdout, stderr } = await capture([agentBrowser, '--session', session, 'batch', '--bail', '--json'], { env, stdin: { text: JSON.stringify(commands) } })
     const steps = stdout.trim() === '' ? [] : [JSON.parse(stdout) as BrowserStep | BrowserStep[]].flat()
     const failed = steps.find((each) => !each.success)
     if (failed !== undefined || steps.length < commands.length) throw new Error(`agent-browser drew no picture of the page: ${failed?.error ?? (stderr.trim() || stdout.trim())}`)
@@ -195,7 +199,8 @@ async function preview(file: { readonly data: Uint8Array; readonly name: string 
     const errors = [...(thrown?.errors ?? []).map((each) => each.text), ...(logged?.messages ?? []).filter((each) => each.type === 'error').map((each) => each.text)]
     return { picture, height, errors, text: [`picture: ${picture}`, `height: ${height}`, errors.length === 0 ? 'errors: none' : `errors:\n${errors.map((each) => `  ${each}`).join('\n')}`].join('\n') }
   } finally {
-    await capture([agentBrowser, '--session', session, 'close'])
+    await capture([agentBrowser, '--session', session, 'close'], { env })
+    await rm(browserFolder, { recursive: true, force: true })
     await rm(page, { force: true })
   }
 }

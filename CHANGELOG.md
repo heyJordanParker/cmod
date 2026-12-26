@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- The picture of `cmod artifacts preview` and the files of `cmod publish --dry-run` stay for a day, and the first such call after that deletes them. A preview no longer leaves a folder of its browser behind.
+
 ## [37.1.2] - 2026-12-26
 
 ### Fixed

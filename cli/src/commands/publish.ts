@@ -1,6 +1,5 @@
 import { existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { cp, mkdir, readFile, readdir, rm, symlink, unlink } from 'node:fs/promises'
 import { basename, dirname, join, posix } from 'node:path'
 import { parseArgs } from 'node:util'
 import { version as coreVersion } from '@cmodjs/core/package.json'
@@ -9,7 +8,7 @@ import { changelogSections } from '@cmodjs/core/src/utils/changelog.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { releaseRefusal } from '../harness-client.js'
 import { installedPlugins } from '../harness-client.js'
-import { readJson, tilde, writeAtomically } from '../files.js'
+import { folderKeptForADay, readJson, tilde, writeAtomically } from '../files.js'
 import { readPlugin, type Plugin } from '../plugin.js'
 import { capture, run as runCommand } from '../process.js'
 import { buildProgram, declaredMachines, readProgram } from '../program.js'
@@ -132,7 +131,7 @@ export async function run(argv: string[]): Promise<number> {
   const { fail } = await runChecks(plugin, progress, publishChecks, refuseWrites)
   if (fail > 0) throw new Error(`${fail === 1 ? 'A check' : `${fail} checks`} of cmod check failed, so ${plugin.name} ${plugin.version} was not released. Fix each, commit, then run cmod publish again.`)
 
-  const output = await mkdtemp(join(tmpdir(), `cmod-publish-${plugin.name}-`))
+  const output = await folderKeptForADay('cmod-publish-', `${plugin.name}-`)
   progress.step('Building the release')
   const { tree, bundle } = await buildRelease(plugin, output)
   const leftOutFolders = leftOut.map((folder) => `${folder}/`).join(', ')
