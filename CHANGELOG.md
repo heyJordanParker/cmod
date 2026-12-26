@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- Breaking: `board.beforeCall(matcher, name, options)` names an interface the mod's own program provides, with the method `decide`, in place of a function. `cmod serve` asks that program and no session, so an agent's post is no longer refused because its session is too busy to decide it. A mod built before goes on as it did until it is built again.
+
 ## [37.1.5] - 2026-12-26
 
 ### Fixed

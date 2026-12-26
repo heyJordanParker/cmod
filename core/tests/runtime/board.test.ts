@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { board, defineMod, type BoardCall, type BoardEvent, type View, type BoardWrite, type InterfaceProvider } from '../../src/mod.js'
+import { board, defineMod, type BoardEvent, type View, type BoardWrite, type InterfaceProvider } from '../../src/mod.js'
 import { createModBoard } from '../../src/runtime/board.js'
 import { testMod } from '../../src/testing.js'
 import { Button } from '../../src/ui/elements.js'
@@ -25,20 +25,15 @@ test("a mod's beforePost hears only the writes of the session it runs in, with t
   expect(other).toBeUndefined()
 })
 
-test("a Board call a mod makes while its beforeCall listener decides says so, and its next call does not", async () => {
-  const callers: unknown[] = []
-  let decide: (call: BoardCall, signal: AbortSignal) => unknown = () => undefined
-  const served = {
-    beforeCall: (_matcher: unknown, listener: typeof decide) => ((decide = listener), { remove: () => undefined }),
-    inboxItems: async (as: unknown) => (callers.push(as), { items: [], older: null, mentions: 0, unread: 0 }),
-  } as unknown as InterfaceProvider<'cmod/Board'>
-  const board = createModBoard({ served: () => served, session: async () => 'jarvis', acting: () => undefined })
-  board.beforeCall({ method: 'inbox.items' }, async () => ({ result: await board.inbox.items() }))
+test('board.beforeCall hands cmod serve the interface that decides, with the matcher and options the mod gave', () => {
+  const registered: unknown[][] = []
+  const served = { beforeCall: (matcher: unknown, _listener: unknown, options: unknown) => (registered.push([matcher, options]), { remove: () => undefined }) } as unknown as InterfaceProvider<'cmod/Board'>
+  const board = createModBoard({ served: () => served, session: async () => 'worker', acting: () => undefined })
 
-  await decide({ session: 'copy', method: 'inbox.items', args: [] }, new AbortController().signal)
-  await board.inbox.items()
+  board.beforeCall({ method: 'label' }, 'recall/Threads', { onFailure: 'refuse' })
 
-  expect(callers).toEqual([{ account: 'person+jarvis', isDeciding: true }, { account: 'person+jarvis' }])
+  expect(registered).toEqual([[{ method: 'label' }, { onFailure: 'refuse', decider: 'recall/Threads' }]])
+  expect(() => board.beforeCall({ method: 'label' }, 'no interface')).toThrow('no interface is no interface name')
 })
 
 test("a test fakes cmod serve's Board, and every board.onEvent of the mod hears each Event the fake tells, and board.post reaches the fake", async () => {

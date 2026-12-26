@@ -176,7 +176,7 @@ export const filesInterface = 'cmod/Files'
 
 export const boardInterface = 'cmod/Board'
 
-const boardEvents: readonly string[] = ['Change', 'Event', 'Post', 'Call'] satisfies (keyof InterfaceProvider<'cmod/Board'> extends infer Key ? (Key extends `on${infer Event}` ? Event : never) : never)[]
+const boardEvents: readonly string[] = ['Change', 'Event', 'Post', 'Call'] satisfies ((keyof InterfaceProvider<'cmod/Board'> extends infer Key ? (Key extends `on${infer Event}` ? Event : never) : never) | typeof boardCallEvent)[]
 
 
 export type ProgramsChange = { readonly mod: string; readonly program: string }
@@ -192,6 +192,7 @@ export type Listening = {
   readonly matcher?: SentMatcher
   readonly timeoutMs?: number
   readonly onFailure?: 'pass' | 'refuse'
+  readonly decider?: string
   readonly after?: string
   readonly initial?: Readonly<Record<string, unknown>>
   readonly provider?: ProviderIdentity
@@ -337,6 +338,7 @@ export type CursorStore = {
 export function interfaceServer({
   implementations,
   onListen,
+  onUnlisten,
   onHeld = () => undefined,
   extraMethod,
   hears = () => true,
@@ -347,6 +349,7 @@ export function interfaceServer({
 }: {
   readonly implementations: Readonly<Record<string, Implementation>>
   readonly onListen?: (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening) => void | Promise<void>
+  readonly onUnlisten?: (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening) => void
   readonly onHeld?: (listening: Listening) => void | Promise<void>
   readonly extraMethod?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown, signal: AbortSignal) => { readonly result: unknown } | undefined | Promise<{ readonly result: unknown } | undefined>
   readonly hears?: (listening: Listening & { readonly connection: Pick<Peer, 'request' | 'notify'> }, payload: unknown) => boolean
@@ -500,6 +503,8 @@ export function interfaceServer({
       }
       if (method === unlistenMethod) {
         const id = isObject(params) ? params['id'] : undefined
+        const listening = typeof id === 'string' ? held.get(connection)?.get(id) : undefined
+        if (listening !== undefined) onUnlisten?.(connection, listening)
         if (typeof id === 'string' && held.get(connection)?.delete(id) === true) listed.clear()
         if (typeof id === 'string') placeAt(connection, id, undefined)
         return {}
@@ -730,8 +735,9 @@ export type ToldAt = ReadonlyMap<string, number>
 export type { Mail, MailState } from '../session/session.js'
 export type MailChange = { readonly state?: MailState; readonly at?: string; readonly handedTo?: number; readonly tries?: number; readonly nextAt?: string; readonly alarmedAt?: string; readonly askedAt?: string } & Partial<DeliveryTimes>
 import type { DeliveryTimes, Mail, MailContext, MailState } from '../session/session.js'
+import { sessionOfCaller } from './account.js'
 import { taskContext, withContext } from './mail-context.js'
-import { boardCallEvent, heardBoard, type BoardListener, type Started } from './board-calls.js'
+import { boardCallEvent, heardBoard, type AskedListener, type BoardDecider, type BoardListener, type Started } from './board-calls.js'
 
 class Undelivered extends Error {}
 
@@ -807,6 +813,8 @@ export type SessionComputer = {
   agentSessions(agent: string): readonly SessionId[]
   boardListeners(session: SessionId): readonly BoardListener[]
   keepBoardListeners(branch: SessionId, listeners: readonly BoardListener[]): void
+  boardDeciders(session: SessionId): readonly BoardDecider[]
+  keepBoardDeciders(session: SessionId, deciders: readonly BoardDecider[]): void
   ranOn(session: SessionId): SessionDevice | undefined
   newestElsewhere(agent: string): SessionId | undefined
   ran(session: SessionId, root: string): Promise<void>
@@ -1410,6 +1418,7 @@ export function routeSessions({
     const isAtQuestion = end !== undefined && (await standsAtQuestion(session))
     if (end !== undefined) {
       await computer.endSession(session, end)
+      if (action === 'end') computer.keepBoardDeciders(session, [])
       if (pausedWith === undefined) await stopTaskOf(session)
       await computer.moveSession(session, { pausedWith: pausedWith ?? null })
     }
@@ -1927,6 +1936,7 @@ export function routeSessions({
       const branch = parent !== undefined && asAgent ? SessionId.parse(typeof sent['id'] === 'string' ? sent['id'] : globalThis.crypto.randomUUID()) : undefined
       if (branch !== undefined && parent !== undefined) {
         computer.joinBranch(branch, parent)
+        computer.keepBoardDeciders(branch, computer.boardDeciders(parent).map((each) => ({ ...each, ...(each.matcher === undefined ? {} : { matcher: namedFor(each.matcher, branch, [parent, instanceOf(parent)]) }) })))
         computer.keepBoardListeners(branch, boardListenersOf(parent).map(({ caller, matcher }) => ({ ...(caller === undefined ? {} : { caller }), ...(matcher === undefined ? {} : { matcher: namedFor(matcher, branch, [parent, instanceOf(parent)]) }) })))
       }
       const given = { ...sent, ...(branch === undefined ? {} : { id: branch, asAgent: true }), ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStartWire
@@ -2794,16 +2804,32 @@ export function routeSessions({
 
   const boardListenersOf = (session: SessionId) => {
     const instance = instanceOf(session)
-    return interfaces.listeners(boardInterface, boardCallEvent).filter(({ kind, connection }) => kind === 'before' && instance !== undefined && registrations.get(connection)?.session === instance)
+    return interfaces.listeners(boardInterface, boardCallEvent).filter(({ kind, connection, decider }) => kind === 'before' && decider === undefined && instance !== undefined && registrations.get(connection)?.session === instance)
   }
 
   const boardListenersFor = (session: SessionId) => {
     const instance = instanceOf(session)
     return interfaces.listeners(boardInterface, boardCallEvent).flatMap((listening) => {
       const registered = registrations.get(listening.connection)?.session
-      return listening.kind === 'before' && registered !== undefined && (registered === session || registered === instance) ? [{ ...listening, isOwn: registered === session }] : []
+      return listening.kind === 'before' && listening.decider === undefined && registered !== undefined && (registered === session || registered === instance) ? [{ ...listening, isOwn: registered === session }] : []
     })
   }
+
+  // A program's entry is a fact of the session's record, so it holds with no connection to the session. It is asked as a listener that never leaves.
+  const restKeys = new Map<string, object>()
+  const decidersFor = (session: SessionId): AskedListener[] => {
+    const instance = instanceOf(session)
+    const own = computer.boardDeciders(session)
+    const inherited = instance === undefined || instance === session ? [] : computer.boardDeciders(instance).filter(({ caller }) => !own.some((each) => each.caller === caller))
+    return [...own, ...inherited].map(({ decider, ...entry }) => {
+      const key = `${session}\n${entry.caller}`
+      const connection = restKeys.get(key) ?? {}
+      restKeys.set(key, connection)
+      return { ...entry, connection, isOwn: true, isLive: () => true, ask: (payload, signal) => providers.decide(decider, entry.caller, payload, signal) }
+    })
+  }
+
+  const sameEntry = (one: BoardDecider, other: BoardDecider) => one.caller === other.caller && (one.id === other.id || (one.decider === other.decider && JSON.stringify(one.matcher) === JSON.stringify(other.matcher)))
 
   const startedMods = new WeakMap<object, Map<string, string | null>>()
   const startedIn = (session: SessionId, caller: string | undefined): Started | undefined => {
@@ -2823,7 +2849,7 @@ export function routeSessions({
       ? undefined
       : heardBoard({
           implementation: board,
-          listeners: (session) => boardListenersFor(session).map((listening) => ({ ...listening, isLive: () => registrations.has(listening.connection), ask: (payload, signal) => listening.connection.request(beforeMethod, { id: listening.id, payload } satisfies Heard, signal) })),
+          listeners: (session) => [...boardListenersFor(session).map((listening) => ({ ...listening, isLive: () => registrations.has(listening.connection), ask: (payload: unknown, signal: AbortSignal) => listening.connection.request(beforeMethod, { id: listening.id, payload } satisfies Heard, signal) })), ...decidersFor(session)],
           kept: (session) => computer.boardListeners(session),
           started: startedIn,
           isRegistered: (session) => registrationOf(session) !== undefined,
@@ -3243,7 +3269,11 @@ export function routeSessions({
       if (listening.interface === boardInterface) heardCalls?.moved()
       return listening.interface === filesInterface ? onFilesWatched() : undefined
     },
-    onListen: (_connection, listening) => {
+    onUnlisten: (connection, { id, caller, decider }) => {
+      const session = registrations.get(connection)?.session
+      if (decider !== undefined && session !== undefined) computer.keepBoardDeciders(session, computer.boardDeciders(session).filter((each) => each.caller !== caller || each.id !== id))
+    },
+    onListen: (connection, listening) => {
       if (listening.interface === uiInterface) {
         if (!uiEvents.includes(listening.event)) throw new RpcError(rpcCodes.methodNotFound, `${uiInterface} tells only Change, Redraw, Open, Close, and Notify.`)
         return
@@ -3254,6 +3284,13 @@ export function routeSessions({
       }
       if (listening.interface === boardInterface) {
         if (!boardEvents.includes(listening.event)) throw new RpcError(rpcCodes.methodNotFound, `${boardInterface} tells only ${listed(boardEvents)}.`)
+        const { id, caller, decider, matcher, timeoutMs, onFailure } = listening
+        if (decider === undefined) return
+        const session = registrations.get(connection)?.session
+        if (session === undefined || caller === undefined) throw new RpcError(rpcCodes.invalidParams, `${listenMethod} of a decider takes a caller, on a connection that registered its session.`)
+        checkInterfaceName(decider)
+        const entry: BoardDecider = { id, caller, decider, ...(matcher === undefined ? {} : { matcher }), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(onFailure === undefined ? {} : { onFailure }) }
+        computer.keepBoardDeciders(session, [...computer.boardDeciders(session).filter((each) => !sameEntry(each, entry)), entry])
         return
       }
       if (listening.interface === agentsInterface && listening.event === 'List' && listening.kind === 'before') return
@@ -3469,7 +3506,17 @@ export function routeSessions({
   }
   const ownHandler = (connection: Pick<Peer, 'request' | 'notify'>): RpcHandler => {
     const handle = interfaces.handler(connection)
-    return (method, params, signal) => handle(method, onOwnProfile(connection, method, params), signal)
+    return (method, params, signal) => handle(method, onOwnProfile(connection, method, asDeciding(connection, method, params)), signal)
+  }
+
+  // A Board call of the program that decides a session's calls is not decided, or it would ask itself.
+  const asDeciding = (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown): unknown => {
+    if (!method.startsWith(`${boardInterface}.`) || !Array.isArray(params)) return params
+    const program = providers.providerOn(connection as RpcConnection)
+    const [as, ...rest] = params as readonly unknown[]
+    const session = sessionOfCaller(as)
+    if (program === undefined || !SessionId.is(session) || !decidersFor(session).some(({ caller }) => caller === program.mod)) return params
+    return [{ ...(isObject(as) ? as : { session }), isDeciding: true }, ...rest]
   }
 
   const typedInto = new Map<string, { readonly account: string; readonly until: number }>()
@@ -3736,6 +3783,7 @@ export type ProviderRouting = {
   handler(connection: RpcConnection, method: string, params: unknown, signal: AbortSignal): Promise<unknown> | undefined
   list(name: string, device?: string): Promise<ProviderIdentity[]>
   call(called: ProvidedCall, signal?: AbortSignal): Promise<unknown>
+  decide(name: string, mod: string, payload: unknown, signal: AbortSignal): Promise<unknown>
   hear(listening: Omit<Listening, 'id' | 'provider'>, provider: ProviderIdentity, heard: (payload: unknown) => void): Promise<Subscription>
   unpolled(connection: RpcConnection): void
   providerOn(connection: RpcConnection): ProviderIdentity | undefined
@@ -4252,6 +4300,27 @@ export function routeProviders({
     return {}
   }
 
+  const decide = async (name: string, mod: string, payload: unknown, signal: AbortSignal): Promise<unknown> => {
+    for (;;) {
+      signal.throwIfAborted()
+      let wake: () => void = () => undefined
+      const changedSince = new Promise<void>((resolve) => void (wake = resolve))
+      deviceWaiters.add(wake)
+      signal.addEventListener('abort', wake, { once: true })
+      try {
+        const found = (await ownOf(name)).find((each) => each.mod === mod)
+        if (found !== undefined) return await (await providerOf(name, found)).link.request(methodName(name, 'decide'), [payload], signal)
+        await changedSince
+      } catch (error) {
+        if (!isConnectionGone(error) && !(error instanceof RpcError && error.code === rpcCodes.notProvided)) throw error
+        await changedSince
+      } finally {
+        deviceWaiters.delete(wake)
+        signal.removeEventListener('abort', wake)
+      }
+    }
+  }
+
   const listedOn = async (id: DeviceId, name: string, asked: ProviderIdentity): Promise<boolean> => {
     const each = devices.get(id)
     if (each === undefined || !isReached(each)) return false
@@ -4444,6 +4513,7 @@ export function routeProviders({
     },
     list: (name, device) => listed(name, device),
     call: (called, signal) => call(undefined, called, signal),
+    decide,
     async hear(listening, provider, heard) {
       const target = await targetOf(listening.interface, provider)
       if (target === undefined) throw new Error(`cmod serve hears its own ${listening.interface} on a connection.`)
@@ -4758,10 +4828,10 @@ export function serveProviders({
     if (!isConnectionGone(error)) report(error)
   }
   const announce = (name: string) => serve.request(providerActs.provide, { interface: name, ...provider }).catch(reported)
-  const listen = (caller: string | undefined, { id, interface: named, kind, event, matcher, timeoutMs, onFailure, mod, program, session: providerSession, device: providerDevice }: ProvidedListen) => {
+  const listen = (caller: string | undefined, { id, interface: named, kind, event, matcher, timeoutMs, onFailure, decider, mod, program, session: providerSession, device: providerDevice }: ProvidedListen) => {
     if (caller === undefined) throw new Error('cmod hears no caller for this listener.')
     const key = `${caller}\n${id}`
-    const listening = { interface: named, kind, event, ...(kind === 'before' ? { caller } : {}), ...(matcher === undefined ? {} : { matcher }), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(onFailure === undefined ? {} : { onFailure }), provider: { mod, ...(program === undefined ? {} : { program }), ...(providerSession === undefined ? {} : { session: providerSession }), ...(providerDevice === undefined ? {} : { device: providerDevice }) } }
+    const listening = { interface: named, kind, event, ...(kind === 'before' ? { caller } : {}), ...(matcher === undefined ? {} : { matcher }), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(onFailure === undefined ? {} : { onFailure }), ...(decider === undefined ? {} : { decider }), provider: { mod, ...(program === undefined ? {} : { program }), ...(providerSession === undefined ? {} : { session: providerSession }), ...(providerDevice === undefined ? {} : { device: providerDevice }) } }
     const sent = JSON.stringify(listening)
     const known = held.get(key)
     if (known?.sent === sent) return known.subscription.ready.then(() => null)

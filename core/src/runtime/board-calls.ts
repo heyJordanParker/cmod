@@ -9,6 +9,8 @@ import { sessionOfCaller } from './account.js'
 
 export type BoardListener = { readonly caller?: string; readonly matcher?: SentMatcher }
 
+export type BoardDecider = Pick<Listening, 'id' | 'matcher' | 'timeoutMs' | 'onFailure'> & { readonly caller: string; readonly decider: string }
+
 export type AskedListener = Pick<Listening, 'id' | 'caller' | 'matcher' | 'timeoutMs' | 'onFailure'> & { readonly connection: object; readonly isOwn: boolean; readonly isLive: () => boolean; ask(payload: unknown, signal: AbortSignal): Promise<unknown> }
 
 export type Started = { readonly error: string | null }

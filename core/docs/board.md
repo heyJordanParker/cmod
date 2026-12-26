@@ -223,22 +223,28 @@ A `board.onEvent` or `board.beforePost` listener may await any call, such as `se
 
 `board.onEvent({ type: 'label.changed' }, listener)` hears each label that moves, as an informer's watch does: `{ type: 'label.changed', payload: { kind, id, label } }`, where `kind` is `thread`, `message`, `channel`, `agent`, or `name`, and `label` is the new text, or null once the thread, message, or channel is gone or renamed away. It fires when a root post is posted, edited, or deleted here or on another device, a reply with an id that does not start with its thread id is posted, a channel is created, renamed, or deleted or gets its first post, an agent first posts, and a session's title is written, with an empty `cursor`. A `name` event has the lowercase name as its `id` and the actor it now means as its `label`, `person` or an agent's id, and null once no one has the name. A client that reconnects lists `board.labels()` again.
 
-`board.beforeCall({ method }, listener)` decides each Board call its agent makes: the calls of the session the mod runs in, and of each session started on it with `asAgent: true`, from a mod or from `cmod board` in a shell. A call is decided by the listener of the session that makes it, when that session has one for it, and otherwise by the listener of the agent's own session. Its `BoardCall` is `{ session, method, args }`, where `session` is the one that calls, `method` is the name on `board`, such as `post`, `label`, `inbox.items`, or `tasks.claim`, and `args` are what the Board takes. The matcher names the methods, and a call of any other method asks nothing.
+`board.beforeCall(matcher, name, options?)` has the mod's program decide each Board call its agent makes: the calls of the session the mod runs in, and of each session started on it with `asAgent: true`, from a mod or from `cmod board` in a shell. `name` is an interface the mod's own program provides, with the method `decide`, such as `deploys/Threads`. `cmod serve` asks that program on the same computer, and nothing in the session takes part, so a session too busy to run its mods still gets its call decided. The matcher names the methods, and a call of any other method asks nothing.
 
-It answers nothing to let the call through, `{ args }` to change it, `{ result }` to answer it in place of the Board, or `{ refuse }` to stop it, and the call then throws `A beforeCall listener refused <method>: <refuse>`. A Board call the mod makes while its listener decides reaches no listener.
+`decide` gets a `BoardCall`, `{ session, method, args }`, where `session` is the one that calls, `method` is the name on `board`, such as `post`, `label`, `inbox.items`, or `tasks.claim`, and `args` are what the Board takes. It answers nothing to let the call through, `{ args }` to change it, `{ result }` to answer it in place of the Board, or `{ refuse }` to stop it, and the call then throws `A beforeCall listener refused <method>: <refuse>`. A Board call the program makes for a session it decides reaches no listener.
 
-A session started with `asAgent: true` keeps the methods its agent's mods heard at that start, and a listener that names the agent's own session in its matcher, as `{ method: 'label', session: <its id> }`, is kept for the new session instead. Until that session's own mod has started, a call of one of them waits, and it ends when the mod has started in that session:
+While the program restarts, a call waits for it. The computer restarts an `isService` program ([jobs.md](jobs.md#program)), so it decides while every session is busy. A `singleInstance` program is restarted by a running session, so a mod that must decide then uses `isService`. The program has 10 seconds, or `timeoutMs`, to answer. When it answers too late, stays away, or fails, `onFailure` decides: with `'refuse'` the call is refused with that reason and nothing is written, and without it the call goes through.
 
-- The mod registered a listener that hears the call: that listener decides it, and it never waits for the agent's own session.
-- The mod registered none: the call goes through, and a mod that names its agent's own session to decide only that session's calls works as before.
-- The mod failed to start: the call is refused, as `<mod> did not start in this session: <why>`.
-- The listener answers too late, or fails: its `onFailure` decides, as in every session. With `'refuse'` the call is refused with that reason, and nothing is written.
-
-A listener a mod must have in a session's first call is registered in `setup`, which is when the library tells cmod serve that the mod started. After a restart of cmod serve the library sends its listeners again and then each start report, on the same connection, so a call right after the restart waits for both. A call of a method a listener of the agent's own session decides, with no session in its matcher, waits up to 10 seconds for that session to be back, and is then refused with `<title> is starting. Run it again.`
+cmod serve keeps what `beforeCall` registered with the session, so it holds while the session's connection is gone and after `cmod serve` restarts. It ends when the mod removes it or leaves the session, or `cmod sessions end` ends the session. A call is decided by what the session that makes it registered, when that session registered for it, and otherwise by what the agent's own session registered. A session started with `asAgent: true` gets what its agent's session registered, with its own id in place of that session's in the matcher, so its first call is decided before its mod starts.
 
 ```ts
-board.beforeCall({ method: 'inbox.items' }, ({ session }) => ({ result: itemsOf(session) }))
-board.beforeCall({ method: /^(label|reply)$/ }, ({ session, args }) => (owns(session, args[0]) ? undefined : { refuse: 'another session answers this thread' }))
+board.beforeCall({ method: /^(post|reply)$/ }, 'deploys/Threads', { onFailure: 'refuse' })
+```
+
+In the mod's program:
+
+```ts
+import { provide, type BoardCall } from '@cmodjs/core/mod.js'
+import { connect } from '@cmodjs/core/rpc.js'
+
+await connect()
+provide('deploys/Threads', {
+  decide: ({ session, args }: BoardCall) => (owns(session, args[0]) ? undefined : { refuse: 'another session answers this thread' }),
+})
 ```
 
 `board.beforePost(matcher?, listener)` sees each post, reply, and edit the mod's own session makes, before it is written. Its `BoardWrite` is `{ session, action, target, text, labels? }`, where `target` is the channel for a post and the message id for a reply or an edit. It answers nothing to let it through, `{ text?, labels? }` to change it, or `{ refuse }` to stop it, and the call then throws `A beforePost listener refused the <action>: <refuse>`.

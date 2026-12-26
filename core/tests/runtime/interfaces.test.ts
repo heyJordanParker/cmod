@@ -9534,3 +9534,110 @@ test('a session works while its turn runs, waits at a question, or has a backgro
 
   expect(works).toEqual([true, true, true, false])
 })
+
+// A mod's program that provides the interface it decides Board calls by, on its own connection to cmod serve.
+const deciding = async (fetch: Parameters<typeof addressCall>[0], decide: (call: BoardCall, board: (method: string, ...args: unknown[]) => Promise<unknown>) => unknown) => {
+  const client: ReturnType<typeof connectRpc> = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async (method, params) => (method === 'recall/Threads.decide' ? decide((params as readonly [BoardCall])[0], (name, ...args) => client.request(methodName(boardInterface, name), args)) : null), clock: retriesAtOnce })
+  await client.request(providerActs.provide, { interface: 'recall/Threads', mod: 'recall', program: 'recall' })
+  return client
+}
+const byProgram = { decider: 'recall/Threads', matcher: { method: { regexp: '^(label|inbox\\.items)$', flags: '' } } }
+const silent = () => new Promise(() => undefined)
+const refuses = () => ({ refuse: 'the program decided' })
+const refusedByProgram = 'A beforeCall listener refused label: the program decided'
+
+test("a write of a session that never answers is decided by the mod's program", async () => {
+  const { plugin, ask, copy, calls, fetch } = await boardOfCopies()
+  await deciding(fetch, refuses)
+  await plugin('jarvis', silent, byProgram)
+  await copy('c1')
+
+  expect([await ask('label', 'jarvis', 'th_1', {}), await ask('label', 'c1', 'th_1', {})]).toEqual([refusedByProgram, refusedByProgram])
+  expect(calls).toEqual([])
+})
+
+test("the program decides for a main session and for its branch that has not started, once the session's connection is gone", async () => {
+  const { plugin, ask, copy, calls, fetch } = await boardOfCopies()
+  const heard: string[] = []
+  await deciding(fetch, (call) => void heard.push(`${call.session} ${call.method}`))
+  const main = await plugin('jarvis', silent, byProgram)
+  await copy('c1')
+  await main.close()
+  await turns()
+
+  await ask('label', 'jarvis', 'th_1', {})
+  await ask('label', 'c1', 'th_1', {})
+
+  expect(heard).toEqual(['jarvis label', 'c1 label'])
+  expect(calls.map(([, session]) => session)).toEqual(['jarvis', 'c1'])
+})
+
+test("an entry that names its session is the branch's own, with the branch's id", async () => {
+  const { plugin, ask, copy, fetch } = await boardOfCopies()
+  await deciding(fetch, (call) => ({ result: call.session }))
+  await plugin('jarvis', silent, { ...byProgram, matcher: { ...byProgram.matcher, session: 'jarvis' } })
+  await copy('c1')
+
+  expect(await ask('label', 'c1', 'th_1', {})).toBe('c1')
+})
+
+test("a write waits for a program that restarts, and is decided once it is back", async () => {
+  const { plugin, ask, calls, fetch } = await boardOfCopies()
+  const first = await deciding(fetch, () => undefined)
+  await plugin('jarvis', silent, { ...byProgram, onFailure: 'refuse' })
+  await first.close()
+
+  const labeling = ask('label', 'jarvis', 'th_1', {})
+  await turns()
+  const writtenWhileAway = calls.length
+  await deciding(fetch, refuses)
+
+  expect([writtenWhileAway, await labeling, calls]).toEqual([0, refusedByProgram, []])
+})
+
+test("a write whose program stays away is refused after listenerMs with 'refuse', and goes through without it", async () => {
+  const { plugin, ask, calls, clock } = await boardOfCopies()
+  await plugin('jarvis', silent, { ...byProgram, onFailure: 'refuse' })
+  await plugin('other', silent, byProgram)
+
+  const refused = ask('label', 'jarvis', 'th_1', {})
+  const passed = ask('label', 'other', 'th_2', {})
+  await turns()
+  clock.pass(listenerMs)
+
+  expect(await refused).toBe('A beforeCall listener refused label: beforeCall passed its 10 s timeout')
+  expect([await passed, calls]).toEqual([{ ok: true }, [['label', 'other', 'th_2', {}]]])
+})
+
+test("a Board call the program makes while it decides is not decided", async () => {
+  const { plugin, ask, fetch } = await boardOfCopies()
+  const heard: string[] = []
+  await deciding(fetch, async (call, board) => {
+    heard.push(call.method)
+    return { result: await board('inboxItems', call.session) }
+  })
+  await plugin('jarvis', silent, byProgram)
+
+  expect([await ask('inboxItems', 'jarvis'), heard]).toEqual([{ items: ['every thread'] }, ['inbox.items']])
+})
+
+test("a call is no longer decided once the mod removes its entry", async () => {
+  const { plugin, ask, calls, fetch } = await boardOfCopies()
+  await deciding(fetch, refuses)
+  const mod = await plugin('jarvis', silent, byProgram)
+  const before = await ask('label', 'jarvis', 'th_1', {})
+
+  await mod.request(unlistenMethod, { id: '1' })
+
+  expect([before, await ask('label', 'jarvis', 'th_2', {})]).toEqual([refusedByProgram, { ok: true }])
+  expect(calls).toEqual([['label', 'jarvis', 'th_2', {}]])
+})
+
+test("the cmod plugin sends cmod serve the interface that decides a mod's Board calls", async () => {
+  const sent: unknown[] = []
+  const served = serveProviders({ serve: { request: async (_method, params) => (sent.push((params as Listening).decider), {} as never), notify: () => undefined }, listeners: interfaceListeners({ report: () => undefined }), tell: async () => null, sessionCode: () => [], after: () => ({ cancel: () => undefined }), report: () => undefined })
+
+  await served.answer(interfaceMethods.listen, { id: 'cmod/Board#1', interface: boardInterface, kind: 'before', event: 'Call', mod: 'cmod', program: 'cmod', decider: 'recall/Threads' }, 'recall')
+
+  expect(sent).toEqual(['recall/Threads'])
+})

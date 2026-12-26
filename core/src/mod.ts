@@ -245,8 +245,6 @@ export type BoardCall = { session: string; method: BoardCallMethod; args: JsonVa
 
 export type BoardCallAnswer = { args: JsonValue[] } | { result: unknown } | { refuse: string }
 
-export type BoardCallListener = (call: BoardCall, signal: AbortSignal) => BoardCallAnswer | void | Promise<BoardCallAnswer | void>
-
 export type BoardClaim = { task: BoardMessage; epoch: number; token: string; until: string }
 
 export type BoardBlocker = { by: string; since: string } & (
@@ -505,7 +503,7 @@ export type Imports = {
     labels(): Promise<BoardLabels>
     poll(query?: BoardEventsQuery): Promise<BoardEvents>
     onEvent: ProviderOn<BoardEvent>
-    beforeCall(matcher: Matcher<BoardCall> & { readonly method: string | RegExp }, listener: BoardCallListener, options?: ProviderListenOptions): Subscription
+    beforeCall(matcher: Matcher<BoardCall> & { readonly method: string | RegExp }, name: string, options?: ProviderListenOptions): Subscription
     beforePost: {
       (listener: BoardWriteListener, options?: ProviderListenOptions): Subscription
       (matcher: Matcher<BoardWrite>, listener: BoardWriteListener, options?: ProviderListenOptions): Subscription
@@ -674,7 +672,7 @@ export const board: Imports['board'] = {
   labels: () => bound().board.labels(),
   poll: (query) => bound().board.poll(query),
   onEvent: ((...args: Parameters<Imports['board']['onEvent']>) => bound().board.onEvent(...(args as [never, never]))) as Imports['board']['onEvent'],
-  beforeCall: (matcher, listener, options) => bound().board.beforeCall(matcher, listener, options),
+  beforeCall: (matcher, name, options) => bound().board.beforeCall(matcher, name, options),
   beforePost: ((...args: Parameters<Imports['board']['beforePost']>) => bound().board.beforePost(...(args as [never, never]))) as Imports['board']['beforePost'],
 }
 
