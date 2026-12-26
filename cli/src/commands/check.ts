@@ -8,7 +8,7 @@ import { isAtLeast, isObject, scriptPaths, scriptsSha256 } from '@cmodjs/core/sr
 import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { formatOf, readMetadata, sidecarSuffix } from '@cmodjs/core/src/utils/metadata.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { installedPlugins, isValidatorUnfinished, linkedFolders, loadedCopy, loadRefusal, releaseRefusal, withHarness, type InstalledPlugin } from '../harness-client.js'
+import { installedPlugins, isValidatorUnfinished, linkedFolders, loadedCopy, loadRefusal, readHarness, releaseRefusal, withHarness, type InstalledPlugin } from '../harness-client.js'
 import { listFiles, readJson, readText, writeAtomically, type WriteText } from '../files.js'
 import { cmodFloor, cmodRangeOf, installPackages, raisedCmodRange, readDeclared, readPlugin, writeCmodFloor, writeHotkeys, writeUserConfig, writeVersion, type Declared, type Plugin } from '../plugin.js'
 import { bunArgv, capture, run as runCommand } from '../process.js'
@@ -455,7 +455,7 @@ async function checkTests(plugin: Plugin): Promise<Result> {
 }
 
 async function checkPluginTests(plugin: Plugin): Promise<Result> {
-  const result = await withHarness('cmod check', (harness) => harness.test({ path: plugin.root }))
+  const result = await readHarness('cmod check', (harness) => harness.test({ path: plugin.root }))
   if ('refuse' in result) return { status: 'fail', text: `claude plugin test failed:\n${indent(result.refuse)}`, fix: 'Fix the failing tests, then run cmod check again.' }
   if (!result.hasTests) return { status: 'skip', text: 'No test imports claude-code/testing, so claude plugin test had nothing to run' }
   return { status: 'pass', text: 'claude plugin test passed' }

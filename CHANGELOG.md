@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod check`, `cmod link`, `cmod publish`, and `cmod list` no longer fail when `cmod serve` starts again while they read. They ask the new `cmod serve` again. A change of a plugin is still sent once.
+
 ## [37.1.0] - 2026-12-26
 
 ### Added

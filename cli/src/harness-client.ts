@@ -47,14 +47,20 @@ export function withHarness<Answer>(name: string, use: (harness: HarnessClient) 
   return asking((asked) => askedOnce(name, (adapter) => (asked(), use(adapter)), harness))
 }
 
-async function asking<Answer>(ask: (asked: () => void) => Promise<Answer>): Promise<Answer> {
+export function readHarness<Answer>(name: string, use: (harness: HarnessClient) => Promise<Answer>): Promise<Answer> {
+  return asking((asked) => askedOnce(name, (adapter) => (asked(), use(adapter)), undefined), true)
+}
+
+const isCut = (error: unknown) => error instanceof Error && error.message.startsWith('The connection closed: ')
+
+async function asking<Answer>(ask: (asked: () => void) => Promise<Answer>, onlyReads = false): Promise<Answer> {
   for (let attempt = 1; ; attempt += 1) {
     const state = { isAsking: false }
     try {
       return await ask(() => void (state.isAsking = true))
     } catch (error) {
-      // A cmod serve that restarts, as it does when the cmod plugin updates, drops a connection before the command asks anything, so it asks the next serve.
-      if (state.isAsking || attempt >= serveRestarts) throw error
+      // A cmod serve that restarts, as it does when the cmod plugin updates, drops its connections, so the command asks the next serve what it had not asked, and again what only reads.
+      if (attempt >= serveRestarts || (state.isAsking && !(onlyReads && isCut(error)))) throw error
     }
   }
 }
@@ -94,7 +100,7 @@ export function modList(folder: string): Promise<readonly ModRow[]> {
       asked()
       return mods.list(folder)
     })
-  })
+  }, true)
 }
 
 // Ends the cmod serve of a store, which a command started there, and returns once it has gone.
@@ -126,12 +132,12 @@ export async function loadedCopy<Copy extends Pick<InstalledPlugin, 'id' | 'proj
 
 // Why Claude Code refuses to load a checkout as cmod link loads it, or undefined when it loads it.
 export async function loadRefusal(root: string): Promise<string | undefined> {
-  return (await withHarness('cmod', (harness) => harness.validate({ path: root }, 'link')))?.refuse
+  return (await readHarness('cmod', (harness) => harness.validate({ path: root }, 'link')))?.refuse
 }
 
 // Why Claude Code's strict validation refuses a release folder, or undefined when it passes.
 export async function releaseRefusal(root: string): Promise<string | undefined> {
-  return (await withHarness('cmod', (harness) => harness.validate({ path: root }, 'release')))?.refuse
+  return (await readHarness('cmod', (harness) => harness.validate({ path: root }, 'release')))?.refuse
 }
 
 // Claude Code stops a validation at its own time or memory limit, which a loaded computer reaches, and the adapter says it did not finish.
@@ -161,7 +167,7 @@ const noneWithoutAdapter = (error: unknown): never[] => {
 
 // The plugins Claude Code holds, built in ones left out, as the adapter lists them for the folder.
 export const installedPlugins = (folder?: string): Promise<InstalledPlugin[]> =>
-  withHarness('cmod', async (harness) => (await harness.plugins(folder === undefined ? undefined : { path: folder })).filter((plugin) => plugin.origin !== 'builtIn').map(installedFrom)).catch(noneWithoutAdapter)
+  readHarness('cmod', async (harness) => (await harness.plugins(folder === undefined ? undefined : { path: folder })).filter((plugin) => plugin.origin !== 'builtIn').map(installedFrom)).catch(noneWithoutAdapter)
 
 // Sets options of a plugin Claude Code holds, or of one a session loads from a folder, which no list shows.
 export function configurePlugin(id: string, installPath: string, values: Readonly<Record<string, string | null>>): Promise<void> {
@@ -174,7 +180,7 @@ export function configurePlugin(id: string, installPath: string, values: Readonl
 
 // The folders of the checkouts the harness holds as linked, which cmod link put there.
 export async function linkedFolders(): Promise<string[]> {
-  return withHarness('cmod', async (harness) => (await harness.plugins()).flatMap((plugin) => (plugin.origin === 'linked' && plugin.folder !== null ? [plugin.folder.path] : []))).catch(noneWithoutAdapter)
+  return readHarness('cmod', async (harness) => (await harness.plugins()).flatMap((plugin) => (plugin.origin === 'linked' && plugin.folder !== null ? [plugin.folder.path] : []))).catch(noneWithoutAdapter)
 }
 
 export async function isLinked(folder: string): Promise<boolean> {
@@ -183,7 +189,7 @@ export async function isLinked(folder: string): Promise<boolean> {
 
 // The folder the harness keeps its own settings in.
 export function configRoot(): Promise<string> {
-  return withHarness('cmod', async (harness) => (await harness.configRoot()).path)
+  return readHarness('cmod', async (harness) => (await harness.configRoot()).path)
 }
 
 export type SyncedRules = { readonly linked: readonly { readonly mod: string; readonly folder: string; readonly source: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]; readonly placed: readonly string[]; readonly removed: readonly string[]; readonly watched: readonly string[] }
