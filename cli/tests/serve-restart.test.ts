@@ -103,6 +103,8 @@ esac
         while (((await act('session', 'moved')) as { readonly isRunning?: boolean }).isRunning === true) await Bun.sleep(20)
       }
       if (stuck !== undefined) await writeFiles(home, { '.claude/sessions/3.json': JSON.stringify({ pid: stuck.pid, sessionId: 'moved', cwd: shell, procStart: await procStartOf(stuck.pid), kind: 'interactive', status: 'idle' }) })
+      // A read of the records that takes over a second leaves restart with the list from before this one, and it then only wakes the session.
+      if (stuck !== undefined) while (((await act('session', 'moved')) as { readonly isRunning?: boolean }).isRunning !== true) await Bun.sleep(20)
 
       await act(way, 'moved', way === 'send' ? { type: 'prompt', text: 'Run it again' } : null)
       await until(() => existsSync(join(home, 'hc-args')) && readFileSync(join(home, 'hc-args'), 'utf8').includes('--cwd\n'))
