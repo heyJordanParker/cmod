@@ -33,6 +33,20 @@ On 12-26, on this Mac, five of five such conversations drew nothing with cmod 37
 
 **Decided by:** cmod's orchestrator.
 
+### The second cause, found in the build
+
+With the search fixed, one of seven real runs still had no usage line. It opened while `cmod serve` was away, from 13:32:34Z to 13:32:55Z.
+
+1. Before its setup, a mod asks the cmod plugin's `cmod:currentSession` for the session's metadata and color. In that run no answer came in 40 seconds, and `cmod:parts`, which waits for the mod's start, ran out at the same time.
+2. The cmod plugin answers from `describedMetadata` in `core/src/runtime/conversations.ts`. That first awaits `describedAtStart`, which asks `cmod serve` for the session's parent, agent, and roles.
+3. Its limit of 4 seconds, `describeWaitMs`, starts only once `describedAtStart` has ended. So a `cmod serve` that is away or slow holds the start of every mod with no limit.
+
+**Root cause:** the decision of [24bc2af0](https://github.com/heyJordanParker/cmod/commit/24bc2af0) to put the 4 second limit on the wait after the read, and not on the read. Its own message says "waiting at most 4 s".
+
+**Proof:** the log of that run. In the six others `cmod serve` answered at once, and `cmod:currentSession` took 1 to 10 ms.
+
+**Also seen, and not fixed here:** that mod listed its parts late, at 13:33:23Z, and its line below the prompt box was still missing at 13:34:04Z. No run shows why yet.
+
 ## Why
 
 A person can read a conversation they moved or forked the way they read every other one.
@@ -48,6 +62,8 @@ The person sees raw text, and reloads the session's plugins to get the rest. The
 ## Solution
 
 `forkParent` finds the fingerprint with one `grep` over the folder, and every mod of the session shares that one search.
+
+`describedMetadata` answers within 4 seconds of the question, whatever `cmod serve` does. When the full details are not there by then, it answers with the metadata the session's own record holds. The parent, agent, and roles reach the mod once `cmod serve` answers, as `cmod:sessionMetadata` tells them today.
 
 ## Ways
 
@@ -88,6 +104,15 @@ a mod with no values for its session
 - The shared answer belongs to one session id and one fingerprint. A mod that asks after a new turn or in another session starts a new search.
 - When `grep` cannot run, or exits with 2 and names no file, step 4 goes on as today.
 - A fingerprint is 64 hexadecimal digits, so no other value of a file holds it by chance.
+
+```text
+a mod before its setup
+  -> the cmod plugin's cmod:currentSession -> describedMetadata
+-      1. wait for describedAtStart                 no limit
+-      2. wait up to 4 s for the details
++      1. wait up to 4 s for describedAtStart and the details together
++      2. after 4 s, the metadata of the session's own record, or none when it is not read yet
+```
 
 1. **One Precedent?** Yes, as today.
 2. **Do the Modules' Precedents still hold?** Yes.
@@ -168,12 +193,15 @@ none
 
 - In `tests/mod.test.ts`: with 1,000 kept sessions of which none holds the fingerprint, `forkParent` called by two mods answers `null` with one run of `grep` and no read of a kept session's file. It fails before the change.
 - In `tests/mod.test.ts`: the four tests of `forkParent` there still pass, also the one with a parent in a file and one in the old keys.
+- In `core/tests/runtime/conversations.test.ts`: with a `cmod serve` that never answers, `describedMetadata` answers after 4 seconds of the fake clock with the metadata of the session's record. Once `cmod serve` answers, the mods hear the parent, agent, and roles. It fails before the change.
+- In real Claude Code, in a test home whose `cmod serve` is stopped before the session opens and starts again 20 seconds later: the reply's styling and the usage line draw, 3 of 3.
 - In real Claude Code on this Mac: a conversation written to `~/.claude/projects` under an id no mod knows, whose last reply holds `<mark>Passed</mark>`, is opened with `claude --resume` in a hidden terminal, five times with the released plugin and five times with the change. The released one draws the tag as text. The change draws the styled reply and the usage line in all five.
 
 ## Done when
 
-- Both tests and the five real runs hold, and the whole suites pass on GitHub.
+- The tests and the real runs hold, and the whole suites pass on GitHub.
 
 ## Revisions
 
 - 1: the first.
+- 2: a mod's start waits at most 4 seconds for its session's details, because one of seven runs waited 40.
