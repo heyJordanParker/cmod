@@ -11,6 +11,7 @@ import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/r
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { listenersSocket, namesSocket, otlpSocket, passingSockets, takeSockets, type HeldSocket, type SocketAddress } from '../activation.js'
 import { ifMissing, readJson, readText, tilde, writeAtomically } from '../files.js'
+import { endServe } from '../harness-client.js'
 import { observe, type Observer } from '../observer.js'
 import { capture, readLines, spawn, whenParentEnds } from '../process.js'
 import { folderEnvironment, killMs, programsFolder, stopCopy } from '../program.js'
@@ -215,7 +216,7 @@ export async function run(argv: string[]): Promise<number> {
   await mkdir(dirname(file), { recursive: true })
   if (values.service) {
     const lock = await takeLock(modLock(mod))
-    const service = await startService(mod, [executable, ...args], values.env, holderFlags, processType as ProcessType | undefined, await socketsOf(mod, basename(executable), socket)).finally(() => lock[Symbol.asyncDispose]())
+    const service = await startService(mod, [executable, ...args], values.env, holderFlags, processType as ProcessType | undefined, await socketsOf(mod, basename(executable), socket), socket === serveSocketPath(storeFolder(process.env)) ? () => endServe(storeFolder(process.env)) : undefined).finally(() => lock[Symbol.asyncDispose]())
     if (service !== undefined) {
       process.stdout.write('held\n')
       return 0

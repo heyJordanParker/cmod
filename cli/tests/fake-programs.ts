@@ -103,8 +103,8 @@ const errorPath = text.match(/<key>StandardErrorPath<\\/key>\\s*<string>(.*)<\\/
 if (errorPath !== undefined) fs.mkdirSync(require("node:path").dirname(xml(errorPath)), { recursive: true })
 const stderr = errorPath === undefined ? "inherit" : fs.openSync(xml(errorPath), "a")
 const socketUnit = process.argv[1].replace(/\\.service$/, ".socket")
-const listens = text.match(/<key>SockPathName<\\/key>\\s*<string>(.*)<\\/string>/)?.[1] ?? (fs.existsSync(socketUnit) ? fs.readFileSync(socketUnit, "utf8").match(/^ListenStream=(.*)$/m)?.[1] : undefined)
-const port = Number(text.match(/<key>SockServiceName<\\/key>\\s*<string>(.*)<\\/string>/)?.[1] ?? (fs.existsSync(socketUnit) ? fs.readFileSync(socketUnit, "utf8").match(/^ListenStream=127\\.0\\.0\\.1:(.*)$/m)?.[1] : undefined))
+const listens = text.match(/<key>SockPathName<\\/key>\\s*<string>(.*)<\\/string>/)?.[1] ?? (fs.existsSync(socketUnit + ".active") ? fs.readFileSync(socketUnit, "utf8").match(/^ListenStream=(.*)$/m)?.[1] : undefined)
+const port = Number(text.match(/<key>SockServiceName<\\/key>\\s*<string>(.*)<\\/string>/)?.[1] ?? (fs.existsSync(socketUnit + ".active") ? fs.readFileSync(socketUnit, "utf8").match(/^ListenStream=127\\.0\\.0\\.1:(.*)$/m)?.[1] : undefined))
 let held
 let heldPort
 if (listens !== undefined) {
@@ -151,6 +151,8 @@ while (true) {
   await Bun.sleep(1000)
 }`
 
+const isPortFree = 'Bun.connect({ hostname: "127.0.0.1", port: Number(process.argv[1]), socket: { data() {} } }).then(() => process.exit(1), () => process.exit(0))'
+
 const serviceManager = `#!/bin/sh
 echo "$(basename "$0") $*" >> "$HOME/service-calls"
 if [ -e "$HOME/service-refuses" ]; then echo "$(basename "$0"): Domain does not support specified action" >&2; exit 125; fi
@@ -182,7 +184,21 @@ case "$(basename "$0") $*" in
     label="$(basename "$3" .plist)"
     if [ -e "$jobs/$label.unit" ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
     start "$label" "$3" ;;
-  "systemctl --user start "*.socket|"systemctl --user restart "*.socket) ;;
+  "systemctl --user is-active --quiet "*.socket) [ -e "$units/$4.active" ] ;;
+  "systemctl --user start "*.socket|"systemctl --user restart "*.socket)
+    [ -e "$units/$3.active" ] && exit 0
+    if running "\${3%.socket}"; then echo "$3: Socket service \${3%.socket}.service already active, refusing." >&2; exit 1; fi
+    port="$(sed -n 's/^ListenStream=127.0.0.1://p' "$units/$3")"
+    if [ -n "$port" ] && ! "${process.execPath}" -e '${isPortFree}' "$port"; then
+      rm -f "$(sed -n 's|^ListenStream=/|/|p' "$units/$3")"
+      echo "$3: Failed to listen on sockets: Address already in use" >&2; exit 1
+    fi
+    : > "$units/$3.active" ;;
+  "systemctl --user stop "*.socket) rm -f "$units/$3.active" ;;
+  "systemctl --user stop "*)
+    group="-$(cat "$jobs/\${3%.service}.pid" 2>/dev/null)"
+    stop "\${3%.service}"
+    while env kill -0 -- "$group" 2>/dev/null; do sleep 0.05; done ;;
   "systemctl --user start "*|"systemctl --user restart "*)
     if [ -e "$HOME/service-fails" ]; then echo "Job for $3 failed because start of the service was attempted too often." >&2; exit 1; fi
     start "\${3%.service}" "$units/$3" ;;
@@ -190,7 +206,7 @@ case "$(basename "$0") $*" in
   "systemctl --user enable "*) mkdir -p "$units/default.target.wants"; ln -sf "$units/$3" "$units/default.target.wants/$3" ;;
   "systemctl --user is-enabled "*) [ -e "$units/default.target.wants/$4" ] ;;
   "launchctl bootout "*) label="\${2##*/}"; stop "$label"; (sleep 1; rm -f "$jobs/$label.unit") > /dev/null 2>&1 & ;;
-  "systemctl --user disable "*) stop "\${4%.service}"; rm -f "$jobs/\${4%.service}.unit" "$units/default.target.wants/$4" ;;
+  "systemctl --user disable "*) stop "\${4%.service}"; rm -f "$jobs/\${4%.service}.unit" "$units/default.target.wants/$4" "$units/$4.active" ;;
 esac
 `
 

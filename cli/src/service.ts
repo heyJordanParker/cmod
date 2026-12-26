@@ -17,7 +17,7 @@ type Manager = {
   text(mod: string, executable: string, label: string, argv: readonly string[], environment: Readonly<Record<string, string>>, log: string, processType: ProcessType | undefined, sockets: readonly SocketAddress[]): string
   companion?(unit: string, sockets: readonly SocketAddress[]): { readonly path: string; readonly text: string }
   rewritten?(text: string): string
-  start(label: string, unit: string, isChanged: boolean, socket: { readonly isChanged: boolean } | undefined): Promise<void>
+  start(label: string, unit: string, isChanged: boolean, socket: { readonly isChanged: boolean } | undefined, endHolder?: () => Promise<void>): Promise<void>
   remove(label: string, unit: string): Promise<void>
   hasTaken(label: string): Promise<boolean>
   loadedUnit(label: string): Promise<string | undefined>
@@ -29,7 +29,7 @@ const passedVariables = ['XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', '
 
 const systemFolders = ['/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']
 
-export async function startService(mod: string, command: readonly string[], variables: readonly string[], flags: readonly string[], processType: ProcessType | undefined, sockets: readonly SocketAddress[]): Promise<{ readonly label: string; readonly status: string } | undefined> {
+export async function startService(mod: string, command: readonly string[], variables: readonly string[], flags: readonly string[], processType: ProcessType | undefined, sockets: readonly SocketAddress[], endHolder?: () => Promise<void>): Promise<{ readonly label: string; readonly status: string } | undefined> {
   const executable = basename(command[0] ?? '')
   const label = await serviceLabel(mod, executable, storeFolder(process.env))
   const unit = manager.unit(label)
@@ -41,10 +41,12 @@ export async function startService(mod: string, command: readonly string[], vari
   const environmentOf = (values: Readonly<Record<string, string | undefined>>) => Object.fromEntries(names.flatMap((name) => (values[name] ? [[name, values[name]]] : [])))
   const textOf = (environment: Readonly<Record<string, string>>) => manager.text(mod, executable, label, [join(programsFolder(), 'cmod'), 'program', mod, ...flags, '--', ...command], environment, log, processType, sockets)
   const companion = sockets.length === 0 ? undefined : manager.companion?.(unit, sockets)
+  let isInstalled = false
   try {
     const service = await readService(record)
     if (service !== undefined && service.label !== label && (await manager.loadedUnit(service.label)) === service.unit) await manager.remove(service.label, service.unit)
     const written = service?.label === label ? service.environment : undefined
+    isInstalled = written !== undefined
     const kept = written === undefined ? {} : Object.fromEntries(sessionNames.filter((name) => !variables.includes(name)).map((name) => [name, written[name]]))
     const environment = environmentOf(written === undefined ? own : { ...own, CLAUDE_CONFIG_DIR: written['CLAUDE_CONFIG_DIR'] })
     const before = await readText(unit)
@@ -55,9 +57,11 @@ export async function startService(mod: string, command: readonly string[], vari
     if (isChanged) await writeAtomically(unit, textOf(environment), { mode: 0o600 })
     if (isChanged && companion !== undefined) await writeAtomically(companion.path, companion.text, { mode: 0o600 })
     if (isChanged || written === undefined) await markStoreChanged('mods')
-    await manager.start(label, unit, isChanged, sockets.length === 0 ? undefined : { isChanged: isSocketChanged })
+    await manager.start(label, unit, isChanged, sockets.length === 0 ? undefined : { isChanged: isSocketChanged }, endHolder)
     return { label, status: manager.status(label, log) }
   } catch (error) {
+    // A computer that shuts down refuses a start, so a refused start removes nothing that was installed. A service that keeps failing is removed by its own holder.
+    if (isInstalled) throw new Error(`the ${label} service did not start ${executable}: ${messageOf(error)}\n${manager.status(label, log)} shows why.`)
     if (await manager.hasTaken(label)) {
       await removeService(mod, executable, { keepsLog: true, reason: `the service manager took it and could not start it: ${messageOf(error)}` })
       throw new Error(`the ${label} service did not start ${executable}: ${messageOf(error)}\ncmod removed the service. ${manager.status(label, log)} shows why.`)
@@ -270,9 +274,9 @@ const systemd: Manager = {
     path: socketUnitOf(unit),
     text: ['[Unit]', `Description=Socket of ${basename(unit, '.service')}, which cmod holds for every restart of its program`, '', '[Socket]', ...sockets.map((socket) => `ListenStream=${'path' in socket ? socket.path.replaceAll('%', '%%') : `127.0.0.1:${socket.port}`}`), 'SocketMode=0600', '', '[Install]', 'WantedBy=sockets.target', ''].join('\n'),
   }),
-  async start(label, _unit, isChanged, socket) {
-    if (!isChanged) {
-      if (socket) await run(['systemctl', '--user', 'start', `${label}.socket`])
+  async start(label, _unit, isChanged, socket, endHolder) {
+    const isActive = async () => (await capture(['systemctl', '--user', 'is-active', '--quiet', `${label}.socket`])).exitCode === 0
+    if (!isChanged && (!socket || (await isActive()))) {
       await run(['systemctl', '--user', 'start', `${label}.service`])
       return
     }
@@ -280,9 +284,11 @@ const systemd: Manager = {
     if (socket) await run(['systemctl', '--user', 'enable', `${label}.socket`])
     await run(['systemctl', '--user', 'enable', `${label}.service`])
     if (socket) {
-      if (socket.isChanged || (await capture(['systemctl', '--user', 'is-active', '--quiet', `${label}.socket`])).exitCode !== 0) {
+      if (socket.isChanged || !(await isActive())) {
         await run(['systemctl', '--user', 'stop', `${label}.socket`])
         await run(['systemctl', '--user', 'stop', `${label}.service`])
+        // systemd starts no socket whose address a cmod serve a command started still holds.
+        await endHolder?.()
       }
       await run(['systemctl', '--user', 'start', `${label}.socket`])
     }
