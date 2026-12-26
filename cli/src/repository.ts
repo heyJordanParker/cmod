@@ -32,7 +32,7 @@ const guardedFolders = ['Desktop', 'Documents', 'Downloads', 'Library/Mobile Doc
 export function isGuarded(folder: string): boolean {
   if (process.platform !== 'darwin') return false
   const inside = (root: string) => folder === root || folder.startsWith(`${root}${sep}`)
-  return guardedFolders.some((name) => inside(join(home(), name))) || inside('/Volumes')
+  return guardedFolders.some((name) => inside(join(home(), name))) || inside('/Volumes') || inside('/home')
 }
 
 async function ran(folder: string, args: string[]): Promise<string | undefined> {
