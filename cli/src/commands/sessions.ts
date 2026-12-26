@@ -1,4 +1,4 @@
-import { NoHarness, withHarness } from '../harness-client.js'
+import { NoHarness, readHarness, withHarness } from '../harness-client.js'
 import { listRows } from '../mods.js'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -595,7 +595,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
       return 0
     }
     if (part === 'hooks') {
-      const mods = [...new Set((await listRows(await withHarness('cmod sessions', (harness) => harness.plugins()))).map((row) => row.name.split('@')[0] ?? row.name))].filter((name) => name !== 'cmod')
+      const mods = [...new Set((await listRows(await readHarness('cmod sessions', (harness) => harness.plugins()))).map((row) => row.name.split('@')[0] ?? row.name))].filter((name) => name !== 'cmod')
       const hooks = (await act(session, 'hooks', { mods })) as { readonly cmod: HookTimes; readonly mods: Readonly<Record<string, HookTimes>>; readonly unanswered: Readonly<Record<string, string>> }
       if (!isObject(hooks.mods)) throw new Error(`Session ${session} runs a cmod plugin from before 24.2.0, which lists no mods. cmod sessions reload ${session} loads the installed one.`)
       const lines = (name: string, times: HookTimes) => Object.entries(times).map(([event, time]) => ({ name, event, ...time }))

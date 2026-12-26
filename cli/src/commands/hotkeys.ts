@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util'
 import { isCombo } from '@cmodjs/core/src/hotkeys.js'
 import { hotkeyCommand, readRecord, storeFolder, writeRecord } from '@cmodjs/core/src/records.js'
-import { installedPlugins, modHotkeys, withHarness } from '../harness-client.js'
+import { installedPlugins, modHotkeys, readHarness, withHarness } from '../harness-client.js'
 import { readText, writeAtomically } from '../files.js'
 import { readPlugin, type Plugin } from '../plugin.js'
 import { modLock, takeLock } from '../store.js'
@@ -34,7 +34,7 @@ export async function run(argv: string[]): Promise<number> {
   if (action === 'set' && !isCombo(combo)) throw new Error(`${combo} is not a combo. Give one or two of ctrl, alt, shift, meta in that order, then a key, such as ctrl+q or ctrl+shift+k.`)
   const plugin = await readPlugin(argument.includes('/') ? argument : await installedRoot(argument))
   if (action === 'list') {
-    const bound = new Map((await withHarness('cmod hotkeys', (harness) => harness.hotkeys())).map(({ combo, command }) => [command, combo]))
+    const bound = new Map((await readHarness('cmod hotkeys', (harness) => harness.hotkeys())).map(({ combo, command }) => [command, combo]))
     for (const [name, { title, default: initial }] of Object.entries(plugin.steps.hotkeys ?? {})) process.stdout.write(`${name}  ${bound.get(hotkeyCommand(plugin.name, name)) ?? 'none'}  ${title}${initial === undefined ? '' : `  (default ${initial})`}\n`)
     return 0
   }

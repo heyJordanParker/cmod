@@ -4,7 +4,9 @@ import { appendFile, mkdir, rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import { cmod, cmodWith, fakeHarness, fakeSession, recordedRunning, serveChanges, spawned, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
+import { captured, cmod, cmodWith, environment, fakeHarness, fakeSession, recordedRunning, serveChanges, spawned, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles, spawningTestLimitMs } from './cmod.js'
+import { cmodBinary } from './cmod-binary.js'
+import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 import { olderRecord, project, projectFolder, servedFiles, servedHome, transcript, woken, closeClients } from './serving.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -366,3 +368,69 @@ test.concurrent('cmod serve takes over the serve.sock a killed cmod serve left, 
   expect({ isLeft, address }).toEqual({ isLeft: true, address: `unix:${join(home, '.local/share/cmod/serve.sock')}` })
 })
 
+
+const claudeRestartingServe = (asked: string) => `#!/bin/sh
+case "$(pwd -P) $*" in
+  ${asked}) mkdir "$HOME/restarted" 2>/dev/null && kill -9 $(ls "$HOME/.local/share/cmod/serve.lock") && { /bin/sh -c '"$@" & wait' cmod "${cmodBinary}" serve < /dev/null > /dev/null 2>&1 & } ;;
+esac
+exec "$HOME/bin/claude-real" "$@"
+`
+
+async function modHome(manifest: object = {}, listed: unknown[] = cmodPluginListed) {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'bin/claude-real': claudeAnswering(listed),
+    '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n',
+    'demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0', ...manifest }),
+    'demo/package.json': JSON.stringify({ name: 'demo', files: ['src'] }),
+    'demo/src/count.ts': 'export const count = 1\n',
+    'asked/.keep': '',
+  })
+  const calls = (start: string) => readFileSync(join(home, 'claude-calls'), 'utf8').split('\n').filter((call) => call.startsWith(start))
+  return { home, calls }
+}
+
+test.concurrent('cmod check passes a correct mod while cmod serve starts again during a validation', async () => {
+  const { home } = await modHome()
+  await writeFiles(home, { 'bin/claude': claudeRestartingServe('*" plugin validate "*') })
+
+  const checked = await cmod(home, 'check', join(home, 'demo'))
+
+  expect(existsSync(join(home, 'restarted'))).toBe(true)
+  expect(checked.stdout).toContain('✔ Built the release as cmod publish builds it, and claude plugin validate --strict passed on it\n')
+  expect(checked.stdout).toContain('✔ Claude Code loads the checkout as cmod link and claude --plugin-dir load it\n')
+  expect(checked.exitCode).toBe(0)
+})
+
+test.concurrent('cmod list lists the mods while cmod serve starts again as it lists them', async () => {
+  const { home } = await modHome()
+  await writeFiles(home, { 'bin/claude': claudeRestartingServe('*"/asked plugin list --json"') })
+  const serving = startCmod(home, 'serve')
+  await serving.waitForOutput('unix:')
+
+  const listed = await captured([cmodBinary, 'list'], { cwd: join(home, 'asked'), env: environment(home) })
+
+  expect(existsSync(join(home, 'restarted'))).toBe(true)
+  expect([listed.exitCode, listed.stderr]).toEqual([0, ''])
+})
+
+test.concurrent('a change of a plugin goes to the adapter once when cmod serve ends during it, and the command fails', async () => {
+  const { home, calls } = await modHome({}, [...cmodPluginListed, { id: 'demo@market', version: '0.1.0', scope: 'user', enabled: true, installPath: '/demo' }])
+  await writeFiles(home, { 'bin/claude': claudeRestartingServe('*" plugin disable "*') })
+
+  const disabled = await cmod(home, 'disable', 'demo')
+
+  expect([disabled.exitCode, disabled.stderr]).toEqual([1, expect.stringContaining('The connection closed')])
+  expect(calls('plugin disable')).toHaveLength(1)
+})
+
+test.concurrent('a mod the adapter refuses is asked about once for each way Claude Code loads it, and cmod check names the refusal', async () => {
+  const { home, calls } = await modHome({ skills: './missing' })
+  await writeFiles(home, { 'bin/claude': claudeRestartingServe('never') })
+
+  const checked = await cmod(home, 'check', join(home, 'demo'))
+
+  expect(checked.stdout).toContain('Path not found: ./missing')
+  expect(checked.exitCode).toBe(1)
+  expect(calls('plugin validate').filter((call) => !call.endsWith('--json'))).toHaveLength(2)
+})
