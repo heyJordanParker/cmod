@@ -1,3 +1,0 @@
-# A mod changes a model request without knowing the harness, and without a delay (not built)
-
-total recall changes each request before the model gets it, and it has to work in any harness while a turn starts as fast as without it. So only the harness's adapter reads and writes the harness's format, a mod gets the request in typed parts, and both run on the computer the request passes, connected to each other directly. It rejects a mod that reads a harness's format, because the mod then breaks when that harness changes, and it rejects sending the request through `cmod serve` or to another computer to be read, because every turn waits for those copies.
