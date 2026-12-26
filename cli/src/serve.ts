@@ -44,7 +44,7 @@ import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { keptWhenListFailed, runningOf, type Running } from './running.js'
 import { openQuestions } from './questions.js'
 import { installedPlugin, personOptions } from './commands/options.js'
-import { stepNotes, timedStep, workLine } from './worklog.js'
+import { slowCall, stepNotes, timedStep, workLine } from './worklog.js'
 import { sessionShells } from './board/schedules.js'
 import { capture, cmodArgv, environmentOf, isAlive, isTypedInto, parentPids, spawn, terminalOf, writeToTerminal } from './process.js'
 import { tearDownEndedDevelopmentMods } from './development-mods.js'
@@ -307,7 +307,10 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
 
   const sessionsData = (sessions: readonly (IndexedSession | SessionData)[], here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, Shown>, told: ToldAt): SessionData[] => {
     const { started, marks } = mail.keptFor(sessions.map((session) => session.id))
-    return withRoles(sessions).map((session) => {
+    const rolesAt = performance.now()
+    const roled = withRoles(sessions)
+    stepNotes.getStore()?.('roles', performance.now() - rolesAt)
+    return roled.map((session) => {
       return withProcess(
         {
           ...wireOf(session),
@@ -660,9 +663,9 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const listings = new Map<string, Promise<readonly SessionData[]>>()
   const listSessions = async (scope: Readonly<Record<string, unknown>>, told: ToldAt): Promise<readonly SessionData[]> => {
     if (scope['device'] !== undefined && (await deviceNamedBy(scope)) === undefined) throw new RpcError(rpcCodes.notHeld, `This cmod serve runs on another device than ${String(scope['device'])}.`)
-    await Promise.all([settledForRead(), parentsRecorded])
-    const shown = await shownRunning()
-    const [visits] = await Promise.all([readVisits(), readOwners()])
+    await timedStep('harnesses', () => Promise.all([settledForRead(), parentsRecorded]))
+    const shown = await timedStep('running processes', shownRunning)
+    const [visits] = await Promise.all([timedStep('visits', readVisits), timedStep('terminals', () => readOwners())])
     const project = typeof scope['project'] === 'string' ? scope['project'] : undefined
     const byId = new Map(shown.map((each) => [each.session, each]))
     const everyProject = scope['everyProject'] === true || project === undefined
@@ -942,19 +945,20 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       hasExited: (mod, program, session) => hasExited(mod, program, session),
     },
     computer: {
+      timings: { call: slowCall, step: timedStep },
       sessions(...[scope, , told]: Parameters<SessionComputer['sessions']>) {
         const key = JSON.stringify([scope, [...told]])
         const listing = listings.get(key)
-        if (listing !== undefined) return listing
+        if (listing !== undefined) return timedStep('the same list another call reads', () => listing)
         const listed = listSessions(scope, told).finally(() => listings.delete(key))
         listings.set(key, listed)
         return listed
       },
       async session(session, registeredSession, told, by = 'session') {
         const isAsked = by === 'listSessions' || by === 'dataOf'
-        await Promise.all([isAsked ? freshForRead() : harnessesStarted.then(refreshForRead), parentsRecorded])
-        const shown = isAsked ? await shownRunning() : running
-        const [visits] = await Promise.all([readVisits(), readOwners()])
+        await timedStep('harnesses', () => Promise.all([isAsked ? freshForRead() : harnessesStarted.then(refreshForRead), parentsRecorded]))
+        const shown = isAsked ? await timedStep('running processes', shownRunning) : running
+        const [visits] = await Promise.all([timedStep('visits', readVisits), timedStep('terminals', () => readOwners())])
         const held = registeredSession(session)
         const isRestarting = reopening.has(session) || records.owesRestart(session)
         const restarted = isRestarting ? records.startedOf(session) : undefined

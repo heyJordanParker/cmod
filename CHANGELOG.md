@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- A list or a read of one session that takes over 5 s writes one line to the log of `cmod serve`, with the time of each step it waited for.
+
 ### Fixed
 
 - `cmod check`, `cmod link`, `cmod publish`, and `cmod list` no longer fail when `cmod serve` starts again while they read. They ask the new `cmod serve` again. A change of a plugin is still sent once.

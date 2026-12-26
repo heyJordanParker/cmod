@@ -862,3 +862,41 @@ test.concurrent('mail to an ended headless session waits and wakes nothing, whil
   expect(woken(home).claude).toEqual(['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="2">', 'Run it again', '</cmod-message>'])
   expect(readFileSync(join(home, 'hc-args'), 'utf8')).not.toContain('headless')
 })
+
+for (const [name, call, args, line] of [
+  ['a list of sessions', 'cmod/Sessions.sessions', [{ everyProject: true }], 'list of sessions'],
+  ['a read of one session', 'cmod/Sessions.session', ['older'], 'read of session older'],
+] as const) {
+  test.concurrent(`${name} that took over the limit writes one line, which gives the held terminal read its time`, async () => {
+    const { home, client, stopped } = await servedHome({}, undefined, { CMOD_SLOW_CALL_MS: '1' })
+    await capture(['mkfifo', join(home, 'hc-held')])
+    await writeFiles(home, {
+      'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; case "$line" in *terminal.list*) echo held >> "$HOME/hc-asked"; read -r go < "$HOME/hc-held" ;; esac; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  *) exit 2 ;;
+esac
+`,
+    })
+
+    const answered = client.request(call, [...args])
+    await until(() => existsSync(join(home, 'hc-asked')))
+    await client.request('$/status', [])
+    await writeFile(join(home, 'hc-held'), 'go\n')
+    await answered
+    const { stderr } = await stopped()
+    const written = stderr.split('\n').filter((each) => each.includes(`${line} took `))
+
+    expect(written).toEqual([expect.stringMatching(/ took \d+ ms: .*\bterminals [1-9]\d* ms/)])
+  })
+}
+
+test.concurrent('a fast list and a fast read of one session write no line', async () => {
+  const { client, stopped } = await servedHome()
+
+  await client.request('cmod/Sessions.sessions', [{ everyProject: true }])
+  await client.request('cmod/Sessions.session', ['older'])
+  const { stderr } = await stopped()
+
+  expect(stderr).not.toContain(' took ')
+})
