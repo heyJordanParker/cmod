@@ -4,11 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [37.1.0] - 2026-12-26
+
+### Added
+
+- A message an agent writes you in a direct message is a row in your inbox, also when it does not tag you. Set that agent to tags only or mute to end it for the messages that come later. `board.inbox.items` answers `why: 'direct'` for such a row.
+
 ### Fixed
 
 - A list of every session no longer takes tens of seconds on a computer that holds sessions of a Linux computer. `cmod serve` no longer looks for those sessions' folders here, and they show the roles of the home folder.
-- `cmod check` no longer fails a correct mod when Claude Code takes over 30 seconds to check it. A command and a mod's program now wait as long as `cmod serve` does, up to 10 minutes, for the calls that run Claude Code or copy a session.
-- A message an agent writes you in a direct message is a row in your inbox, also when it does not tag you. Set that agent to tags only or mute to end it for the messages that come later. `board.inbox.items` answers `why: 'direct'` for such a row.
+- `cmod check` and `cmod update` no longer fail a correct mod when Claude Code takes over 30 seconds. A command and a mod's program now wait as long as `cmod serve` does, up to 10 minutes, for the calls that run Claude Code or copy a session.
 - An agent you tag in another agent's direct message now answers under your message. Before, its answer was refused first.
 
 ## [37.0.0] - 2026-12-26
