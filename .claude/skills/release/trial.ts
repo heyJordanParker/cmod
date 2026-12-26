@@ -88,7 +88,7 @@ async function timed(name: string, work: () => Promise<unknown>): Promise<Measur
 
 async function measure(program: string, label: string, copy: string): Promise<Measure[]> {
   const { home, busiest } = await sealedHome(label, copy)
-  const env = { HOME: home, TMPDIR: join(home, 'tmp'), PATH: `${join(home, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin`, CMOD_TELEMETRY_PORT: '0', SHELL: join(home, 'bin', 'shell') }
+  const env = { HOME: home, TMPDIR: join(home, 'tmp'), PATH: `${join(home, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin`, CMOD_TELEMETRY_PORT: '0', CMOD_AS: 'app+release-trial', SHELL: join(home, 'bin', 'shell') }
   const serve = Bun.spawn([program, 'serve'], { env, cwd: home, stdout: 'pipe', stderr: Bun.file(join(home, 'serve.log')) })
   const measured: Measure[] = []
   try {
@@ -139,11 +139,11 @@ async function measure(program: string, label: string, copy: string): Promise<Me
 }
 
 try {
-  // The Mac's load changes from minute to minute, so each version runs twice, in turn, and its faster run counts. Work a version adds is in both of its runs.
+  // The Mac's load changes from minute to minute, so both versions run at the same time, under one load, twice, and the faster run of each counts. Work a version adds is in both of its runs.
   const copy = copyDatabases()
   const programs = { last: await programOf(last), new: await programOf(next) }
   const runs = { last: [] as Measure[][], new: [] as Measure[][] }
-  for (const [turn, version] of (['last', 'new', 'new', 'last'] as const).entries()) runs[version].push(await measure(programs[version], `${version}-${turn}`, copy))
+  for (const turn of [0, 1]) await Promise.all((['last', 'new'] as const).map(async (version) => runs[version].push(await measure(programs[version], `${version}-${turn}`, copy))))
   const faster = (one: Measure, other: Measure) => (one.error !== undefined || (other.error === undefined && one.ms <= other.ms) ? one : other)
   const best = (measured: Measure[][]) => (measured[0] ?? []).map(({ name }) => measured.flat().filter((each) => each.name === name).reduce(faster))
   const before = best(runs.last)
