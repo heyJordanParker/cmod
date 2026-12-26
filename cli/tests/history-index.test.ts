@@ -682,6 +682,23 @@ test('closing the conversation index fails each call still waiting, so cmod serv
   })
 })
 
+test('a read of a session no adapter holds answers no session at once while a write to the index is held, and asks for no write', async () => {
+  const home = await temporaryHome()
+  await writeHistory(home)
+  await withIndex(home, async (index) => {
+    await index.indexSessions([s1])
+    index.work()
+    const holder = writeLockOn(home)
+
+    const found = await index.getSession({ session: SessionId.parse('0b7c2f4e-1111-4222-8333-944445555666'), held: [] })
+    const asked = index.work().map(({ method }) => method)
+    holder.catalog.exec('rollback')
+    holder.close()
+
+    expect([found, asked]).toEqual([undefined, ['getSession']])
+  })
+})
+
 test("findSession answers only what the index already holds, so cmod serve accepts a running session's mail while the index rebuilds, and getSession indexes the session first", async () => {
   const home = await temporaryHome()
   await writeHistory(home)
