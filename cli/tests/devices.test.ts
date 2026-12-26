@@ -754,3 +754,16 @@ test('a session that moved here and has not started yet opens here', async () =>
   expect([opened.stderr, opened.exitCode]).toEqual(['', 0])
   expect(readFileSync(join(mac.home, 'hc-args'), 'utf8')).toContain(`--resume\n${session}`)
 })
+
+test('cmod sessions read state prints the state of a session that runs on another computer', async () => {
+  const session = uuid()
+  const { devbox, mac, copyRecords } = await twoComputers(claudeCodeOnly, saidBy(session, 'Upgrade the dependencies', '2026-12-02T10:00:00.000Z'), () => ({}), fakeOnly)
+  await registered(devbox.home, session)
+  expect((await cmod(devbox.home, 'sessions', 'index')).exitCode).toBe(0)
+  await copyRecords()
+
+  const state = await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'read', 'state', session)
+
+  expect([state.stderr, state.exitCode]).toEqual(['', 0])
+  expect(JSON.parse(state.stdout)).toMatchObject({ session, goal: 'Upgrade the dependencies' })
+})
