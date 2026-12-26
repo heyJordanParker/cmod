@@ -1,6 +1,6 @@
 {
   "name": "cmod",
-  "version": "37.1.5",
+  "version": "38.0.0",
   "private": true,
   "type": "module",
   "cmod": {
