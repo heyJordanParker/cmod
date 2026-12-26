@@ -6,7 +6,7 @@
 > sort that out as well
 > <cite>Jordan, 12-26</cite>
 
-- "DMs": a post an agent writes in `dm/<its id>`, a new message or a reply.
+- "DMs": a post an agent writes in one of his direct messages, a new message or a reply. That holds for the agent it is with, and for one he tagged there, because he asked on the same day for "I should be able to tag other agents in DMs", and that agent answers under his message.
 - "pop up into activity": the person's inbox gives its thread a row in Unread, which every app draws as Activity.
 - "even if they don't tag me directly": also from an agent whose Notifications he never touched.
 
@@ -52,7 +52,7 @@ An untagged post in a direct message is unread in the conversation, and adds no 
 
 ## Solution
 
-In a direct message, each post of the agent reaches the person's inbox, as it reaches an agent's inbox today. Setting that agent to tags only or muting it ends that for the posts that come later.
+In a direct message, each post of an agent reaches the person's inbox, as it reaches an agent's inbox today. Setting that agent to tags only or muting it ends that for the posts that come later.
 
 ## User's perspective
 
@@ -71,8 +71,8 @@ personItemOf(thread): what reached the person
   ├── a tag                                    why: tag
   ├── a question or a block on them            why: question
   ├── a reply in a thread they follow          why: follow, never in a direct message
-+ └── a post of the agent in a direct message  why: direct
-+       unless the agent stood on tags only or mute when it was posted
++ └── a post of any agent in a direct message  why: direct
++       unless the direct message stood on tags only or mute when it was posted
 ```
 
 The person's record already holds each `channel.level` with its time. The reader now folds the levels of a direct message with their times, as it folds the follows of a thread, so a later change of the level leaves a row that is in Unread there. A direct message with no level counts as `all`. Every other channel keeps `mentions` as its default.
@@ -242,6 +242,7 @@ none
 In `cli/tests/board.test.ts`, the first one red first:
 
 - An agent's untagged first post and its untagged reply in a direct message each give the person an unread row with `why: "direct"`, also after the Board is opened again.
+- An untagged reply there of an agent the person tagged gives one too, with `why: "direct"`.
 - The person's own post there gives none, and a tagged post gives one row with `why: "tag"`.
 - With the level at `mentions`, and then at `mute`, a new untagged post gives none, and a tag gives one. A row from before the change stays in Unread.
 - Back at `all`, the next untagged post gives a row, and the one posted in between gives none.
@@ -256,5 +257,6 @@ The test that expects no item for an untagged direct message changes with the ru
 
 ## Revisions
 
+- 3: an agent he tagged in a direct message counts as the agent it is with. Revision 2 gave its untagged answer no row, so he would have missed it.
 - 2: what an older web app does with a `why` it does not know. Revision 1 said it only misplaces the row.
 - 1: the first.
