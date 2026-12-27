@@ -46,24 +46,26 @@ A careful adjustment. One experiment runs per fault Jordan unblocks, about 12 fo
 - A, in [shape-a.md](shape-a.md): the draft is a Claude Code profile, and plan mode after `--` keeps the fork read-only.
 - B, in [shape-b.md](shape-b.md): the draft is a Claude Code profile, and `permissions.deny` in the draft's `settings.json` keeps the fork read-only.
 
+- C: the draft is a Claude Code profile, the rerun runs every tool in `--cwd`, a clone with no remote that carries the project's draft text, and cmod refuses every Board write and session change of a session with `experiment` metadata.
+
 Both found the same fact in the code: `cmod sessions start --fork` already hands `--profile` to the launch, so revision 2's `--config` would be a second name for `profile`, and is not built.
 
 ## Fit check
 
-| R | A | B |
-|---|---|---|
-| R0 | ⚠️ rests on R2 | ✅ |
-| R1 | ⚠️ project files and `~/.config/rulebook` stay live | ⚠️ the same |
-| R2 | ❌ `resumeSession` passes no args, so a resumed fork loses plan mode | ⚠️ the deny list holds after a resume; its completeness rests on the spike's tool list |
-| R3 | ⚠️ plugin versions are those installed at fork time | ⚠️ the same |
-| R4 | ✅ | ✅ |
-| R5 | ✅ with `projects` linked | ✅ |
-| R6 | ⚠️ unproven | ✅ |
-| R7 | ✅ | ✅ |
+| R | A | B | C |
+|---|---|---|---|
+| R0 | ❌ rests on R2 | ❌ the deny list refuses `cmod board read`, `cmod sessions search`, `git show`, and totalrecall, which the corrected sessions ran | ✅ |
+| R1 | ⚠️ project files and `~/.config/rulebook` stay live | ⚠️ the same | ✅ the clone carries the project text, rulebook reads the profile's link |
+| R2 | ❌ `resumeSession` passes no args, so a resumed fork loses plan mode | ✅ | ✅ cmod refuses Board and session writes, the clone has no remote; a write to an absolute path outside the clone rests on rulebook's checks |
+| R3 | ⚠️ plugin versions are those installed at fork time | ❌ Bash and MCP denied | ✅ |
+| R4 | ✅ | ✅ | ✅ |
+| R5 | ✅ with `projects` linked | ✅ | ✅ |
+| R6 | ⚠️ unproven | ✅ | ✅ |
+| R7 | ✅ | ✅ | ✅ |
 
-## Picked: B
+## Picked: C
 
-B keeps the fork read-only after cmod resumes it, and A does not. cmod's part is the help line of `--profile`, one test, and the `cli/Capabilities.md` line. `instructions` builds the draft folder in `bin/draft`.
+C answers with every read the live session made, and B answers blind (Jarvis, review of revision 1). cmod's part: `--profile` and `--cwd` on a fork, and the `experiment` refusal.
 
 ## Spike, held
 

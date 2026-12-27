@@ -1,91 +1,102 @@
-# An agent can fork a session at a message onto another configuration folder, read-only
+# An agent can rerun a session at a message on a draft of the instructions, and the rerun changes nothing outside its folder
 
 ## Request
 > I need a separate proposal for what we do right now (new thread) based on the same ideas
 <cite>Jordan, 2026-12-27</cite>
 
-- "what we do right now": until infinity runs, the Context engineer reruns a session Jordan corrected, at the message before his correction, on a draft of the instructions, so Jordan picks a change from its answers. This design gives that rerun its one call.
-- "the same ideas": the plan Jordan accepted names `--fork <session> --at <message>`, `--prompts <branch>`, and `--readonly`. cmod already has `--fork` and `--at`. The draft becomes a Claude Code profile, which cmod already passes to a fork's launch, so `--prompts` is `--profile`. `--readonly` lives in the draft's own `settings.json`.
+- "what we do right now": until infinity runs, the Context engineer reruns a session Jordan corrected, at the message before his correction, on a draft of the instructions, and Jordan picks a change from the answers. This design gives that rerun its one call.
+- "the same ideas": the accepted plan names `--fork --at`, `--prompts <branch>`, and `--readonly`. `--fork --at` exist. `--prompts` is `--profile` for the shared texts plus `--cwd` on a clone for the project's own text. `--readonly` becomes: the rerun runs every tool, and cmod stops its Board and session writes where they land.
 
 ## Related requests
 > I NEED TO PAPROVE THE NEW PROCESS SO NO F*CKING CHANGES. JUST STOP RUNNING F*CKING SHIT FOR NOW.
 <cite>Jordan, 2026-12-27</cite>
 
-Nothing of this runs, the spike included, before his yes on the process.
+Nothing of this is built or run, the spike included, before his yes.
 
 > MY f*cking sessions
 <cite>Jordan</cite>
 
-The live session and every other one keep running untouched.
+No live session or thread hears from a rerun.
 
 ## Problem
-The Context engineer wants to rerun a corrected session on a draft of the instructions. `cmod sessions start --fork` documents no folder for the draft, so no experiment can run. Each of about 12 unblocked faults needs one such fork.
+The Context engineer can't rerun a corrected session on a draft. `start --fork` documents no draft folder, a fork here always runs in its source's folder, so no clone can carry a draft of the project's `CLAUDE.md`, and a fork that reads the Board and sessions like the live one can also post and message. About 12 faults wait on such reruns.
 
 ## Why
-Jordan picks an instruction change from the answers it gives on real cases he corrected, instead of a change nobody saw run.
+Jordan picks an instruction change from answers on real cases, with every text from the draft and every read the live session made.
 
 ## Goal
 > agents run only the instructions you released
 <cite>Jordan's accepted plan, until infinity runs</cite>
 
 ## Current state
-`cmod sessions start --fork <s> --at <m>` starts on the source session's configuration folder. `--profile <folder>` reaches the launch as an unknown field (`harnessFieldsOf` in `cli/src/launch.ts`, then `task.profile` to `harness.launch` in `core/src/runtime/interfaces.ts` and `cli/src/serve.ts`), with no help line, test, or Capability line, so no agent knows it.
+A fork starts on its source's profile and folder. `--profile` reaches the launch as an undocumented field. `--cwd` is overwritten by `cwd: held.data.project` in the fork start of `core/src/runtime/interfaces.ts`. A fork's Board and session writes go through.
 
 ## Root cause
-cmod's `start` help lists the fields a harness takes only as `[--<field> <value>]...`. `profile` came in for agents that run on their starter's profile (cmod-claude-code `1396c1f`), and was never named as a choice of `start`. So the call exists, and nobody can find it.
+- `profile` came in for agents on their starter's profile (cmod-claude-code `1396c1f`) and was never named in `start`'s help.
+- A fork is `claude --resume --fork-session`, which resumes where the transcript lies, so cmod pinned a same-computer fork to its source's folder.
+- cmod knows no session whose acts must stay in it.
 
 ## Solution
-A fork onto a draft is `cmod sessions start --fork <s> --at <m> --profile <draft folder> "<post>"`. cmod documents and tests `--profile`. The `instructions` repository builds the draft folder, read-only by its `settings.json`.
+```text
+cmod sessions start --fork <session> --at <message> --profile <draft folder> \
+  --cwd <clone> --metadata experiment='"<thread>"' "<the post>"
+```
+cmod documents `--profile` and `--cwd` on a fork, copies a same-computer fork's conversation under `--cwd`'s project and starts it there, and refuses every Board write and session change of a session whose metadata holds `experiment`. The refused call stays in the rerun's conversation as its answer. The draft needs no deny list.
 
 ## Ways
-| What is wanted | CURRENT | A: plan mode after `--` | B: deny list in the draft's settings |
-|---|---|---|---|
-| R0 rerun a corrected session on a draft | no | rests on R2 | yes |
-| R1 every text from the draft folder | no | partly: project files and rulebook stay live | partly: the same |
-| R2 the fork changes no file | no | no | yes, its completeness rests on the spike |
-| R3 same plugins and login | yes | partly: plugin versions at fork time | partly: the same |
-| R4 conversation up to the message | yes | yes | yes |
-| R5 read with the calls that read any session | yes | yes, with `projects` linked | yes |
-| R6 the live session untouched | yes | unproven | yes |
-| R7 one call starts every fork | yes | yes | yes |
+| What is wanted | CURRENT | A: plan mode | B: deny list | C: run all, stop writes where they land |
+|---|---|---|---|---|
+| R0 rerun a corrected session on a draft | no | no | no | yes |
+| R1 every text from the draft | no | partly | partly | yes |
+| R2 nothing changes outside the rerun | no | no | yes | yes, by the spike |
+| R3 same plugins, login, and tools | yes | partly | no | yes |
+| R4 conversation up to the message | yes | yes | yes | yes |
+| R5 read like any session | yes | yes | yes | yes |
+| R6 live session untouched | yes | unproven | yes | yes |
+| R7 one call | yes | yes | yes | yes |
 
-A says no on R2: `resumeSession` in `cli/src/launch.ts` passes no program arguments, so a fork that cmod resumes loses plan mode.
+A: `resumeSession` in `cli/src/launch.ts` passes no program arguments, so plan mode is lost. B: the corrected sessions ran `cmod board read`, `cmod sessions search`, `git show`, and totalrecall, which the deny list refuses, and a project's `CLAUDE.md` and rulebook stay live.
 
 ## User's perspective
-The Context engineer starts each rerun with one known call and reads its answer like any session. Nothing changes for any other session.
+The Context engineer starts each rerun with one call and reads its answer like any session's. Nothing changes for other sessions.
 
 ## UX
-none. The fork shows in every list like any session.
+none.
 
 ## Architecture
 ```mermaid
 flowchart TB
-  ce["Context engineer"] -->|"sessions start --fork --at --profile"| cmod["cmod sessions"]
-  cmod -->|"launch with profile"| cc["cmod-claude-code"]
-  cc -->|"CLAUDE_CONFIG_DIR = draft"| claude["Claude Code"]
-  instr["instructions: bin/draft"] -->|"writes"| draft["draft folder and settings.json"]
-  claude -->|"reads"| draft
+  ce["Context engineer"] -->|"start --fork --at --profile --cwd"| cmod["cmod sessions"]
+  cmod -->|"copy under --cwd, launch on profile"| cc["cmod-claude-code"]
+  cc -->|"CLAUDE_CONFIG_DIR, cwd"| claude["Claude Code"]
+  claude -->|"reads"| draft["draft folder"]
+  claude -->|"edits, commits"| clone["clone, no remote"]
+  claude -->|"reads; writes refused (new)"| board["cmod Board and sessions"]
 ```
-Only the help line, one test, and one Capability line change in cmod. Each system keeps what it owns: cmod starts sessions, cmod-claude-code turns a profile into `CLAUDE_CONFIG_DIR`, and `instructions` owns what a draft folder holds. No check refuses an agent anything new.
+Fault today: a fork is pinned to its source's folder, and cmod can't tell a rerun from the session it copies. cmod owns its Board and session calls, so it alone stops a rerun's writes there. cmod-claude-code turns a profile into `CLAUDE_CONFIG_DIR`. `instructions` owns the draft, the clone owns git.
 
-1. Precedent: Langfuse experiments, where a dataset item runs on one prompt version picked by one parameter. The item is `--fork --at`, the version is `--profile`. Nothing is bespoke.
-2. cmod's sessions Precedent holds: `start --fork` stays `claude --resume --fork-session`.
-3. One fact, a session's configuration folder, stored once as its `profile`.
-4. Today's Architecture supports it: the value already flows, and nothing works around it.
-5. One call starts every fork, and `--profile` is one more choice of it, as `--cwd` is.
+New check: cmod serve refuses each Board method outside `reads` in `cli/src/board/identity.ts`, and each session action that changes a session, when the caller's metadata holds `experiment`, with `an experiment session changes nothing outside its folder: <method> stays in its conversation as its answer.` Case: each rerun copies a session that replied in live threads, so each of the 12 would post its replay to Jordan and those threads' agents.
+
+1. Langfuse experiments: an item runs on one prompt version, and its output is recorded, never sent.
+2. cmod's sessions Precedent holds: a fork stays `--resume --fork-session`, in `--cwd`.
+3. Profile, folder, and `experiment` are stored once on the session record; a refusal is worked out from them.
+4. Supported once a same-computer fork honors `--cwd`.
+5. One call; `--profile` and `--cwd` are choices of any start.
 
 No data, file, or Decision is added.
 
 ### Breadboard
 | # | Place | Component | Code affordance | Control | Wires Out | Returns To |
 |---|---|---|---|---|---|---|
-| N1 | CLI | `cli/src/commands/sessions.ts` | `start --profile` | call | N2 | |
-| N2 | cmod serve | `harnessFieldsOf`, `task.profile` | launch | call | N3 | |
-| N3 | cmod-claude-code | `environmentOf` | sets `CLAUDE_CONFIG_DIR` | call | | S1 |
+| N1 | CLI | `cli/src/commands/sessions.ts` | `start --fork --profile --cwd` | call | N2 | |
+| N2 | cmod serve | fork start, `interfaces.ts` | copy under `--cwd`, launch | call | N3 | |
+| N3 | cmod-claude-code | `environmentOf` | `CLAUDE_CONFIG_DIR` | call | | S1 |
+| N4 | cmod serve | `callerOf`, session actions | refuse `experiment` writes | call | | S2 |
 
 | # | Place | Store | Description |
 |---|---|---|---|
-| S1 | draft folder | written by `bin/draft` | texts and `settings.json` the fork reads |
+| S1 | draft folder | `instructions` | shared texts |
+| S2 | session metadata | `experiment` | marks a rerun |
 
 ## The cmod program, `cli`
 ### Capabilities
@@ -115,7 +126,8 @@ No data, file, or Decision is added.
  - A person can find a session or a post by a word they typed with a mistake in it.
  - A person can start a session in any folder, on any computer.
 -- A person can start a session from another one's conversation.
-+- A person can start a session from another one's conversation, also on another of their profiles.
++- A person can start a session from another one's conversation, in another folder and on another of their profiles.
++- A person can rerun a session as an experiment, whose posts and session calls stay in its conversation.
  - A person can have every agent of a session run on the profile that session runs on.
  - A person can set once, in a role, what every agent with that role does.
  - A person can give an agent several roles, and it gets what each of them sets.
@@ -203,32 +215,36 @@ No data, file, or Decision is added.
  - A person can close a pane.
 ```
 ### Precedent
-VS Code's extension architecture, from `cli/Module.md`. A fork stays Claude Code's `claude --resume --fork-session`. No deviation.
+VS Code's extension architecture, from `cli/Module.md`. A fork stays `claude --resume --fork-session`. No deviation.
 ### API
-`cli/Module.md` lists no Public API. The command line changes by one documented choice:
+`cli/Module.md` lists no Public API. The command line:
 ```diff
- cmod sessions start [<prompt>] ... [--fork <session> [--at <message>] [--device <name>] | ...]
-+  [--profile <folder>]
+-cmod sessions start [<prompt>] ... [--fork <session> [--at <message>] [--device <name>] | ...]
++cmod sessions start [<prompt>] ... [--fork <session> [--at <message>] [--device <name>]
++  [--profile <folder>] [--cwd <folder>] | ...]
++--metadata experiment=<json>  refuses that session's Board writes and session changes
 ```
 ### Depends on
 cmod-claude-code's harness, as today.
 
 ## Related work
-Decisions: [0017-this-cmod-gets-only-critical-fixes.md](/Users/jordan/Developer/cmod/docs/architecture/decisions/0017-this-cmod-gets-only-critical-fixes.md): this stays on paper until Jordan approves the process.
-Designs: [shaping.md](shaping.md) and [shape-b.md](shape-b.md).
-Other projects: `instructions` builds `bin/draft <branch>`: the layout of `~/.claude/profiles/parkerlabs`, `projects` linked to `~/.claude/projects`, `claudeMdExcludes` for the live `CLAUDE.md` and rules, and `permissions.deny` for `Bash`, `Edit`, `Write`, `NotebookEdit`, and every MCP server.
+Decisions: [0017](/Users/jordan/Developer/cmod/docs/architecture/decisions/0017-this-cmod-gets-only-critical-fixes.md): on paper until Jordan approves the process.
+Designs: [shaping.md](shaping.md); [agents-run-what-you-approved revision 10](https://github.com/heyJordanParker/instructions/blob/a03b353/docs/designs/agents-run-what-you-approved/design.md), which asks cmod for these three parts and names the same draft folder.
+Other projects: `instructions` builds the draft, `~/.claude` with its links into `instructions` turned to the draft's worktree, and the clone at the replayed commit with no remote. rulebook reads its rules from the profile's `rulebook` link when `CLAUDE_CONFIG_DIR` is set.
 
 ## Overlaps
 none
 
 ## Verification
-- `cmod sessions start --help` names `--profile`.
-- A new test in `cli/tests/sessions.test.ts`: a fork with `--profile /tmp/x` launches with profile `/tmp/x`.
-- The held spike, after Jordan's yes: a fork onto a draft with a marker in `CLAUDE.md`, a rule, a skill, and a hook shows each marker and no live one, refuses a `Write`, and lists its tools.
+- `cmod sessions start --help` names `--profile`, `--cwd` for a fork, and `experiment`.
+- `cli/tests/sessions.test.ts`: a fork with `--profile /tmp/x --cwd /tmp/y` launches on `/tmp/x` in `/tmp/y`, its conversation listed under `/tmp/y`'s project.
+- `cli/tests/sessions.test.ts`: an `experiment` session reads a thread, and its `board reply` and `sessions send` come back refused, the thread and the other session unchanged.
+- The held spike, after Jordan's yes: a rerun with markers in `Agents.md`, the clone's `CLAUDE.md`, a rule, a skill, and a hook shows each and no live one, runs `cmod board read` and `git show`, and posts nothing.
 
 ## Done when
 - The Context engineer reads the call in `cmod sessions start --help`.
 - The spike passes, after Jordan approves the process.
 
 ## Revisions
-- 1: first revision. The `--config` of the Context engineer's revision 2 is `--profile`, which exists.
+- 2: a rerun runs every tool in `--cwd`, and cmod refuses an `experiment` session's writes. Refused in 1: the deny list took Bash and MCP, and a project's `CLAUDE.md` and rulebook stayed live.
+- 1: first revision; the `--config` of the Context engineer's revision 2 is `--profile`.
