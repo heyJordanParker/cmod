@@ -1390,17 +1390,6 @@ test("an untagged reply of an agent that answers a running agent's post wakes it
   expect(asked.id).toBeDefined()
 })
 
-test('a thread a session started wakes it at each reply while it runs, and resumes it no more once it ended', async () => {
-  let isWorkerRunning = true
-  const { board, wakes } = await boardOn({ sessions: { runs: async (session) => session === worker && isWorkerRunning } })
-  const root = await board.post(worker, 'work', { text: 'my release' })
-  await board.reply(lead, root.id, 'looks good')
-  isWorkerRunning = false
-  await board.reply(lead, root.id, 'one more note')
-
-  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([[worker, 'looks good']])
-})
-
 test("a new thread in a channel an ended session follows resumes it, and a new thread in another channel does not", async () => {
   const { board, wakes } = await boardOn({ sessions: { runs: async () => false } })
   await board.inboxFollow(worker, { channel: 'work' })
@@ -2119,6 +2108,7 @@ test("an assignee follows the thread it is given, and Done takes the item out wi
 test('an inbox item counts its unread posts that mention or answer the reader', async () => {
   const { board } = await boardOn()
   const root = await board.post(lead, 'work', `@[person+${worker}] which port is it?`)
+  await board.inboxFollow(lead, root.id)
   await board.reply(you, root.id, 'a note')
   await board.reply(worker, root.id, 'it is 8443')
   await board.reply(you, root.id, `@[person+${lead}] use it`)
@@ -2375,32 +2365,63 @@ test("a mention typed as @[person+person]+<id> or @<id> is stored as @[person+<i
   const second = await board.reply(lead, root.id, `then @${worker} again`)
 
   expect([first.text, second.text]).toEqual([`@[person+${worker}] please look`, `then @[person+${worker}] again`])
-  expect((await board.inboxItems(worker, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: ['mention', 'thread'], unread: 2 }])
+  expect((await board.inboxItems(worker, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: ['mention'], unread: 2 }])
 })
 
-test('starting a thread follows it and a reply or a mention follows nothing, so a session hears every later post of a thread it started or followed, and a person only of one followed by hand', async () => {
-  const { board } = await boardOn()
+test("a followed channel brings the first post of each new thread in it, and no reply or ready task of one", async () => {
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => true } })
+  await board.inboxFollow(worker, { channel: 'work' })
+  const root = await board.post(lead, 'work', { text: 'a new thread' })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'a new task', for: lead })
+  const heardRoots = wakes.length
+
+  await board.reply(lead, root.id, 'a reply')
+  await board.tasksBlockedBy(lead, task.id, { by: other })
+  await board.reply(other, task.id, 'done with my part')
+
+  expect([heardRoots, wakes.filter((wake) => wake.session === worker).length]).toEqual([2, 2])
+  expect((await board.inboxItems(worker, {})).items.map((each) => [each['thread'], each['unread'], each['unreadTask']])).toEqual([[task.id, 1, null], [root.id, 1, null]])
+})
+
+test('an agent that starts a thread hears none of its later replies until it follows the thread, and a mention follows nothing', async () => {
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => true } })
   await board.post(lead, 'dev', 'warm-up')
   const unread = async (as: string | null) => (await board.inboxItems(as, { unread: true })).items.map((each) => [each['thread'], each['reasons'], each['unread']])
   const idea = await board.post(you, 'ideas', 'an idea of the person')
-  const root = await board.post(lead, 'dev', 'a thread of the lead')
+  const root = await board.post(worker, 'dev', 'a thread of the worker')
 
   await board.reply(lead, idea.id, 'a reply to the idea')
-  await board.reply(lead, root.id, `@[person+${worker}] look at this`)
-  const mentioned = await unread(worker)
-  await board.inboxMark(worker, root.id)
-  await board.reply(worker, root.id, 'on it')
-  const started = [await unread(you), await unread(lead)]
-  await board.inboxMark(lead, root.id)
-  await board.reply(you, root.id, 'a reply of the person')
-  const repliedOnly = [await unread(worker), (await unread(you)).filter(([thread]) => thread === root.id)]
+  await board.reply(lead, root.id, 'a note')
+  const started = [await unread(worker), wakes.length]
+  await board.reply(you, root.id, `@[person+${lead}] look at this`)
+  await board.inboxMarkAll(lead)
+  await board.reply(other, root.id, 'on it')
+  const mentionedOnce = await unread(lead)
   await board.inboxFollow(worker, root.id)
   await board.reply(lead, root.id, 'another one')
 
-  expect(mentioned).toEqual([[root.id, ['mention'], 1]])
-  expect(started).toEqual([[], [[root.id, ['answer', 'thread'], 1]]])
-  expect(repliedOnly).toEqual([[], []])
-  expect(await unread(worker)).toEqual([[root.id, ['mention', 'thread'], 1]])
+  expect(started).toEqual([[], 0])
+  expect(mentionedOnce).toEqual([])
+  expect((await unread(worker)).map(([thread, reasons]) => [thread, reasons])).toEqual([[root.id, expect.arrayContaining(['thread'])]])
+})
+
+test("a follow an older cmod wrote when an agent started a thread brings that agent nothing, and one the agent asked for after it counts", async () => {
+  const first = await boardOn()
+  const started = await first.board.post(worker, 'dev', 'started last week')
+  const asked = await first.board.post(worker, 'dev', 'started and then followed')
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-files-'))
+  folders.push(store)
+  await mkdir(join(store, 'board', 'dev'), { recursive: true })
+  await writeFile(join(store, 'board', 'dev', `${started.id}.jsonl`), linesOf(first.database))
+  await mkdir(join(store, 'inbox'), { recursive: true })
+  const follow = (thread: string, by: string) => `${JSON.stringify({ type: 'thread.followed', thread, by, at: started.createdAt })}\n`
+  await writeFile(join(store, 'inbox', `person+${worker}.jsonl`), follow(started.id, 'posted') + follow(asked.id, 'posted') + follow(asked.id, 'asked'))
+
+  const { board } = await boardOn({ store })
+  await board.reply(lead, started.id, 'a reply')
+  await board.reply(lead, asked.id, 'a reply')
+
+  expect((await board.inboxItems(worker, {})).items.map((each) => each['thread'])).toEqual([asked.id])
 })
 
 test('inbox unfollow of a thread the reader started sticks, and a later reply of the reader follows it no more', async () => {
@@ -2692,7 +2713,7 @@ test('a mention puts the thread in the mentioned session inbox until it reads it
   const unread = await board.inboxItems(worker, { unread: true })
   await board.inboxMark(worker, root.id)
 
-  expect(unread.items).toMatchObject([{ thread: root.id, reasons: ['mention', 'thread'], unread: 1 }])
+  expect(unread.items).toMatchObject([{ thread: root.id, reasons: ['mention'], unread: 1 }])
   expect((await board.inboxItems(worker, { unread: true })).items).toEqual([])
 })
 

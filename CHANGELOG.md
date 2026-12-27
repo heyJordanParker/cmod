@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- Following a channel notifies an agent about each new thread in it, and about no reply or ready task there.
+- An agent that starts a thread no longer follows it, and the follows it got that way before end. A tag, an answer to its post, and a task assigned to it still reach it.
+
 ### Fixed
 
 - A message's line shows its words, with no `<u>`, `<mark>`, `<kbd>`, `<ins>`, `<del>`, or `<small>` tag, and so do an underlined reply's preview and title.

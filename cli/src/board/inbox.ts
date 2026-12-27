@@ -130,6 +130,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
         if (entry.until === null) reader.lines.length = 0
         return
       case 'thread.followed':
+        if (entry.by === 'posted' && reader.actor !== person) return
         forgetTaking(reader.actor, entry.thread)
         if (!reader.threads.has(entry.thread) || (reader.actor === person && entry.by === 'asked')) reader.threads.set(entry.thread, { by: entry.by, at: entry.at })
         if (reader.actor === person && entry.by === 'asked') {
@@ -480,7 +481,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       const { payload } = entry
       const root = rootOf(log, payload.id) as Message
       const writer = canon(payload.by.actor)
-      if (root.id === payload.id && isActor(writer)) add(writer, { type: 'thread.followed', thread: root.id, by: 'posted', at })
+      if (root.id === payload.id && writer === person) add(writer, { type: 'thread.followed', thread: root.id, by: 'posted', at })
       if (readerOf(writer).items.has(root.id)) add(writer, { type: 'item.read', thread: root.id, through: payload.id, at })
       const known = new Set([...readers.keys(), root.by.actor, ...threadOf(log, root).replies.map((reply) => reply.by.actor)])
       const handled = (named: string) =>
@@ -502,7 +503,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       for (const actor of new Set([...readers.keys(), ...mentioned, ...answered])) {
         if (actor === writer && (payload.schedule === undefined || !mentioned.has(actor))) continue
         const reader = readerOf(actor)
-        const reasons: Reason[] = [...(mentioned.has(actor) ? (['mention'] as const) : []), ...(answered.has(actor) ? (['answer'] as const) : []), ...(follows(reader, root) && !mutes(reader, root.channel) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) && !mutes(reader, root.channel) ? (['channel'] as const) : [])]
+        const reasons: Reason[] = [...(mentioned.has(actor) ? (['mention'] as const) : []), ...(answered.has(actor) ? (['answer'] as const) : []), ...(follows(reader, root) && !mutes(reader, root.channel) ? (['thread'] as const) : []), ...(root.id === payload.id && followsChannel(reader, root.channel) && !mutes(reader, root.channel) ? (['channel'] as const) : [])]
         if (reasons.length === 0) continue
         add(actor, { type: 'item.arrived', thread: root.id, message: payload.id, reasons, at })
       }
@@ -541,7 +542,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       const target = root.task.for ?? (entry.type === 'task.ready' ? entry.payload.for : null)
       for (const actor of new Set([...readers.keys(), ...(target === null ? [] : [target])])) {
         const reader = readerOf(actor)
-        const reasons: Reason[] = [...(target !== null && canon(target) === actor ? (['task'] as const) : []), ...(follows(reader, root) && !mutes(reader, root.channel) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) && !mutes(reader, root.channel) ? (['channel'] as const) : [])]
+        const reasons: Reason[] = [...(target !== null && canon(target) === actor ? (['task'] as const) : []), ...(follows(reader, root) && !mutes(reader, root.channel) ? (['thread'] as const) : [])]
         if (reasons.length > 0) add(actor, { type: 'item.arrived', thread: root.id, message: null, reasons, task: 'ready', at })
       }
     }
@@ -652,7 +653,7 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       let restored = 0
       for (const { actor, thread, by } of lines) {
         const reader = readerOf(actor)
-        if (reader.threads.has(thread)) continue
+        if (reader.threads.has(thread) || (by === 'posted' && reader.actor !== person)) continue
         await append(reader, [{ type: 'thread.followed', thread, by, at: iso() }])
         restored += 1
       }
