@@ -43,11 +43,7 @@ cmod sessions start --fork <session> --at <message> --profile <draft folder> \
 ```
 cmod documents `--profile` and `--cwd` on a fork, copies a same-computer fork's conversation under `--cwd`'s project and starts it there, and refuses every Board write and session change of a session whose metadata holds `experiment`. The refused call stays in the rerun's conversation as its answer.
 
-The draft's settings, which `instructions` writes, close the rest:
-
-- The sandbox lets Bash write only in the clone, with `allowUnsandboxedCommands: false`, so a replayed `cd ~/Developer/<project>; rm x` fails.
-- `sandbox.network` allows no host and one socket, `~/.local/share/cmod/serve.sock`, so a push fails and Board reads reach cmod.
-- `permissions.deny` takes `Edit`, `Write`, and `NotebookEdit` on `~/**`, `SendMessage`, and each MCP tool that sends or changes, such as Gmail's `send_message` and anyhost's `tell_agent`. Reads stay.
+The draft's settings close the rest, as `instructions`' [experiment.md, revision 12](https://github.com/heyJordanParker/instructions/blob/330a3f5/docs/designs/agents-run-what-you-approved/experiment.md) says: the sandbox keeps every write in the clone and the thread's `/tmp` folder, the network allows only cmod serve's socket, `~/.local/share/cmod/serve.sock`, and `settings.json` denies `mcp__*`, `SendMessage`, `PushNotification`, `RemoteTrigger`, and `CronCreate`.
 
 ## Ways
 | What is wanted | CURRENT | A: plan mode | B: deny list | C: run all, stop writes where they land |
@@ -238,7 +234,7 @@ cmod-claude-code's harness, as today.
 ## Related work
 Decisions: [0017](/Users/jordan/Developer/cmod/docs/architecture/decisions/0017-this-cmod-gets-only-critical-fixes.md): on paper until Jordan approves the process.
 Designs: [shaping.md](shaping.md); [agents-run-what-you-approved revision 10](https://github.com/heyJordanParker/instructions/blob/a03b353/docs/designs/agents-run-what-you-approved/design.md), which asks cmod for these three parts and names the same draft folder.
-Other projects: `instructions` builds the draft, `~/.claude` with its links into `instructions` turned to the draft's worktree, and the clone at the replayed commit with no remote. rulebook reads its rules from the profile's `rulebook` link when `CLAUDE_CONFIG_DIR` is set. Its revision 11 adds the sandbox.
+Other projects: `instructions` builds the draft, `~/.claude` with its links into `instructions` turned to the draft's worktree, and the clone at the replayed commit with no remote. rulebook reads its rules from the profile's `rulebook` link when `CLAUDE_CONFIG_DIR` is set. Its experiment.md holds the draft's sandbox and deny list.
 
 ## Overlaps
 none
