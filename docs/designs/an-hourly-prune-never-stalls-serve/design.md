@@ -35,28 +35,37 @@ none
 1. The log of `cmod serve` shows its event loop up to 7924 ms late, once an hour, at minute 32.
 2. `pruneTelemetry` in `cli/src/serve.ts` runs every hour. Its first step is `telemetry.sessions()` in `cli/src/telemetry.ts`, `select distinct session from spans`, then one delete per session, all on the serve thread.
 3. On this Mac `telemetry.sqlite` holds 5.26 GB. That one query took 9.0 s wall and 0.86 s of processor: the rest is waiting on the disk. `bun:sqlite` is synchronous, so the thread waits with it.
-4. The same full read runs in `sessionsWithin` of `serveTelemetry` for every telemetry query filtered by role, and every OTLP batch writes on that thread too.
+4. Each delete, `delete from spans where session is ? and end < ?`, has no index on `end`, so it reads every span of the session. On a copy of the file, one pass over the 2264 sessions took 29.2 s wall and 6.0 s of processor with nothing to delete, and 1.8 s for the largest session alone.
+5. The same full read of step 2 runs in `sessionsWithin` of `serveTelemetry` for every telemetry query filtered by role, such as cost by agent, and every OTLP batch writes on that thread too.
 
-**Root cause:** the decision that `serve.ts` opens the telemetry store on its own thread. A faster query only shortens one wait, and the next slow query or cold cache brings it back.
+**Root cause:** the decision that `serve.ts` opens the telemetry store on its own thread, with a prune whose reads grow with the whole store. A faster query alone only shortens one wait, and the worker alone moves the 9 s list and the 29 s pass onto the person who asks for cost and onto the OTLP answers queued behind them.
 
-**Proof:** the timed query above, and the minute-32 lines of the log.
+**Proof:** the timed queries above, on `telemetry.sqlite` and on a copy of it in the thread's temporary folder, and the minute-32 lines of the log.
 
 **Decided by:** cmod's orchestrator.
 
 ## Solution
 
-The telemetry store runs in a worker of its own, which alone opens `telemetry.sqlite`, as the history index already runs in `history-worker.ts`. `cmod serve` asks it by message and waits on no disk.
+The telemetry store runs in a worker of its own, which alone opens `telemetry.sqlite`, as the history index already runs in `history-worker.ts`. `cmod serve` asks it by message and waits on no disk. In the worker, the list of sessions and each delete read only the index entries they need, and the prune deletes in steps of 500 rows, with every waiting call answered before the next step.
+
+Measured on a copy of the 5.26 GB file:
+
+- The list of sessions: 9.0 s before, 0.16 s right after the copy, 0.01 s warm.
+- A whole prune with nothing to delete, as most hours: 29.2 s and 6.0 s of processor before, 1.0 s and 0.3 s after, at most 116 ms for one step.
+- A prune that deletes 2.77 million spans, four days of them: 543 s, with at most 1.28 s for one step. An OTLP batch waits at most that one step, well inside the exporter's 10 s timeout.
 
 ## Ways
 
 | Want | CURRENT | Faster list query | Store in its own worker |
 | --- | --- | --- | --- |
 | No hook waits on the telemetry disk | no | no | yes |
+| Cost by agent answers without the 9 s list | no | yes | yes |
+| An OTLP answer waits at most one prune step | no | no | yes |
 | One connection writes the store | yes | yes | yes |
 | Sessions keep their telemetry until their role's `keep` passes | yes | yes | yes |
 
 - Faster list query, revision 1: 0.58 s, measured on a warm file only, and the deletes after it stay on the serve thread.
-- Store in its own worker: the prune, the deletes, the OTLP writes, and the queries all wait on the disk in the worker. How long the prune takes no longer reaches a hook.
+- Store in its own worker: the prune, the deletes, the OTLP writes, and the queries all wait on the disk in the worker, with the indexed list and deletes, and a prune that steps aside for each call. Revision 2, the worker alone, kept the 9 s list for cost by agent and queued OTLP answers behind a whole prune (Jarvis).
 
 ## User's perspective
 
@@ -79,6 +88,8 @@ cmod serve thread                      telemetry worker
 
 - `cli/src/telemetry-worker.ts` opens the store and answers each method by name, through `bridgedCall` in `cli/src/source.ts`, as `history-worker.ts` does.
 - `telemetryInWorker` in `cli/src/telemetry.ts` returns the same methods, each returning a promise. Its callers in `serve.ts`, `telemetry.ts`, and `commits.ts` await it.
+- `sessions()` lists sessions by a skip scan of `spans_by_session`, one seek per session: `with recursive s(x) as (select min(session) from spans union all select (select min(session) from spans where session > x) from s where x is not null)`. `requestSessions()` does the same on `requests_by_session`.
+- `prune(session, before)` deletes `where session = ? and start < ? and end < ?`, which seeks `spans_by_session`, 500 rows a transaction. The worker queues each step behind the calls already waiting, so `record` and every query run between two steps.
 - `pruneTelemetry` keeps its steps: it asks the worker for the sessions, reads each role's `keep` on the serve thread, and asks the worker to prune. Each await gives the thread back to hooks.
 - `serve.ts` closes the worker where it closes the store today.
 
@@ -239,14 +250,16 @@ none
 
 ## Verification
 
-`cli/tests/telemetry.test.ts`, red first: the store answers `record`, `query`, `sessions`, and `prune` through the worker, and a prune keeps each session's spans inside its `keep`. `cli/tests/serve.test.ts` holds a slow prune in the worker and shows a hook answered meanwhile.
+`cli/tests/telemetry.test.ts`, red first: the store answers `record`, `query`, `sessions`, and `prune` through the worker, and a prune keeps each session's spans inside its `keep`. `cli/tests/serve.test.ts` holds a slow prune in the worker and shows a hook answered meanwhile. `cli/tests/telemetry.test.ts` also shows a `record` sent during a prune of 2000 rows answered before the prune ends, and `sessions()` returning every session once.
 
 ## Done when
 
 - Those tests pass on GitHub, and a release holds them.
-- On Jordan's MacBook, after the release: at serve's start, whose prune reads a cold file, and at the next 3 minute-32 prunes, the log shows no tick over 1 s late and no hook past its timeout, and the worker logs each whole prune, list and deletes, finishing before the next.
+- On Jordan's MacBook, after the release: at serve's start, whose prune reads a cold file, and at the next 3 minute-32 prunes, the log shows no tick over 1 s late and no hook past its timeout, and the worker logs each whole prune, list and deletes, finishing before the next, with its longest step under 2 s.
+- On that Mac, `cmod telemetry sum --role <role>` answers in under 2 s.
 
 ## Revisions
 
 - 1: the list query seeks the index once per session.
 - 2: the whole store runs in its own worker, because revision 1 kept every disk wait of the prune on the thread that answers hooks (Jarvis).
+- 3: the worker keeps revision 1's list, deletes by the session index, and prunes in steps that let every call through, because revision 2 left cost by agent on the 9 s list and OTLP answers behind a whole prune (Jarvis).
