@@ -9,27 +9,19 @@ A person reads the GitHub release to learn what a version lets them do, and what
 
 - `.claude-plugin/plugin.json`, `package.json`, `core/package.json`, and `cli/package.json` share one version.
 - Pushing `release-<version>` runs `.github/workflows/release.yml`, which runs every suite, creates the GitHub release and the tags `v<version>` and `cmod--v<version>` through `cmod publish`, publishes both npm packages, and puts the version's `marketplace.json` on `main` last. A run that stopped partway runs again and does only what is missing.
-- Pushing to `main` runs every suite and releases nothing, so `main` may hold work whose proof is still open.
+- Pushing to `main` runs every suite and releases nothing.
 - A mod's `"cmod"` dependency range installs only from a `cmod--v<version>` tag on the `release` branch commit, so a release without it breaks every fresh install of a mod that names a range.
 
-## 1. Start the release branch, and pick the finished threads onto it
+## 1. Start the release thread's branch at the newest `main`
 
-In the release worktree, start `release-<version>` at the last version's tag. Then pick the commits of each thread under the release thread's `Ships:`, oldest first:
+In the release worktree:
 
 ```sh
-git switch -c release-<version> v<last>
-git -c merge.keep.driver=true cherry-pick --empty=drop <commits>
-git show v<last>:CHANGELOG.md > CHANGELOG.md
+git fetch origin && git switch -c <release thread id> origin/main
 ```
 
-The second command's `keep` driver stops one thread's changelog line from blocking another's. The last command drops the lines a pick still brought along, because step 3 writes the section.
-
-IF a pick clashes in any other file:
-### Keep only the lines the picked commit itself adds or changes
-Then run `tsc` and the fix's own tests on the branch. The fix waits for another thread only when they show that its lines call code the branch lacks.
-
-### Compare the branch with `main` before you go on
-`git log --oneline --cherry-pick --right-only release-<version>...origin/main` lists what stays behind. Every code commit in it belongs to a thread that is not under `Ships:`.
+### Check that `Ships:` lists the thread of every commit since the last version
+`git log --format=%B v<last>..HEAD` names each commit's thread in its `Part of` line. An unfinished thread is finished or reverted first.
 
 ## 2. Raise the version
 
@@ -41,17 +33,17 @@ End the commit's body with a `BREAKING CHANGE:` paragraph, before the file tree,
 
 ## 3. Write the version's section of CHANGELOG.md
 
-Add `## [<version>] - <date>` under `## [Unreleased]`, and fill it from the shipped threads' lines in `main`'s `CHANGELOG.md` and from every commit on the branch, `git log --format=%B v<last>..HEAD`.
+Add `## [<version>] - <date>` under `## [Unreleased]`, and move the lines under Unreleased into it. Then add what they leave out from the commits since the last version, `git log --format=%B v<last>..HEAD`.
 
 ### Write what a person can do now, never the files
 Put each change under `### Added`, `### Changed`, `### Removed`, or `### Fixed`, largest effect on the person first. A breaking change goes under Changed or Removed and says what the author writes instead. Leave out file trees, test names, and internal names a mod author never types.
 Example: `- mod.history is gone. Read sessions.current.messages() instead.` under `### Removed`.
 
-## 4. Pass the gate, commit, and push
+## 4. Pass the gate, commit, and release
 
-Run the /repack-core end gate and commit with /commit. Then try the new program against the last release, and `git push origin release-<version>` once it passes.
+Run the /repack-core end gate, commit with /commit, and push the branch. Then try the new program against the last release. Once it passes, label the release thread `stage=verify` and `verdict=accepted`, run `git push origin <release thread id>:main`, and then `git push origin <release thread id>:release-<version>`, which starts the release. When the push to `main` is refused because `main` moved, rebase on `origin/main` and go through steps 1 to 4 again.
 
-### Run the trial before the push
+### Run the trial before the push to `main`
 `bun run --cwd cli build`, then `bun .claude/skills/release/trial.ts cli/dist/cmod-darwin-arm64 <last>`. It runs both programs on a sealed copy of this Mac's mail and Board, and judges each step by its work, the processor time of every cmod process on it, plus its waits, the time on anything but a processor, so another program that takes the processor changes no verdict. It fails when an answer fails, a list of every session takes over 5 s, or a Board read over 1 s, also when the last release was as slow. The start fails at over twice the last release's. A FAIL names the step it waited longest in.
 
 ### Name the undo in the release thread
@@ -70,11 +62,7 @@ In the background, run `gh run watch <run id> --exit-status; cmod board reply <t
 ### Judge the list on this Mac after the update, and again 30 minutes later
 The trial's home runs no Claude Code adapter, so only the real server shows what waits for it. Once `cmod update cmod` is done, `bun .claude/skills/release/trial.ts installed` judges three lists of every session, each within 5 s of work and waits. Then `cmod board inbox snooze <release thread id> --until 30m`, and run it again when the Board wakes you, because a version can pass right after its install and fail later. A FAIL goes into the release thread as a failure, and the thread that promised the speed opens again.
 
-## 6. Bring the version to `main`
-
-On `main`, raise the version in the same four files, and move the shipped lines of `CHANGELOG.md` from Unreleased to the version's section, as the branch has it. Commit and push. The next release starts at this version's tag.
-
-## 7. Clear the Log
+## 6. Clear the Log
 
 `cmod log --json` lists every failure and warning any session on this computer met, newest first, with its mod, `count`, and the versions it ran on. An entry whose `versions.cmod` is older than the newest release on this computer happened before an update and needs no fix.
 

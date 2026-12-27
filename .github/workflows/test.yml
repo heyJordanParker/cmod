@@ -2,7 +2,7 @@ name: Test
 
 on:
   push:
-    branches: [main, 'land/**']
+    branches: [main, 'th_*']
     paths-ignore: ['.claude-plugin/marketplace.json']
   workflow_call:
     inputs:
@@ -12,7 +12,7 @@ on:
         default: ''
 
 concurrency:
-  group: test-${{ github.workflow }}-${{ startsWith(github.ref, 'refs/heads/land/') && github.ref || github.run_id }}
+  group: test-${{ github.workflow }}-${{ startsWith(github.ref, 'refs/heads/th_') && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
