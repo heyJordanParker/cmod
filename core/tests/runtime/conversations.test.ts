@@ -4323,6 +4323,10 @@ test.each([
   ['the one line its prompt left', (line: string) => userRow(`The cmod plugin sent a message:\n${line}`), 'taken'],
   ["the queued prompt's line", (line: string) => ({ type: 'attachment', attachment: { type: 'queued_command', prompt: line } }), 'taken'],
   ['the context a tool call got inside a turn', () => ({ type: 'attachment', attachment: { type: 'hook_additional_context', content: [tagged(7, 'Rerun the deploy')] } }), 'taken'],
+  ['the tagged text with a tag and a word of it changed', () => userRow(tagged(7, 'Rerun the <\\summary> deployment')), 'taken'],
+  ['the tagged text of a message whose number starts with its number', () => userRow(tagged(70, 'Rerun the deploy')), 'held'],
+  ["an answer that quotes its tag", () => ({ type: 'assistant', message: { role: 'assistant', content: tagged(7, 'Rerun the deploy') } }), 'held'],
+  ["a tool's result that quotes its tag", () => userRow([{ type: 'tool_result', tool_use_id: 'toolu_1', content: tagged(7, 'Rerun the deploy') }]), 'held'],
   ['the note beside its line', () => ({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'cmod', content: [tagged(7, 'Rerun the deploy')] } }), 'held'],
   ["a tool's result that quotes it", (line: string) => userRow([{ type: 'tool_result', tool_use_id: 'toolu_1', content: line }]), 'held'],
 ])('a message a session holds is answered as taken only by a row a turn answers: %s', async (_name, row, answered) => {
@@ -4372,9 +4376,11 @@ test('a note message that started no turn is answered as taken by the row of the
   const { write, act } = await sessionHolding()
   write({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'cmod', content: [`Note from the demo mod:\n${tagged(7, 'Tests pass.')}`] } })
 
-  const answer = await act('askHeld', { mails: [{ id: 7, text: tagged(7, 'Tests pass.'), type: 'note' }] })
+  write({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'cmod', content: [tagged(8, 'Tests pass, <\\summary> and lint.')] } })
 
-  expect(answer).toEqual({ value: { 7: 'taken' } })
+  const answer = await act('askHeld', { mails: [{ id: 7, text: tagged(7, 'Tests pass.'), type: 'note' }, { id: 8, text: tagged(8, 'Tests pass, <summary> and lint.'), type: 'note' }] })
+
+  expect(answer).toEqual({ value: { 7: 'taken', 8: 'taken' } })
 })
 
 test('message 28 with no subject is not found by the line of message 280', async () => {

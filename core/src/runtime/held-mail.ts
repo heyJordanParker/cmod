@@ -1,5 +1,5 @@
 import type { ModSession } from '../harness.js'
-import { isObject, mailIdsIn, mailLineOf, mailTag } from '../records.js'
+import { isObject, mailIdsIn, mailLineOf } from '../records.js'
 import { isNoteRow, rowOfLine, saidIn, textOf, type Row } from '../session/context/turn/message/message.js'
 import { Note } from '../session/context/turn/message/note.js'
 import { ifMissing } from '../utils/paths.js'
@@ -30,13 +30,10 @@ const parsed = (line: string): Row | undefined => {
   return isObject(row) ? rowOfLine(row) : undefined
 }
 
-const bodyOf = (labelled: string) => labelled.slice(labelled.indexOf('>') + 1).replace(new RegExp(`</${mailTag}>[^]*$`), '').trim()
-
 export function saysMail(said: readonly string[], mail: number, text: string): boolean {
-  if (!mailIdsIn(text).includes(mail)) return said.some((each) => each === text || (mailIdsIn(each).includes(mail) && each.includes(text)))
-  const line = mailLineOf(text)
-  const body = bodyOf(text)
-  return said.some((each) => (line !== undefined && each.split('\n').includes(line)) || (mailIdsIn(each).includes(mail) && each.includes(body)))
+  const isTagged = mailIdsIn(text).includes(mail)
+  const line = isTagged ? mailLineOf(text) : undefined
+  return said.some((each) => mailIdsIn(each).includes(mail) || (isTagged ? line !== undefined && each.split('\n').includes(line) : each === text))
 }
 
 export function heldMail(claude: ModSession, folder: string, processId: () => Promise<number | undefined>, tookInto: (session: string, ids: readonly number[]) => void) {
@@ -129,7 +126,11 @@ export function heldMail(claude: ModSession, folder: string, processId: () => Pr
     }
   }
 
-  const holds = (row: Row, mail: number, { text, type }: Held) => (type === Note && isNoteRow(row) ? textOf(row.content).includes(text) : saysMail(saidIn(row), mail, text))
+  const holds = (row: Row, mail: number, { text, type }: Held) => {
+    if (type !== Note || !isNoteRow(row)) return saysMail(saidIn(row), mail, text)
+    const note = textOf(row.content)
+    return note.includes(text) || saysMail([note], mail, text)
+  }
 
   const isAnsweredNote = (rows: readonly Row[], at: number, mail: number, { text }: Held) => {
     const row = rows[at] as Row

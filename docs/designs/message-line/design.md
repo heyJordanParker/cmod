@@ -67,8 +67,8 @@ restarts from, so it is the one record of what entered. A row that is only in me
 | How the message enters | The row in the file | How it is found |
 | --- | --- | --- |
 | A running session at rest gets it | `user`, with the words Claude Code adds and the line | The line equals one whole line of the row |
-| A session starts with it | `user`, with the tagged text | The tag's id and the body |
-| It arrives inside a turn | `hook_additional_context`, with the tagged text | The tag's id and the body |
+| A session starts with it | `user`, with the tagged text | A cmod message tag with its number |
+| It arrives inside a turn | `hook_additional_context`, with the tagged text | A cmod message tag with its number |
 | It waits in Claude Code's own prompt queue | `queued_command`, with the line | The line equals one whole line of the row |
 | It is a note for the agent that starts no turn | `plugin_note`, with the mod's text | The row's `uuid`, or its text after a restart |
 | It is sent as the person | `user`, with the plain text | The text after the kept anchor, as now |

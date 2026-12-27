@@ -2493,7 +2493,7 @@ export function routeSessions({
     return (mail: Mail) => {
       const after = said.filter((each) => each.at >= Date.parse(mail.sentAt)).map((each) => each.text)
       const text = labelledText(mail)
-      return mail.type === Note ? after.some((each) => each.includes(text)) : saysMail(after, mail.id, text)
+      return saysMail(after, mail.id, text) || (mail.type === Note && after.some((each) => each.includes(text)))
     }
   }
 
