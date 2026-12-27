@@ -25,7 +25,7 @@ const sources = (openings: Readonly<Record<string, readonly ReturnType<typeof op
   handedMails: () => [],
   startOf: (session) => starts[session] ?? {},
   placeOf: async () => ({}),
-  commits: () => [],
+  commits: async () => [],
   replies: async () => [],
   readEverySession: async () => undefined,
 })

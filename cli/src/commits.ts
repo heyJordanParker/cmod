@@ -67,10 +67,10 @@ export async function recordCommit(session: SessionId, rewrites: string): Promis
   if (!answer.ok) throw new Error(`cmod serve answered ${answer.status} to a commit's record: ${await answer.text()}`)
 }
 
-export function commitsIn(telemetry: Pick<Telemetry, 'query'>, since: string): readonly Commit[] {
+export async function commitsIn(telemetry: Pick<Telemetry, 'query'>, since: string): Promise<readonly Commit[]> {
   const recorded = (name: string) => telemetry.query({ name, since, limit: Number.MAX_SAFE_INTEGER })
   const sha = (span: Span, attribute: string) => String(span.attributes[attribute])
-  const moved = new Map(recorded(rewriteSpan).map((span) => [sha(span, rewrittenAttribute), sha(span, shaAttribute)]))
+  const moved = new Map((await recorded(rewriteSpan)).map((span) => [sha(span, rewrittenAttribute), sha(span, shaAttribute)]))
   const latest = (from: string): string => {
     const to = moved.get(from)
     if (to === undefined || to === from) return from
@@ -79,5 +79,5 @@ export function commitsIn(telemetry: Pick<Telemetry, 'query'>, since: string): r
     moved.set(from, last)
     return last
   }
-  return recorded(commitSpan).flatMap((span) => (span.session === null ? [] : [{ session: span.session, at: span.start, sha: latest(sha(span, shaAttribute)) }]))
+  return (await recorded(commitSpan)).flatMap((span) => (span.session === null ? [] : [{ session: span.session, at: span.start, sha: latest(sha(span, shaAttribute)) }]))
 }

@@ -61,6 +61,9 @@ export type TelemetryPage = { readonly spans: readonly Span[]; readonly unreache
   is a sum of the events it also sends.
 - Spans live in `telemetry.sqlite` beside `cmod.sqlite`, outside the replicated Store, so no
   device syncs or backs them up.
+- The store runs in a worker of its own, `cli/src/telemetry-worker.ts`, which alone opens
+  `telemetry.sqlite`, so no hook waits on its disk. A prune deletes 500 rows a transaction, and
+  the calls that wait run between two steps.
 - Every launch intent carries `telemetry: { endpoint }`, and the harness turns its own export on
   from it, so cmod names no harness. The cmod-claude-code plugin sets Claude Code's
   `OTEL_*` variables. A session the person opens outside cmod exports only when its harness

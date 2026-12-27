@@ -33,7 +33,7 @@ export type CostSources = {
   handedMails(session: string): readonly HandedMail[]
   startOf(session: string): { readonly task?: string; readonly startedBy?: string; readonly parent?: string; readonly openedBy?: string; readonly openedAt?: string }
   placeOf(session: string): Promise<{ readonly agent?: string; readonly project?: string }>
-  commits(since: string): readonly (Commit & { readonly turn: Turn | undefined })[]
+  commits(since: string): Promise<readonly (Commit & { readonly turn: Turn | undefined })[]>
   replies(within: { readonly since: string; readonly until: string; readonly limit?: number }): Promise<readonly ReplyUsage[]>
   readEverySession(): Promise<unknown>
 }
@@ -147,7 +147,7 @@ export async function sumCosts(pages: AsyncIterable<readonly (StoredRequest | Mi
   const committed = new Map<string, { readonly at: string; readonly label: string; readonly shas: string[] }[]>()
   const isByCommit = filter.commit !== undefined || by.includes('commit')
   if (isByCommit) {
-    for (const { turn, sha } of sources.commits(filter.since ?? new Date(0).toISOString())) {
+    for (const { turn, sha } of await sources.commits(filter.since ?? new Date(0).toISOString())) {
       if (turn === undefined) continue
       const turns = committed.get(turn.session) ?? []
       const held = turns.find((each) => each.at === turn.at)

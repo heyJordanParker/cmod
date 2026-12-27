@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { commitHooks } from '../src/commits.js'
 import { capture, run } from '../src/process.js'
 import type { CostSources } from '../src/costs.js'
-import { openTelemetry, serveTelemetry } from '../src/telemetry.js'
+import { openTelemetry, serveTelemetry, telemetryInWorker } from '../src/telemetry.js'
 import { openStore } from '../src/database.js'
 import { sessionsDatabase } from '../src/session-records.js'
 import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles, freePort } from './cmod.js'
@@ -312,7 +312,7 @@ test('a request that arrives after prune deleted the newest span is counted', as
   const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
   telemetry.record([{ ...eventAt('old', '2026-12-01T10:00:05.000Z'), session: 'quiet' }])
   await telemetry.translate(kindsRead({ old: 'turn', fresh: 'turn' }))
-  const deleted = telemetry.prune('quiet', Date.parse('2026-12-10T00:00:00.000Z'))
+  const { deleted } = await telemetry.prune('quiet', Date.parse('2026-12-10T00:00:00.000Z'))
   telemetry.record([eventAt('fresh', '2026-12-20T10:00:07.000Z')])
   await telemetry.translate(kindsRead({ old: 'turn', fresh: 'turn' }))
   const kept = (await Array.fromAsync(telemetry.requests({}))).flat().map(({ at }) => at)
@@ -451,7 +451,8 @@ test('the events an older cmod stored read as before, beside the new ones, and a
 })
 
 test('a sum over 100 sessions with a missed reply each never asks for the openings of a second session before the first is answered, and counts all 100 replies', async () => {
-  const telemetry = openTelemetry(join(await temporaryHome(), 'telemetry.sqlite'))
+  const path = join(await temporaryHome(), 'telemetry.sqlite')
+  const telemetry = openTelemetry(path)
   telemetry.keepImported('2026-12-01T00:00:00.000Z')
   const replies = Array.from({ length: 100 }, (_, index) => ({ session: `s${index}`, at: '2026-12-20T10:00:00.000Z', model: 'claude-haiku-5-5', input: 1, output: 2, cacheRead: 3, cacheCreation: 4, task: '', id: `r${index}`, cacheCreationHour: 0, isFast: 0 }))
   let open = 0
@@ -469,13 +470,56 @@ test('a sum over 100 sessions with a missed reply each never asks for the openin
     handedMails: () => [],
     startOf: () => ({}),
     placeOf: async () => ({}),
-    commits: () => [],
+    commits: async () => [],
     replies: async () => replies,
     readEverySession: async () => undefined,
   }
-  const { sum } = serveTelemetry(telemetry, { here: async () => ({ id: DeviceId.parse('11111111111111111111111111111111'), name: 'here' }), rolesOf: async () => [], others: async () => [], translated: async () => undefined, costs }) as unknown as { sum(filter: object, options: object): Promise<{ rows: readonly { missing: number }[] }> }
+  const { sum } = serveTelemetry(telemetryInWorker(path), { here: async () => ({ id: DeviceId.parse('11111111111111111111111111111111'), name: 'here' }), rolesOf: async () => [], others: async () => [], translated: async () => undefined, costs }) as unknown as { sum(filter: object, options: object): Promise<{ rows: readonly { missing: number }[] }> }
   const { rows } = await sum({}, { by: ['task'] })
   telemetry.close()
 
   expect([most, [...asked], rows.map(({ missing }) => missing)]).toEqual([1, [true], [100]])
+})
+
+const spanAt = (id: string, session: string | null, at: string) => ({ trace: 't1', id, parent: null, name: 'api_request', session, start: at, end: at, attributes: {} })
+
+test('the store in its worker records, lists each session once, prunes what is older than a keep, and answers a query', async () => {
+  const telemetry = telemetryInWorker(join(await temporaryHome(), 'telemetry.sqlite'))
+  await telemetry.record([spanAt('old', 'worker', '2026-12-01T10:00:00.000Z'), spanAt('new', 'worker', '2026-12-20T10:00:00.000Z'), spanAt('plan', 'planner', '2026-12-01T10:00:00.000Z'), spanAt('review', 'reviewer', '2026-12-01T10:00:00.000Z'), spanAt('loose', null, '2026-12-01T10:00:00.000Z')])
+  const sessions = await telemetry.sessions()
+  const { deleted } = await telemetry.prune('worker', Date.parse('2026-12-10T00:00:00.000Z'))
+  const kept = (await telemetry.query({})).map(({ id }) => id).toSorted()
+  await telemetry.close()
+
+  expect(sessions).toEqual(['planner', 'reviewer', 'worker'])
+  expect([deleted, kept]).toEqual([1, ['loose', 'new', 'plan', 'review']])
+})
+
+test('a record sent while the store prunes 2000 spans is answered before the prune ends', async () => {
+  const telemetry = telemetryInWorker(join(await temporaryHome(), 'telemetry.sqlite'))
+  await telemetry.record(Array.from({ length: 2000 }, (_, index) => spanAt(`old${index}`, 'worker', '2026-12-01T10:00:00.000Z')))
+  const answered: string[] = []
+  const pruned = telemetry.prune('worker', Date.parse('2026-12-10T00:00:00.000Z')).then(({ deleted }) => (answered.push('prune'), deleted))
+  await telemetry.record([spanAt('new', 'worker', '2026-12-20T10:00:00.000Z')]).then(() => answered.push('record'))
+  const deleted = await pruned
+  await telemetry.close()
+
+  expect([answered, deleted]).toEqual([['record', 'prune'], 2000])
+})
+
+test('cmod serve answers other calls while its telemetry store waits to write', async () => {
+  const port = freePort()
+  const home = await temporaryHome()
+  const serving = startCmodWith(home, { CMOD_TELEMETRY_PORT: port }, 'serve')
+  await serving.firstLine()
+  await exported(port, '/v1/traces', traces('worker', [{ id: 'first', name: 'claude_code.interaction', start: '2026-12-20T10:00:00Z', end: '2026-12-20T10:00:01Z' }]))
+  const held = new Database(join(home, '.local/share/cmod/telemetry.sqlite'))
+  held.exec('begin immediate')
+
+  const sent = exported(port, '/v1/traces', traces('planner', [{ id: 'second', name: 'claude_code.interaction', start: '2026-12-20T10:00:02Z', end: '2026-12-20T10:00:03Z' }]))
+  const { exitCode } = await cmodWith(home, { CMOD_TELEMETRY_PORT: port }, 'sessions', 'list')
+  held.exec('commit')
+  held.close()
+
+  expect([exitCode, await sent]).toEqual([0, 200])
 })

@@ -11,6 +11,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod serve` answers every hook in time while it prunes, records, or reads its telemetry. Once an hour it stopped for 5 to 8 seconds, so mods' Board posts and tool checks were refused.
 - A message's line shows its words, with no `<u>`, `<mark>`, `<kbd>`, `<ins>`, `<del>`, or `<small>` tag, and so do an underlined reply's preview and title.
 
 ## [38.0.3] - 2026-12-27

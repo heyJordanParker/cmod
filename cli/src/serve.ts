@@ -58,7 +58,7 @@ import { openWorkspace, workspaceDatabase, type Answered } from './workspace/wor
 import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import type { CostSources } from './costs.js'
-import { openTelemetry, serveOtlp, serveTelemetry, telemetryPort, type CostPage, type TelemetryPage } from './telemetry.js'
+import { telemetryInWorker, serveOtlp, serveTelemetry, telemetryPort, type CostPage, type TelemetryPage } from './telemetry.js'
 import { agentCatalogs, profileFolder, projectRootOf, type WithAgent } from './agents.js'
 import { openStore, serveDatabase } from './database.js'
 import { serveLogAdd } from './log.js'
@@ -125,7 +125,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   const store = openStore(join(storeFolder(process.env), 'cmod.sqlite'))
   const records = sessionRecords(store.create({ name: sessionsDatabase, isReplicated: true }), device.device)
   const mail = openMail(join(storeFolder(process.env), 'mail.sqlite'), join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks'), records, (session) => routing.changed({ session, part: 'mail' }))
-  const telemetry = openTelemetry(join(storeFolder(process.env), 'telemetry.sqlite'))
+  const telemetry = telemetryInWorker(join(storeFolder(process.env), 'telemetry.sqlite'))
 
   const { catalogFor, withRoles, withAgent: withKnownAgent } = agentCatalogs({ registered: () => mail.registered(), definedFor: (session) => mail.definedAgent(session), isElsewhere: (session) => records.ranOn(session) !== undefined && !ranHere(session) })
 
@@ -926,7 +926,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
           const found = await index.getSession({ session: id, held: [], harnessRunning: runningSessions(), by: 'telemetry' })
           return { ...(agent === undefined ? {} : { agent }), ...(found === undefined ? {} : { project: basename(found.repository ?? found.project) }) }
         },
-        commits: (since) => commitsIn(telemetry, since).map((commit) => ({ ...commit, turn: telemetry.turnBefore(commit.session, commit.at) })),
+        commits: async (since) => Promise.all((await commitsIn(telemetry, since)).map(async (commit) => ({ ...commit, turn: await telemetry.turnBefore(commit.session, commit.at) }))),
         replies: async (within) => index.readReplies({ ...within, device: device.device?.id ?? noDevice }),
         readEverySession: async () => {
           await index.indexSessions()
@@ -1716,18 +1716,25 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       .catch((error: unknown) => report('could not tear down a mod only a --plugin-dir session set up', error))
   const developmentMods = setInterval(sweepDevelopmentMods, developmentSweepMs)
   sweepDevelopmentMods()
-  const pruneTelemetry = async (sessions: readonly (string | null)[] = telemetry.sessions()) => {
+  const pruneTelemetry = async (sessions: readonly string[]) => {
+    let longestStepMs = 0
     for (const session of sessions) {
-      if (session === null) continue
       const placed = await placedRoles(session)
       const settings = placed?.roleSettings?.['cmod']
       const keeps = isObject(settings) && isObject(settings['telemetry']) ? [settings['telemetry']['keep']].flat().filter((keep) => typeof keep === 'string') : []
-      if (keeps.length > 0) telemetry.prune(session, Date.now() - Math.max(...keeps.map(parseDuration)))
+      if (keeps.length > 0) longestStepMs = Math.max(longestStepMs, (await telemetry.prune(session, Date.now() - Math.max(...keeps.map(parseDuration)))).longestStepMs)
     }
+    return longestStepMs
   }
-  const otlp = serveOtlp(telemetry, otlpFd === undefined ? { port: telemetryPort() } : { fd: otlpFd, path: join(storeFolder(process.env), `otlp.sock.${process.pid}`) }, { recorded: (sessions) => { void translated().catch((error: unknown) => report('read the model requests in telemetry', error)); return pruneTelemetry(sessions).catch((error: unknown) => report('pruned telemetry', error)) }, report: (error) => report('listened for OpenTelemetry', error) })
-  const pruning = setInterval(() => void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error)), telemetryPruneMs)
-  void pruneTelemetry().catch((error: unknown) => report('pruned telemetry', error))
+  const pruneEverySession = async () => {
+    const startedAt = performance.now()
+    const sessions = await telemetry.sessions()
+    const longestStepMs = await pruneTelemetry(sessions)
+    if (sessions.length > 0) process.stderr.write(workLine(new Date(), `pruned the telemetry of ${sessions.length} sessions in ${Math.round(performance.now() - startedAt)} ms, its longest step ${Math.round(longestStepMs)} ms`))
+  }
+  const otlp = serveOtlp(telemetry, otlpFd === undefined ? { port: telemetryPort() } : { fd: otlpFd, path: join(storeFolder(process.env), `otlp.sock.${process.pid}`) }, { recorded: (sessions) => { void translated().catch((error: unknown) => report('read the model requests in telemetry', error)); return pruneTelemetry(sessions).then(() => undefined, (error: unknown) => report('pruned telemetry', error)) }, report: (error) => report('listened for OpenTelemetry', error) })
+  const pruning = setInterval(() => void pruneEverySession().catch((error: unknown) => report('pruned telemetry', error)), telemetryPruneMs)
+  void pruneEverySession().catch((error: unknown) => report('pruned telemetry', error))
   const forgetEnded = () => void forgetEndedSessionFiles(storeFolder(process.env), Date.now()).catch((error: unknown) => report('forgot the session files of ended sessions', error))
   const forgettingFirst = setTimeout(forgetEnded, forgetEndedFirstMs).unref()
   const forgetting = setInterval(forgetEnded, forgetEndedEveryMs)
@@ -1821,7 +1828,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
       clearTimeout(forgettingFirst)
       clearInterval(forgetting)
       otlp?.stop()
-      telemetry.close()
+      void telemetry.close().catch((error: unknown) => report('closed the telemetry store', error))
       clearInterval(developmentMods)
       stopHearingIndex()
       watchingWords.close()
