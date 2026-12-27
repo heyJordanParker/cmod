@@ -1,4 +1,4 @@
-# Every hook answers in time while cmod prunes telemetry
+# Every hook answers in time while cmod works on its telemetry
 
 ## Request
 
@@ -16,7 +16,7 @@ A hook that misses its limit refuses a Board write or a tool call of every mod, 
 
 ## Problem
 
-Every hour at minute 32, `cmod serve` on Jordan's MacBook stops for 5 to 8 s. A hook asked in that window misses its 10 s limit, and the mod's write is refused. On 12-27 the log shows the stall each hour from 03:34Z to 20:32Z, at most 7.9 s at 04:32Z, and totalrecall saw its Board writes refused there.
+Every hour at minute 32, `cmod serve` on Jordan's MacBook stops for 5 to 8 s. A hook asked in that window misses its 10 s limit, and the mod's write is refused. On 12-27 the log shows the stall each hour from 03:34Z to 20:32Z, at most 7.9 s at 04:32Z.
 
 ## Why
 
@@ -28,15 +28,16 @@ none
 
 ## Current state
 
-The hourly prune blocks `cmod serve` for as long as SQLite takes to read the whole session index.
+`cmod serve` reads and writes `telemetry.sqlite` on the same thread that answers every mod's hook, so each disk wait of the store holds every hook.
 
 ## Root cause
 
 1. The log of `cmod serve` shows its event loop up to 7924 ms late, once an hour, at minute 32.
-2. `pruneTelemetry` in `cli/src/serve.ts` runs every `telemetryPruneMs`, an hour. Its first step is `telemetry.sessions()` in `cli/src/telemetry.ts`, `select distinct session from spans`, on the serve thread.
-3. On this Mac `telemetry.sqlite` holds 5.26 GB. The query reads all of the index `spans_by_session` for 2,264 sessions: 9.0 s wall, 0.17 s user, 0.69 s system, waiting on the disk.
+2. `pruneTelemetry` in `cli/src/serve.ts` runs every hour. Its first step is `telemetry.sessions()` in `cli/src/telemetry.ts`, `select distinct session from spans`, then one delete per session, all on the serve thread.
+3. On this Mac `telemetry.sqlite` holds 5.26 GB. That one query took 9.0 s wall and 0.86 s of processor: the rest is waiting on the disk. `bun:sqlite` is synchronous, so the thread waits with it.
+4. The same full read runs in `sessionsWithin` of `serveTelemetry` for every telemetry query filtered by role, and every OTLP batch writes on that thread too.
 
-**Root cause:** the decision that the prune finds its sessions by reading every span row. The rows grow with every turn, and the sessions only with every start.
+**Root cause:** the decision that `serve.ts` opens the telemetry store on its own thread. A faster query only shortens one wait, and the next slow query or cold cache brings it back.
 
 **Proof:** the timed query above, and the minute-32 lines of the log.
 
@@ -44,23 +45,22 @@ The hourly prune blocks `cmod serve` for as long as SQLite takes to read the who
 
 ## Solution
 
-The prune lists its sessions by seeking the index once per session, so its cost follows the 2,264 sessions instead of the rows.
+The telemetry store runs in a worker of its own, which alone opens `telemetry.sqlite`, as the history index already runs in `history-worker.ts`. `cmod serve` asks it by message and waits on no disk.
 
 ## Ways
 
-| Want | CURRENT | Seek per session | A table of sessions |
+| Want | CURRENT | Faster list query | Store in its own worker |
 | --- | --- | --- | --- |
-| Every hook answers in time | no | yes | yes |
-| One place for each fact | yes | yes | no |
+| No hook waits on the telemetry disk | no | no | yes |
+| One connection writes the store | yes | yes | yes |
 | Sessions keep their telemetry until their role's `keep` passes | yes | yes | yes |
 
-- CURRENT: 9.0 s per prune, measured.
-- Seek per session: the same answer, 2,264, in 0.58 s wall and 0.07 s of processor, on the same file.
-- A table of sessions stores a second copy of which sessions have spans.
+- Faster list query, revision 1: 0.58 s, measured on a warm file only, and the deletes after it stay on the serve thread.
+- Store in its own worker: the prune, the deletes, the OTLP writes, and the queries all wait on the disk in the worker. How long the prune takes no longer reaches a hook.
 
 ## User's perspective
 
-- **Jordan and his agents** get no refused write at minute 32.
+- **Jordan and his agents** get no refused write at minute 32, nor during any other telemetry work.
 - Each session keeps its telemetry as long as today.
 
 ## UX
@@ -70,27 +70,23 @@ none
 ## Architecture
 
 ```text
-pruneTelemetry, every hour
-- └── telemetry.sessions(): read every row of spans_by_session
-+ └── telemetry.sessions(): one index seek per session
-      └── per session: its role's keep, then telemetry.prune
+cmod serve thread                      telemetry worker
+- openTelemetry(path), sync calls
++ telemetryInWorker(path): async  -->  openTelemetry(path), the one connection
+  serveOtlp, serveTelemetry,           record, query, sessions, prune,
+  pruneTelemetry, commits: await       translate, turnBefore, ...
 ```
 
-`sessions()` in `cli/src/telemetry.ts` becomes SQLite's loose index scan, which reads the next session after the last one:
+- `cli/src/telemetry-worker.ts` opens the store and answers each method by name, through `bridgedCall` in `cli/src/source.ts`, as `history-worker.ts` does.
+- `telemetryInWorker` in `cli/src/telemetry.ts` returns the same methods, each returning a promise. Its callers in `serve.ts`, `telemetry.ts`, and `commits.ts` await it.
+- `pruneTelemetry` keeps its steps: it asks the worker for the sessions, reads each role's `keep` on the serve thread, and asks the worker to prune. Each await gives the thread back to hooks.
+- `serve.ts` closes the worker where it closes the store today.
 
-```sql
-with recursive s(x) as (select min(session) from spans
-  union all select (select min(session) from spans where session > x) from s where x is not null)
-select x as session from s where x is not null
-```
-
-`pruneTelemetry` already skips the null session, so no caller changes.
-
-1. **One Precedent?** Yes, as today: OpenTelemetry's collector with a store, and SQLite's documented skip-scan.
+1. **One Precedent?** Yes: Jaeger and ClickHouse run retention apart from the path that takes calls, and cmod's own history index runs in a worker.
 2. **Do the Modules' Precedents still hold?** Yes.
-3. **First principles:** the prune needs the list of sessions, and the index already orders them, so one seek each gives it.
-4. **Does today's code support it?** Yes. `spans_by_session` exists.
-5. **One call for each action?** Yes. No call is added.
+3. **First principles:** a thread that answers hooks within 10 s must never wait on a disk it does not control. The store is the only part that does.
+4. **Does today's code support it?** Yes. `bridgedCall` and the worker pattern exist, and only `serve.ts` opens the store.
+5. **One call for each action?** Yes. Each store method keeps its name, and returns a promise.
 
 ### Decision
 
@@ -225,7 +221,7 @@ As today.
 
 ### API
 
-No call or type changes for a mod or an app.
+No call or type changes for a mod or an app. Inside `cli`, `Telemetry`'s methods return promises.
 
 ### Depends on
 
@@ -243,13 +239,14 @@ none
 
 ## Verification
 
-`cli/tests/telemetry.test.ts`, the new case red first: with spans of three sessions and a null one, `sessions()` returns the three, and a prune keeps each session's spans inside its `keep`.
+`cli/tests/telemetry.test.ts`, red first: the store answers `record`, `query`, `sessions`, and `prune` through the worker, and a prune keeps each session's spans inside its `keep`. `cli/tests/serve.test.ts` holds a slow prune in the worker and shows a hook answered meanwhile.
 
 ## Done when
 
-- That test passes on GitHub, and a release holds it.
-- On Jordan's MacBook, the log of `cmod serve` shows no tick over 1 s late at minute 32 for 3 hours after the release.
+- Those tests pass on GitHub, and a release holds them.
+- On Jordan's MacBook, after the release: at serve's start, whose prune reads a cold file, and at the next 3 minute-32 prunes, the log shows no tick over 1 s late and no hook past its timeout, and the worker logs each whole prune, list and deletes, finishing before the next.
 
 ## Revisions
 
-- 1: the first.
+- 1: the list query seeks the index once per session.
+- 2: the whole store runs in its own worker, because revision 1 kept every disk wait of the prune on the thread that answers hooks (Jarvis).
