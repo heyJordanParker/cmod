@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [38.0.3] - 2026-12-27
+
 ### Fixed
 
 - A message whose text stands changed in the conversation is no longer sent again, up to nine times, while later messages wait behind it.
