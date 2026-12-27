@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [38.0.4] - 2026-12-27
+
 ### Changed
 
 - Following a channel notifies an agent about each new thread in it, and about no reply or ready task there.

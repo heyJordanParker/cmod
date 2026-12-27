@@ -617,7 +617,7 @@ function readAgentSettings(declared: unknown): Steps {
   return { agentSettings: declared as AgentSettingsDeclared }
 }
 
-export const coreVersion = '38.0.3'
+export const coreVersion = '38.0.4'
 
 export const oldestCmodVersion = '36.0.0'
 
