@@ -3,7 +3,6 @@ name: Release
 on:
   push:
     branches: ['release-*']
-    paths-ignore: ['.claude-plugin/marketplace.json']
 
 permissions:
   contents: write
@@ -17,6 +16,7 @@ env:
 
 jobs:
   version:
+    if: ${{ !startsWith(github.event.head_commit.message, 'release v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -50,6 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   test:
+    needs: version
     uses: ./.github/workflows/test.yml
 
   release:
