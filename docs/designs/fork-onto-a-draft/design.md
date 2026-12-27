@@ -214,7 +214,7 @@ VS Code's extension architecture, from `cli/Module.md`. A fork stays Claude Code
 cmod-claude-code's harness, as today.
 
 ## Related work
-Decisions: `docs/architecture/decisions/` 0017, critical fixes only: this stays on paper until Jordan approves the process.
+Decisions: [0017-this-cmod-gets-only-critical-fixes.md](/Users/jordan/Developer/cmod/docs/architecture/decisions/0017-this-cmod-gets-only-critical-fixes.md): this stays on paper until Jordan approves the process.
 Designs: [shaping.md](shaping.md) and [shape-b.md](shape-b.md).
 Other projects: `instructions` builds `bin/draft <branch>`: the layout of `~/.claude/profiles/parkerlabs`, `projects` linked to `~/.claude/projects`, `claudeMdExcludes` for the live `CLAUDE.md` and rules, and `permissions.deny` for `Bash`, `Edit`, `Write`, `NotebookEdit`, and every MCP server.
 
@@ -223,7 +223,7 @@ none
 
 ## Verification
 - `cmod sessions start --help` names `--profile`.
-- A new test in `cli/src/commands/sessions.test.ts`: a fork with `--profile /tmp/x` launches with profile `/tmp/x`.
+- A new test in `cli/tests/sessions.test.ts`: a fork with `--profile /tmp/x` launches with profile `/tmp/x`.
 - The held spike, after Jordan's yes: a fork onto a draft with a marker in `CLAUDE.md`, a rule, a skill, and a hook shows each marker and no live one, refuses a `Write`, and lists its tools.
 
 ## Done when
