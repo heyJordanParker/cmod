@@ -610,7 +610,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "38.0.2";
+var coreVersion = "38.0.3";
 var oldestCmodVersion = "36.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5145,14 +5145,11 @@ var parsed = (line) => {
   const row = parsedJson(line);
   return isObject(row) ? rowOfLine(row) : undefined;
 };
-var bodyOf = (labelled) => labelled.slice(labelled.indexOf(">") + 1).replace(new RegExp(`</${mailTag}>[^]*$`), "").trim();
 function saysMail(said, mail, text) {
-  if (!mailIdsIn(text).includes(mail))
-    return said.some((each) => each === text || mailIdsIn(each).includes(mail) && each.includes(text));
-  const line = mailLineOf(text);
-  const body = bodyOf(text);
-  return said.some((each) => line !== undefined && each.split(`
-`).includes(line) || mailIdsIn(each).includes(mail) && each.includes(body));
+  const isTagged = mailIdsIn(text).includes(mail);
+  const line = isTagged ? mailLineOf(text) : undefined;
+  return said.some((each) => mailIdsIn(each).includes(mail) || (isTagged ? line !== undefined && each.split(`
+`).includes(line) : each === text));
 }
 function heldMail(claude, folder, processId, tookInto) {
   let session = "";
@@ -5246,7 +5243,12 @@ function heldMail(claude, folder, processId, tookInto) {
       return [];
     }
   };
-  const holds = (row, mail, { text, type }) => type === Note && isNoteRow(row) ? textOf(row.content).includes(text) : saysMail(saidIn(row), mail, text);
+  const holds = (row, mail, { text, type }) => {
+    if (type !== Note || !isNoteRow(row))
+      return saysMail(saidIn(row), mail, text);
+    const note = textOf(row.content);
+    return note.includes(text) || saysMail([note], mail, text);
+  };
   const isAnsweredNote = (rows, at, mail, { text }) => {
     const row = rows[at];
     return isNoteRow(row) && saysMail([textOf(row.content)], mail, text) && rows.slice(0, at).some((later) => later.type === "assistant");
@@ -14652,7 +14654,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-UYtklK/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-l2DB2h/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: null, reporting: null, preferences: [] };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -15054,7 +15056,7 @@ function settings2(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-UYtklK/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-l2DB2h/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -15244,7 +15246,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-UYtklK/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-l2DB2h/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15595,7 +15597,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-UYtklK/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-l2DB2h/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, rules: null, ruleFolders: null, roles: null, launchedRoles: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -16380,7 +16382,7 @@ ${text}`]),
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-UYtklK/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-l2DB2h/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
