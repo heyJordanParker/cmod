@@ -7,7 +7,7 @@ export function firstLine(text: string): string {
   return text.split('\n').find((line) => line.trim() !== '')?.trim() ?? ''
 }
 
-const drawnTags = /<\/?(?:mark|kbd|ins|del|small|icon|progress|header|cite|details|summary|br|sub|sup)(?![\w-])[^<>]*>/gi
+const drawnTags = /<\/?(?:mark|kbd|ins|del|small|icon|progress|header|cite|details|summary|br|sub|sup|u)(?![\w-])[^<>]*>/gi
 
 export function replyPreview(text: string): string {
   const lines = text.replace(drawnTags, '').split('\n')

@@ -65,6 +65,11 @@ test('a link in a line reads as its text, and the cut comes after it', () => {
   expect(mailLineOf(mailOf(10, { type: 'message.posted', payload: {}, message: posted }))).toBe('Message 10 from jordan in #cmod: revision 4 is up')
 })
 
+test('a subject reads as plain words, with no tag and no markup', () => {
+  expect(subjectOf('Read <u>this</u> <ins>now</ins> **bold**')).toBe('Read this now bold')
+  expect(subjectOf('The deploy is <mark>Blocked</mark> on the key')).toBe('The deploy is Blocked on the key')
+})
+
 test('a subject that is cut ends at a whole word and a mark, and one word longer than the limit is cut where it stands', () => {
   const long = Array.from({ length: 40 }, (_, each) => `word${each}`).join(' ')
   const cut = subjectOf(long)

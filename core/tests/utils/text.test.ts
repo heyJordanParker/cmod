@@ -7,6 +7,7 @@ const inlineMarks: readonly { readonly source: string; readonly plain: string }[
   { source: '<kbd>ctrl+o</kbd>', plain: 'ctrl+o' },
   { source: '<del>11:00</del> <ins>12:00</ins>', plain: '11:00 12:00' },
   { source: '<small>older builds</small>', plain: 'older builds' },
+  { source: '<u>twice</u>', plain: 'twice' },
   { source: '<icon name="check"/> fixed', plain: 'fixed' },
   { source: '`bun test` <ins>runs</ins>', plain: 'bun test runs' },
   { source: '**bold** and *italic* <ins>now</ins>', plain: 'bold and italic now' },

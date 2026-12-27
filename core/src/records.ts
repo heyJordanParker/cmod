@@ -1,7 +1,7 @@
 import type { JsonValue } from './harness.js'
 import { HarnessId, SessionId } from './ids.js'
 import { checkHotkeys, type HotkeyInit, type Hotkeys } from './hotkeys.js'
-import { listed, messageOf } from './utils/text.js'
+import { listed, messageOf, replyPreview } from './utils/text.js'
 
 export type InstallRecord = {
   name: string
@@ -934,7 +934,7 @@ export function boardPostOf(body: string): BoardPost | undefined {
 const mailSubjectMax = 120
 
 export function subjectOf(body: string, max = mailSubjectMax): string {
-  const first = body.split('\n').find((line) => line.trim() !== '')?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim() ?? ''
+  const first = replyPreview(body)
   if (first.length <= max) return first
   const head = first.slice(0, max - 1)
   const space = head.lastIndexOf(' ')

@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A message's line shows its words, with no `<u>`, `<mark>`, `<kbd>`, `<ins>`, `<del>`, or `<small>` tag, and so do an underlined reply's preview and title.
+
 ## [38.0.3] - 2026-12-27
 
 ### Fixed
