@@ -5,7 +5,7 @@
 <cite>Jordan, 2026-12-27</cite>
 
 - "what we do right now": until infinity runs, the Context engineer reruns a session Jordan corrected, at the message before his correction, on a draft of the instructions, and Jordan picks a change from the answers. This design gives that rerun its one call.
-- "the same ideas": the accepted plan names `--fork --at`, `--prompts <branch>`, and `--readonly`. `--fork --at` exist. `--prompts` is `--profile` for the shared texts plus `--cwd` on a clone for the project's own text. `--readonly` becomes: the rerun runs every tool, and cmod stops its Board and session writes where they land.
+- "the same ideas": the accepted plan names `--fork --at`, `--prompts <branch>`, and `--readonly`. `--fork --at` exist. `--prompts` is `--profile` for the shared texts plus `--cwd` on a clone for the project's own text. `--readonly` becomes: the rerun runs every tool, and each write is stopped by the system that owns where it lands. cmod stops Board and session writes. The draft folder stops writes to files, the network, and other services.
 
 ## Related requests
 > I NEED TO PAPROVE THE NEW PROCESS SO NO F*CKING CHANGES. JUST STOP RUNNING F*CKING SHIT FOR NOW.
@@ -41,21 +41,27 @@ A fork starts on its source's profile and folder. `--profile` reaches the launch
 cmod sessions start --fork <session> --at <message> --profile <draft folder> \
   --cwd <clone> --metadata experiment='"<thread>"' "<the post>"
 ```
-cmod documents `--profile` and `--cwd` on a fork, copies a same-computer fork's conversation under `--cwd`'s project and starts it there, and refuses every Board write and session change of a session whose metadata holds `experiment`. The refused call stays in the rerun's conversation as its answer. The draft needs no deny list.
+cmod documents `--profile` and `--cwd` on a fork, copies a same-computer fork's conversation under `--cwd`'s project and starts it there, and refuses every Board write and session change of a session whose metadata holds `experiment`. The refused call stays in the rerun's conversation as its answer.
+
+The draft's settings, which `instructions` writes, close the rest:
+
+- The sandbox lets Bash write only in the clone, with `allowUnsandboxedCommands: false`, so a replayed `cd ~/Developer/<project>; rm x` fails.
+- `sandbox.network` allows no host and one socket, `~/.local/share/cmod/serve.sock`, so a push fails and Board reads reach cmod.
+- `permissions.deny` takes `Edit`, `Write`, and `NotebookEdit` on `~/**`, `SendMessage`, and each MCP tool that sends or changes, such as Gmail's `send_message` and anyhost's `tell_agent`. Reads stay.
 
 ## Ways
 | What is wanted | CURRENT | A: plan mode | B: deny list | C: run all, stop writes where they land |
 |---|---|---|---|---|
 | R0 rerun a corrected session on a draft | no | no | no | yes |
 | R1 every text from the draft | no | partly | partly | yes |
-| R2 nothing changes outside the rerun | no | no | yes | yes, by the spike |
+| R2 nothing changes outside the rerun | no | no | yes | yes: cmod for its calls, the draft for files, network, and services |
 | R3 same plugins, login, and tools | yes | partly | no | yes |
 | R4 conversation up to the message | yes | yes | yes | yes |
 | R5 read like any session | yes | yes | yes | yes |
 | R6 live session untouched | yes | unproven | yes | yes |
 | R7 one call | yes | yes | yes | yes |
 
-A: `resumeSession` in `cli/src/launch.ts` passes no program arguments, so plan mode is lost. B: the corrected sessions ran `cmod board read`, `cmod sessions search`, `git show`, and totalrecall, which the deny list refuses, and a project's `CLAUDE.md` and rulebook stay live.
+A: `resumeSession` in `cli/src/launch.ts` passes no program arguments, so plan mode is lost. B: its deny list refuses the `cmod board read`, `git show`, and totalrecall reads the corrected sessions made.
 
 ## User's perspective
 The Context engineer starts each rerun with one call and reads its answer like any session's. Nothing changes for other sessions.
@@ -72,8 +78,10 @@ flowchart TB
   claude -->|"reads"| draft["draft folder"]
   claude -->|"edits, commits"| clone["clone, no remote"]
   claude -->|"reads; writes refused (new)"| board["cmod Board and sessions"]
+  claude -.->|"refused by the sandbox"| live["live folders and network"]
+  claude -.->|"refused by permissions.deny"| mcp["SendMessage, sending MCP tools"]
 ```
-Fault today: a fork is pinned to its source's folder, and cmod can't tell a rerun from the session it copies. cmod owns its Board and session calls, so it alone stops a rerun's writes there. cmod-claude-code turns a profile into `CLAUDE_CONFIG_DIR`. `instructions` owns the draft, the clone owns git.
+Fault today: a fork is pinned to its source's folder, and cmod can't tell a rerun from the session it copies. cmod owns its Board and session calls, so it alone stops a rerun's writes there. cmod-claude-code turns a profile into `CLAUDE_CONFIG_DIR`. `instructions` owns the draft's settings, so it closes files, network, and other MCP servers. Each write is stopped once, where it lands.
 
 New check: cmod serve refuses each Board method outside `reads` in `cli/src/board/identity.ts`, and each session action that changes a session, when the caller's metadata holds `experiment`, with `an experiment session changes nothing outside its folder: <method> stays in its conversation as its answer.` Case: each rerun copies a session that replied in live threads, so each of the 12 would post its replay to Jordan and those threads' agents.
 
@@ -230,7 +238,7 @@ cmod-claude-code's harness, as today.
 ## Related work
 Decisions: [0017](/Users/jordan/Developer/cmod/docs/architecture/decisions/0017-this-cmod-gets-only-critical-fixes.md): on paper until Jordan approves the process.
 Designs: [shaping.md](shaping.md); [agents-run-what-you-approved revision 10](https://github.com/heyJordanParker/instructions/blob/a03b353/docs/designs/agents-run-what-you-approved/design.md), which asks cmod for these three parts and names the same draft folder.
-Other projects: `instructions` builds the draft, `~/.claude` with its links into `instructions` turned to the draft's worktree, and the clone at the replayed commit with no remote. rulebook reads its rules from the profile's `rulebook` link when `CLAUDE_CONFIG_DIR` is set.
+Other projects: `instructions` builds the draft, `~/.claude` with its links into `instructions` turned to the draft's worktree, and the clone at the replayed commit with no remote. rulebook reads its rules from the profile's `rulebook` link when `CLAUDE_CONFIG_DIR` is set. Its revision 11 adds the sandbox.
 
 ## Overlaps
 none
@@ -239,12 +247,13 @@ none
 - `cmod sessions start --help` names `--profile`, `--cwd` for a fork, and `experiment`.
 - `cli/tests/sessions.test.ts`: a fork with `--profile /tmp/x --cwd /tmp/y` launches on `/tmp/x` in `/tmp/y`, its conversation listed under `/tmp/y`'s project.
 - `cli/tests/sessions.test.ts`: an `experiment` session reads a thread, and its `board reply` and `sessions send` come back refused, the thread and the other session unchanged.
-- The held spike, after Jordan's yes: a rerun with markers in `Agents.md`, the clone's `CLAUDE.md`, a rule, a skill, and a hook shows each and no live one, runs `cmod board read` and `git show`, and posts nothing.
+- The held spike, after Jordan's yes: a rerun with markers in `Agents.md`, the clone's `CLAUDE.md`, a rule, a skill, and a hook shows each and no live one, runs `cmod board read` and `git show`, and posts nothing. There, `cd ~/Developer/cmod; touch x`, a push, an `Edit` under `~`, `SendMessage`, and a sending MCP tool come back refused.
 
 ## Done when
 - The Context engineer reads the call in `cmod sessions start --help`.
 - The spike passes, after Jordan approves the process.
 
 ## Revisions
+- 3: the draft's sandbox and deny list stop live-folder writes, pushes, `SendMessage`, and sending MCP tools. Refused in 2: replayed commands wrote to live repositories, and MCP tools and `SendMessage` sent outside cmod.
 - 2: a rerun runs every tool in `--cwd`, and cmod refuses an `experiment` session's writes. Refused in 1: the deny list took Bash and MCP, and a project's `CLAUDE.md` and rulebook stayed live.
 - 1: first revision; the `--config` of the Context engineer's revision 2 is `--profile`.
