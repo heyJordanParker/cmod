@@ -43,7 +43,7 @@ cmod sessions start --fork <session> --at <message> --profile <draft folder> \
 ```
 cmod documents `--profile` and `--cwd` on a fork, copies a same-computer fork's conversation under `--cwd`'s project and starts it there, and refuses every Board write and session change of a session whose metadata holds `experiment`. The refused call stays in the rerun's conversation as its answer.
 
-The draft's settings close the rest, as `instructions`' [experiment.md, revision 12](https://github.com/heyJordanParker/instructions/blob/330a3f5/docs/designs/agents-run-what-you-approved/experiment.md) says: the sandbox keeps every write in the clone and the thread's `/tmp` folder, the network allows only cmod serve's socket, `~/.local/share/cmod/serve.sock`, and `settings.json` denies `mcp__*`, `SendMessage`, `PushNotification`, `RemoteTrigger`, and `CronCreate`.
+The draft's settings close the rest, as `instructions`' [experiment.md, revision 13](https://github.com/heyJordanParker/instructions/blob/09ce664/docs/designs/agents-run-what-you-approved/experiment.md) says: the sandbox keeps every write in the clone and the thread's `/tmp` folder, the network allows only cmod serve's socket, `~/.local/share/cmod/serve.sock`, and `settings.json` denies the tools that send. Tools that only read, such as totalrecall's `zoom`, stay. A case whose thread still runs waits until that thread closed and its `/tmp` folder is gone, so no live session reads what a rerun wrote.
 
 ## Ways
 | What is wanted | CURRENT | A: plan mode | B: deny list | C: run all, stop writes where they land |
@@ -51,10 +51,10 @@ The draft's settings close the rest, as `instructions`' [experiment.md, revision
 | R0 rerun a corrected session on a draft | no | no | no | yes |
 | R1 every text from the draft | no | partly | partly | yes |
 | R2 nothing changes outside the rerun | no | no | yes | yes: cmod for its calls, the draft for files, network, and services |
-| R3 same plugins, login, and tools | yes | partly | no | yes |
+| R3 same plugins, login, and tools | yes | partly | no | yes: tools that only read stay |
 | R4 conversation up to the message | yes | yes | yes | yes |
 | R5 read like any session | yes | yes | yes | yes |
-| R6 live session untouched | yes | unproven | yes | yes |
+| R6 live session untouched | yes | unproven | yes | yes: a case runs once its thread closed |
 | R7 one call | yes | yes | yes | yes |
 
 A: `resumeSession` in `cli/src/launch.ts` passes no program arguments, so plan mode is lost. B: its deny list refuses the `cmod board read`, `git show`, and totalrecall reads the corrected sessions made.
@@ -250,6 +250,7 @@ none
 - The spike passes, after Jordan approves the process.
 
 ## Revisions
+- 6: the draft keeps the tools that only read, and a case waits until its thread closed. Refused in 5: `mcp__*` took totalrecall's `zoom`, and a rerun could overwrite the live session's `/tmp` drafts.
 - 3: the draft's sandbox and deny list stop live-folder writes, pushes, `SendMessage`, and sending MCP tools. Refused in 2: replayed commands wrote to live repositories, and MCP tools and `SendMessage` sent outside cmod.
 - 2: a rerun runs every tool in `--cwd`, and cmod refuses an `experiment` session's writes. Refused in 1: the deny list took Bash and MCP, and a project's `CLAUDE.md` and rulebook stayed live.
 - 1: first revision; the `--config` of the Context engineer's revision 2 is `--profile`.
