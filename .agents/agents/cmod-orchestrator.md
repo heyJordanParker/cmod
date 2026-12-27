@@ -5,7 +5,7 @@ description: |
 roles: [orchestrator, architect]
 color: blue
 icon: terminal
-model: opus
+model: claude-opus-5-5
 effort: medium
 recall: project
 history: linear
