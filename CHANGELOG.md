@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [38.0.5] - 2026-12-28
+
 ### Fixed
 
 - An agent blocks its waiting Board task after its claim ran out, with no new claim and no due.
