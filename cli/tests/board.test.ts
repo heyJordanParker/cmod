@@ -2052,6 +2052,40 @@ test('a task blocked by a check runs it every 10 minutes in its folder, and is r
   expect(ran).toEqual(['/srv/app npm view pkg@2', '/srv/app npm view pkg@2', '/srv/app npm view pkg@2'])
 })
 
+test('a claim that ran out stops no block, and a live claim another agent holds refuses the old one', async () => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock })
+  const claimed = async (text: string) => {
+    const { task } = await board.tasksCreate(lead, 'work', text)
+    return { task, proof: (await board.tasksClaim(worker, task.id, { lease: 60 })) as BoardClaim }
+  }
+  const [waits, held, retaken] = [await claimed('waits on the design'), await claimed('waits on the person'), await claimed('taken over')]
+  await clock.advance(61_000)
+  await board.tasksClaim(lead, retaken.task.id)
+
+  await board.tasksBlockedBy(worker, waits.task.id, { by: 'person', proof: waits.proof })
+  await board.tasksBlock(worker, held.task.id, 'which port', { proof: held.proof })
+
+  expect([stateOf((await board.thread(you, waits.task.id)).message), stateOf((await board.thread(you, held.task.id)).message)]).toEqual(['waiting', 'blocked'])
+  await expect(board.tasksBlockedBy(worker, retaken.task.id, { by: 'person', proof: retaken.proof })).rejects.toThrow(`this claim on #${retaken.task.id} is over`)
+  await expect(board.tasksBlock(worker, retaken.task.id, 'which port', { proof: retaken.proof })).rejects.toThrow(`this claim on #${retaken.task.id} is over`)
+})
+
+test('an agent that blocks an unassigned task is its assignee, and its inbox holds the task as ready once the blocker ends', async () => {
+  const { board } = await boardOn()
+  const { task: design } = await board.tasksCreate(lead, 'work', 'the design')
+  const { task: build } = await board.tasksCreate(lead, 'work', 'the build')
+  const { task: port } = await board.tasksCreate(lead, 'work', 'the port')
+
+  await board.tasksBlockedBy(worker, build.id, { by: design.id })
+  await board.tasksBlock(worker, port.id, 'which port')
+  await board.tasksComplete(lead, design.id)
+
+  expect((await board.thread(you, build.id)).message.task?.['for']).toBe(`person+${worker}`)
+  expect((await board.thread(you, port.id)).message.task?.['for']).toBe(`person+${worker}`)
+  expect((await board.inboxItems(worker, {})).items).toMatchObject([{ thread: build.id, unreadTask: 'ready' }])
+})
+
 test('unblock lifts one blocker or all, and a blocker that can never end is refused', async () => {
   const { board } = await boardOn()
   const talk = await board.post(lead, 'work', 'a plain thread')
@@ -3568,7 +3602,7 @@ test('a query channel answers its rules: a task.blocked=jordan rule matches a th
 
   const found = await board.threads(you, { channel: 'inbox' })
   const asVercel = await board.threads(you, { label: 'board.task=blocked' })
-  const words = await board.threads(you, { label: ['task.state=blocked', 'task.blocked=ops', '!task.for'] })
+  const words = await board.threads(you, { label: ['task.state=blocked', 'task.blocked=ops', `task.for=person+${lead}`] })
 
   expect(found.threads.map((each) => each.message.id)).toEqual([task.id])
   expect(asVercel.threads).toHaveLength(2)

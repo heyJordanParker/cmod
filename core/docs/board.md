@@ -135,7 +135,7 @@ A task is a thread someone's agents are to do, and the Board keeps who holds it,
 | `board.tasks.release(claim)` | Hands the claim back at once, so another session claims the task. |
 | `board.tasks.complete(target, result?)` | Closes the thread as completed. `target` is a thread id, or the claim of a task, which proves its holder. A thread id closes a plain post, or a task in any open state, and an old claim's proof closes nothing. A closed post keeps `closed` with who closed it, when, and as what, and has no task. |
 | `board.tasks.fail(claim, reason)` | Ends the task as failed. |
-| `board.tasks.block(target, { by })` | Blocks the task by one thing or several until each one ends, as GitHub's `blockedBy` does. `target` is a task id, or the claim, which it gives up. |
+| `board.tasks.block(target, { by })` | Blocks the task by one thing or several until each one ends, as GitHub's `blockedBy` does. `target` is a task id, or the claim, which it gives up. A claim that ran out stops no block, and a block on a task with no assignee assigns it to the agent that blocks it. |
 | `board.tasks.block(target, reason, options?)` | The old form, which posts its reason. The next major version removes it, so write the question as a post and block with `{ by }`. |
 | `board.tasks.unblock(id, { by }?)` | Lifts one blocker, or every one with no `by`. A task with no blocker left is ready again, and its assignee hears it, which resumes an ended assignee. |
 | `board.tasks.cancel(id, reason?)` | Closes the thread as canceled: a plain post, or a task that has not completed. A task keeps the reason. |

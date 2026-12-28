@@ -730,7 +730,9 @@ export function createLocalBoard(options: BoardOptions) {
 
   const tasksOf = () => [...held.values()].flatMap((place) => [...place.log.messages.values()].filter((message): message is Message & { task: Task } => message.task !== undefined && !message.deleted).map((message) => ({ place, message })))
 
-  const blockedBy = (place: Held, task: Message & { task: Task }, acting: Acting, reason: string, kind: string | null, message: string | null) => write(place, [{ type: 'task.blocked', payload: { id: task.id, thread: task.id, kind, reason, message, by: acting.by } }])
+  const assignedToBlocker = (task: Message & { task: Task }, acting: Acting): Written[] => (task.task.for === null && acting.by.profile !== null ? [{ type: 'task.assigned', payload: { id: task.id, thread: task.id, for: acting.by.actor, by: acting.by } }] : [])
+
+  const blockedBy = (place: Held, task: Message & { task: Task }, acting: Acting, reason: string, kind: string | null, message: string | null) => write(place, [{ type: 'task.blocked', payload: { id: task.id, thread: task.id, kind, reason, message, by: acting.by } }, ...assignedToBlocker(task, acting)])
 
   const unblocked = (place: Held, task: Message & { task: Task }, acting: Acting) => {
     return write(place, [{ type: 'task.unblocked', payload: { id: task.id, thread: task.id, by: acting.by } }])
@@ -1558,13 +1560,15 @@ export function createLocalBoard(options: BoardOptions) {
       const task = ownTask(place.log, id)
       const state = stateNow(task.task)
       if (finished(state)) return refuse('task_finished', 409, `#${id} is ${state}`)
-      if (options.proof !== undefined) fenced(task.task, id, options.proof)
-      else if (state === 'claimed') return refuse('task_claimed', 409, `#${id} is claimed until ${task.task.claim?.until ?? ''}: only its claim blocks it`)
+      if (state === 'claimed') {
+        if (options.proof === undefined) return refuse('task_claimed', 409, `#${id} is claimed until ${task.task.claim?.until ?? ''}: only its claim blocks it`)
+        fenced(task.task, id, options.proof)
+      }
       const causes = causesFor(options.by, id)
       if (causes.length === 0) return refuse('invalid_request', 400, 'by: name a person, an agent, a thread, a reply, or a check')
       const held = new Set(task.task.blockedBy.filter((blocker) => blocker.isAsked !== true).map(keyOf))
       const added = causes.filter((cause) => !held.has(keyOf(cause)))
-      if (added.length > 0) await write(place, [{ type: 'task.blockedByAdded', payload: { id, thread: id, added, by: acting.by } }])
+      if (added.length > 0) await write(place, [{ type: 'task.blockedByAdded', payload: { id, thread: id, added, by: acting.by } }, ...assignedToBlocker(task, acting)])
       return view(task)
     },
 
@@ -1585,10 +1589,11 @@ export function createLocalBoard(options: BoardOptions) {
       if (kind === 'edited') return refuse('invalid_request', 400, "kind: `edited` is the board's own kind, for an edit by someone who does not own the task")
       if (kind !== null && !holdKindShape.test(kind)) return refuse('invalid_request', 400, `kind: ${kind} isn't a hold kind`)
       const note = noteOf(reason, 'reason')
-      if (options?.proof !== undefined) fenced(task.task, id, options.proof)
-      else {
-        const state = stateNow(task.task)
-        if (state === 'claimed') return refuse('task_claimed', 409, `#${id} is claimed until ${task.task.claim?.until ?? ''}: only its claim holds it`)
+      const state = stateNow(task.task)
+      if (state === 'claimed') {
+        if (options?.proof === undefined) return refuse('task_claimed', 409, `#${id} is claimed until ${task.task.claim?.until ?? ''}: only its claim holds it`)
+        fenced(task.task, id, options.proof)
+      } else {
         if (state === 'blocked') return refuse('task_blocked', 409, `#${id} is held already: ${task.task.blocked?.reason ?? ''}`)
         if (finished(state)) return refuse('task_finished', 409, `#${id} is ${state}`)
       }

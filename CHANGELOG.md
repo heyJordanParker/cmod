@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- An agent blocks its waiting Board task after its claim ran out, with no new claim and no due.
+- A task with no assignee that an agent blocks is assigned to that agent, so it hears when the block ends.
+
 ## [38.0.4] - 2026-12-27
 
 ### Changed
