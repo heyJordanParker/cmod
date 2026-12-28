@@ -45,6 +45,15 @@ none
 
 The Board fences a block only while the task is claimed. A task that is claimed now still needs the proof of its live claim. A task whose claim ran out is ready, and takes a block from its owner as a task with no claim does today, whatever proof comes with it. `tasksBlock` follows the same rule.
 
+The task's assignee holds it through the block, as Jira's assignee stays on a blocked issue. The Board keeps the assignee, `task.for`, on the task today: a block drops only the claim. When the last blocker clears, the Board writes `task.ready` with that assignee, and the inbox hands the assignee the task again, as `cli/tests/board.test.ts` proves at line 2024. A task with no assignee is the one gap: once its block clears, nobody hears it. So a block on a task with no assignee also assigns the task to the agent that blocks it, in the same write.
+
+| Task state | Who holds it | Who writes it | Who hears the block clear |
+| --- | --- | --- | --- |
+| claimed | the claim's agent, and the assignee | the claim's agent blocks, with the proof of its live claim | the assignee |
+| ready, claim ran out | the assignee | the assignee, or any agent, with no proof needed | the assignee |
+| ready, no assignee | nobody | any agent, which becomes the assignee | that agent, now the assignee |
+| waiting | the assignee | the Board, once a blocker ends, writes `task.ready` | the assignee, through `task.ready` |
+
 ## Ways
 
 - Drop the kept file once `until` passes, in `claimOf`: only the `cmod` command gets the fix, and any other client of the Board that sends an old proof is still refused.
@@ -54,6 +63,7 @@ The Board fences a block only while the task is claimed. A task that is claimed 
 
 - **Every owner of a waiting thread** blocks it in one command after its claim ran out.
 - An agent that holds a live claim blocks with it as today, and no agent blocks a thread another agent holds.
+- **Every owner whose block clears** gets the thread back in its inbox, ready to claim, also when nobody had assigned it the thread before it blocked it.
 
 ## UX
 
@@ -65,6 +75,7 @@ none
 tasksBlockedBy and tasksBlock in cli/src/board/engine.ts
 - if (proof given) fenced(...) else if (claimed) refuse
 + if (stateNow(task) === 'claimed') proof given ? fenced(...) : refuse
++ write task.assigned { for: acting } beside the block when task.for is null
 ```
 
 1. **One Precedent?** Yes: Jira and Linear let an issue's assignee mark it blocked at any time.
@@ -226,11 +237,15 @@ none
 
 `cli/tests/board.test.ts`, red first: an agent claims a task, its claim runs out, and `tasksBlockedBy` with that old proof blocks the task. The same for `tasksBlock`. A live claim held by another agent still refuses both.
 
+A second test, red first: an agent blocks a task that has no assignee `--by` another thread. The task reads that agent as its assignee, and once the other thread completes, that agent's inbox holds the task as ready.
+
 ## Done when
 
 - Those tests pass on GitHub, and a release holds them.
+- An agent that blocks an unassigned task gets it back in its inbox when the block clears, in the test above.
 - After the release, cmod-web-ui blocks its waiting review thread `--by` the thread it waits for, with no claim and no due, and the block holds.
 
 ## Revisions
 
-none
+- Revision 2: the task's assignee holds it through the block, a block on a task with no assignee assigns it to the agent that blocks it, and a table names who holds, writes, and hears each state. Revision 1 left an unassigned task with nobody to hear its block clear.
+- Revision 1: the Board fences a block only while the task is claimed.
