@@ -26,4 +26,4 @@ Run `cmod board tasks block <thread id> --by <the thread or session it waits for
 - /release cuts each version, and /repack-core holds its end gate. The release commit holds only the version change and its `CHANGELOG.md` section, written from `HEAD` right before the commit, because the builders edit `CHANGELOG.md` too.
 - Every release installs on this Mac, devbox, and Mac Studio with `cmod update cmod`, run over `ssh` on the other two, and `~/.local/share/cmod/programs/cmod --version` on each shows it.
 - devbox runs the model proxy and production, so it never runs an uncapped full test suite.
-- cmod's consumers are the mods and programs that call it: anyhost, totalrecall, cmod-herdr-ui, cmod-web-ui, cmod-claude-code, and roles. Each has its own orchestrator, and a change to a Public API they call is reviewed by them in its thread before jarvis.
+- cmod's consumers are the mods and programs that call it: anyhost, totalrecall, cmod-herdr-ui, cmod-web-ui, cmod-claude-code, and roles. Each has its own orchestrator, and a change to a Public API they call is reviewed by them in its thread before Jordan reviews it.
