@@ -68,4 +68,3 @@
 - `accountsList`
 - `accountsCreate`
 - `accountsDelete`
-

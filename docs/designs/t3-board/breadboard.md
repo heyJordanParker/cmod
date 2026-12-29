@@ -28,4 +28,3 @@
 | S1 | P2 | Board | Account, posts and reader state |
 | S2 | P1 | Mod data and secrets | Thread binding and OAuth credentials |
 | S3 | P3 | Board | Selected event and acceptance |
-
