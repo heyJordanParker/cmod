@@ -4380,7 +4380,7 @@ test("cmod serve tells the Board's events to every listener and asks a session's
   expect(told).toEqual([{ type: 'message.posted', cursor: 'c1' }])
   expect(workerAnswers).toEqual([{ text: 'deployed [checked]' }])
   expect(leadAnswers).toEqual([])
-  expect(refused).toBe('cmod/Board tells only Change, Event, Post and Call.')
+  expect(refused).toBe('cmod/Board tells only Change, Event, Post, Wake and Call.')
   expect(reported).toEqual([])
   await app.close()
   serve.close()

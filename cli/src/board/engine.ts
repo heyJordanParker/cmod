@@ -648,7 +648,7 @@ export function createLocalBoard(options: BoardOptions) {
   const agentNamed = (typed: string): string => {
     const wanted = (typed.startsWith(`${person}+`) ? typed.slice(person.length + 1) : typed).trim().toLowerCase()
     if (wanted === person) return person
-    const posters = [...new Set([...place.log.messages.values()].map((message) => message.by.actor))].filter((actor) => actor !== person)
+    const posters = [...new Set([...[...place.log.messages.values()].map((message) => message.by.actor), ...place.log.agents.keys()])].filter((actor) => actor !== person)
     const agents = posters.filter((actor) => agentIdShape.test(actor.slice(person.length + 1)))
     if (agents.includes(`${person}+${wanted}`)) return `${person}+${wanted}`
     const found = agents.filter((actor) => [authorOf(actor).handle, authorOf(actor).name].some((word) => word.toLowerCase() === wanted))
@@ -1308,14 +1308,28 @@ export function createLocalBoard(options: BoardOptions) {
     async profile(as: string | null, change: unknown): Promise<{ name: string }> {
       const { acting } = caller(as)
       const given = typeof change === 'object' && change !== null && !Array.isArray(change) ? (change as Record<string, unknown>) : refuse('invalid_request', 400, 'a profile is changed with { name }')
-      for (const key of Object.keys(given)) if (key !== 'name') return refuse('invalid_request', 400, `${key}: a profile is changed with { name }`)
+      for (const key of Object.keys(given)) if (key !== 'name' && key !== 'external') return refuse('invalid_request', 400, `${key}: a profile is changed with { name, external? }`)
+      if (given['external'] !== undefined && typeof given['external'] !== 'boolean') return refuse('invalid_request', 400, 'external: must be true or false')
+      const external = given['external'] === true
+      if (external && as === null) return refuse('invalid_request', 400, 'external: only an agent can be registered as external')
       const name = typeof given['name'] === 'string' ? given['name'].trim() : ''
       if (name === '' || name.length > 64 || /[\n@[\]]/.test(name)) return refuse('invalid_request', 400, 'name: 1 to 64 characters, with no new line, @, [, or ]')
+      const held = as === null ? undefined : place.log.agents.get(acting.by.actor)
+      if (external || held !== undefined) {
+        if (held === undefined || held.name !== name || (external && !held.isExternal)) await channelWrite({ type: 'agent.named', payload: { name, ...(external ? { isExternal: true as const } : {}), by: acting.by } })
+        return { name }
+      }
       if (place.log.person !== name) await channelWrite({ type: 'person.named', payload: { name, by: acting.by } })
       return { name }
     },
 
     personName: (): string | null => place.log.person,
+
+    agentProfile: (actor: string) => place.log.agents.get(actor),
+
+    agentProfiles: () => place.log.agents,
+
+    isExternal: (session: string): boolean => place.log.agents.get(`${person}+${session}`)?.isExternal === true,
 
     async renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel> {
       const { acting } = caller(as)

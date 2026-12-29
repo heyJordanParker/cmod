@@ -1,6 +1,6 @@
 import type { AgentSettings as ClaudeAgentSettings, CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
 import type { AgentDefinition, AgentRecord, File, Folder, Hook as HarnessHook, Listed, Project, SkillDefinition, Tool } from '../agent.js'
-import type { ActingAccount, Artifact, ArtifactAnswer, ArtifactRead, ArtifactVersion, BoardAccount, BoardAttachment, BoardBlockedBy, BoardChange, BoardChannel, BoardChannelOptions, BoardDirect, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWrite, Role, SessionWire } from '../mod.js'
+import type { ActingAccount, Artifact, ArtifactAnswer, ArtifactRead, ArtifactVersion, BoardAccount, BoardAttachment, BoardBlockedBy, BoardChange, BoardChannel, BoardChannelOptions, BoardDirect, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardVersion, BoardThreadsQuery, BoardWake, BoardWrite, Role, SessionWire } from '../mod.js'
 import type { Contact, SessionMetadata } from '../records.js'
 import type { Change, DatabaseInfo, Document, DocumentWrite, Revision, RevisionsMissing, RevisionsOffered } from '../store.js'
 import type { BoundKey, LinkedRules, ModRow, Plugin, PluginChange, Release, SettingChange, TextFile } from '../plugins.js'
@@ -50,7 +50,7 @@ declare module 'claude-code' {
         threads(as: ActingAccount, query?: BoardThreadsQuery): BoardThreads
         typing(as: ActingAccount, thread: string): { ok: true }
         channels(as: ActingAccount, query?: BoardChannelsQuery): BoardChannels
-        profile(as: ActingAccount, change: { name: string }): { name: string }
+        profile(as: ActingAccount, change: { name: string; external?: boolean }): { name: string }
         artifactPublish(as: ActingAccount, input: { data: string; name: string; title?: string; to?: string; from?: number }): Artifact
         artifactRead(as: ActingAccount, id: string, options?: { version?: number }): ArtifactRead
         artifactVersions(as: ActingAccount, id: string): ArtifactVersion[]
@@ -95,7 +95,7 @@ declare module 'claude-code' {
         inboxPause(as: ActingAccount, until: string | null): { until: string | null }
         inboxLevel(as: ActingAccount, channel: string, level: string): { channel: string; level: string }
       }
-      events: { Change: BoardChange; Event: BoardEvent; Post: BoardWrite }
+      events: { Change: BoardChange; Event: BoardEvent; Post: BoardWrite; Wake: BoardWake }
     }
     'cmod/Sessions': {
       methods: {

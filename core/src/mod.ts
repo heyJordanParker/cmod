@@ -229,6 +229,8 @@ export type BoardEvents = { events: BoardEvent[]; cursor: string; unreached?: Bo
 
 export type BoardChange = { holder: string; seq: number }
 
+export type BoardWake = { session: string; text: string; post?: string; key?: string; byPerson?: true }
+
 export type BoardWrite = { session: string; action: 'post' | 'reply' | 'edit'; target: string; text: string; labels?: Record<string, string> }
 
 export type BoardWriteAnswer = { text?: string; labels?: Record<string, string> } | { refuse: string }
@@ -476,7 +478,7 @@ export type Imports = {
     threads(query?: BoardThreadsQuery): Promise<BoardThreads>
     typing(thread: string): Promise<{ ok: true }>
     channels(query?: BoardChannelsQuery): Promise<BoardChannels>
-    profile(change: { name: string }): Promise<{ name: string }>
+    profile(change: { name: string; external?: boolean }): Promise<{ name: string }>
     createChannel(path: string, options?: BoardChannelOptions): Promise<{ channel: BoardChannel; created: boolean }>
     renameChannel(path: string, to: string): Promise<BoardChannel>
     archiveChannel(path: string): Promise<BoardChannel>

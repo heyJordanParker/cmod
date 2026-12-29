@@ -578,6 +578,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
     },
     changed: (change) => routing.interfaces.emit(boardInterface, 'Change', change),
     told: (event) => routing.interfaces.emit(boardInterface, 'Event', event),
+    woke: (wake) => routing.interfaces.emit(boardInterface, 'Wake', wake),
     ask: (write) => routing.ask(boardInterface, 'Post', write, timers, SessionId.parse(write.session)),
     compact: () => store.compact(),
     repository: {
