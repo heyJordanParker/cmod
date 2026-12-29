@@ -113,6 +113,8 @@ type Board = {
   labels(as: string | null): Promise<BoardLabels>
   profile(as: string | null, change: unknown): Promise<{ name: string }>
   accountsList(as: string | null): Promise<{ id: string; kind: string; name: string; createdAt: string }[]>
+  pendingWakes(as: string | null, agent?: string): Promise<Wake[]>
+  ackWake(as: string | null, key: string): Promise<{ ok: true }>
   artifactPublish(as: string | null, input: unknown): Promise<Record<string, unknown>>
   artifactRead(as: string | null, id: string, options?: unknown): Promise<Record<string, unknown>>
   artifactVersions(as: string | null, id: string): Promise<Record<string, unknown>[]>
@@ -5968,4 +5970,26 @@ test('cmod board profile --external --as person+ag_... and cmod board wakes --js
   await wakesProc.child.exited
   serving.child.kill()
   await serving.child.exited
+})
+
+test('external wakes persist until acked and fire when mentions arrive via sync from another device', async () => {
+  const { mac, devbox, sync } = await linkedDevices()
+  const externalId = 'ag_zxcvbnm23456'
+  const external = accountOf(`person+${externalId}`)
+  await mac.board.profile(external, { name: 'T3 Synced', external: true })
+  sync()
+
+  // Post on devbox mentioning the external agent and sync to mac
+  const post = await devbox.board.post(you, 'dev', `@[person+${externalId}] please check from devbox`)
+  sync()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+
+  const pending = await mac.board.pendingWakes(you, externalId)
+  expect(pending.length).toBe(1)
+  expect(pending[0]?.session).toBe(externalId)
+  expect(pending[0]?.post).toBe(post.id)
+  expect(pending[0]?.key).toBeDefined()
+
+  await mac.board.ackWake(you, pending[0]!.key!)
+  expect(await mac.board.pendingWakes(you, externalId)).toEqual([])
 })

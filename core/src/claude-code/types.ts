@@ -94,6 +94,8 @@ declare module 'claude-code' {
         inboxCatchUp(as: ActingAccount, options?: { keep?: boolean }): { item: BoardInboxItem | null; left: number }
         inboxPause(as: ActingAccount, until: string | null): { until: string | null }
         inboxLevel(as: ActingAccount, channel: string, level: string): { channel: string; level: string }
+        pendingWakes(as: ActingAccount, agent?: string): BoardWake[]
+        ackWake(as: ActingAccount, key: string): { ok: true }
       }
       events: { Change: BoardChange; Event: BoardEvent; Post: BoardWrite; Wake: BoardWake }
     }

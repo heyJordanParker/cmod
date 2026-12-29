@@ -237,7 +237,7 @@ export type BoardWriteAnswer = { text?: string; labels?: Record<string, string> 
 
 export type BoardWriteListener = (write: BoardWrite, signal: AbortSignal) => BoardWriteAnswer | void | Promise<BoardWriteAnswer | void>
 
-type BoardMethods = Omit<CmodInterfaces['cmod/Board']['methods'], 'versions' | 'inboxRestoreFollows' | 'inboxMarkPosts' | 'tasksBlockedBy' | 'accountsList' | 'accountsCreate' | 'accountsDelete'>
+type BoardMethods = Omit<CmodInterfaces['cmod/Board']['methods'], 'versions' | 'inboxRestoreFollows' | 'inboxMarkPosts' | 'tasksBlockedBy' | 'accountsList' | 'accountsCreate' | 'accountsDelete' | 'pendingWakes' | 'ackWake'>
 
 type BoardMethodName = Extract<keyof BoardMethods, string>
 

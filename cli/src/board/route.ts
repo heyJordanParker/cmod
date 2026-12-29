@@ -109,6 +109,10 @@ const testIdleMs = 30_000
 
 const queuedSeq = 'board-queued'
 
+const externalWakesKey = 'board-external-wakes'
+
+const maxExternalWakes = 500
+
 const queueRetryMs = 1000
 
 const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, agentOfShort?: (short: string) => string | undefined, artifactOf?: (id: string) => PlacedArtifact | undefined, agentName?: (actor: string) => string | undefined) => {
@@ -317,9 +321,24 @@ export function openBoard(options: BoardOptions): ServedBoard {
     }
     return { ...wake, text: `<board-event>${JSON.stringify(event)}</board-event>` }
   }
+  const readExternalWakes = (): Wake[] => {
+    const held = options.database.getLocal(externalWakesKey)
+    return Array.isArray(held) ? (held as Wake[]) : []
+  }
+  const recordExternalWake = (wake: Wake): void => {
+    const held = readExternalWakes()
+    if (wake.key !== undefined && held.some((each) => each.key === wake.key)) return
+    options.database.putLocal(externalWakesKey, [...held, wake].slice(-maxExternalWakes))
+  }
+  const ackExternalWake = (key: string): void => {
+    const held = readExternalWakes()
+    const next = held.filter((each) => each.key !== key)
+    if (next.length !== held.length) options.database.putLocal(externalWakesKey, next)
+  }
   const delivered = (wake: Wake) => {
     const out = { ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }
     if (engine.isExternal(wake.session)) {
+      recordExternalWake(out)
       options.woke?.(out)
       return Promise.resolve()
     }
@@ -473,9 +492,20 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let arriving = Promise.resolve()
   const arrived = async (documents: readonly Streamed<unknown>[]) => {
     engine.stream.observe(documents.map((each) => each.id))
-    await engine.arrived(documents.filter((each) => each.id.startsWith('e/')) as Streamed<BoardEntry>[])
+    const entries = documents.filter((each) => each.id.startsWith('e/')) as Streamed<BoardEntry>[]
+    await engine.arrived(entries)
     inbox.arrived(documents.filter((each) => each.id.startsWith('r/')) as Streamed<ReaderEntry & { readonly actor: string }>[])
     scheduler.arrived(documents.filter((each) => each.id.startsWith('s/')) as Streamed<Stored & { readonly holder: string }>[])
+    if (entries.length > 0) {
+      const log = engine.logOf(engine.holders()[0]!)
+      if (log !== undefined) {
+        const synced = entries.map(({ sequence, entry }) => ({ ...entry, seq: sequence }))
+        const arrivals = inbox.arrivals(log, synced).filter(({ actor }) => !inbox.isPaused(actor))
+        const telling = { authorOf, cursorOf: (entry: BoardEntry) => cursorText({ [engine.deviceKey]: entry.seq }), agentOf: sessions.agentOf ?? ((session: string) => session), titleOf: engine.titleOf, textOf: engine.textOf }
+        const wakes = wakesOf(log, synced, arrivals, () => false, telling).filter((wake) => engine.isExternal(wake.session))
+        for (const wake of wakes) await send(wake)
+      }
+    }
     wakeWaiters()
   }
 
@@ -882,6 +912,14 @@ export function openBoard(options: BoardOptions): ServedBoard {
       await closeTestBoard(user.name)
       await deleteTestUser(user)
       return { ok: true }
+    },
+    pendingWakes: (_as, agent) => {
+      const all = readExternalWakes()
+      return typeof agent === 'string' && agent !== '' ? all.filter((wake) => wake.session === agent) : all
+    },
+    ackWake: (_as, key) => {
+      if (typeof key === 'string' && key !== '') ackExternalWake(key)
+      return { ok: true as const }
     },
   }
 

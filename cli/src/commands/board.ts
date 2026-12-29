@@ -108,7 +108,7 @@ Accounts:
 Live:
   tail [<channel>] [filters] [--all] [--last n]   what happens, until Ctrl-C
   wait [<channel>] [filters] [--timeout 10m]      the next match; exits 1 when none comes in time
-  wakes [--json]                                  stream wake notifications for registered external agents, until Ctrl-C
+  wakes [ack <key>] [--json]                      replay pending and stream live wakes for external agents, or ack one
 
 --as <account> runs the command as a test user, test+<name>, an app, app+<name>, or an agent, person+<id>. What a test user
 writes stays in a database of its own on this computer, and reaches no person, agent, or other computer.
@@ -451,7 +451,7 @@ export async function run(argv: string[]): Promise<number> {
     return 0
   }
   if (values.as !== undefined && namedAccountOf(values.as) === undefined && !(values.as.startsWith('person+') && isActor(values.as))) throw new Error(`--as takes a test user or an app, such as test+probe or app+herdr, or an agent such as person+ag_..., not ${values.as}.`)
-  const as = values.as === undefined ? (commandAccount() ?? (command === 'wakes' ? { account: 'person' } : unsaid())) : { account: values.as }
+  const as = values.as === undefined ? (commandAccount() ?? (command === 'wakes' ? { account: 'app+cmod' } : unsaid())) : { account: values.as }
   if (values.store !== undefined) {
     const [verb] = rest
     const named = command === 'tasks' || command === 'inbox' ? `${command} ${verb ?? ''}`.trim() : command
@@ -588,14 +588,36 @@ export async function run(argv: string[]): Promise<number> {
         return 0
       }
       case 'wakes': {
-        await new Promise<void>((resolve) => {
-          const stop = board.onWake((wake) => out(wake, `${wake.session}${wake.post === undefined ? '' : `  #${wake.post}`}  ${wake.text}`))
+        if (first === 'ack') {
+          if (second === undefined) throw new Error('cmod board wakes ack takes a wake key.')
+          out(await board.ackWake(as, second), `acked ${second}`)
+          return 0
+        }
+        const seen = new Set<string>()
+        const emit = (wake: { readonly session: string; readonly text: string; readonly post?: string; readonly key?: string }) => {
+          if (wake.key !== undefined) {
+            if (seen.has(wake.key)) return
+            seen.add(wake.key)
+          }
+          out(wake, `${wake.session}${wake.post === undefined ? '' : `  #${wake.post}`}  ${wake.text}`)
+        }
+        await new Promise<void>((resolve, reject) => {
+          const stop = board.onWake(emit)
           const done = () => {
             stop.remove()
             resolve()
           }
           process.once('SIGINT', done)
           process.once('SIGTERM', done)
+          void board.pendingWakes(as).then(
+            (pending) => {
+              for (const wake of pending) emit(wake)
+            },
+            (error) => {
+              stop.remove()
+              reject(error)
+            },
+          )
         })
         return 0
       }

@@ -660,6 +660,20 @@ export function createInbox({ stream, store, now, logs, postKeys, authorOf, cano
       return { restored }
     },
 
+    arrivals(log: Log, entries: readonly BoardEntry[]): readonly Arrival[] {
+      const arrived: Arrival[] = []
+      for (const entry of entries.filter(isThreadEntry))
+        for (const [actor, each] of arrivalsFor(log, entry)) {
+          const reader = readerOf(actor)
+          for (const one of each) {
+            if (one.type !== 'item.arrived' || !one.reasons.some((reason) => reason !== 'reaction')) continue
+            const until = reader.items.get(one.thread)?.snoozed
+            arrived.push({ actor, entry, reasons: one.reasons, ...(until ? { snoozed: { thread: one.thread, until } } : {}), isAsked: one.reasons.includes('channel') || (one.reasons.includes('thread') && reader.threads.get(one.thread)?.by === 'asked') })
+          }
+        }
+      return arrived
+    },
+
     async heard(log: Log, entries: readonly BoardEntry[]): Promise<readonly Arrival[]> {
       const arrived: Arrival[] = []
       for (const entry of entries.filter(isThreadEntry))
