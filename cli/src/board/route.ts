@@ -50,6 +50,8 @@ export type BoardSessions = {
   // The id of the agent of this type in this folder, which starts with no prompt when it does not run, as `sessions.start` does.
   readonly agentOfType?: (agentType: string, cwd: string) => Promise<string>
   readonly isRunning?: (session: string) => boolean
+  // Whether the session runs on another computer, whose paths a file here has none of.
+  readonly isAway?: (session: string) => boolean
   readonly agentRecords?: (sinceMs: number) => readonly (readonly [session: string, agent: string, atMs: number])[]
   readonly actingAs?: (session: string) => string
   readonly runs?: (session: string) => Promise<boolean>
@@ -295,11 +297,23 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const entry of entries.filter(isThreadEntry)) if (entry.type === 'message.edited') await correct(log, entry, telling)
     options.database.putLocal(queuedSeq, Math.max(queuedUpTo(), ...entries.map((entry) => entry.seq)))
   }
-  const send = (wake: Wake) =>
+  const withPaths = async (wake: Wake): Promise<Wake> => {
+    if (sessions.isAway?.(wake.session) === true || !wake.text.startsWith('<board-event>')) return wake
+    const event = JSON.parse(wake.text.slice('<board-event>'.length, -'</board-event>'.length)) as { message?: { attachments?: { id: string; path?: string }[] } }
+    const files = event.message?.attachments
+    if (files === undefined || files.length === 0) return wake
+    for (const file of files) {
+      const path = await engine.fileOf(file).catch((error: unknown) => (report(new Error(`file ${file.id} has no path on this computer for ${wake.session}`, { cause: error })), undefined))
+      if (path !== undefined) file.path = path
+    }
+    return { ...wake, text: `<board-event>${JSON.stringify(event)}</board-event>` }
+  }
+  const delivered = (wake: Wake) =>
     sessions.wake({ ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }).catch((error: unknown) => {
       if (!(error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.refused))) throw error
       report(error)
     })
+  const send = (wake: Wake) => (wake.text.includes('"attachments":[{') ? withPaths(wake).then(delivered) : delivered(wake))
   const correct = async (log: Log, entry: Extract<ThreadEntry, { type: 'message.edited' }>, telling: Parameters<typeof wakeOf>[3]) => {
     const message = log.messages.get(entry.payload.id)
     if (message === undefined) return

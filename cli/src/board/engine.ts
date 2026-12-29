@@ -1,5 +1,6 @@
 import type { ThreadStatus } from './status.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import type { BoardAttachment, BoardLabelChange, BoardChannel, BoardChannels, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks, BoardVersion } from '@cmodjs/core/src/mod.js'
@@ -56,7 +57,8 @@ type Written = Omit<BoardEntry, 'seq' | 'at'> & { readonly at?: string }
 
 type Proof = { readonly epoch: number; readonly token: string }
 
-const textMax = 10_000
+export const textMax = 120_000
+export const textTooLong = `a message is at most ${textMax.toLocaleString('en-US')} characters; send the rest with --attach`
 const pageSize = 200
 
 type Polled = { readonly at: string; readonly seq: number; readonly key: string; readonly view: () => ReturnType<typeof eventView> }
@@ -69,8 +71,10 @@ const channelOrSubtree = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*\/?$/
 const labelKeyShape = /^[a-z0-9][a-z0-9_.-]{0,63}$/
 const holdKindShape = /^[a-z0-9][a-z0-9_.-]{0,63}$/
 const emojiShape = /^[a-z0-9_+-]{1,64}$/
-const attachmentBytesMax = 4 * 1024 * 1024
+const pageBytesMax = 4 * 1024 * 1024
 const artifactWaitMs = 3000
+const fileWaitMs = 30_000
+const filesStartMs = 10_000
 export const attachmentShape = /^[0-9a-z]+-f[0-9a-f]{32}$/
 const invisible = /[\p{Cf}\u2028\u2029]/u
 const mediaShape = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/
@@ -110,7 +114,7 @@ function listedPathOf(value: unknown): string {
 
 function textOf(value: unknown, field = 'text'): string {
   if (typeof value !== 'string' || value.trim() === '') return refuse('invalid_request', 400, `${field}: message text is empty`)
-  if (value.length > textMax) return refuse('text_too_long', 400, `${field}: a message is at most 10,000 characters`)
+  if (value.length > textMax) return refuse('text_too_long', 400, `${field}: ${textTooLong}`)
   return value
 }
 
@@ -827,7 +831,7 @@ export function createLocalBoard(options: BoardOptions) {
   }
 
   const attachmentKey = (id: string) => `a/${id}`
-  type Stored = { readonly attachment: BoardAttachment; readonly data?: string; readonly at?: string }
+  type Stored = { readonly attachment: BoardAttachment; readonly data?: string; readonly at?: string; readonly on?: string }
   const storedOf = (id: string): Stored => {
     const found = attachmentShape.test(id) ? database.get<Stored>(attachmentKey(id)) : null
     return found === null ? refuse('attachment_not_found', 404, `attachment not found: ${id}`) : found.body
@@ -857,7 +861,6 @@ export function createLocalBoard(options: BoardOptions) {
     const given = typeof file === 'object' && file !== null ? (file as Record<string, unknown>) : refuse('invalid_request', 400, 'an upload is { data, name, type? }, with data in base64')
     if (typeof given['data'] !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(given['data'])) return refuse('invalid_request', 400, 'data: a file is its bytes in base64')
     const bytes = Buffer.from(given['data'], 'base64')
-    if (bytes.length > attachmentBytesMax) return refuse('file_too_large', 413, `data: a file is at most ${attachmentBytesMax / 1024 / 1024} MB`)
     const name = fileNameOf(given['name'])
     const id = `${device.device}-f${randomBytes(16).toString('hex')}`
     const type = mediaTypeOf(given['type'], name)
@@ -869,8 +872,55 @@ export function createLocalBoard(options: BoardOptions) {
       return picture
     }
     const stored: BoardAttachment = { id, name, type, size: bytes.length }
-    database.put({ id: attachmentKey(stored.id), body: { attachment: stored, data: given['data'] }, base: null })
+    await keepFile(stored, bytes)
+    database.put({ id: attachmentKey(stored.id), body: { attachment: stored, on: options.deviceName ?? 'this computer' }, base: null })
     return stored
+  }
+
+  const filesFolder = join(store, 'files')
+  const filePathOf = (file: { readonly id: string; readonly name: string }) => join(filesFolder, file.id, file.name)
+  const isOwnFile = (id: string) => id.startsWith(`${device.device}-`)
+  const keepFile = async (file: { readonly id: string; readonly name: string }, bytes: Uint8Array) => {
+    await mkdir(join(filesFolder, file.id), { recursive: true })
+    await writeFile(filePathOf(file), bytes)
+  }
+  const filesCursor = 'board-files-released'
+  const releaseFiles = async () => {
+    let since = Number(database.getLocal(filesCursor) ?? 0)
+    for (;;) {
+      const found = database.changes({ since, limit: 10, prefix: 'a/' })
+      if (found.length === 0) return
+      for (const { sequence, document } of found) {
+        const body = document.body as Stored
+        if (!document.isDeleted && body.data !== undefined && !pictures.isPicture(body.attachment.type) && isOwnFile(body.attachment.id)) {
+          await keepFile(body.attachment, Buffer.from(body.data, 'base64'))
+          database.put({ id: document.id, body: { attachment: body.attachment, on: options.deviceName ?? 'this computer' }, base: document.revision })
+        }
+        since = sequence
+        database.putLocal(filesCursor, sequence)
+      }
+    }
+  }
+  const startFiles = () => after(filesStartMs, () => releaseFiles().catch((error: unknown) => options.report?.(new Error('the files an older cmod kept in the database were not written to files', { cause: error }))))
+
+  // The bytes of a file: from its own folder, else from the computer that stored it, which the file then stays on here.
+  const bytesOfFile = async (id: string): Promise<{ readonly attachment: BoardAttachment; readonly bytes: Buffer }> => {
+    const { attachment, data, on } = storedOf(id)
+    if (data !== undefined) return { attachment, bytes: Buffer.from(data, 'base64') }
+    if (on === undefined) {
+      const opened = await pictures.open(id)
+      return opened === undefined ? refuse('attachment_not_found', 404, `picture ${id} is on no computer that answers, and R2 holds no small copy of it`) : { attachment, bytes: opened }
+    }
+    const here = await readFile(filePathOf(attachment)).catch(ifMissing(undefined))
+    if (here !== undefined) return { attachment, bytes: here }
+    const owner = on
+    const fetched =
+      isOwnFile(id) || options.fetchFull === undefined
+        ? undefined
+        : await Promise.race([options.fetchFull(id.slice(0, id.indexOf('-')), id).catch((error: unknown) => (options.report?.(new Error(`file ${attachment.name} was not fetched from ${owner}`, { cause: error })), undefined)), new Promise<undefined>((done) => after(fileWaitMs, () => done(undefined)))])
+    if (fetched === undefined) return refuse('attachment_unreachable', 503, `${owner} is off, and it holds ${attachment.name}. Read it again once ${owner} is on.`)
+    await keepFile(attachment, fetched)
+    return { attachment, bytes: fetched }
   }
 
   const artifactsFolder = join(store, 'artifacts')
@@ -936,7 +986,7 @@ export function createLocalBoard(options: BoardOptions) {
       if (held !== undefined && from !== undefined && from !== artifactNewest(held)) return refuse('artifact_stale', 409, `${held.id} is at version ${artifactNewest(held)}, so a publish built on version ${String(from)} is refused. Read version ${artifactNewest(held)} and publish again from it.`)
       if (typeof given['data'] !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(given['data'])) return refuse('invalid_request', 400, 'data: a file is its bytes in base64')
       const bytes = Buffer.from(given['data'], 'base64')
-      if (bytes.length > attachmentBytesMax) return refuse('file_too_large', 413, `data: a page is at most ${attachmentBytesMax / 1024 / 1024} MB`)
+      if (bytes.length > pageBytesMax) return refuse('file_too_large', 413, `data: a page is at most ${pageBytesMax / 1024 / 1024} MB`)
       const text = searchTextOf(kind, bytes.toString('utf8'))
       const file = `${device.device}-a${randomBytes(16).toString('hex')}`
       await mkdir(artifactsFolder, { recursive: true })
@@ -1012,11 +1062,8 @@ export function createLocalBoard(options: BoardOptions) {
         const bytes = await readFile(join(artifactsFolder, id)).catch(ifMissing(undefined))
         return bytes === undefined ? refuse('attachment_not_found', 404, `attachment not found: ${id}`) : { id, name: id, type: 'application/octet-stream', size: bytes.length, data: bytes.toString('base64') }
       }
-      const { attachment, data } = storedOf(id)
-      if (data !== undefined) return { ...attachment, data }
-      const opened = await pictures.open(id)
-      if (opened === undefined) return refuse('attachment_not_found', 404, `picture ${id} is on no computer that answers, and R2 holds no small copy of it`)
-      return { ...attachment, size: opened.length, data: opened.toString('base64') }
+      const { attachment, bytes } = await bytesOfFile(id)
+      return { ...attachment, size: bytes.length, data: bytes.toString('base64') }
     },
 
     holders: () => [place.holder],
@@ -1028,7 +1075,17 @@ export function createLocalBoard(options: BoardOptions) {
 
     cursor: headCursor,
 
-    startPictures: () => pictures.start(),
+    startPictures: () => {
+      pictures.start()
+      startFiles()
+    },
+    async fileOf(file: { readonly id: string }): Promise<string> {
+      const { attachment } = storedOf(file.id)
+      if (existsSync(filePathOf(attachment))) return filePathOf(attachment)
+      if (pictures.isPicture(attachment.type) && existsSync(join(store, 'attachments', file.id))) return join(store, 'attachments', file.id)
+      await bytesOfFile(file.id).then(async ({ bytes }) => (existsSync(filePathOf(attachment)) ? undefined : keepFile(attachment, bytes)))
+      return filePathOf(attachment)
+    },
 
     async open(): Promise<void> {
       if (!stream.has('e/')) await importFiles()

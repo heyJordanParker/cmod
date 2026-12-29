@@ -161,7 +161,7 @@ export type BoardAccount = { id: string; kind: string; name: string; createdAt: 
 
 export type ActingAccount = { account: string; by?: 'press' | 'type' | 'view' }
 
-export type BoardAttachment = { id: string; name: string; type: string; size: number }
+export type BoardAttachment = { id: string; name: string; type: string; size: number; path?: string }
 
 export type BoardArtifact = { id: ArtifactId; title: string; type: ArtifactType; version: number }
 

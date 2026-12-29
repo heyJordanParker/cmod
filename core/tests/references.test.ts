@@ -164,6 +164,13 @@ test("a thread's title is its first line of words, with no tag code and no Markd
   ])
 })
 
+test("a thread's title is the sender's words when the message opens with a paste, and the paste's first line when nothing else is left", () => {
+  const paste = '<pasted_content>\nERROR build failed\nat line 2\n</pasted_content>'
+  const titles = [`${paste}\nwhat do you think?`, `@[person+ag_b6jsagi5gben] ${paste} why does it fail`, paste, `<pasted_content id="1">\nlog line\n</pasted_content>`].map(threadLabel)
+
+  expect(titles).toEqual(['what do you think?', 'why does it fail', 'ERROR build failed', 'log line'])
+})
+
 declare const Bun: { readonly env: Record<string, string | undefined> }
 
 const env = Bun.env

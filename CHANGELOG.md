@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- A message holds up to 120,000 characters, and a file of any size can be sent: its bytes stay a file on the computer that sent it, and another computer fetches them when it reads them. An agent's `<board-event>` names the `path` of each file on its own computer.
+- A thread whose first words are a `<pasted_content>` block is titled by the words the sender typed beside it.
+
 ## [38.0.5] - 2026-12-28
 
 ### Fixed

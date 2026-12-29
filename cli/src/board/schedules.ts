@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import type { BoardMessage } from '@cmodjs/core/src/mod.js'
 import { nextCron, parseCron, type Cron } from './cron.js'
-import { attachmentsOf, type LocalBoard } from './engine.js'
+import { attachmentsOf, textMax, textTooLong, type LocalBoard } from './engine.js'
 import { listLineFiles, readLines } from './files.js'
 import type { Streamed } from './stream.js'
 import { byOf } from './identity.js'
@@ -366,7 +366,7 @@ export function createScheduler(options: SchedulerOptions) {
       const text = input['text'] === undefined ? null : typeof input['text'] === 'string' && input['text'].trim() !== '' ? input['text'] : refuse('invalid_request', 400, 'text: message text is empty')
       const run = input['run'] === undefined ? null : typeof input['run'] === 'string' && input['run'].trim() !== '' ? input['run'] : refuse('invalid_request', 400, 'run: give the command a fire runs')
       if ((text === null) === (run === null)) return refuse('invalid_request', 400, 'a schedule sends `text`, or the output of a command it `run`s: give one')
-      if (text !== null && text.length > 10_000) return refuse('text_too_long', 400, 'text: a message is at most 10,000 characters')
+      if (text !== null && text.length > textMax) return refuse('text_too_long', 400, `text: ${textTooLong}`)
       const inMs = durationOf(input['in'], 'in')
       const at = timeOf(input['at'], 'at')
       const every = durationOf(input['every'], 'every')
@@ -433,7 +433,7 @@ export function createScheduler(options: SchedulerOptions) {
       if (schedule.canceled !== null || schedule.next === null) return refuse('schedule_finished', 409, `${id} is ${view(schedule).state}`)
       const text = input['text'] === undefined ? undefined : typeof input['text'] === 'string' && input['text'].trim() !== '' ? input['text'] : refuse('invalid_request', 400, 'text: message text is empty')
       if (text !== undefined && schedule.run !== null) return refuse('invalid_request', 400, `${id} runs a command and sends no text`)
-      if (text !== undefined && text.length > 10_000) return refuse('text_too_long', 400, 'text: a message is at most 10,000 characters')
+      if (text !== undefined && text.length > textMax) return refuse('text_too_long', 400, `text: ${textTooLong}`)
       const inMs = durationOf(input['in'], 'in')
       const at = timeOf(input['at'], 'at')
       const every = durationOf(input['every'], 'every')

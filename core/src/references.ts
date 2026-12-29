@@ -31,9 +31,16 @@ const untagged = (text: string): string => {
   return kept + text.slice(at)
 }
 
+const pastedBlock = '<pasted_content(?:\\s[^>]*)?>[\\s\\S]*?(?:</pasted_content>|$)'
+const pastedBlocks = new RegExp(pastedBlock, 'g')
+const firstPasted = new RegExp(pastedBlock)
+
+/** The first line of the words a sender typed beside a paste, and of the paste itself when nothing else is left. */
 export function titleOf(text: string): string {
-  const title = replyPreview(untagged(text)).replace(/^[\s,:;]+/, '')
-  return title === '' ? firstLine(text) : title
+  const title = replyPreview(untagged(text.replace(pastedBlocks, ''))).replace(/^[\s,:;]+/, '')
+  if (title !== '') return title
+  const inside = firstPasted.exec(text)?.[0].replace(/^<pasted_content(?:\s[^>]*)?>|<\/pasted_content>$/g, '')
+  return firstLine(inside ?? text)
 }
 
 export const cutTitle = (title: string): string => title.slice(0, labelLength)

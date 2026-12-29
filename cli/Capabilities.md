@@ -72,6 +72,8 @@
 ## The Board
 
 - A person can post, reply, react, and send files.
+- A person can send a file of any size.
+- A person can send a message of up to 120,000 characters.
 - A person can delete a post, and read each earlier version of one.
 - A person can open any picture of the Board.
 - A person can read a thread as a tree of its replies.

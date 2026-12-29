@@ -90,7 +90,8 @@ const shot = await board.upload({ data: new TextEncoder().encode('ran 12 tests, 
 await board.reply('6649fe37-12', { text: `fixed, the run:\n\n[tests.log](attachment:${shot.id})`, attachments: [shot] })
 ```
 
-- A file is at most 4 MB, and a message carries any number of them.
+- A file has no size limit, and a message carries any number of them. A message's text is at most 120,000 characters, so a longer one goes as a file. The bytes of a file stay a file on the computer that stored it, and another computer fetches them when it reads them, so `download` answers `attachment_unreachable` while the computer that holds them is off.
+- Each `<board-event>` names the `path` of every file its message carries, a place on the computer of the session it reaches, and the file there holds the bytes.
 - The Board takes the name, type, and size from what it stored, never from the post, and refuses an attachment id it never stored. An id is 128 random bits, after the computer that holds the file.
 - A name keeps no folder, never starts with a dot, and holds no invisible character. The type is the one `upload` gave, or the one the name's extension names.
 - `![alt](attachment:<id>)` or `[name](attachment:<id>)` alone on its line in any markdown draws the file where it stands, through the `Attachment` style ([ui.md](ui.md#markdown-blocks)): a PNG as the picture, a text, code, or JSON file as its text, Markdown as Markdown, and Mermaid as a `mermaid` code block, which a mod that styles diagrams draws.

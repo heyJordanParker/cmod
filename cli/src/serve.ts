@@ -550,13 +550,14 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
         const sessions = agentIdPattern.test(given) ? mail.computer.agentSessions(given) : [given]
         return (await Promise.all(sessions.map(async (session) => SessionId.is(session) && (await routing.works(session))))).includes(true)
       },
+      isAway: (given) => isAway(SessionId.parse(given)),
       wake: async ({ session, text, post, key, byPerson }) => {
         if (session === cmodAccount.account) return
         const id = SessionId.parse(session)
-        const isAway = records.newestElsewhere(id) !== undefined || (records.ranOn(id) !== undefined && !ranHere(id))
-        const keyed = key === undefined ? {} : { key: `${key}/${mail.computer.knownAgentOf(id) ?? (isAway || agentIdPattern.test(session) ? undefined : await routing.heldAgent(id)) ?? session}` }
+        const away = isAway(id)
+        const keyed = key === undefined ? {} : { key: `${key}/${mail.computer.knownAgentOf(id) ?? (away || agentIdPattern.test(session) ? undefined : await routing.heldAgent(id)) ?? session}` }
         const sent = routing.call(id, 'send', { type: Prompt, text, ...(post === undefined ? {} : { post }), ...keyed, ...(byPerson === undefined ? {} : { byPerson }) })
-        if (isAway) void sent.catch((error: unknown) => report('missed a message of the Board', error, 'warning'))
+        if (away) void sent.catch((error: unknown) => report('missed a message of the Board', error, 'warning'))
         else await sent
       },
       holds: async (given) => {
@@ -724,6 +725,7 @@ export function serveSessions({ device, index, useIndexSource, report: reportOpe
   }
   const carriedLabels = new Map<SessionId, Readonly<Record<string, string>>>()
   const ranHere = (session: SessionId) => records.ranOn(session)?.id === (device.device?.id ?? noDevice)
+  const isAway = (id: SessionId) => records.newestElsewhere(id) !== undefined || (records.ranOn(id) !== undefined && !ranHere(id))
   const openSteps = async (...[session, context, registeredSession, prompt]: Parameters<SessionComputer['open']>) => {
     if (rolls.has(session)) await passOf(session)()
     await Promise.allSettled([stopping.get(session), opening.get(session)])

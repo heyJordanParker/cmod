@@ -923,6 +923,81 @@ test('a file uploaded to the Board posts by its id or as uploaded, reads back on
   expect({ ...downloaded, data: [...Buffer.from(downloaded.data, 'base64')] }).toEqual({ ...shot, data: [...png] })
 })
 
+test('a message holds 120,000 characters whole, and one character more is refused with the way to send the rest', async () => {
+  const { board } = await boardOn()
+  const paste = `${'ERROR build failed at line 42\n'.repeat(4_001)}end of the log`
+  const whole = paste.slice(0, 120_000)
+
+  const posted = await board.post(worker, 'dev', whole)
+  const reply = await board.reply(lead, posted.id, whole)
+
+  expect([(await board.thread(you, posted.id)).message.text, reply.text].map((text) => text.length)).toEqual([120_000, 120_000])
+  expect((await board.thread(you, posted.id)).replies[0]?.text).toBe(whole)
+  await expect(board.post(worker, 'dev', `${whole}x`)).rejects.toThrow('a message is at most 120,000 characters; send the rest with --attach')
+  await expect(board.schedule(you, { re: posted.id }, { text: `${whole}x`, in: '5m' })).rejects.toThrow('a message is at most 120,000 characters')
+})
+
+test('a file of 30 MB stays a file on its computer, out of the synced record, and a second computer reads it whole', async () => {
+  let mac: Awaited<ReturnType<typeof boardOn>> | undefined
+  const fetched: string[] = []
+  const linked = await linkedDevices({}, {}, { devbox: { fetchFull: async (key, id) => (fetched.push(`${key} ${id}`), Buffer.from((await (mac as Awaited<ReturnType<typeof boardOn>>).board.download(you, id)).data, 'base64')) } })
+  mac = linked.mac
+  const { devbox, sync } = linked
+  const bytes = Buffer.alloc(30 * 1024 * 1024, 'log line\n')
+
+  const file = await mac.board.upload(lead, { data: bytes.toString('base64'), name: 'pasted-text.txt' })
+  const root = await mac.board.post(lead, 'dev', { text: 'the whole log', attachments: [file.id] })
+  sync()
+  const there = await devbox.board.download(worker, file.id)
+
+  expect(file).toEqual({ id: expect.stringMatching(/^6649fe37-f[0-9a-f]{32}$/), name: 'pasted-text.txt', type: 'text/plain', size: bytes.length })
+  expect(mac.database.get<{ data?: string }>(`a/${file.id}`)?.body.data).toBeUndefined()
+  expect((await readFile(join(mac.store, 'files', file.id, 'pasted-text.txt'))).equals(bytes)).toBe(true)
+  expect((await devbox.board.thread(you, root.id)).message.attachments).toEqual([file])
+  expect([there.size, Buffer.from(there.data, 'base64').equals(bytes), fetched]).toEqual([bytes.length, true, [`6649fe37 ${file.id}`]])
+})
+
+test('a file whose computer is off is named, and read again once it is on', async () => {
+  const isOn = { mac: false }
+  let mac: Awaited<ReturnType<typeof boardOn>> | undefined
+  const linked = await linkedDevices({}, {}, { mac: { deviceName: 'Mac Studio' }, devbox: { fetchFull: async (_key, id) => (isOn.mac ? Buffer.from((await (mac as Awaited<ReturnType<typeof boardOn>>).board.download(you, id)).data, 'base64') : undefined) } })
+  mac = linked.mac
+  const file = await mac.board.upload(lead, { data: Buffer.from('red on step 3').toString('base64'), name: 'build.log' })
+  linked.sync()
+
+  await expect(linked.devbox.board.download(worker, file.id)).rejects.toThrow('Mac Studio is off, and it holds build.log')
+  isOn.mac = true
+
+  expect(Buffer.from((await linked.devbox.board.download(worker, file.id)).data, 'base64').toString()).toBe('red on step 3')
+})
+
+test("an agent's event names the path of each file the message carries, and the file there holds its bytes", async () => {
+  const { board, store, wakes } = await boardOn({ sessions: { runs: async () => false } })
+  const file = await board.upload(lead, { data: Buffer.from('ran 12 tests\n').toString('base64'), name: 'pasted-text.txt' })
+  const talk = await board.post(you, 'work', 'the design')
+  wakes.length = 0
+
+  await board.reply(you, talk.id, { text: `@[person+${worker}] read the log`, attachments: [file.id] })
+
+  const [event] = wakes.filter((wake) => wake.session === worker).map((wake) => JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')) as { message: { attachments: { id: string; path: string }[] } })
+  expect(event?.message.attachments).toEqual([{ ...file, path: join(store, 'files', file.id, 'pasted-text.txt') }])
+  expect(await readFile(event?.message.attachments[0]?.path as string, 'utf8')).toBe('ran 12 tests\n')
+})
+
+test('a file an older cmod stored in the database becomes a file on the computer that posted it when serve starts, and a record of another computer keeps its bytes', async () => {
+  const { board, store, database, clock } = await boardOn()
+  const mine = '6649fe37-f00000000000000000000000000000011'
+  const theirs = 'abcdef12-f00000000000000000000000000000012'
+  for (const id of [mine, theirs]) database.put({ id: `a/${id}`, body: { attachment: { id, name: 'old.log', type: 'text/plain', size: 5 }, data: Buffer.from('older').toString('base64') }, base: null })
+
+  await clock.advance(10_000)
+  await until(() => withoutBytes(database, mine))
+
+  expect(await readFile(join(store, 'files', mine, 'old.log'), 'utf8')).toBe('older')
+  expect([withoutBytes(database, mine), withoutBytes(database, theirs)]).toEqual([true, false])
+  expect(await Promise.all([mine, theirs].map(async (id) => Buffer.from((await board.download(lead, id)).data, 'base64').toString()))).toEqual(['older', 'older'])
+})
+
 test('a reply carries every file it names, from the Board and from cmod board --attach', async () => {
   const home = await temporaryHome()
   const names = Array.from({ length: 14 }, (_, index) => `shot-${index + 1}.txt`)
@@ -960,12 +1035,11 @@ test("cmod board download saves a file by its id and by the attachment: address 
   ])
 })
 
-test('the Board refuses a post that names a file it never stored, a file over 4 MB, and a name that starts with a dot', async () => {
+test('the Board refuses a post that names a file it never stored, and a name that starts with a dot', async () => {
   const { board } = await boardOn()
 
   await expect(board.post(worker, 'dev', { text: 'see', attachments: ['6649fe37-f00000000000000000000000000000000'] })).rejects.toThrow('attachment not found: 6649fe37-f00000000000000000000000000000000')
   await expect(board.post(worker, 'dev', { text: 'see', attachments: ['not-an-attachment'] })).rejects.toThrow('attachment not found: not-an-attachment')
-  await expect(board.upload(worker, { data: Buffer.alloc(4 * 1024 * 1024 + 1).toString('base64'), name: 'big.bin' })).rejects.toThrow('a file is at most 4 MB')
   await expect(board.upload(worker, { data: 'aGk=', name: '.npmrc' })).rejects.toThrow("attachment names can't start with a dot")
   expect((await board.threads(you, { channel: 'dev' })).threads).toEqual([])
 })
@@ -1572,7 +1646,10 @@ test("a read mark made on one device stays read on the other, after either devic
 })
 
 test('a file one device stores reaches the other with the reply that carries it', async () => {
-  const { mac, devbox, sync } = await linkedDevices()
+  let mac: Awaited<ReturnType<typeof boardOn>> | undefined
+  const linked = await linkedDevices({}, {}, { devbox: { fetchFull: async (_key, id) => Buffer.from((await (mac as Awaited<ReturnType<typeof boardOn>>).board.download(you, id)).data, 'base64') } })
+  mac = linked.mac
+  const { devbox, sync } = linked
   const there = await devbox.board.post(worker, 'dev', 'the devbox build is red')
   sync()
   const log = await mac.board.upload(lead, { data: Buffer.from('red on step 3').toString('base64'), name: 'build.log' })
