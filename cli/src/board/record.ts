@@ -128,7 +128,11 @@ export type ChannelEntry =
   | Of<'channel.renamed', OnChannel & { readonly to: string }>
   | Of<'channel.archived' | 'channel.unarchived' | 'channel.deleted', OnChannel>
 
-export type PersonEntry = Of<'person.named', ByWhom & { readonly name: string }>
+export type PersonEntry =
+  | Of<'person.named', ByWhom & { readonly name: string }>
+  | Of<'agent.named', ByWhom & { readonly name: string; readonly isExternal?: true }>
+
+export type AgentProfile = { readonly name: string; readonly isExternal: boolean; readonly at: string }
 
 export type ArtifactEntry =
   | Of<'artifact.answered', ByWhom & { readonly session: string; readonly answer: AnswerData }>
@@ -139,7 +143,7 @@ export type BoardEntry = ThreadEntry | ChannelEntry | PersonEntry | ArtifactEntr
 
 export type AnsweredEntry = Extract<BoardEntry, { readonly type: 'artifact.answered' }>
 
-export const isThreadEntry = (entry: BoardEntry): entry is ThreadEntry => !entry.type.startsWith('channel.') && entry.type !== 'person.named' && (!entry.type.startsWith('artifact.') || 'thread' in entry.payload)
+export const isThreadEntry = (entry: BoardEntry): entry is ThreadEntry => !entry.type.startsWith('channel.') && entry.type !== 'person.named' && entry.type !== 'agent.named' && (!entry.type.startsWith('artifact.') || 'thread' in entry.payload)
 
 export const isChannelEntry = (entry: BoardEntry): entry is ChannelEntry => entry.type.startsWith('channel.')
 
@@ -166,11 +170,12 @@ export type Log = {
   readonly claimed: Set<string>
   readonly settled: Map<string, readonly { readonly at: string; readonly isPending?: true }[]>
   person: string | null
+  readonly agents: Map<string, AgentProfile>
   readonly canon?: (actor: string) => string
   seq: number
 }
 
-export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts: new Map(), answers: new Map(), channels: new Map(), messages: new Map(), threads: new Map(), threadSequences: new Map(), edits: new Map(), adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), settled: new Map(), person: null, ...(canon === undefined ? {} : { canon }), seq: 0 })
+export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts: new Map(), answers: new Map(), channels: new Map(), messages: new Map(), threads: new Map(), threadSequences: new Map(), edits: new Map(), adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), settled: new Map(), person: null, agents: new Map(), ...(canon === undefined ? {} : { canon }), seq: 0 })
 
 // threadOfEntry is the thread an entry belongs to. An entry of a channel belongs to no thread, and changes the posts of every thread in it.
 export const threadOfEntry = (entry: BoardEntry): string | undefined => (!isThreadEntry(entry) ? undefined : entry.type === 'message.posted' ? (entry.payload.re ?? entry.payload.id) : entry.payload.thread)
@@ -209,6 +214,11 @@ export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
   }
   if (entry.type === 'person.named') {
     log.person = entry.payload.name
+    return undefined
+  }
+  if (entry.type === 'agent.named') {
+    const held = log.agents.get(entry.payload.by.actor)
+    log.agents.set(entry.payload.by.actor, { name: entry.payload.name, isExternal: entry.payload.isExternal === true || held?.isExternal === true, at: entry.at })
     return undefined
   }
   if (entry.type === 'artifact.published') {

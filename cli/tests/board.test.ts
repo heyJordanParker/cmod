@@ -112,6 +112,7 @@ type Board = {
   channels(as: string | null, query?: unknown): Promise<BoardChannels>
   labels(as: string | null): Promise<BoardLabels>
   profile(as: string | null, change: unknown): Promise<{ name: string }>
+  accountsList(as: string | null): Promise<{ id: string; kind: string; name: string; createdAt: string }[]>
   artifactPublish(as: string | null, input: unknown): Promise<Record<string, unknown>>
   artifactRead(as: string | null, id: string, options?: unknown): Promise<Record<string, unknown>>
   artifactVersions(as: string | null, id: string): Promise<Record<string, unknown>[]>
@@ -127,7 +128,7 @@ type Board = {
   deleteChannel(as: string | null, path: string): Promise<{ ok: true }>
 }
 
-async function boardOn(options: { readonly sources?: BoardOptions['sources']; readonly deviceName?: string; readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly compact?: () => void; readonly watched?: (database: Database) => Database; readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
+async function boardOn(options: { readonly sources?: BoardOptions['sources']; readonly deviceName?: string; readonly repository?: BoardRepository; readonly fetchFull?: BoardOptions['fetchFull']; readonly compact?: () => void; readonly watched?: (database: Database) => Database; readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly woke?: (wake: Wake) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
   const store = options.store ?? (await mkdtemp(join(tmpdir(), 'cmod-board-')))
   if (options.store === undefined) folders.push(store)
   const clock = options.clock ?? fakeClock()
@@ -159,6 +160,7 @@ async function boardOn(options: { readonly sources?: BoardOptions['sources']; re
     ...(options.sources === undefined ? {} : { sources: options.sources }),
     ...(options.changed === undefined ? {} : { changed: options.changed }),
     ...(options.told === undefined ? {} : { told: options.told }),
+    ...(options.woke === undefined ? {} : { woke: options.woke }),
     ...(options.ask === undefined ? {} : { ask: options.ask }),
     ...(options.repository === undefined ? {} : { repository: options.repository }),
     ...(options.fetchFull === undefined ? {} : { fetchFull: options.fetchFull }),
@@ -5804,4 +5806,89 @@ test('cmod board tasks create makes a task of a plain post, answers the same key
   expect([first.stdout, again.stdout]).toEqual([`#${post.id}\n`, `#${post.id}\n`])
   expect(other.stderr).toContain(`#${post.id} is a task already`)
   expect(claimed.stdout).toContain(`#${post.id}  yours until`)
+})
+
+test('an external agent registers its name with profile({ external: true }), replicates across devices, is addressable before its first post, and renames without renaming the person', async () => {
+  const { mac, devbox, sync } = await linkedDevices()
+  const externalId = 'ag_abcdefghijkl'
+  const external = accountOf(`person+${externalId}`)
+  await mac.board.profile(you, { name: 'Jordan' })
+
+  const registered = await mac.board.profile(external, { name: 'T3 Backend', external: true })
+  sync()
+
+  expect(registered).toEqual({ name: 'T3 Backend' })
+  // Person's name is untouched
+  const byPerson = await mac.board.post(you, 'dev', 'ping @T3 Backend')
+  expect(byPerson.author.name).toBe('Jordan')
+  // Addressable by name before its first post: mention, task assignment, DM, accountsList
+  const assigned = await mac.board.tasksCreate(you, 'dev', { text: 'check parser', for: 'T3 Backend' })
+  expect(assigned.task.task?.['for']).toBe(`person+${externalId}`)
+  const dm = await mac.board.openDirect(you, { agent: 'T3 Backend' })
+  expect(dm.path).toBe(`dm/${externalId}`)
+  const listed = await mac.board.accountsList(you)
+  expect(listed.find((each) => each.id === `person+${externalId}`)).toMatchObject({ id: `person+${externalId}`, kind: 'agent', name: 'T3 Backend' })
+
+  // Posts show its registered name on both devices, and renaming works without repeating external: true
+  const first = await mac.board.post(external, 'dev', 'hello from t3')
+  expect(first.author).toEqual({ kind: 'agent', handle: externalId.slice(0, 8), name: 'T3 Backend', avatar: null })
+  sync()
+  expect((await devbox.board.thread(you, first.id)).message.author.name).toBe('T3 Backend')
+
+  await mac.board.profile(external, { name: 'T3 API' })
+  expect((await mac.board.thread(you, first.id)).message.author.name).toBe('T3 API')
+  expect((await mac.board.thread(you, byPerson.id)).message.author.name).toBe('Jordan')
+
+  // Only an agent can be registered as external
+  await expect(mac.board.profile(you, { name: 'Jordan', external: true })).rejects.toThrow('external:')
+})
+
+test('wakes for an external agent go to woke instead of sessions.wake, while managed agents still use sessions.wake', async () => {
+  const externalWakes: Wake[] = []
+  const told: BoardEvent[] = []
+  const { board, wakes } = await boardOn({ woke: (wake) => externalWakes.push(wake), told: (event) => told.push(event) })
+  const externalId = 'ag_mnopqrstuvwx'
+  const external = accountOf(`person+${externalId}`)
+  await board.profile(external, { name: 'T3 Worker', external: true })
+
+  expect(told.some((event) => event.type === 'label.changed' && event.payload['kind'] === 'name' && event.payload['id'] === 't3 worker' && event.payload['label'] === externalId)).toBe(true)
+
+  const thread = await board.post(external, 'dev', 'ready for work')
+  await board.reply(you, thread.id, 'please check the logs')
+  await board.post(you, 'dev', `hi @[person+${worker}]`)
+
+  expect(externalWakes.map((wake) => wake.session)).toEqual([externalId])
+  expect(wakes.map((wake) => wake.session)).toEqual([worker])
+})
+
+test('cmod board profile --external --as person+ag_... and cmod board wakes --json stream external wakes over cmod serve', async () => {
+  const home = await temporaryHome()
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  const externalId = 'ag_abcdefghijkl'
+  const externalAccount = `person+${externalId}`
+  const reg = await cmodWith(home, {}, 'board', 'profile', '--name', 'T3 CLI', '--external', '--as', externalAccount)
+  expect(reg.stderr).toBe('')
+  expect(reg.stdout.trim()).toBe('named T3 CLI')
+
+  const wakesProc = startCmodWith(home, {}, 'board', 'wakes', '--json')
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  const posted = await cmodWith(home, {}, 'board', 'post', 'dev', 'hello from external', '--as', externalAccount, '--json')
+  expect(posted.stderr).toBe('')
+  const message = JSON.parse(posted.stdout) as BoardMessage
+  expect(message.author.name).toBe('T3 CLI')
+
+  const replied = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: worker }, 'board', 'reply', message.id, `@[person+${externalId}] ping`)
+  expect(replied.stderr).toBe('')
+
+  const wakeLine = await wakesProc.firstLine()
+  const wake = JSON.parse(wakeLine) as Wake
+  expect(wake.session).toBe(externalId)
+  expect(wake.text).toContain('<board-event>')
+  expect(wake.text).toContain('ping')
+
+  wakesProc.child.kill()
+  await wakesProc.child.exited
+  serving.child.kill()
+  await serving.child.exited
 })

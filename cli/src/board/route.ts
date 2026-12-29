@@ -74,6 +74,7 @@ export type BoardOptions = {
   readonly peers?: () => Promise<readonly BoardPeer[]>
   readonly changed?: (change: BoardChange) => void
   readonly told?: (event: BoardEvent) => void
+  readonly woke?: (wake: Wake) => void
   readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>
   readonly repository?: BoardRepository
   readonly fetchFull?: (device: string, id: string) => Promise<Buffer | undefined>
@@ -108,7 +109,7 @@ const queuedSeq = 'board-queued'
 
 const queueRetryMs = 1000
 
-const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, agentOfShort?: (short: string) => string | undefined, artifactOf?: (id: string) => PlacedArtifact | undefined) => {
+const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, agentOfShort?: (short: string) => string | undefined, artifactOf?: (id: string) => PlacedArtifact | undefined, agentName?: (actor: string) => string | undefined) => {
   const owner = userInfo().username
   const known = new Map<string, { readonly author: Author; readonly at: number }>()
   const author = (actor: string): Author => {
@@ -119,7 +120,7 @@ const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: (
     const held = known.get(actor)
     if (held !== undefined && now() - held.at < authorFreshMs) return held.author
     const handle = handleOf?.(session) ?? session.slice(0, 8)
-    const title = titleOf(session)
+    const title = titleOf(session) ?? agentName?.(actor)
     const named: Author = { kind: 'agent', handle, name: title ?? handle, avatar: null }
     known.set(actor, { author: named, at: now() })
     return named
@@ -167,7 +168,7 @@ export async function readBoard(options: { readonly store: string; readonly devi
 
 export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
-  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName(), sessions.agentOfShort, (id) => engine.artifactPlaced(id))
+  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName(), sessions.agentOfShort, (id) => engine.artifactPlaced(id), (actor) => engine.agentProfile(actor)?.name)
   const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session))
   const taken = new Map<string, readonly { readonly post: string; readonly text: string }[]>()
   const mentionedIn = (message: Message, known: readonly string[]) =>
@@ -220,8 +221,16 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let held: { readonly directory: Directory; readonly at: number } | undefined
   const directoryNow = (isFresh = false): Directory => {
     if (!isFresh && held !== undefined && now() - held.at < directoryFreshMs) return held.directory
+    const known = sessions.agentsNewest?.() ?? []
+    const seen = new Set(known.map((each) => each.agent))
+    const registered: KnownAgent[] = isEngineSet
+      ? [...engine.agentProfiles()].flatMap(([actor, profile]) => {
+          const id = sessionOfActor(actor)
+          return id === undefined || seen.has(id) ? [] : [{ agent: id, session: id, at: Date.parse(profile.at) || 0 }]
+        })
+      : []
     const directory = directoryOf({
-      agents: sessions.agentsNewest?.() ?? [],
+      agents: [...known, ...registered],
       nameOf: (agent) => authorOf(`person+${agent}`).name,
       isRunning: (session) => sessions.isRunning?.(session) ?? false,
       person: { name: authorOf(person).name, login: userInfo().username },
@@ -295,11 +304,17 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const entry of entries.filter(isThreadEntry)) if (entry.type === 'message.edited') await correct(log, entry, telling)
     options.database.putLocal(queuedSeq, Math.max(queuedUpTo(), ...entries.map((entry) => entry.seq)))
   }
-  const send = (wake: Wake) =>
-    sessions.wake({ ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }).catch((error: unknown) => {
+  const send = (wake: Wake) => {
+    const out = { ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }
+    if (engine.isExternal(wake.session)) {
+      options.woke?.(out)
+      return Promise.resolve()
+    }
+    return sessions.wake(out).catch((error: unknown) => {
       if (!(error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.refused))) throw error
       report(error)
     })
+  }
   const correct = async (log: Log, entry: Extract<ThreadEntry, { type: 'message.edited' }>, telling: Parameters<typeof wakeOf>[3]) => {
     const message = log.messages.get(entry.payload.id)
     if (message === undefined) return
@@ -509,8 +524,16 @@ export function openBoard(options: BoardOptions): ServedBoard {
     },
     channels: (as, query) => own.channels(as as string | null, query as Readonly<Record<string, unknown>>),
     profile: async (as, change) => {
+      namesSent ??= directoryNow().names
       held = undefined
       const answered = await engine.profile(as as string | null, change)
+      if (typeof as === 'string') {
+        const actor = byOf(as).actor
+        if (engine.agentProfile(actor) !== undefined) {
+          authorOf.forget(actor)
+          labelChanged({ kind: 'agent', id: as, label: answered.name })
+        }
+      }
       namesChanged()
       return answered
     },
@@ -856,6 +879,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
         const id = canon(by.actor)
         if (!held.has(id)) held.set(id, { id, kind: namedAccountOf(id)?.kind ?? 'agent', createdAt })
       }
+    }
+    for (const [actor, profile] of engine.agentProfiles()) {
+      const id = canon(actor)
+      if (!held.has(id)) held.set(id, { id, kind: namedAccountOf(id)?.kind ?? 'agent', createdAt: profile.at })
     }
     const tested = (await testUsers(options.store)).map(({ name, createdAt }) => ({ id: `test+${name}`, kind: 'test', createdAt }))
     return [...held.values(), ...tested].map((account) => ({ ...account, name: authorOf(account.id).name }))

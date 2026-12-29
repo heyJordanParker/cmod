@@ -7,7 +7,7 @@ import { timeLabel } from '@cmodjs/core/src/references.js'
 import { isObject } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
-import { namedAccountOf, unsaid } from '../board/identity.js'
+import { isActor, namedAccountOf, unsaid } from '../board/identity.js'
 import { retriedAfterDeadline } from '../board/retry.js'
 import { readBoard } from '../board/route.js'
 import { claimOf, dropClaim, heldClaim, keepClaim } from '../board/claims.js'
@@ -54,7 +54,8 @@ Channels:
   channels delete <path>            a posted channel's messages become tombstones, a saved view's threads stay where they are
 
 Profile:
-  profile --name <name>             the name every post of the person and every tag of them shows, on every device
+  profile --name <name> [--external] the name every post of the person and every tag of them shows, on every device;
+                                    with --external (as an agent), registers and names an external agent
 
 Tasks:
   tasks [<channel>]                 open tasks, oldest first [--state s] [--label k[=v|w]|!k|k!=v]... [--for <session|agent>: assigned to it or claimed by it] [--after <page>] [--limit n]
@@ -107,8 +108,9 @@ Accounts:
 Live:
   tail [<channel>] [filters] [--all] [--last n]   what happens, until Ctrl-C
   wait [<channel>] [filters] [--timeout 10m]      the next match; exits 1 when none comes in time
+  wakes [--json]                                  stream wake notifications for registered external agents, until Ctrl-C
 
---as <account> runs the command as a test user, test+<name>, or an app, app+<name>. What a test user
+--as <account> runs the command as a test user, test+<name>, an app, app+<name>, or an agent, person+<id>. What a test user
 writes stays in a database of its own on this computer, and reaches no person, agent, or other computer.
 
 read, tasks, inbox, and schedules take --store <folder> --device <id>: they read the Board files of another
@@ -179,6 +181,7 @@ const options = {
   rules: { type: 'string' },
   as: { type: 'string' },
   empty: { type: 'boolean', default: false },
+  external: { type: 'boolean', default: false },
 } as const
 
 type Values = ReturnType<typeof parseArgs<{ args: string[]; allowPositionals: true; options: typeof options }>>['values']
@@ -451,8 +454,8 @@ export async function run(argv: string[]): Promise<number> {
     process.stdout.write(`${help}\n`)
     return 0
   }
-  if (values.as !== undefined && namedAccountOf(values.as) === undefined) throw new Error(`--as takes a test user or an app, such as test+probe or app+herdr, not ${values.as}.`)
-  const as = values.as === undefined ? (commandAccount() ?? unsaid()) : { account: values.as }
+  if (values.as !== undefined && namedAccountOf(values.as) === undefined && !isActor(values.as)) throw new Error(`--as takes a test user, an app, or an agent, such as test+probe, app+herdr, or person+ag_..., not ${values.as}.`)
+  const as = values.as === undefined ? (commandAccount() ?? (command === 'wakes' ? { account: 'person' } : unsaid())) : { account: values.as }
   if (values.store !== undefined) {
     const [verb] = rest
     const named = command === 'tasks' || command === 'inbox' ? `${command} ${verb ?? ''}`.trim() : command
@@ -584,8 +587,20 @@ export async function run(argv: string[]): Promise<number> {
       }
       case 'profile': {
         if (values.name === undefined) throw new Error('cmod board profile takes --name <name>.')
-        const named = await board.profile(as, { name: values.name })
+        const named = await board.profile(as, { name: values.name, ...(values.external ? { external: true } : {}) })
         out(named, `named ${named.name}`)
+        return 0
+      }
+      case 'wakes': {
+        await new Promise<void>((resolve) => {
+          const stop = board.onWake((wake) => out(wake, `${wake.session}${wake.post === undefined ? '' : `  #${wake.post}`}  ${wake.text}`))
+          const done = () => {
+            stop.remove()
+            resolve()
+          }
+          process.once('SIGINT', done)
+          process.once('SIGTERM', done)
+        })
         return 0
       }
       case 'accounts':

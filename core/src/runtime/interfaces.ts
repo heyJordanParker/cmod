@@ -176,7 +176,7 @@ export const filesInterface = 'cmod/Files'
 
 export const boardInterface = 'cmod/Board'
 
-const boardEvents: readonly string[] = ['Change', 'Event', 'Post', 'Call'] satisfies ((keyof InterfaceProvider<'cmod/Board'> extends infer Key ? (Key extends `on${infer Event}` ? Event : never) : never) | typeof boardCallEvent)[]
+const boardEvents: readonly string[] = ['Change', 'Event', 'Post', 'Wake', 'Call'] satisfies ((keyof InterfaceProvider<'cmod/Board'> extends infer Key ? (Key extends `on${infer Event}` ? Event : never) : never) | typeof boardCallEvent)[]
 
 
 export type ProgramsChange = { readonly mod: string; readonly program: string }
