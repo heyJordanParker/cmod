@@ -14,7 +14,7 @@ Jordan, December 29. [Full request and corrections](frame.md).
 
 > Why the f*ck can agents follow shit for me?
 
-Jordan, December 23, in [accounts](../accounts/design.md). A T3 reader must never become the person.
+Jordan, December 23, in [accounts](https://github.com/heyJordanParker/cmod/blob/d5a11297/docs/designs/accounts/design.md). A T3 reader must never become the person.
 
 ## Problem
 
@@ -236,7 +236,7 @@ Existing Database, Board stream and inbox, Sessions, cmod program providers and 
 - [Authored posts](../../architecture/decisions/0012-cmod-posts-nothing-on-the-board-by-itself.md) leaves replies to the Agent.
 - [Direct channels](../../architecture/decisions/0016-a-direct-message-is-a-channel.md) keep two members.
 - [Current cmod scope](../../architecture/decisions/0017-this-cmod-gets-only-critical-fixes.md) limits this request to missing delivery and the independent account Jordan specified.
-- [Accounts](../accounts/design.md), [short tags](../short-id-tags/design.md) and [corrected posts](../corrected-post/design.md) retain their behavior.
+- [Accounts](https://github.com/heyJordanParker/cmod/blob/d5a11297/docs/designs/accounts/design.md), [short tags](../short-id-tags/design.md) and [corrected posts](../corrected-post/design.md) retain their behavior.
 - No T3 source change is required. The new integration ships separately as a mod.
 
 ### New mod, `cmod-t3`
