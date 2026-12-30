@@ -1,3 +1,0 @@
-# Facts
-
-- The cmod plugin is the one reader of the running conversation: `registerCmodPlugin` adds `session.append`, `session.receive`, `agent.spawn`, and `prompt.attachment` handlers only for it, and the cmod plugin's own `session.compact` route reads each compaction, added ahead of the `before` routes so it also records a compaction that a mod's `beforeContextEnd` `summary` answers without Claude Code's model, `core/src/session/conversation.ts` turns each row into messages, turns, contexts, and tasks, and the plugin pushes each change to the mods that listen through `cmod.call`. It indexes at session start only while a mod other than cmod is set up.
