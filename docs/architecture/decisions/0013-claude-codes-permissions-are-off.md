@@ -1,3 +1,0 @@
-# Claude Code's permissions are off, and no permission question reaches a person
-
-Claude Code asks for permission before some commands, also in its `bypassPermissions` mode, and shows the session as waiting for a person until something answers. The permission system is Claude Code's own, so the part of our system that runs Claude Code keeps it off and settles what Claude Code still asks, and nothing outside that part knows of it. What an agent may do is said by our rules for agents, which are not called permissions. It rejects a permission question sent to a person or posted on the Board, because a person does not decide single commands.

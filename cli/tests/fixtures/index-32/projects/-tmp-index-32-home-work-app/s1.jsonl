@@ -1,5 +1,0 @@
-{"type":"user","uuid":"u1","timestamp":"2026-10-11T10:00:00.000Z","cwd":"/tmp/index-32/home/work/app","origin":{"kind":"human"},"message":{"role":"user","content":"Rename the tree pane"}}
-{"type":"assistant","uuid":"a1","timestamp":"2026-10-11T10:00:01.000Z","cwd":"/tmp/index-32/home/work/app","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"I will find it first."},{"type":"tool_use","id":"toolu_1","name":"Agent","input":{"prompt":"find the pane file"}}]}}
-{"type":"user","uuid":"r1","timestamp":"2026-10-11T10:00:05.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"found src/panes/tree.tsx"}]}}
-{"type":"user","uuid":"p1","timestamp":"2026-10-11T10:00:06.000Z","origin":{"kind":"plugin","name":"demo"},"message":{"role":"user","content":"Switch to build mode"}}
-{"type":"custom-title","customTitle":"Tree pane rename","sessionId":"s1"}
