@@ -1,3 +1,0 @@
-[test]
-root = "tests"
-preload = ["./cli/tests/test-home.ts"]
