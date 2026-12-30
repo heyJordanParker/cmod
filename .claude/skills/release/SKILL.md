@@ -10,6 +10,7 @@ A person reads the GitHub release to learn what a version lets them do, and what
 - `.claude-plugin/plugin.json`, `package.json`, `core/package.json`, and `cli/package.json` share one version.
 - Pushing `release-<version>` runs `.github/workflows/release.yml`, which runs every suite, creates the GitHub release and the tags `v<version>` and `cmod--v<version>` through `cmod publish`, publishes both npm packages, and puts the version's `marketplace.json` on `main` last. A run that stopped partway runs again and does only what is missing.
 - Pushing to `main` runs every suite and releases nothing.
+- `cmod publish` runs `publishChecks` from `cli/src/commands/check.ts`, the checks of `cmod check` that read what the release ships, through `runChecks` with `refuseWrites`, so a check that would write a fix fails instead and `--dry-run` changes no file. It runs no `tsc`, lint, or tests, because the commit's own `cmod check` or CI run owns them, as `cargo publish` runs no tests. It installs no packages, which would put the npm `@cmodjs/core` back over the one the release job unpacked. The import check reads only `releasedFiles` in `cli/src/commands/publish.ts`, because this repository's `core/` and `types/claude-code/` import `claude-code` and no release ships them.
 - A mod's `"cmod"` dependency range installs only from a `cmod--v<version>` tag on the `release` branch commit, so a release without it breaks every fresh install of a mod that names a range.
 
 ## 1. Start the release thread's branch at the newest `main`
