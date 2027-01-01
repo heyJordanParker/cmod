@@ -4430,7 +4430,21 @@ export function routeProviders({
     const registering = target.listeners.listen(target.link, sent, (payload, heard) => (listening.kind === 'on' ? relay(payload) : timed(label, () => caller.request(beforeMethod, { id, payload } satisfies Heard, heard))))
     mine.set(id, registering)
     forwarded.set(caller, mine)
-    await registering.ready
+    if (target.provider !== undefined) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          timer.cancel()
+          signal.removeEventListener('abort', done)
+          resolve()
+        }
+        const timer = after(providerHoldMs, done)
+        if (signal.aborted) return done()
+        signal.addEventListener('abort', done, { once: true })
+        void registering.ready.finally(done)
+      })
+    } else {
+      await registering.ready
+    }
     return {}
   }
 
@@ -4707,6 +4721,7 @@ export function createProviders({ name, call, changed, after, report, held, sess
     return method === interfaceMethods.provided && asked.program === undefined ? answering(() => run(asked)) : undefined
   }
   const listening = new Map<string, Set<Promise<void>>>()
+  const listeningKey = (named: string, identity: ProviderIdentity) => `${named}\n${identity.mod}\n${identity.program ?? ''}\n${identity.session ?? ''}\n${identity.device?.id ?? ''}`
   const client = (named: string, identity: ProviderIdentity) =>
     providerClient(
       named,
@@ -4714,7 +4729,7 @@ export function createProviders({ name, call, changed, after, report, held, sess
       (method, args) => {
         const asked: ProvidedCall = { interface: named, method, args: marshalled(args) as readonly unknown[], ...identity }
         return beforeDeadline({ after }, providerDeadline(named, method), methodName(named, method), async () => {
-          await Promise.all(listening.get(named) ?? [])
+          await Promise.all(listening.get(listeningKey(named, identity)) ?? [])
           return revived(await (identity.mod === name && identity.program === undefined ? run(asked) : call(identity.program === undefined ? identity.mod : cmodPluginName, interfaceMethods.provided, asked)), sessionOf)
         })
       },
@@ -4728,9 +4743,10 @@ export function createProviders({ name, call, changed, after, report, held, sess
             report(error)
           },
         )
-        const pending = listening.get(named) ?? new Set<Promise<void>>()
+        const key = listeningKey(named, identity)
+        const pending = listening.get(key) ?? new Set<Promise<void>>()
         pending.add(ready)
-        listening.set(named, pending)
+        listening.set(key, pending)
         void ready.then(() => pending.delete(ready))
         return {
           ready,

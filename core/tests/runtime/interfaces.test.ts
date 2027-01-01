@@ -9655,3 +9655,66 @@ test("the cmod plugin sends cmod serve the interface that decides a mod's Board 
 
   expect(sent).toEqual(['recall/Threads'])
 })
+
+test("a pending onChange on one device's provider does not block calls to another device's provider of the same interface", async () => {
+  const m2 = { id: DeviceId.parse('11111111111111111111111111111111'), name: 'm2' }
+  const studio = { id: DeviceId.parse('22222222222222222222222222222222'), name: 'studio' }
+  const p = createProviders({
+    name: 'probe',
+    sessionOf: async () => ({}),
+    held: (_label, run) => run(),
+    changed: () => undefined,
+    after: () => ({ cancel: () => undefined }),
+    report: () => undefined,
+    call: async (_to, method, input) => {
+      if (method === interfaceMethods.providers) {
+        return {
+          mods: [],
+          programs: [
+            { mod: 'cmod', program: 'cmod', device: m2 },
+            { mod: 'cmod', program: 'cmod', device: studio },
+          ],
+          device: m2,
+        }
+      }
+      if (method === interfaceMethods.listen) return new Promise(() => undefined)
+      if (method === interfaceMethods.provided) {
+        const asked = input as { readonly device?: { readonly id: string } }
+        return { from: asked.device?.id }
+      }
+      return null
+    },
+  })
+
+  const listed = (await p.providers('cmod/Agents')) as Array<{ readonly device: { readonly id: string }; onChange(fn: () => void): unknown; list(folder: string): Promise<unknown> }>
+  const m2Provider = listed.find((each) => each.device.id === m2.id)!
+  const studioProvider = listed.find((each) => each.device.id === studio.id)!
+
+  studioProvider.onChange(() => undefined)
+  expect(await m2Provider.list('/Users/jordan')).toEqual({ from: m2.id })
+})
+
+test("forwarding a listen to a silent remote device settles after providerHoldMs instead of hanging", async () => {
+  const silent = { route: () => new Promise<never>(() => undefined) } as unknown as RpcRoutes
+  const { connect, fetch, serve, clock } = servedComputer({ '/store/studio.sock': silent })
+  const anyhost = connect('anyhost', { mod: 'anyhost', program: 'relay' })
+  anyhost.served.provide('cmod/Devices', { devices: () => [{ id: 'studio-id', name: 'studio', address: 'unix:/store/studio.sock' }] })
+  await anyhost.client.request('$/providers', { interface: 'cmod/Devices' })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  let settled = false
+  const listening = app
+    .request(listenMethod, { id: 'sub-1', interface: 'cmod/Agents', kind: 'on', event: 'Change', provider: { mod: 'cmod', program: 'cmod', device: { id: 'studio-id', name: 'studio' } } })
+    .then((answer) => {
+      settled = true
+      return answer
+    })
+  await turns()
+  expect(settled).toBe(false)
+  clock.pass(providerHoldMs)
+  expect(await listening).toEqual({})
+
+  await app.close()
+  await anyhost.client.close()
+  serve.close()
+})
