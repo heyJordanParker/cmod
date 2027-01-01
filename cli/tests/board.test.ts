@@ -5993,3 +5993,23 @@ test('external wakes persist until acked and fire when mentions arrive via sync 
   await mac.board.ackWake(you, pending[0]!.key!)
   expect(await mac.board.pendingWakes(you, externalId)).toEqual([])
 })
+
+test('a post that mentions two external agents wakes each of them, and acking one keeps the wake of the other', async () => {
+  const externalWakes: Wake[] = []
+  const { board } = await boardOn({ woke: (wake) => externalWakes.push(wake) })
+  const [first, second] = ['ag_aaaaaaaaaaaa', 'ag_bbbbbbbbbbbb']
+  await board.profile(accountOf(`person+${first}`), { name: 'T3 A', external: true })
+  await board.profile(accountOf(`person+${second}`), { name: 'T3 B', external: true })
+
+  await board.post(you, 'dev', `@[person+${first}] and @[person+${second}] please look`)
+
+  expect(externalWakes.map((wake) => wake.session).sort()).toEqual([first, second])
+  expect(new Set(externalWakes.map((wake) => wake.key)).size).toBe(2)
+  const pendingFirst = await board.pendingWakes(you, first)
+  const pendingSecond = await board.pendingWakes(you, second)
+  expect(pendingFirst.length).toBe(1)
+  expect(pendingSecond.length).toBe(1)
+  await board.ackWake(you, pendingFirst[0]!.key!)
+  expect(await board.pendingWakes(you, first)).toEqual([])
+  expect((await board.pendingWakes(you, second)).length).toBe(1)
+})

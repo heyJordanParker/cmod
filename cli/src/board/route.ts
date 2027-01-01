@@ -338,6 +338,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const delivered = (wake: Wake) => {
     const out = { ...wake, ...(wake.post === undefined ? {} : { post: aliases.out(wake.post) }) }
     if (engine.isExternal(wake.session)) {
+      if (out.key !== undefined) out.key = `${out.key}/${wake.session}`
       recordExternalWake(out)
       options.woke?.(out)
       return Promise.resolve()
