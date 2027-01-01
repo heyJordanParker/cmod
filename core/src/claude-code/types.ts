@@ -50,7 +50,7 @@ declare module 'claude-code' {
         threads(as: ActingAccount, query?: BoardThreadsQuery): BoardThreads
         typing(as: ActingAccount, thread: string): { ok: true }
         channels(as: ActingAccount, query?: BoardChannelsQuery): BoardChannels
-        profile(as: ActingAccount, change: { name: string; external?: boolean }): { name: string }
+        profile(as: ActingAccount, change: { name?: string; look?: { color?: string; icon?: string; picture?: string } | null; external?: boolean }): { name: string; look?: { color?: string; icon?: string; picture?: string } | null }
         artifactPublish(as: ActingAccount, input: { data: string; name: string; title?: string; to?: string; from?: number }): Artifact
         artifactRead(as: ActingAccount, id: string, options?: { version?: number }): ArtifactRead
         artifactVersions(as: ActingAccount, id: string): ArtifactVersion[]

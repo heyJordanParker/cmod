@@ -1,4 +1,4 @@
-import type { BoardEvent, BoardMessage, BoardReference } from '@cmodjs/core/src/mod.js'
+import type { BoardEvent, BoardLook, BoardMessage, BoardReference } from '@cmodjs/core/src/mod.js'
 import { artifactsIn, type ArtifactType } from '@cmodjs/core/src/artifacts.js'
 import { cutTitle, fallbackOf, references, titleOf, type FoundReference } from '@cmodjs/core/src/references.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
@@ -11,7 +11,7 @@ export type PlacedArtifact = { readonly id: string; readonly title: string; read
 
 export type AuthorOf = ((actor: string) => Author) & { readonly agentOfShort?: ((short: string) => string | undefined) | undefined; readonly artifactOf?: ((id: string) => PlacedArtifact | undefined) | undefined }
 
-export type Author = { readonly kind: string; readonly handle: string; readonly name: string; readonly avatar: string | null }
+export type Author = { readonly kind: string; readonly handle: string; readonly name: string; readonly avatar: BoardLook | null }
 
 export type Cursor = Readonly<Record<string, number>>
 

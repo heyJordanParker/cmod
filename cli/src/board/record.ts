@@ -6,7 +6,7 @@ import { aliasOfRoot } from './aliases.js'
 import { mentionsOf } from './views.js'
 import type { Stream, Streamed } from './stream.js'
 import { titleOf } from '@cmodjs/core/src/references.js'
-import type { BoardLabelChange } from '@cmodjs/core/src/mod.js'
+import type { BoardLabelChange, BoardLook } from '@cmodjs/core/src/mod.js'
 import type { ArtifactType } from '@cmodjs/core/src/artifacts.js'
 export const taskLabel = 'board.task'
 
@@ -128,8 +128,10 @@ export type ChannelEntry =
   | Of<'channel.renamed', OnChannel & { readonly to: string }>
   | Of<'channel.archived' | 'channel.unarchived' | 'channel.deleted', OnChannel>
 
+export type Look = BoardLook
+
 export type PersonEntry =
-  | Of<'person.named', ByWhom & { readonly name: string }>
+  | Of<'person.named', ByWhom & { readonly name?: string; readonly look?: Look | null }>
   | Of<'agent.named', ByWhom & { readonly name: string; readonly isExternal?: true }>
 
 export type AgentProfile = { readonly name: string; readonly isExternal: boolean; readonly at: string }
@@ -170,12 +172,13 @@ export type Log = {
   readonly claimed: Set<string>
   readonly settled: Map<string, readonly { readonly at: string; readonly isPending?: true }[]>
   person: string | null
+  look: Look | null
   readonly agents: Map<string, AgentProfile>
   readonly canon?: (actor: string) => string
   seq: number
 }
 
-export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts: new Map(), answers: new Map(), channels: new Map(), messages: new Map(), threads: new Map(), threadSequences: new Map(), edits: new Map(), adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), settled: new Map(), person: null, agents: new Map(), ...(canon === undefined ? {} : { canon }), seq: 0 })
+export const emptyLog = (canon?: (actor: string) => string): Log => ({ artifacts: new Map(), answers: new Map(), channels: new Map(), messages: new Map(), threads: new Map(), threadSequences: new Map(), edits: new Map(), adopted: new Map(), labelChanges: new Map(), aliases: new Map(), touched: new Map(), claimed: new Set(), settled: new Map(), person: null, look: null, agents: new Map(), ...(canon === undefined ? {} : { canon }), seq: 0 })
 
 // threadOfEntry is the thread an entry belongs to. An entry of a channel belongs to no thread, and changes the posts of every thread in it.
 export const threadOfEntry = (entry: BoardEntry): string | undefined => (!isThreadEntry(entry) ? undefined : entry.type === 'message.posted' ? (entry.payload.re ?? entry.payload.id) : entry.payload.thread)
@@ -213,7 +216,8 @@ export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
     return undefined
   }
   if (entry.type === 'person.named') {
-    log.person = entry.payload.name
+    if (entry.payload.name !== undefined) log.person = entry.payload.name
+    if (entry.payload.look !== undefined) log.look = entry.payload.look
     return undefined
   }
   if (entry.type === 'agent.named') {

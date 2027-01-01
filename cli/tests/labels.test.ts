@@ -22,5 +22,6 @@ test('labels lists a thread stored under an old id under that id and its th_ ali
     projects: {},
     people: {},
     names: {},
+    looks: {},
   })
 })

@@ -20,9 +20,12 @@ export function labelsOf(sources: readonly LabelSource[], alias: (id: string) =>
     projects: Object.fromEntries(projects.map((id) => [id, id])),
     people: { ...directory.people },
     names: { ...directory.names },
+    looks: {},
   }
   const agents = new Map<string, string>()
   for (const { log, authorOf } of sources) {
+    const look = authorOf(person).avatar
+    if (look !== null) labels.looks[person] = look
     for (const path of log.channels.keys()) labels.channels[path] = path
     for (const message of log.messages.values()) {
       const actor = message.by.actor

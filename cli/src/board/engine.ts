@@ -13,7 +13,7 @@ import { createStream, timeOfKey, type Streamed } from './stream.js'
 import { artifactStoreLimit, artifactText, artifactsIn, type ArtifactType } from '@cmodjs/core/src/artifacts.js'
 import { references } from '@cmodjs/core/src/references.js'
 import { deviceKeyOf, deviceTagOf, formatId, holderKey, isThreadId, newArtifactId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
-import { emptyLog, foldEntry, isThreadEntry, rootOf, textOfEntry, textsIn, textsOf, threadOf, threadOfEntry, type TextOf, type ArtifactState, type Answered, type AnsweredOn, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
+import { emptyLog, foldEntry, isThreadEntry, rootOf, textOfEntry, textsIn, textsOf, threadOf, threadOfEntry, type TextOf, type ArtifactState, type Answered, type AnsweredOn, type Blocker, type BoardEntry, type By, type Cause, type ChannelRule, type Labels, type Log, type Look, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { directMembers, isListedFor } from './direct.js'
 import { answeringOf, hashtagChanges, isSettled, postsIn, questionsOf } from './asks.js'
@@ -836,6 +836,21 @@ export function createLocalBoard(options: BoardOptions) {
     const found = attachmentShape.test(id) ? database.get<Stored>(attachmentKey(id)) : null
     return found === null ? refuse('attachment_not_found', 404, `attachment not found: ${id}`) : found.body
   }
+  const lookOf = (value: unknown): Look | null => {
+    if (value === null) return null
+    if (typeof value !== 'object' || Array.isArray(value)) return refuse('invalid_request', 400, 'look: { color, icon, picture }, or null')
+    const given = value as Record<string, unknown>
+    for (const key of Object.keys(given)) if (key !== 'color' && key !== 'icon' && key !== 'picture') return refuse('invalid_request', 400, `${key}: a look is { color, icon, picture }`)
+    const part = (key: 'color' | 'icon' | 'picture'): Look => {
+      const text = given[key] ?? null
+      if (text === null) return {}
+      return typeof text === 'string' && text.length >= 1 && text.length <= 64 ? { [key]: text } : refuse('invalid_request', 400, `${key}: 1 to 64 characters`)
+    }
+    const picture = part('picture')
+    if (picture.picture !== undefined) storedOf(picture.picture)
+    const look = { ...part('color'), ...part('icon'), ...picture }
+    return Object.keys(look).length === 0 ? null : look
+  }
   const picturesCursor = 'board-pictures-released'
   const pictures = createPictures({
     store,
@@ -1305,25 +1320,32 @@ export function createLocalBoard(options: BoardOptions) {
       return { channel: channelOn(made).row, created: true }
     },
 
-    async profile(as: string | null, change: unknown): Promise<{ name: string }> {
+    async profile(as: string | null, change: unknown): Promise<{ name: string | null; look?: Look | null }> {
       const { acting } = caller(as)
-      const given = typeof change === 'object' && change !== null && !Array.isArray(change) ? (change as Record<string, unknown>) : refuse('invalid_request', 400, 'a profile is changed with { name }')
-      for (const key of Object.keys(given)) if (key !== 'name' && key !== 'external') return refuse('invalid_request', 400, `${key}: a profile is changed with { name, external? }`)
+      const given = typeof change === 'object' && change !== null && !Array.isArray(change) ? (change as Record<string, unknown>) : refuse('invalid_request', 400, 'a profile is changed with { name, look }')
+      for (const key of Object.keys(given)) if (key !== 'name' && key !== 'external' && key !== 'look') return refuse('invalid_request', 400, `${key}: a profile is changed with { name, look?, external? }`)
       if (given['external'] !== undefined && typeof given['external'] !== 'boolean') return refuse('invalid_request', 400, 'external: must be true or false')
       const external = given['external'] === true
       if (external && as === null) return refuse('invalid_request', 400, 'external: only an agent can be registered as external')
-      const name = typeof given['name'] === 'string' ? given['name'].trim() : ''
-      if (name === '' || name.length > 64 || /[\n@[\]]/.test(name)) return refuse('invalid_request', 400, 'name: 1 to 64 characters, with no new line, @, [, or ]')
       const held = as === null ? undefined : place.log.agents.get(acting.by.actor)
+      if (given['look'] !== undefined && (external || held !== undefined)) return refuse('invalid_request', 400, "look: an agent's look stands in its own file")
+      const look = given['look'] === undefined ? undefined : lookOf(given['look'])
+      if (given['name'] === undefined && look === undefined) return refuse('invalid_request', 400, 'a profile is changed with { name, look }')
+      const name = given['name'] === undefined ? undefined : typeof given['name'] === 'string' ? given['name'].trim() : ''
+      if (name !== undefined && (name === '' || name.length > 64 || /[\n@[\]]/.test(name))) return refuse('invalid_request', 400, 'name: 1 to 64 characters, with no new line, @, [, or ]')
       if (external || held !== undefined) {
+        if (name === undefined) return refuse('invalid_request', 400, 'name: an agent is named')
         if (held === undefined || held.name !== name || (external && !held.isExternal)) await channelWrite({ type: 'agent.named', payload: { name, ...(external ? { isExternal: true as const } : {}), by: acting.by } })
         return { name }
       }
-      if (place.log.person !== name) await channelWrite({ type: 'person.named', payload: { name, by: acting.by } })
-      return { name }
+      const changed = (name !== undefined && place.log.person !== name) || (look !== undefined && JSON.stringify(place.log.look) !== JSON.stringify(look))
+      if (changed) await channelWrite({ type: 'person.named', payload: { ...(name === undefined ? {} : { name }), ...(look === undefined ? {} : { look }), by: acting.by } })
+      return { name: name ?? place.log.person, ...(look === undefined ? {} : { look }) }
     },
 
     personName: (): string | null => place.log.person,
+
+    personLook: (): Look | null => place.log.look,
 
     agentProfile: (actor: string) => place.log.agents.get(actor),
 

@@ -20,7 +20,7 @@ import { createInbox, type Inbox, type Arrival } from './inbox.js'
 import { isModChannel, isThreadId, type Holder } from './ids.js'
 import { directoryOf, type Directory, type KnownAgent } from './directory.js'
 import { changesOf, labelsOf, type LabelChange } from './labels.js'
-import { isThreadEntry, hasReplied, rootOf, type BoardEntry, type Message, type Log, type ThreadEntry } from './record.js'
+import { isThreadEntry, hasReplied, rootOf, type BoardEntry, type Message, type Log, type Look, type ThreadEntry } from './record.js'
 import { createChecks } from './blockers.js'
 import { createScheduler, runInShell, type Ran, type Scheduler, type Stored } from './schedules.js'
 import { createAliases } from './aliases.js'
@@ -115,14 +115,14 @@ const maxExternalWakes = 500
 
 const queueRetryMs = 1000
 
-const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, agentOfShort?: (short: string) => string | undefined, artifactOf?: (id: string) => PlacedArtifact | undefined, agentName?: (actor: string) => string | undefined) => {
+const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number, personName: () => string | null = () => null, personLook: () => Look | null = () => null, agentOfShort?: (short: string) => string | undefined, artifactOf?: (id: string) => PlacedArtifact | undefined, agentName?: (actor: string) => string | undefined) => {
   const owner = userInfo().username
   const known = new Map<string, { readonly author: Author; readonly at: number }>()
   const author = (actor: string): Author => {
     const account = namedAccountOf(actor)
     if (account !== undefined) return { kind: account.kind, handle: account.name, name: account.name, avatar: null }
     const session = sessionOfActor(actor)
-    if (session === undefined) return { kind: 'person', handle: owner, name: personName() ?? owner, avatar: null }
+    if (session === undefined) return { kind: 'person', handle: owner, name: personName() ?? owner, avatar: personLook() }
     const held = known.get(actor)
     if (held !== undefined && now() - held.at < authorFreshMs) return held.author
     const handle = handleOf?.(session) ?? session.slice(0, 8)
@@ -174,7 +174,7 @@ export async function readBoard(options: { readonly store: string; readonly devi
 
 export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
-  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName(), sessions.agentOfShort, (id) => engine.artifactPlaced(id), (actor) => engine.agentProfile(actor)?.name)
+  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now, () => engine.personName(), () => engine.personLook(), sessions.agentOfShort, (id) => engine.artifactPlaced(id), (actor) => engine.agentProfile(actor)?.name)
   const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session))
   const taken = new Map<string, readonly { readonly post: string; readonly text: string }[]>()
   const mentionedIn = (message: Message, known: readonly string[]) =>
@@ -576,11 +576,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
         const actor = byOf(as).actor
         if (engine.agentProfile(actor) !== undefined) {
           authorOf.forget(actor)
-          labelChanged({ kind: 'agent', id: as, label: answered.name })
+          labelChanged({ kind: 'agent', id: as, label: answered.name ?? as })
         }
       }
       namesChanged()
-      return answered
+      return { ...answered, name: answered.name ?? authorOf(person).name }
     },
     createChannel: (as, path, options) => engine.createChannel(as as string | null, path as string, options),
     renameChannel: (as, path, to) => engine.renameChannel(as as string | null, path as string, to as string),

@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A person sets a look, a color, an icon, or a picture, with `board.profile({ look })`, and each post, event, and thread of theirs gives it as the author's `avatar`, and `board.labels()` lists it in `looks`.
+
 ## [38.1.0] - 2026-12-29
 
 ### Added

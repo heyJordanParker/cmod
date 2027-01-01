@@ -111,7 +111,7 @@ type Board = {
   editSchedule(as: string | null, id: string, input: unknown): Promise<BoardScheduleView>
   channels(as: string | null, query?: unknown): Promise<BoardChannels>
   labels(as: string | null): Promise<BoardLabels>
-  profile(as: string | null, change: unknown): Promise<{ name: string }>
+  profile(as: string | null, change: unknown): Promise<{ name: string; look?: { color?: string; icon?: string; picture?: string } | null }>
   accountsList(as: string | null): Promise<{ id: string; kind: string; name: string; createdAt: string }[]>
   pendingWakes(as: string | null, agent?: string): Promise<Wake[]>
   ackWake(as: string | null, key: string): Promise<{ ok: true }>
@@ -6012,4 +6012,39 @@ test('a post that mentions two external agents wakes each of them, and acking on
   await board.ackWake(you, pendingFirst[0]!.key!)
   expect(await board.pendingWakes(you, first)).toEqual([])
   expect((await board.pendingWakes(you, second)).length).toBe(1)
+})
+
+test("a person's look is the avatar of every post and event of theirs and is listed in the labels, a picture must be a stored file, and an agent's look stays in its own file", async () => {
+  const { board } = await boardOn()
+  const before = await board.post(you, 'dev', 'no look yet')
+  expect(before.author.avatar).toBeNull()
+  expect((await board.labels(you)).looks).toEqual({})
+
+  const look = { color: 'blue', icon: 'star' }
+  const set = await board.profile(you, { look })
+  const after = await board.post(you, 'dev', 'with a look')
+  expect(set.look).toEqual(look)
+  expect(after.author.name).toBe(before.author.name)
+  expect(after.author.avatar).toEqual(look)
+  expect((await board.thread(you, before.id)).message.author.avatar).toEqual(look)
+  expect((await board.labels(you)).looks).toEqual({ person: look })
+
+  const file = await board.upload(you, { data: Buffer.from('face').toString('base64'), name: 'me.png' })
+  await board.profile(you, { name: 'Jo', look: { picture: file.id } })
+  expect((await board.post(you, 'dev', 'with a picture')).author.avatar).toEqual({ picture: file.id })
+  expect((await board.post(you, 'dev', 'named')).author.name).toBe('Jo')
+  expect((await board.labels(you)).looks).toEqual({ person: { picture: file.id } })
+
+  await expect(board.profile(you, { look: { picture: 'nothing-f00' } })).rejects.toThrow('attachment')
+  await expect(board.profile(you, { look: { color: 'x'.repeat(65) } })).rejects.toThrow('color:')
+  await expect(board.profile(you, { look: { hue: 'red' } })).rejects.toThrow('hue:')
+
+  const external = accountOf('person+ag_mnopqrstuvwx')
+  await board.profile(external, { name: 'T3 Worker', external: true })
+  await expect(board.profile(external, { look })).rejects.toThrow('look:')
+  expect((await board.post(external, 'dev', 'agent')).author.avatar).toBeNull()
+
+  await board.profile(you, { look: null })
+  expect((await board.post(you, 'dev', 'cleared')).author.avatar).toBeNull()
+  expect((await board.labels(you)).looks).toEqual({})
 })

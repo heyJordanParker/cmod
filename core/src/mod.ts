@@ -155,6 +155,8 @@ export type TelemetryPage = { readonly spans: readonly Span[]; readonly unreache
 
 export type SessionWire = { id: string; title: string; color?: string; project: string; cwd: string; repository?: string; repositoryUrl?: string; root?: string; pinned?: boolean; resting?: boolean; activity?: string; model: string; startedAt: string; lastAt: string; harness: string; parent?: string; startedBy?: string; openedBy?: string; isHeadless: boolean; metadata: Record<string, JsonValue>; forkedFrom?: string; isRunning: boolean; agentType?: string; effort?: string; visitedAt?: string; device?: { id: string; name: string }; process?: { id?: string; pid: number; startedAt: string; status?: ProcessStatus; statusSince?: string; jobs?: readonly SessionJob[]; hasBackgroundWork?: boolean; runner?: ProcessRunner; isOwned?: boolean }; release?: Partial<ReleasePolicy>; waitingFor?: { dialog: string; tool?: string; input?: Record<string, unknown>; question?: string; choices?: readonly string[] }; contextPercent?: number; lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }; openCall?: { tool: string; summary: string }; end?: SessionEnd }
 
+export type BoardLook = { color?: string; icon?: string; picture?: string }
+
 export type BoardActor = { actor: string; principal: string; profile: string | null }
 
 export type BoardAccount = { id: string; kind: string; name: string; createdAt: string }
@@ -192,7 +194,7 @@ export type BoardMessage = {
   links: JsonValue[]
   version: number
   revision: number
-  author: { kind: string; handle: string; name: string; avatar: string | null }
+  author: { kind: string; handle: string; name: string; avatar: BoardLook | null }
   references: BoardReference[]
   title: string
   artifacts?: BoardArtifact[]
@@ -220,11 +222,11 @@ export type BoardUnreached = { device: string; asOf: string | null }
 
 export type BoardThreads = { threads: { message: BoardMessage; replies: number; last: BoardMessage | null; statuses: BoardThreadStatus[] }[]; cursor: string; older: string | null; near?: string[]; unreached?: BoardUnreached[] }
 
-export type BoardEvent = { cursor: string; type: string; createdAt: string; payload: Record<string, JsonValue>; message?: BoardMessage; actor: { id: string; kind: string; handle: string; name: string; avatar: string | null } }
+export type BoardEvent = { cursor: string; type: string; createdAt: string; payload: Record<string, JsonValue>; message?: BoardMessage; actor: { id: string; kind: string; handle: string; name: string; avatar: BoardLook | null } }
 
 export type BoardVersion = { text: string; at: string; author: BoardMessage['author'] }
 
-export type BoardLabels = { threads: Record<string, string>; messages: Record<string, string>; agents: Record<string, string>; channels: Record<string, string>; projects: Record<string, string>; people: Record<string, string>; names: Record<string, string> }
+export type BoardLabels = { threads: Record<string, string>; messages: Record<string, string>; agents: Record<string, string>; channels: Record<string, string>; projects: Record<string, string>; people: Record<string, string>; names: Record<string, string>; looks: Record<string, BoardLook> }
 export type BoardEvents = { events: BoardEvent[]; cursor: string; unreached?: BoardUnreached[] }
 
 export type BoardChange = { holder: string; seq: number }
@@ -478,7 +480,7 @@ export type Imports = {
     threads(query?: BoardThreadsQuery): Promise<BoardThreads>
     typing(thread: string): Promise<{ ok: true }>
     channels(query?: BoardChannelsQuery): Promise<BoardChannels>
-    profile(change: { name: string; external?: boolean }): Promise<{ name: string }>
+    profile(change: { name?: string; look?: BoardLook | null; external?: boolean }): Promise<{ name: string; look?: BoardLook | null }>
     createChannel(path: string, options?: BoardChannelOptions): Promise<{ channel: BoardChannel; created: boolean }>
     renameChannel(path: string, to: string): Promise<BoardChannel>
     archiveChannel(path: string): Promise<BoardChannel>
